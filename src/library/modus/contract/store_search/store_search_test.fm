@@ -48,40 +48,30 @@ make_synthetic_repo :: proc(file_count: int) -> Synthetic_Repo {
 	nouns := [?]string{"handle", "budget", "ring", "region", "surface", "record", "block", "frame", "grant", "snapshot"}
 
 	for index in 0 ..< file_count {
-		builder := strings.builder_make(&arena)
-		assert(strings.builder_reserve(&builder, 4096))
-		hdr_args := [3]format.Value{
-			format.value(index),
-			format.value(modules[index % len(modules)]),
-			format.value(modules[index % len(modules)]),
-		}
-		assert(format.write_template(&builder, "// synthetic file {:03d} module {}\npackage {}\n\n", hdr_args[:]))
+		builder := strings.builder_make(0, memory.arena_allocator(&arena))
+		assert(strings.reserve(&builder, 4096) == .None)
+		_, hdr_err := format.write(&builder, "// synthetic file {:03d} module {}\npackage {}\n\n", index, modules[index % len(modules)], modules[index % len(modules)])
+		assert(hdr_err == .None)
 		for line in 0 ..< 45 {
 			m := modules[(index + line * 3) % len(modules)]
 			v := verbs[(index * 5 + line) % len(verbs)]
 			n := nouns[(index * 7 + line * 2) % len(nouns)]
-			line_args := [5]format.Value{
-				format.value(m),
-				format.value(v),
-				format.value(n),
-				format.value(line),
-				format.value(index),
-			}
-			assert(format.write_template(&builder, "{}_{}_{} :: proc() {{ /* line {} of file {} */ }}\n", line_args[:]))
+			_, line_err := format.write(&builder, "{}_{}_{} :: proc() {{ /* line {} of file {} */ }}\n", m, v, n, line, index)
+			assert(line_err == .None)
 		}
 		// Inject sparse unique needles into specific files.
 		if index == 17 || index == 143 {
-			assert(strings.builder_append_string(&builder, "Unique_BinaryFuse_Needle_Alpha_99\n"))
+			{ _, _werr := strings.builder_write_string(&builder, "Unique_BinaryFuse_Needle_Alpha_99\n"); assert(_werr == .None) }
 		}
 		if index == 88 {
-			assert(strings.builder_append_string(&builder, "Multi Word Kernel Ring Completion Query\n"))
+			{ _, _werr := strings.builder_write_string(&builder, "Multi Word Kernel Ring Completion Query\n"); assert(_werr == .None) }
 		}
 		if index == 199 {
 			// Include UTF-8 and raw binary bytes (non-UTF-8).
 			raw := [?]u8{0x00, 0xFF, 0xFE, 0x80, 'B', 'i', 'n', 'X', 0xC3, 0xA9, 0x00, 0x7F}
-			assert(strings.builder_append_bytes(&builder, raw[:]))
+			{ _, _werr := strings.builder_write_bytes(&builder, raw[:]); assert(_werr == .None) }
 		}
-		files[index] = strings.builder_to_bytes(&builder)
+		files[index] = transmute([]u8)strings.to_string(&builder)
 	}
 	return Synthetic_Repo{backing = backing, files = files}
 }
@@ -265,12 +255,11 @@ commit_driven_tree_hash_subtree_reuse :: proc(t: ^testing.T) {
 	// Commit 1: 8 distinct subtrees.
 	commit1: [SUBTREE_COUNT]Subtree_Data
 	for s in 0 ..< SUBTREE_COUNT {
-		args1 := [1]format.Value{format.value(s)}
-		a, a_ok := format.format_arena(&text_arena, "subtree {} file alpha original content", args1[:])
-		testing.expect(t, a_ok)
-		args2 := [2]format.Value{format.value(s), format.value(s)}
-		b, b_ok := format.format_arena(&text_arena, "subtree {} file beta shared token_{}", args2[:])
-		testing.expect(t, b_ok)
+		alloc := memory.arena_allocator(&text_arena)
+		a := format.to_string("subtree {} file alpha original content", s, allocator = alloc)
+		testing.expect(t, len(a) > 0)
+		b := format.to_string("subtree {} file beta shared token_{}", s, s, allocator = alloc)
+		testing.expect(t, len(b) > 0)
 		commit1[s].files[0] = transmute([]u8)a
 		commit1[s].files[1] = transmute([]u8)b
 		commit1[s].hash = compute_subtree_hash("alpha.odin", commit1[s].files[0], "beta.odin", commit1[s].files[1])
@@ -427,9 +416,8 @@ measure_store_search_speedup :: proc(t: ^testing.T) {
 	brute_results: [FILE_COUNT]Search_Match
 
 	msg_buf: [256]u8
-	hdr_args := [3]format.Value{format.value(FILE_COUNT), format.value(total_bytes / 1024), format.value(build_ms)}
-	if line, ok := format.format_slice(msg_buf[:], "store_search: indexed {} files ({} KiB) in {:.2f} ms\n", hdr_args[:]); ok {
-		_ = os.write_standard_output(string(line))
+	if line, err := format.to_buffer(msg_buf[:], "store_search: indexed {} files ({} KiB) in {:.2f} ms\n", FILE_COUNT, total_bytes / 1024, build_ms); err == .None {
+		_ = os.write_standard_output(line)
 	}
 	for query_str in queries {
 		query := transmute([]u8)query_str
@@ -469,17 +457,8 @@ measure_store_search_speedup :: proc(t: ^testing.T) {
 			denom = 0.0001
 		}
 		speedup := brute_us / denom
-		q_args := [7]format.Value{
-			format.value(query_str),
-			format.value(last_matches),
-			format.value(last_checked),
-			format.value(FILE_COUNT),
-			format.value(indexed_us),
-			format.value(brute_us),
-			format.value(speedup),
-		}
-		if line, ok := format.format_slice(msg_buf[:], "store_search: query {} matches={} checked={}/{}: indexed {:.2f} us vs brute {:.2f} us ({:.1f}x speedup)\n", q_args[:]); ok {
-			_ = os.write_standard_output(string(line))
+		if line, err := format.to_buffer(msg_buf[:], "store_search: query {} matches={} checked={}/{}: indexed {:.2f} us vs brute {:.2f} us ({:.1f}x speedup)\n", query_str, last_matches, last_checked, FILE_COUNT, indexed_us, brute_us, speedup); err == .None {
+			_ = os.write_standard_output(line)
 		}
 	}
 }

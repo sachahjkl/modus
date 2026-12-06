@@ -15,15 +15,15 @@ box_layout :: #import "modus:layout"
 
 @(private = "file")
 ascii_lower :: proc(arena: ^memory.Arena, text: string) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	for ch in transmute([]u8)text {
 		if ch >= 'A' && ch <= 'Z' {
-			_ = strings.builder_append_byte(&b, ch + ('a' - 'A'))
+			_ = strings.builder_write_byte(&b, ch + ('a' - 'A'))
 		} else {
-			_ = strings.builder_append_byte(&b, ch)
+			_ = strings.builder_write_byte(&b, ch)
 		}
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(test)
@@ -487,11 +487,11 @@ lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
 	defer os.memory_free(mem_buf)
 	arena := memory.arena_make(mem_buf)
 
-	lexicon_bytes, lex_ok := os.read_entire_file(&arena, "src/outside/lexicons/db_browser/lexicon.lex")
-	testing.expect(t, lex_ok && len(lexicon_bytes) > 0, "lexicon.lex must exist and be readable")
-	pins_bytes, pins_ok := os.read_entire_file(&arena, "src/outside/lexicons/db_browser/pins.lex")
-	testing.expect(t, pins_ok && len(pins_bytes) > 0, "pins.lex must exist and be readable")
-	if !lex_ok || !pins_ok do return
+	lexicon_bytes, lex_err := os.read_entire_file("src/outside/lexicons/db_browser/lexicon.lex", memory.arena_allocator(&arena))
+	testing.expect(t, lex_err == .None && len(lexicon_bytes) > 0, "lexicon.lex must exist and be readable")
+	pins_bytes, pins_err := os.read_entire_file("src/outside/lexicons/db_browser/pins.lex", memory.arena_allocator(&arena))
+	testing.expect(t, pins_err == .None && len(pins_bytes) > 0, "pins.lex must exist and be readable")
+	if lex_err != .None || pins_err != .None do return
 
 	workspace, ws_ok := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace)
 	ws_mem, ws_mem_ok := memory.arena_allocate_bytes(&arena, ws_bytes, 64)

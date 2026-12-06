@@ -48,8 +48,8 @@ each_sentence_keeps_the_words_of_the_guide :: proc(t: ^testing.T) {
 				sentence = line[prefix_len:]
 			}
 			lower_arena := memory.arena_make(lower_backing[:])
-			lower, lower_ok := strings.ascii_lower(&lower_arena, line)
-			testing.expect(t, lower_ok)
+			lower, lower_err := strings.to_lower(line, memory.arena_allocator(&lower_arena))
+			testing.expect(t, lower_err == .None)
 			for word in refused {
 				testing.expect(t, !strings.contains(lower, word), "sentence uses a refused word")
 			}
@@ -118,9 +118,9 @@ no_status_or_kind_is_written_as_a_number :: proc(t: ^testing.T) {
 		writer := Writer{buffer = buffer[:]}
 		error_text(&writer, &item.record, "call", "")
 		line := written(&writer)
-		code_bytes, code_ok := fm_format.format_int(code_buf[:], item.code)
-		testing.expect(t, code_ok)
-		testing.expect(t, !strings.contains(line, transmute(string)code_bytes), "sentence writes the code")
+		code_text, code_err := fm_format.to_buffer(code_buf[:], "{}", item.code)
+		testing.expect(t, code_err == .None)
+		testing.expect(t, !strings.contains(line, code_text), "sentence writes the code")
 	}
 	for outcome in call_outcome.Call_Outcome {
 		text := kernel_outcome_text(outcome)

@@ -31,10 +31,10 @@ LAYOUT_MEMBERS := [2]Test_Member{{"united_states", 0}, {"french", 1}}
 FONT_MEMBERS := [2]Test_Member{{"vector", 0}, {"spleen", 1}}
 
 @(private = "file")
-append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 	for b in bytes {
-		ok := collections.array_append(buf, b)
-		assert(ok)
+		err := collections.append(buf, b)
+		assert(err == .None)
 	}
 }
 
@@ -43,58 +43,58 @@ append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
 // enums[n]. The strings are each name, after the byte 0.
 @(private = "file")
 file_of :: proc(arena: ^memory.Arena, functions: []Function, enums: []Test_Enum) -> []u8 {
-	str_bytes := collections.array_make(arena, u8)
-	_ = collections.array_append(&str_bytes, 0)
-	add :: proc(str_bytes: ^collections.Dynamic_Array(u8), text: string) -> (offset: u32, count: u32) {
+	str_bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	_ = collections.append(&str_bytes, 0)
+	add :: proc(str_bytes: ^collections.Array(u8), text: string) -> (offset: u32, count: u32) {
 		offset = u32(str_bytes.count)
 		append_bytes(str_bytes, transmute([]u8)text)
 		return offset, u32(len(text))
 	}
-	enum_records := collections.array_make(arena, Enum_Type)
-	member_records := collections.array_make(arena, Member)
-	_ = collections.array_append(&enum_records, Enum_Type{})
-	_ = collections.array_append(&member_records, Member{})
+	enum_records := collections.array_make(Enum_Type, 0, memory.arena_allocator(arena))
+	member_records := collections.array_make(Member, 0, memory.arena_allocator(arena))
+	_ = collections.append(&enum_records, Enum_Type{})
+	_ = collections.append(&member_records, Member{})
 	for item in enums {
 		described := Enum_Type{first_member = u32(member_records.count), member_count = u32(len(item.members)), size = item.size, unsigned = item.unsigned, reserved = item.reserved}
 		described.name_offset, described.name_count = add(&str_bytes, item.name)
-		_ = collections.array_append(&enum_records, described)
+		_ = collections.append(&enum_records, described)
 		for member in item.members {
 			record_of_member := Member{value = member.value}
 			record_of_member.name_offset, record_of_member.name_count = add(&str_bytes, member.name)
-			_ = collections.array_append(&member_records, record_of_member)
+			_ = collections.append(&member_records, record_of_member)
 		}
 	}
-	function_records := collections.array_make(arena, Function)
-	export_records := collections.array_make(arena, Export)
-	_ = collections.array_append(&function_records, Function{})
-	_ = collections.array_append(&export_records, Export{})
+	function_records := collections.array_make(Function, 0, memory.arena_allocator(arena))
+	export_records := collections.array_make(Export, 0, memory.arena_allocator(arena))
+	_ = collections.append(&function_records, Function{})
+	_ = collections.append(&export_records, Export{})
 	for item, index in functions {
-		_ = collections.array_append(&function_records, item)
-		_ = collections.array_append(&export_records, Export{function = u32(index + 1)})
+		_ = collections.append(&function_records, item)
+		_ = collections.append(&export_records, Export{function = u32(index + 1)})
 	}
 	directory := size_of(Header)
 	offset := directory + TABLE_COUNT * size_of(Table_Entry)
-	file := collections.array_make(arena, u8)
+	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	for _ in 0 ..< offset {
-		_ = collections.array_append(&file, 0)
+		_ = collections.append(&file, 0)
 	}
-	place :: proc(file: ^collections.Dynamic_Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
+	place :: proc(file: ^collections.Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
 		entry := Table_Entry{offset = u64(file.count), count = u32(count), record_size = u32(record_size)}
 		append_bytes(file, bytes)
-		slice := collections.array_slice(file)
+		slice := collections.to_slice(file)
 		(^Table_Entry)(&slice[size_of(Header) + int(kind) * size_of(Table_Entry)])^ = entry
 	}
-	ex_slice := collections.array_slice(&export_records)
-	fn_slice := collections.array_slice(&function_records)
-	en_slice := collections.array_slice(&enum_records)
-	mb_slice := collections.array_slice(&member_records)
-	st_slice := collections.array_slice(&str_bytes)
+	ex_slice := collections.to_slice(&export_records)
+	fn_slice := collections.to_slice(&function_records)
+	en_slice := collections.to_slice(&enum_records)
+	mb_slice := collections.to_slice(&member_records)
+	st_slice := collections.to_slice(&str_bytes)
 	place(&file, .Exports, ([^]u8)(raw_data(ex_slice))[:len(ex_slice) * size_of(Export)], len(ex_slice), size_of(Export))
 	place(&file, .Functions, ([^]u8)(raw_data(fn_slice))[:len(fn_slice) * size_of(Function)], len(fn_slice), size_of(Function))
 	place(&file, .Enums, ([^]u8)(raw_data(en_slice))[:len(en_slice) * size_of(Enum_Type)], len(en_slice), size_of(Enum_Type))
 	place(&file, .Members, ([^]u8)(raw_data(mb_slice))[:len(mb_slice) * size_of(Member)], len(mb_slice), size_of(Member))
 	place(&file, .Strings, st_slice, len(st_slice), 1)
-	out := collections.array_slice(&file)
+	out := collections.to_slice(&file)
 	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	return out
 }
@@ -234,10 +234,10 @@ an_enum_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	}
 	too_many: [ENUM_MEMBER_CAPACITY + 1]Test_Member
 	for &member, index in too_many {
-		b := strings.builder_make(&arena)
-		_ = strings.builder_append_string(&b, "member_")
-		_ = strings.builder_append_int(&b, i64(index))
-		member = {name = strings.builder_to_string(&b), value = i64(index)}
+		b := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _ = strings.builder_write_string(&b, "member_")
+		_, _ = strings.builder_write_i64(&b, i64(index))
+		member = {name = strings.to_string(&b), value = i64(index)}
 	}
 	font_members := FONT_MEMBERS
 	m_empty := [1]Test_Member{{"", 0}}

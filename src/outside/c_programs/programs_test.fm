@@ -53,31 +53,31 @@ decompress :: proc(arena: ^memory.Arena, loaded: Loaded_Module, frame: []u8, con
 
 @(private = "file")
 codec_inputs :: proc(arena: ^memory.Arena, generator: ^Generator) -> [][]u8 {
-	inputs := collections.array_make(arena, []u8)
+	inputs := collections.array_make([]u8, 0, memory.arena_allocator(arena))
 	single, _ := memory.arena_allocate_bytes(arena, 1, 1)
 	single[0] = 7
-	_ = collections.array_append(&inputs, []u8{})
-	_ = collections.array_append(&inputs, single)
-	_ = collections.array_append(&inputs, transmute([]u8)string("abcde"))
-	_ = collections.array_append(&inputs, transmute([]u8)string("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+	_ = collections.append(&inputs, []u8{})
+	_ = collections.append(&inputs, single)
+	_ = collections.append(&inputs, transmute([]u8)string("abcde"))
+	_ = collections.append(&inputs, transmute([]u8)string("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
 	random, _ := memory.arena_allocate_bytes(arena, 100_000, 8)
 	for index in 0 ..< len(random) {
 		random[index] = u8(next_word(generator))
 	}
-	_ = collections.array_append(&inputs, random)
+	_ = collections.append(&inputs, random)
 	text := string_repeat(arena, "the store keeps each module by its hash; ", 4000)
-	_ = collections.array_append(&inputs, transmute([]u8)text)
+	_ = collections.append(&inputs, transmute([]u8)text)
 	// Runs, and a repeat at a distance past the largest offset of a match.
 	runs, _ := memory.arena_allocate_bytes(arena, 300_000, 8)
 	for index in 0 ..< len(runs) {
 		runs[index] = u8((index / 1000) % 7)
 	}
-	_ = collections.array_append(&inputs, runs)
+	_ = collections.append(&inputs, runs)
 	far, _ := memory.arena_allocate_bytes(arena, 140_000, 8)
 	memory.bytes_copy(far[:70_000], random[:70_000])
 	memory.bytes_copy(far[70_000:], random[:70_000])
-	_ = collections.array_append(&inputs, far)
-	return collections.array_slice(&inputs)
+	_ = collections.append(&inputs, far)
+	return collections.to_slice(&inputs)
 }
 
 @(test)
@@ -110,15 +110,15 @@ codec_round_trips_and_checks_its_frames :: proc(t: ^testing.T) {
 		output, _ := memory.arena_allocate_bytes(&arena, len(input) + 1, 8)
 		decompressed, output_size := decompress(&arena, loaded, frame[:frame_size], output)
 		_ = expect_msg(t, decompressed.outcome == .Succeeded && output_size == len(input) && memory.bytes_equal(output[:len(input)], input), "codec round trip mismatch")
-		sb := strings.builder_make(&arena)
-		_ = strings.builder_append_string(&sb, "c_programs: codec input ")
-		_ = strings.builder_append_int(&sb, i64(index))
-		_ = strings.builder_append_string(&sb, ": ")
-		_ = strings.builder_append_int(&sb, i64(len(input)))
-		_ = strings.builder_append_string(&sb, " bytes to ")
-		_ = strings.builder_append_int(&sb, i64(frame_size))
-		_ = strings.builder_append_string(&sb, " bytes")
-		print_line(strings.builder_to_string(&sb))
+		sb := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _ = strings.builder_write_string(&sb, "c_programs: codec input ")
+		_, _ = strings.builder_write_i64(&sb, i64(index))
+		_, _ = strings.builder_write_string(&sb, ": ")
+		_, _ = strings.builder_write_i64(&sb, i64(len(input)))
+		_, _ = strings.builder_write_string(&sb, " bytes to ")
+		_, _ = strings.builder_write_i64(&sb, i64(frame_size))
+		_, _ = strings.builder_write_string(&sb, " bytes")
+		print_line(strings.to_string(&sb))
 		// A capacity one byte too small is refused before any write.
 		if len(input) > 0 {
 			small, small_count := decompress(&arena, loaded, frame[:frame_size], output[:len(input) - 1])
@@ -570,18 +570,18 @@ store_fixture :: proc(arena: ^memory.Arena, loaded: Loaded_Module, capacities: [
 // A program of steps, the input bytes of its writes, and the place of the
 // bytes of each step in the output.
 Store_Program :: struct {
-	steps:        collections.Dynamic_Array(Store_Step),
-	input:        collections.Dynamic_Array(u8),
-	output_start: collections.Dynamic_Array(int),
+	steps:        collections.Array(Store_Step),
+	input:        collections.Array(u8),
+	output_start: collections.Array(int),
 	output_bytes: int,
 }
 
 @(private = "file")
 program_make :: proc(arena: ^memory.Arena) -> Store_Program {
 	return Store_Program{
-		steps        = collections.array_make(arena, Store_Step),
-		input        = collections.array_make(arena, u8),
-		output_start = collections.array_make(arena, int),
+		steps        = collections.array_make(Store_Step, 0, memory.arena_allocator(arena)),
+		input        = collections.array_make(u8, 0, memory.arena_allocator(arena)),
+		output_start = collections.array_make(int, 0, memory.arena_allocator(arena)),
 		output_bytes = 0,
 	}
 }
@@ -594,8 +594,8 @@ name_field :: proc(name: string) -> (field: [STORE_NAME_BYTES]u8) {
 
 @(private = "file")
 add :: proc(program: ^Store_Program, step: Store_Step) -> int {
-	_ = collections.array_append(&program.steps, step)
-	_ = collections.array_append(&program.output_start, program.output_bytes)
+	_ = collections.append(&program.steps, step)
+	_ = collections.append(&program.output_start, program.output_bytes)
 	appends := step.operation == .File_Read || step.operation == .Vfs_Randomness || step.operation == .Vfs_Full_Pathname
 	if appends && step.second > 0 {
 		program.output_bytes += int(step.second)
@@ -617,7 +617,7 @@ open_temporary :: proc(program: ^Store_Program, file: u8, flags: i32) -> int {
 write :: proc(program: ^Store_Program, file: u8, offset: i64, bytes: []u8) -> int {
 	input_offset := program.input.count
 	for b in bytes {
-		_ = collections.array_append(&program.input, b)
+		_ = collections.append(&program.input, b)
 	}
 	return add(program, Store_Step{operation = .File_Write, file = file, first = offset, second = i64(len(bytes)), input_offset = u64(input_offset)})
 }
@@ -627,7 +627,7 @@ write :: proc(program: ^Store_Program, file: u8, offset: i64, bytes: []u8) -> in
 @(private = "file")
 write_amount :: proc(program: ^Store_Program, file: u8, offset: i64, amount: i64) -> int {
 	for i64(program.input.count) < amount {
-		_ = collections.array_append(&program.input, u8(0))
+		_ = collections.append(&program.input, u8(0))
 	}
 	return add(program, Store_Step{operation = .File_Write, file = file, first = offset, second = amount})
 }
@@ -674,8 +674,8 @@ store_run :: proc(arena: ^memory.Arena, fixture: Store_Fixture, program: ^Store_
 	outcomes, _ := memory.arena_allocate_slice(arena, Store_Outcome, oc_len)
 	output_place := bytes_place(arena, output)
 	outcomes_place := rows_place(arena, outcomes)
-	steps_slice := collections.array_slice(&program.steps)
-	input_slice := collections.array_slice(&program.input)
+	steps_slice := collections.to_slice(&program.steps)
+	input_slice := collections.to_slice(&program.input)
 	result.answer = call(
 		fixture.loaded,
 		"call_store_run",
@@ -690,7 +690,7 @@ store_run :: proc(arena: ^memory.Arena, fixture: Store_Fixture, program: ^Store_
 	)
 	result.outcomes = outcomes[:outcomes_place.count]
 	result.output = output[:output_place.count]
-	result.starts = collections.array_slice(&program.output_start)
+	result.starts = collections.to_slice(&program.output_start)
 	return
 }
 
@@ -760,7 +760,7 @@ store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
 		no_memory, _ := memory.arena_allocate(&arena, module.Table_Place)
 		no_memory^ = module.Table_Place{address = 0, count = 4096, capacity = 4096}
 		outcomes: [1]Store_Outcome
-		empty_steps := collections.array_slice(&empty.steps)
+		empty_steps := collections.to_slice(&empty.steps)
 		answer := call(loaded, "call_store_run", 1, word_of(rows_place(&arena, fixture.slots, 2)), word_of(no_memory), word_of(rows_place(&arena, empty_steps)), word_of(bytes_place(&arena, nil)), word_of(bytes_place(&arena, nil)), word_of(bytes_place(&arena, nil)), word_of(rows_place(&arena, outcomes[:])))
 		_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 3)
 		memory.arena_reset(&arena, mark)
@@ -790,7 +790,7 @@ store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
 		program := program_make(&arena)
 		_ = open(&program, 0, "main.db", SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
 		_ = add(&program, case_of.step)
-		_ = collections.array_append(&program.input, u8(0))
+		_ = collections.append(&program.input, u8(0))
 		result := store_run(&arena, fixture, &program, 1 << 20)
 		_ = expect_refusal(t, result.answer, .Argument_Refused, case_of.kind, case_of.argument)
 		_ = expect_val(t, result.answer.error.found, i64(2))
@@ -838,8 +838,8 @@ store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
 		_ = expect_refusal(t, result.answer, .Argument_Refused, .Overlap, 7)
 		_ = expect_val(t, result.answer.error.found, i64(2))
 		outcomes_over_arena, _ := memory.arena_allocate_slice(&arena, Store_Outcome, 4)
-		steps_slice := collections.array_slice(&program.steps)
-		input_slice := collections.array_slice(&program.input)
+		steps_slice := collections.to_slice(&program.steps)
+		input_slice := collections.to_slice(&program.input)
 		answer := call(loaded, "call_store_run", 1, word_of(rows_place(&arena, fixture.slots, 2)), word_of(bytes_place(&arena, fixture.data, len(fixture.data))), word_of(rows_place(&arena, steps_slice, 2)), word_of(bytes_place(&arena, input_slice, len(input_slice))), word_of(bytes_place(&arena, nil)), word_of(bytes_place(&arena, outcomes_as_bytes(outcomes_over_arena), 0)), word_of(rows_place(&arena, outcomes_over_arena[1:])))
 		_ = expect_refusal(t, answer, .Argument_Refused, .Overlap, 8)
 		_ = expect_val(t, answer.error.found, i64(7))
@@ -847,7 +847,7 @@ store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
 		over := rows_place(&arena, fixture.slots, 2)
 		over.count = 3
 		outcomes: [1]Store_Outcome
-		empty_steps := collections.array_slice(&empty.steps)
+		empty_steps := collections.to_slice(&empty.steps)
 		answer = call(loaded, "call_store_run", 1, word_of(over), word_of(bytes_place(&arena, fixture.data, len(fixture.data))), word_of(rows_place(&arena, empty_steps)), word_of(bytes_place(&arena, nil)), word_of(bytes_place(&arena, nil)), word_of(bytes_place(&arena, nil)), word_of(rows_place(&arena, outcomes[:])))
 		_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 2)
 		_ = expect_val(t, fixture.slots[0].exists, u8(0))
@@ -886,11 +886,11 @@ vfs_refuses_bad_opens_and_keeps_slots :: proc(t: ^testing.T) {
 		{"", SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE},
 		{string_repeat(&arena, "n", 64), SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE},
 	}
-	refused := collections.array_make(&arena, int)
+	refused := collections.array_make(int, 0, memory.arena_allocator(&arena))
 	for open_case in refused_cases {
-		_ = collections.array_append(&refused, open(&program, 0, open_case.name, open_case.flags))
+		_ = collections.append(&refused, open(&program, 0, open_case.name, open_case.flags))
 	}
-	_ = collections.array_append(&refused, open_temporary(&program, 0, SQLITE_OPEN_READONLY))
+	_ = collections.append(&refused, open_temporary(&program, 0, SQLITE_OPEN_READONLY))
 	// A step on a file that the run did not open does nothing.
 	not_open := file_step(&program, .File_Size, 0)
 	longest := open(&program, 1, string_repeat(&arena, "n", 63), SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
@@ -919,7 +919,7 @@ vfs_refuses_bad_opens_and_keeps_slots :: proc(t: ^testing.T) {
 	if !expect_success(t, result.answer) {
 		return
 	}
-	for index in collections.array_slice(&refused) {
+	for index in collections.to_slice(&refused) {
 		_ = expect_val(t, result.outcomes[index].code, SQLITE_CANTOPEN)
 		// A failed open leaves no methods, so SQLite calls no xClose.
 		_ = expect_val(t, result.outcomes[index].value, i64(0))
@@ -1075,15 +1075,15 @@ vfs_locks_as_sqlite_describes_them :: proc(t: ^testing.T) {
 		code:  i64,
 		value: i64,
 	}
-	checks := collections.array_make(&arena, Expected)
-	lock :: proc(program: ^Store_Program, checks: ^collections.Dynamic_Array(Expected), file: u8, level: Lock_Level, code: i64) {
-		_ = collections.array_append(checks, Expected{file_step(program, .File_Lock, file, 0, 0, i32(level)), code, 0})
+	checks := collections.array_make(Expected, 0, memory.arena_allocator(&arena))
+	lock :: proc(program: ^Store_Program, checks: ^collections.Array(Expected), file: u8, level: Lock_Level, code: i64) {
+		_ = collections.append(checks, Expected{file_step(program, .File_Lock, file, 0, 0, i32(level)), code, 0})
 	}
-	unlock :: proc(program: ^Store_Program, checks: ^collections.Dynamic_Array(Expected), file: u8, level: Lock_Level, code: i64) {
-		_ = collections.array_append(checks, Expected{file_step(program, .File_Unlock, file, 0, 0, i32(level)), code, 0})
+	unlock :: proc(program: ^Store_Program, checks: ^collections.Array(Expected), file: u8, level: Lock_Level, code: i64) {
+		_ = collections.append(checks, Expected{file_step(program, .File_Unlock, file, 0, 0, i32(level)), code, 0})
 	}
-	reserved :: proc(program: ^Store_Program, checks: ^collections.Dynamic_Array(Expected), file: u8, value: i64) {
-		_ = collections.array_append(checks, Expected{file_step(program, .File_Reserved, file), SQLITE_OK, value})
+	reserved :: proc(program: ^Store_Program, checks: ^collections.Array(Expected), file: u8, value: i64) {
+		_ = collections.append(checks, Expected{file_step(program, .File_Reserved, file), SQLITE_OK, value})
 	}
 	// RESERVED and EXCLUSIVE need SHARED first; PENDING is never asked.
 	lock(&program, &checks, A, .Reserved, SQLITE_IOERR_LOCK)
@@ -1092,8 +1092,8 @@ vfs_locks_as_sqlite_describes_them :: proc(t: ^testing.T) {
 	// A word that names no level is refused.
 	bad_words := [3]i32{5, -1, P_MAX_I32}
 	for word in bad_words {
-		_ = collections.array_append(&checks, Expected{file_step(&program, .File_Lock, A, 0, 0, word), SQLITE_IOERR_LOCK, 0})
-		_ = collections.array_append(&checks, Expected{file_step(&program, .File_Unlock, A, 0, 0, word), SQLITE_IOERR_UNLOCK, 0})
+		_ = collections.append(&checks, Expected{file_step(&program, .File_Lock, A, 0, 0, word), SQLITE_IOERR_LOCK, 0})
+		_ = collections.append(&checks, Expected{file_step(&program, .File_Unlock, A, 0, 0, word), SQLITE_IOERR_UNLOCK, 0})
 	}
 	lock(&program, &checks, A, .Shared, SQLITE_OK)
 	lock(&program, &checks, B, .Shared, SQLITE_OK)
@@ -1115,7 +1115,7 @@ vfs_locks_as_sqlite_describes_them :: proc(t: ^testing.T) {
 	lock(&program, &checks, C, .Shared, SQLITE_OK)
 	lock(&program, &checks, C, .Reserved, SQLITE_OK)
 	// A close releases each lock of the file.
-	_ = collections.array_append(&checks, Expected{file_step(&program, .File_Close, C), SQLITE_OK, 0})
+	_ = collections.append(&checks, Expected{file_step(&program, .File_Close, C), SQLITE_OK, 0})
 	reserved(&program, &checks, A, 0)
 	lock(&program, &checks, A, .Reserved, SQLITE_OK)
 	lock(&program, &checks, A, .Exclusive, SQLITE_OK)
@@ -1124,7 +1124,7 @@ vfs_locks_as_sqlite_describes_them :: proc(t: ^testing.T) {
 	if !expect_success(t, result.answer) {
 		return
 	}
-	for check in collections.array_slice(&checks) {
+	for check in collections.to_slice(&checks) {
 		outcome := result.outcomes[check.index]
 		_ = expect_msg(t, outcome.code == check.code && outcome.value == check.value && outcome.handle_problem == .None, "lock step outcome mismatch")
 	}
@@ -1238,7 +1238,7 @@ equal_i64 :: proc(left: i64, right: i64) -> bool {
 }
 
 @(private = "file")
-reference_sum :: proc(reference: ^collections.Hash_Map(i64, i64), low: i64, high: i64) -> (sum: i64, count: i64) {
+reference_sum :: proc(reference: ^collections.Map(i64, i64), low: i64, high: i64) -> (sum: i64, count: i64) {
 	for entry in reference.entries {
 		if entry.state != .Occupied do continue
 		if entry.key >= low && entry.key <= high {
@@ -1269,12 +1269,12 @@ kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
 		value:  i64,
 		second: i64,
 	}
-	checks := collections.array_make(&arena, Expected)
-	expect :: proc(checks: ^collections.Dynamic_Array(Expected), index: int, status: Kv_Status, value: i64 = 0, second: i64 = 0) {
-		_ = collections.array_append(checks, Expected{index, status, value, second})
+	checks := collections.array_make(Expected, 0, memory.arena_allocator(&arena))
+	expect :: proc(checks: ^collections.Array(Expected), index: int, status: Kv_Status, value: i64 = 0, second: i64 = 0) {
+		_ = collections.append(checks, Expected{index, status, value, second})
 	}
 	expect(&checks, kv_open_step(&program, 0), .Ok)
-	reference := collections.map_make(&arena, i64, i64, hash_i64, equal_i64)
+	reference := collections.map_make(i64, i64, 0, memory.arena_allocator(&arena))
 	generator := Generator{0x5eed_0007}
 	// Puts outside a transaction are refused.
 	expect(&checks, kv_step(&program, .Kv_Put, 0, 1, 1), .Misuse)
@@ -1283,7 +1283,7 @@ kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
 	for round in 0 ..< 6 {
 		expect(&checks, kv_step(&program, .Kv_Begin, 0), .Ok)
 		expect(&checks, kv_step(&program, .Kv_Begin, 0), .Misuse)
-		pending := collections.map_make(&arena, i64, i64, hash_i64, equal_i64)
+		pending := collections.map_make(i64, i64, 0, memory.arena_allocator(&arena))
 		for _ in 0 ..< 600 {
 			key := i64(next_below(&generator, 5000)) - 2500
 			if round == 0 && pending.count == 0 {
@@ -1291,7 +1291,7 @@ kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
 			}
 			value := i64(next_word(&generator))
 			expect(&checks, kv_step(&program, .Kv_Put, 0, key, value), .Ok)
-			_ = collections.map_set(&pending, key, value)
+			_ = collections.set(&pending, key, value)
 		}
 		if round % 3 == 2 {
 			expect(&checks, kv_step(&program, .Kv_Rollback, 0), .Ok)
@@ -1299,7 +1299,7 @@ kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
 			expect(&checks, kv_step(&program, .Kv_Commit, 0, -1), .Ok)
 			for entry in pending.entries {
 				if entry.state != .Occupied do continue
-				_ = collections.map_set(&reference, entry.key, entry.value)
+				_ = collections.set(&reference, entry.key, entry.value)
 			}
 		}
 		expect(&checks, kv_step(&program, .Kv_Check, 0), .Ok, i64(reference.count))
@@ -1326,7 +1326,7 @@ kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
 	if !expect_success(t, result.answer) {
 		return
 	}
-	for check in collections.array_slice(&checks) {
+	for check in collections.to_slice(&checks) {
 		outcome := result.outcomes[check.index]
 		_ = expect_msg(t, Kv_Status(outcome.code) == check.status && outcome.value == check.value && outcome.second == check.second, "kv step outcome mismatch")
 	}
@@ -1349,13 +1349,13 @@ kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
 	_ = expect_outcome(t, result.outcomes[whole], Store_Outcome{code = 0, value = expected_sum, second = expected_count})
 	_ = expect_val(t, Kv_Status(result.outcomes[closed].code), Kv_Status.Ok)
 
-	sb := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&sb, "c_programs: key-value store of ")
-	_ = strings.builder_append_int(&sb, i64(reference.count))
-	_ = strings.builder_append_string(&sb, " records in ")
-	_ = strings.builder_append_int(&sb, fixture.slots[0].size)
-	_ = strings.builder_append_string(&sb, " bytes of database")
-	print_line(strings.builder_to_string(&sb))
+	sb := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&sb, "c_programs: key-value store of ")
+	_, _ = strings.builder_write_i64(&sb, i64(reference.count))
+	_, _ = strings.builder_write_string(&sb, " records in ")
+	_, _ = strings.builder_write_i64(&sb, fixture.slots[0].size)
+	_, _ = strings.builder_write_string(&sb, " bytes of database")
+	print_line(strings.to_string(&sb))
 }
 
 @(test)
@@ -1444,36 +1444,36 @@ kv_store_refuses_a_second_writer_a_full_store_and_a_damaged_file :: proc(t: ^tes
 		index:  int,
 		status: Kv_Status,
 	}
-	checks := collections.array_make(&arena, Expected)
-	_ = collections.array_append(&checks, Expected{kv_open_step(&program, FIRST), .Ok})
-	_ = collections.array_append(&checks, Expected{kv_open_step(&program, SECOND), .Ok})
-	_ = collections.array_append(&checks, Expected{kv_open_step(&program, SECOND), .Ok})
+	checks := collections.array_make(Expected, 0, memory.arena_allocator(&arena))
+	_ = collections.append(&checks, Expected{kv_open_step(&program, FIRST), .Ok})
+	_ = collections.append(&checks, Expected{kv_open_step(&program, SECOND), .Ok})
+	_ = collections.append(&checks, Expected{kv_open_step(&program, SECOND), .Ok})
 	already := program.steps.count - 1
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Begin, FIRST), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Begin, FIRST), .Ok})
 	// One writer at a time: the second waits for the first.
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Begin, SECOND), .Busy})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Begin, SECOND), .Busy})
 	for key in i64(0) ..< 400 {
 		_ = kv_step(&program, .Kv_Put, FIRST, key, key)
 	}
 	// The commit waits for the reader of the second store to leave.
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Commit, FIRST, -1), .Busy})
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Close, SECOND), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Commit, FIRST, -1), .Busy})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Close, SECOND), .Ok})
 	// The database slot holds 8 pages: the commit of more is refused, and the
 	// rollback keeps the records of before.
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Commit, FIRST, -1), .Full})
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Rollback, FIRST), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Commit, FIRST, -1), .Full})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Rollback, FIRST), .Ok})
 	no_records := kv_step(&program, .Kv_Check, FIRST)
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Close, FIRST), .Ok})
-	_ = collections.array_append(&checks, Expected{kv_open_step(&program, SECOND), .Ok})
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Begin, SECOND), .Ok})
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Put, SECOND, 5, 50), .Ok})
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Commit, SECOND, -1), .Ok})
-	_ = collections.array_append(&checks, Expected{kv_step(&program, .Kv_Close, SECOND), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Close, FIRST), .Ok})
+	_ = collections.append(&checks, Expected{kv_open_step(&program, SECOND), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Begin, SECOND), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Put, SECOND, 5, 50), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Commit, SECOND, -1), .Ok})
+	_ = collections.append(&checks, Expected{kv_step(&program, .Kv_Close, SECOND), .Ok})
 	result := store_run(&arena, fixture, &program)
 	if !expect_success(t, result.answer) {
 		return
 	}
-	for check in collections.array_slice(&checks) {
+	for check in collections.to_slice(&checks) {
 		if check.index == already {
 			_ = expect_val(t, result.outcomes[check.index].handle_problem, Handle_Problem.Already_Open)
 			continue
@@ -1571,8 +1571,8 @@ store_run_takes_the_last_handles_and_appends_after_the_rows_in_use :: proc(t: ^t
 	outcomes[0] = Store_Outcome{code = 77}
 	outcomes[1] = Store_Outcome{code = 78}
 	place := rows_place(&arena, outcomes, 2)
-	steps_slice := collections.array_slice(&program.steps)
-	input_slice := collections.array_slice(&program.input)
+	steps_slice := collections.to_slice(&program.steps)
+	input_slice := collections.to_slice(&program.input)
 	answer := call(loaded, "call_store_run", 1, word_of(rows_place(&arena, fixture.slots, 3)), word_of(bytes_place(&arena, fixture.data, len(fixture.data))), word_of(rows_place(&arena, steps_slice, len(steps_slice))), word_of(bytes_place(&arena, input_slice, len(input_slice))), word_of(bytes_place(&arena, nil)), word_of(bytes_place(&arena, fixture.arena, len(fixture.arena))), word_of(place))
 	if !expect_success(t, answer) {
 		return

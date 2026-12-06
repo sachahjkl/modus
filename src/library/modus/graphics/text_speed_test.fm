@@ -117,10 +117,11 @@ speed_background_name :: proc(bg: Speed_Background) -> string {
 }
 
 @(private = "file")
-speed_print :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+speed_print :: proc(arena: ^memory.Arena, template: string, args: ..any) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	if text, ok := format.format_arena(arena, template, args); ok {
+	text := format.to_string(template, ..args, allocator = memory.arena_allocator(arena))
+	if len(text) > 0 {
 		_ = os.write_standard_output(text)
 	}
 }
@@ -163,13 +164,14 @@ text_speed_parts :: proc(t: ^testing.T) {
 	testing.expect(t, data_ok && pixels_ok, "allocate speed test data and pixels")
 	if !(data_ok && pixels_ok) do return
 
-	cells_args := [4]format.Value{
-		format.value(f64(outside) / f64(cells)),
-		format.value(f64(zero) / f64(cells)),
-		format.value(f64(full) / f64(cells)),
-		format.value(f64(partial) / f64(cells)),
-	}
-	speed_print(&arena, "graphics: the words of one cell of 128 pixels, on the mean: {0:.1f} rows with no ink, {1:.1f} zero, {2:.1f} full, {3:.1f} partial\n", cells_args[:])
+	speed_print(
+		&arena,
+		"graphics: the words of one cell of 128 pixels, on the mean: {0:.1f} rows with no ink, {1:.1f} zero, {2:.1f} full, {3:.1f} partial\n",
+		f64(outside) / f64(cells),
+		f64(zero) / f64(cells),
+		f64(full) / f64(cells),
+		f64(partial) / f64(cells),
+	)
 
 	data.glyphs = glyphs
 	square_root_table_fill(&data.table)
@@ -177,20 +179,20 @@ text_speed_parts :: proc(t: ^testing.T) {
 	walk := speed_least(speed_walk_batch, canvas, data)
 	background_fill(canvas, .Flat)
 	spleen := speed_least(speed_spleen_batch, canvas, data)
-	walk_args := [2]format.Value{format.value(walk), format.value(spleen)}
-	speed_print(&arena, "graphics: one glyph at scale 1 on the host: only a walk over its words {0:.1f} ns; Spleen 8x16 {1:.1f} ns\n", walk_args[:])
+	speed_print(&arena, "graphics: one glyph at scale 1 on the host: only a walk over its words {0:.1f} ns; Spleen 8x16 {1:.1f} ns\n", walk, spleen)
 	for background in Speed_Background {
 		background_fill(canvas, background)
 		reference := speed_least(speed_ref_scale1_batch, canvas, data, background)
 		data.tables = {}
 		fast := speed_least(speed_fast_scale1_batch, canvas, data, background)
-		bg_args := [4]format.Value{
-			format.value(speed_background_name(background)),
-			format.value(reference),
-			format.value(fast),
-			format.value(data.tables.made),
-		}
-		speed_print(&arena, "graphics: one glyph at scale 1 over {0}: the reference blend {1:.1f} ns, the fast blend {2:.1f} ns, {3} tables made\n", bg_args[:])
+		speed_print(
+			&arena,
+			"graphics: one glyph at scale 1 over {0}: the reference blend {1:.1f} ns, the fast blend {2:.1f} ns, {3} tables made\n",
+			speed_background_name(background),
+			reference,
+			fast,
+			data.tables.made,
+		)
 	}
 	// The scales 2 and 3 over a flat color.
 	for scale in 2 ..= 3 {
@@ -198,13 +200,14 @@ text_speed_parts :: proc(t: ^testing.T) {
 		reference := speed_least(speed_ref_scaled_batch, canvas, data)
 		fast := speed_least(speed_fast_scaled_batch, canvas, data)
 		enlarged := speed_least(speed_spleen_enlarged_batch, canvas, data)
-		scale_args := [4]format.Value{
-			format.value(scale),
-			format.value(3.0 * reference),
-			format.value(3.0 * fast),
-			format.value(3.0 * enlarged),
-		}
-		speed_print(&arena, "graphics: one glyph at scale {0} over Flat: the reference blend {1:.1f} ns, the fast blend {2:.1f} ns, Spleen enlarged {3:.1f} ns\n", scale_args[:])
+		speed_print(
+			&arena,
+			"graphics: one glyph at scale {0} over Flat: the reference blend {1:.1f} ns, the fast blend {2:.1f} ns, Spleen enlarged {3:.1f} ns\n",
+			scale,
+			3.0 * reference,
+			3.0 * fast,
+			3.0 * enlarged,
+		)
 	}
 }
 

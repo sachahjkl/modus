@@ -143,18 +143,18 @@ measure_size :: proc(t: ^testing.T, form: Key_Form, swiss: ^$S/Hash_Table(u64, $
 		swiss_nanoseconds := f64(swiss_least) / f64(lookups)
 		chained_nanoseconds := f64(chained_least) / f64(lookups)
 		backing: [256]u8
-		arena := memory.arena_make(backing[:])
 		form_name := form == .Glyph ? "Glyph" : "Random"
-		args := [7]format.Value{
-			format.value(form_name),
-			format.value(count),
-			format.value(names[miss]),
-			format.value(swiss_nanoseconds),
-			format.value(1000.0 / swiss_nanoseconds),
-			format.value(chained_nanoseconds),
-			format.value(1000.0 / chained_nanoseconds),
-		}
-		if line, ok := format.format_arena(&arena, "hash_table: {0} keys, {1} entries, {2}: Swiss table {3:.2f} ns ({4:.0f} million lookups a second), chained table {5:.2f} ns ({6:.0f} million)\n", args[:]); ok {
+		if line, err := format.to_buffer(
+			backing[:],
+			"hash_table: {0} keys, {1} entries, {2}: Swiss table {3:.2f} ns ({4:.0f} million lookups a second), chained table {5:.2f} ns ({6:.0f} million)\n",
+			form_name,
+			count,
+			names[miss],
+			swiss_nanoseconds,
+			1000.0 / swiss_nanoseconds,
+			chained_nanoseconds,
+			1000.0 / chained_nanoseconds,
+		); err == .None {
 			_ = os.write_standard_output(line)
 		}
 	}

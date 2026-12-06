@@ -6,7 +6,6 @@
 #module site
 
 #import "std:collections"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "modus:contract/blake3"
@@ -96,7 +95,7 @@ site_file_link :: proc(site: ^Site, from_page, file: string) -> string {
 
 // site_tree_link writes one link of the tree, marked when it names the
 // page that holds the tree.
-site_tree_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page, target, title: string, is_code: bool) {
+site_tree_link :: proc(site: ^Site, b: ^strings.Builder, from_page, target, title: string, is_code: bool) {
 	rt.sb_write(b, "<a href=\"")
 	rt.sb_write(b, site_page_link(site, from_page, target))
 	rt.sb_write_byte(b, '"')
@@ -448,7 +447,7 @@ site_tree_lines_problem :: proc(html: string) -> string {
 				}
 			}
 			if !has_class {
-				return rt.fmt2("a list under an item of a navigation has no class \"{}\": {}", format.value(SITE_TREE_LINES_CLASS), format.value(tag))
+				return rt.fmt2("a list under an item of a navigation has no class \"{}\": {}", SITE_TREE_LINES_CLASS, tag)
 			}
 		}
 	}
@@ -459,7 +458,7 @@ site_tree_lines_problem :: proc(html: string) -> string {
 // "": a documentation page has one tree and one list "On this page", and
 // each link of the list names an id of the page; a presentation page has
 // neither.
-site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collections.Hash_Map(string, bool)) -> string {
+site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collections.Map(string, bool)) -> string {
 	trees := rt.str_count(html, SITE_TREE_OPEN)
 	outlines := rt.str_count(html, SITE_OUTLINE_OPEN)
 	if page.layout == .Presentation {
@@ -469,10 +468,10 @@ site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collection
 		return ""
 	}
 	if trees != 1 {
-		return rt.fmt1("{} trees of the documentation; a documentation page has one", format.value(trees))
+		return rt.fmt1("{} trees of the documentation; a documentation page has one", trees)
 	}
 	if outlines != 1 {
-		return rt.fmt1("{} lists \"On this page\"; a documentation page has one", format.value(outlines))
+		return rt.fmt1("{} lists \"On this page\"; a documentation page has one", outlines)
 	}
 	start := rt.str_index(html, SITE_OUTLINE_OPEN)
 	end := rt.str_index(html[start:], "</details>")
@@ -485,10 +484,10 @@ site_layout_problem :: proc(page: Site_Page, html: string, page_ids: ^collection
 	}
 	for value in links {
 		if len(value) < 2 || value[0] != '#' {
-			return rt.fmt1("the list \"On this page\" has the link \"{}\"; each of its links names an id of the page", format.value(value))
+			return rt.fmt1("the list \"On this page\" has the link \"{}\"; each of its links names an id of the page", value)
 		}
 		if !rt.map_str_has(page_ids, value[1:]) {
-			return rt.fmt1("the list \"On this page\" names the id \"{}\", which the page does not have", format.value(value[1:]))
+			return rt.fmt1("the list \"On this page\" names the id \"{}\", which the page does not have", value[1:])
 		}
 	}
 	return ""
@@ -523,7 +522,7 @@ Site_Symbol :: struct {
 // "On this page" lists, its signature, the text of its source comment, its
 // facts and the link to its line in the source. A symbol whose source has
 // no comment shows no text: the command counts it.
-site_symbol_write :: proc(site: ^Site, b: ^strings.String_Builder, symbol: Site_Symbol) {
+site_symbol_write :: proc(site: ^Site, b: ^strings.Builder, symbol: Site_Symbol) {
 	site.symbol_count += 1
 	rt.sb_write(b, "<section class=\"symbol\">\n<h3 id=\"")
 	rt.sb_write(b, symbol.id)
@@ -563,7 +562,7 @@ site_symbol_write :: proc(site: ^Site, b: ^strings.String_Builder, symbol: Site_
 		if symbol.source != "" {
 			rt.sb_write(b, "<dt class=\"value-head value-icon value-file\">Source</dt><dd>")
 			if symbol.line > 0 {
-				site_value_link(b, .File, site_line_address(site, symbol.source, symbol.line), rt.fmt2("{}:{}", format.value(symbol.source), format.value(symbol.line)), false)
+				site_value_link(b, .File, site_line_address(site, symbol.source, symbol.line), rt.fmt2("{}:{}", symbol.source, symbol.line), false)
 			} else {
 				site_value_link(b, .File, site_repository_file(site, symbol.source), symbol.source, false)
 			}

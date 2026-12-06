@@ -280,7 +280,7 @@ byte_layout_comment :: proc(before, line: string) -> string {
 // of a source file with the Formula parser: the fields of each struct, with
 // their type as the source writes it and their comment, and the comment of
 // each other constant.
-byte_layout_declarations_read :: proc(path: string) -> (declarations: collections.Hash_Map(string, Byte_Layout_Declaration), problem: string) {
+byte_layout_declarations_read :: proc(path: string) -> (declarations: collections.Map(string, Byte_Layout_Declaration), problem: string) {
 	declarations = rt.map_str_make(Byte_Layout_Declaration)
 	source, read_ok := foundation.read_text_file(path)
 	if !read_ok {
@@ -318,7 +318,7 @@ byte_layout_declarations_read :: proc(path: string) -> (declarations: collection
 // of each field computed from the parsed contract types and cross-checked
 // against the compiler size, its type and its comment from the declaration
 // of the source, and a row of padding for each run of bytes that no field uses.
-byte_layout_make :: proc(source: Byte_Layout_Source, declarations: ^collections.Hash_Map(string, Byte_Layout_Declaration), env: ^Site_Type_Env = nil) -> (layout: Byte_Layout, problem: string) {
+byte_layout_make :: proc(source: Byte_Layout_Source, declarations: ^collections.Map(string, Byte_Layout_Declaration), env: ^Site_Type_Env = nil) -> (layout: Byte_Layout, problem: string) {
 	if source.size <= 0 {
 		return Byte_Layout{}, foundation.join("the byte layout ", source.key, " has no type information")
 	}
@@ -386,9 +386,9 @@ byte_layout_make :: proc(source: Byte_Layout_Source, declarations: ^collections.
 
 // byte_layouts_read gives every layout of byte_layout_sources by its key,
 // or prints each fault and gives false.
-byte_layouts_read :: proc() -> (layouts: collections.Hash_Map(string, Byte_Layout), ok: bool) {
+byte_layouts_read :: proc() -> (layouts: collections.Map(string, Byte_Layout), ok: bool) {
 	layouts = rt.map_str_make(Byte_Layout)
-	files := rt.map_str_make(collections.Hash_Map(string, Byte_Layout_Declaration))
+	files := rt.map_str_make(collections.Map(string, Byte_Layout_Declaration))
 	env := site_type_env_make()
 	ok = true
 	for source in byte_layout_sources() {
@@ -545,7 +545,7 @@ byte_layout_pad_right :: proc(text: string, width: int) -> string {
 // byte_layout_text_line writes one line of the text form: the offset and
 // the size at the right of their columns, the name at the left of its
 // column, then the type, and no space at the end.
-byte_layout_text_line :: proc(b: ^strings.String_Builder, offset, size, name, type_text: string, name_width: int) {
+byte_layout_text_line :: proc(b: ^strings.Builder, offset, size, name, type_text: string, name_width: int) {
 	text := foundation.join(byte_layout_pad_left(offset, 6), "  ", byte_layout_pad_left(size, 4), "  ", byte_layout_pad_right(name, name_width), "  ", type_text)
 	rt.sb_write(b, rt.str_trim_right(text, " "))
 	rt.sb_write_byte(b, '\n')
@@ -597,7 +597,7 @@ byte_layout_fence_keys :: proc(language: string) -> (keys: []string, is_layout: 
 
 // byte_layouts_of_keys gives the layouts that a fence names, and a fault
 // for a fence that names none or a name that is not a layout.
-byte_layouts_of_keys :: proc(keys: []string, layouts: ^collections.Hash_Map(string, Byte_Layout)) -> (found: []Byte_Layout, problem: string) {
+byte_layouts_of_keys :: proc(keys: []string, layouts: ^collections.Map(string, Byte_Layout)) -> (found: []Byte_Layout, problem: string) {
 	if len(keys) == 0 {
 		return nil, foundation.join("a fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " names no layout; the layouts are ", byte_layout_key_list())
 	}
@@ -625,7 +625,7 @@ byte_layout_key_list :: proc() -> string {
 // fence of layouts made again from the code, and the faults of its fences.
 // A fence of layouts starts at the start of its line, so that its body is
 // the text with no indentation.
-byte_layout_document_rewrite :: proc(content, path: string, layouts: ^collections.Hash_Map(string, Byte_Layout)) -> (rewritten: string, fences: int, problems: []string) {
+byte_layout_document_rewrite :: proc(content, path: string, layouts: ^collections.Map(string, Byte_Layout)) -> (rewritten: string, fences: int, problems: []string) {
 	lines := foundation.lines_of_text(content)
 	list := rt.arr_make(string)
 	found_problems := rt.arr_make(string)
@@ -745,7 +745,7 @@ run_byte_layouts :: proc(args: []string) -> int {
 
 // byte_layout_name_html writes a name with a place to break after each
 // "_", so that a long name wraps at a word in a narrow rectangle.
-byte_layout_name_html :: proc(b: ^strings.String_Builder, name: string) {
+byte_layout_name_html :: proc(b: ^strings.Builder, name: string) {
 	parts := rt.str_split(name, "_")
 	for part, index in parts {
 		if index > 0 {
@@ -776,7 +776,7 @@ byte_layout_title :: proc(site: ^Site, field: Byte_Layout_Field) -> string {
 // caption, then a grid of 9 columns (the offsets, then the 8 bytes of a
 // row) in a box that scrolls sideways on a narrow screen. Each rectangle is
 // placed by classes: a page holds no style attribute.
-byte_layout_html :: proc(site: ^Site, b: ^strings.String_Builder, id: string, layout: Byte_Layout) {
+byte_layout_html :: proc(site: ^Site, b: ^strings.Builder, id: string, layout: Byte_Layout) {
 	rt.sb_write(b, "<figure class=\"byte-layout\" id=\"")
 	rt.sb_write(b, id)
 	rt.sb_write(b, "\">\n<figcaption>")

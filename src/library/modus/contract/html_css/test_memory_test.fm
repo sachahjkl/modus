@@ -218,13 +218,13 @@ a_small_page_after_a_cut_large_page_holds_no_byte_of_it :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	defer _ = os.memory_free(backing)
 	arena := memory.arena_make(backing)
-	large := strings.builder_make(&arena)
+	large := strings.builder_make(0, memory.arena_allocator(&arena))
 	for i in 0 ..< 400 {
-		args := [4]format.Value{format.value(SECRET), format.value(i), format.value(SECRET), format.value(i)}
-		assert(format.write_template(&large, "<p class={} id=n{}>{} {}</p>", args[:]))
+		_, werr := format.write(&large, "<p class={} id=n{}>{} {}</p>", SECRET, i, SECRET, i)
+		assert(werr == .None)
 	}
 	origin := Document_Origin{principal_id = 1, scheme = .Https, port = 443}
-	parse_html(tree, origin, strings.builder_to_bytes(&large))
+	parse_html(tree, origin, transmute([]u8)strings.to_string(&large))
 	testing.expect(t, tree.truncated && tree.node_count == 1, "the order was cut")
 	testing.expect(t, tree.nodes_written > 400, "the nodes were written before the cut")
 	parse_html(tree, origin, transmute([]u8)string("<p>x</p>"))
@@ -253,16 +253,17 @@ a_node_gives_one_box_at_most :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	defer _ = os.memory_free(backing)
 	arena := memory.arena_make(backing)
-	page := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&page, "<style>td { padding: 1px } span { color: red } .f { display: flex }</style>"))
+	page := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&page, "<style>td { padding: 1px } span { color: red } .f { display: flex }</style>"); assert(_werr == .None) }
 	for i in 0 ..< 20 {
-		args := [1]format.Value{format.value(i)}
-		assert(format.write_template(&page, "<table><thead><tr><th>h{}</th><th>h</th></tr></thead><tbody>", args[:]))
-		assert(format.write_template(&page, "<tr><td>a long text that wraps in a narrow view {}</td><td><table><tr><td>inner</td></tr></table></td></tr>", args[:]))
-		assert(strings.builder_append_string(&page, "<td>a cell outside a row</td><caption>c</caption></tbody><tfoot><tr><td><span>s</span><b>b</b> t</td></tr></tfoot></table>"))
-		assert(strings.builder_append_string(&page, "<div class=f><span>one</span><span>two</span> text <em>em</em></div><ul><li>a<li>b</ul>"))
+		_, werr1 := format.write(&page, "<table><thead><tr><th>h{}</th><th>h</th></tr></thead><tbody>", i)
+		assert(werr1 == .None)
+		_, werr2 := format.write(&page, "<tr><td>a long text that wraps in a narrow view {}</td><td><table><tr><td>inner</td></tr></table></td></tr>", i)
+		assert(werr2 == .None)
+		{ _, _werr := strings.builder_write_string(&page, "<td>a cell outside a row</td><caption>c</caption></tbody><tfoot><tr><td><span>s</span><b>b</b> t</td></tr></tfoot></table>"); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&page, "<div class=f><span>one</span><span>two</span> text <em>em</em></div><ul><li>a<li>b</ul>"); assert(_werr == .None) }
 	}
-	parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, strings.builder_to_bytes(&page))
+	parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8)strings.to_string(&page))
 	parse_document_styles(tree, sheet)
 	for width in ([?]i32{40, 320, 1920}) {
 		compute_layout(tree, sheet, width, 600, layout)

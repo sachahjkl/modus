@@ -12,20 +12,20 @@
 SITE_DEFAULT_OUT :: "build/site"
 
 site_join3 :: proc(arena: ^memory.Arena, a, b, c: string) -> string {
-	sb := strings.builder_make(arena)
-	_ = strings.builder_append_string(&sb, a)
-	_ = strings.builder_append_string(&sb, b)
-	_ = strings.builder_append_string(&sb, c)
-	return strings.builder_to_string(&sb)
+	sb := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&sb, a)
+	_ = sb_append_str(&sb, b)
+	_ = sb_append_str(&sb, c)
+	return strings.to_string(&sb)
 }
 
-verify_site_links_walk :: proc(arena: ^memory.Arena, root_dir: string, rel_dir: string, checked: ^int, broken: ^collections.Dynamic_Array(string)) {
+verify_site_links_walk :: proc(arena: ^memory.Arena, root_dir: string, rel_dir: string, checked: ^int, broken: ^collections.Array(string)) {
 	full_dir := len(rel_dir) > 0 ? site_join3(arena, root_dir, "/", rel_dir) : root_dir
-	entries, ok := os.list_directory(arena, full_dir)
+	entries, ok := list_dir(arena, full_dir)
 	if !ok do return
 	for e in entries {
 		child_rel := len(rel_dir) > 0 ? site_join3(arena, rel_dir, "/", e.name) : e.name
-		if e.is_directory {
+		if e.is_dir {
 			verify_site_links_walk(arena, root_dir, child_rel, checked, broken)
 			continue
 		}
@@ -37,7 +37,7 @@ verify_site_links_walk :: proc(arena: ^memory.Arena, root_dir: string, rel_dir: 
 	}
 }
 
-verify_html_links_in_file :: proc(arena: ^memory.Arena, root_dir: string, page_rel: string, html: string, checked: ^int, broken: ^collections.Dynamic_Array(string)) {
+verify_html_links_in_file :: proc(arena: ^memory.Arena, root_dir: string, page_rel: string, html: string, checked: ^int, broken: ^collections.Array(string)) {
 	page_dir := path.parent(page_rel)
 	if page_dir == "." do page_dir = ""
 	attrs := [2]string{"href=\"", "src=\""}
@@ -71,27 +71,27 @@ verify_html_links_in_file :: proc(arena: ^memory.Arena, root_dir: string, page_r
 			} else if len(page_dir) > 0 {
 				resolved_rel = site_join3(arena, page_dir, "/", resolved_rel)
 			}
-			norm, nok := path.normalize(arena, resolved_rel)
-			if !nok do norm = resolved_rel
+			norm := path.normalize(resolved_rel, memory.arena_allocator(arena))
+			if len(norm) == 0 do norm = resolved_rel
 			if strings.has_suffix(norm, "/") {
 				norm = site_join3(arena, norm, "", "index.html")
 			}
 			candidate := site_join3(arena, root_dir, "/", norm)
-			exists := os.path_exists(candidate)
-			if exists && os.is_directory(candidate) {
-				exists = os.path_exists(site_join3(arena, candidate, "/", "index.html"))
+			exists := os.exists(candidate)
+			if exists && os.is_dir(candidate) {
+				exists = os.exists(site_join3(arena, candidate, "/", "index.html"))
 			}
 			if !exists {
 				msg := site_join3(arena, page_rel, " -> ", target)
-				_ = collections.array_append(broken, msg)
+				_ = collections.append(broken, msg)
 			}
 		}
 	}
 }
 
 verify_site_links :: proc(arena: ^memory.Arena, root_dir: string) -> (checked: int, broken: []string) {
-	b := collections.array_make(arena, string)
+	b := collections.array_make(string, 0, memory.arena_allocator(arena))
 	c := 0
 	verify_site_links_walk(arena, root_dir, "", &c, &b)
-	return c, collections.array_slice(&b)
+	return c, collections.to_slice(&b)
 }

@@ -8,6 +8,7 @@
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:text/strconv"
 
 Fm_Token_Kind :: enum u8 {
 	EOF = 0,
@@ -56,8 +57,7 @@ fm_is_keyword :: proc(word: string) -> bool {
 
 // Tokenizes a Formula (or Odin) source string into tokens using an explicit arena.
 fm_tokenize_in :: proc(arena: ^memory.Arena, source: string) -> []Fm_Token {
-	tokens := collections.array_make(arena, Fm_Token)
-	_ = collections.array_reserve(&tokens, max(len(source) / 4, 64))
+	tokens := collections.array_make(Fm_Token, max(len(source) / 4, 64), memory.arena_allocator(arena))
 	n := len(source)
 	i := 0
 	line := 1
@@ -297,7 +297,7 @@ fm_tokenize_in :: proc(arena: ^memory.Arena, source: string) -> []Fm_Token {
 		arr_push(&tokens, Fm_Token{kind = kind, text = source[start:i], offset = start, line = start_line, column = start_col})
 	}
 
-	return collections.array_slice(&tokens)
+	return collections.to_slice(&tokens)
 }
 
 // Tokenizes a Formula (or Odin) source string into tokens with 1-based line
@@ -679,7 +679,7 @@ fm_eval_simple_int :: proc(expr: string) -> (i64, bool) {
 	// Strip underscores
 	clean := str_remove_all(s, "_")
 	if strings.has_prefix(clean, "0x") || strings.has_prefix(clean, "0X") {
-		v, ok := strings.parse_hex(clean[2:])
+		v, ok := strconv.parse_u64(clean[2:], 16)
 		if !ok do return 0, false
 		return neg ? -i64(v) : i64(v), true
 	}
@@ -691,7 +691,7 @@ fm_eval_simple_int :: proc(expr: string) -> (i64, bool) {
 		}
 		return neg ? -i64(v) : i64(v), true
 	}
-	v, ok := strings.parse_int(clean)
+	v, ok := strconv.parse_i64(clean, 10)
 	if !ok do return 0, false
 	return neg ? -v : v, true
 }

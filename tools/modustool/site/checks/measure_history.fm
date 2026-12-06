@@ -166,7 +166,7 @@ measure_history_read :: proc(folder: string) -> (releases: []Measure_History_Rel
 	found := rt.arr_make(Measure_History_Release)
 	for entry in entries {
 		number, name_ok := measure_history_file_release(entry.name)
-		if !name_ok || entry.is_directory {
+		if !name_ok || entry.is_dir {
 			return nil, foundation.join(folder, "/", entry.name, ": each file of the measure history is named <release number>", MEASURE_HISTORY_FILE_EXTENSION)
 		}
 		p := foundation.join(folder, "/", entry.name)
@@ -272,7 +272,7 @@ measure_history_point_y :: proc(value, most: f64) -> int {
 }
 
 @(private = "file")
-measure_history_line_write :: proc(b: ^strings.String_Builder, places: ^collections.Dynamic_Array(string)) {
+measure_history_line_write :: proc(b: ^strings.Builder, places: ^collections.Array(string)) {
 	slice_places := rt.arr_slice(places)
 	if len(slice_places) >= 2 {
 		rt.sb_write(b, "<polyline class=\"measure-history-line\" points=\"")
@@ -351,7 +351,7 @@ measure_history_chart_svg :: proc(points: []Measure_History_Point, label: string
 SITE_MEASURE_HISTORY_RULES :: "\n/* The charts of the measure history: a line and its points over the\n   releases, from zero, in the accent of the measure. */\n.measure-history-chart { display: block; width: 100%; height: auto; margin: 0 0 4px; background: var(--track); }\n.measure-history-scale { stroke: var(--dim); stroke-width: 1px; vector-effect: non-scaling-stroke; }\n.measure-history-line { fill: none; stroke: var(--accent-graphic); stroke-width: 2px; vector-effect: non-scaling-stroke; }\n.measure-history-point { fill: var(--accent-graphic); }\n.measure-history-releases { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; margin: 0 0 8px; color: var(--dim); font-family: var(--mono); font-size: 12px; line-height: 16px; }\n.measure-history-numbers { margin: 0 0 8px; font-size: 14px; line-height: 20px; }\n.measure-history-numbers ul { list-style: none; margin: 4px 0 0; padding: 0; }\n.measure-history-numbers li { margin: 0; padding: 2px 0; overflow-wrap: anywhere; }\n"
 
 @(private = "file")
-sb_write_quoted :: proc(b: ^strings.String_Builder, text: string) {
+sb_write_quoted :: proc(b: ^strings.Builder, text: string) {
 	rt.sb_write_byte(b, '"')
 	for i in 0 ..< len(text) {
 		c := text[i]

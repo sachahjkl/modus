@@ -139,9 +139,9 @@ test_words :: proc() -> []u32 {
 }
 
 @(private = "file")
-print_line :: proc(template: string, args: []format.Value) {
+print_line :: proc(template: string, args: ..any) {
 	buf: [512]u8
-	if written, ok := format.format_slice(buf[:len(buf) - 1], template, args); ok {
+	if written, err := format.to_buffer(buf[:len(buf) - 1], template, ..args); err == .None {
 		buf[len(written)] = '\n'
 		_ = os.write_standard_output(string(buf[:len(written) + 1]))
 	}
@@ -1027,8 +1027,8 @@ Golden_Problem :: enum {
 // member, a size that size_check refuses, and a size that has no golden
 // hash for the face, and then leaves bytes empty.
 @(private = "file")
-golden_bytes_of :: proc(t: ^testing.T, face: Face, size: int, bytes: ^collections.Dynamic_Array(u8)) -> Golden_Problem {
-	collections.array_clear(bytes)
+golden_bytes_of :: proc(t: ^testing.T, face: Face, size: int, bytes: ^collections.Array(u8)) -> Golden_Problem {
+	collections.clear(bytes)
 	if _, known := face_of_word(i64(face)); !known {
 		return .Unknown_Face
 	}
@@ -1079,8 +1079,8 @@ the_192_characters_keep_their_golden_hashes :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(slab)
 	arena := memory.arena_make(slab)
-	golden_bytes := collections.array_make(&arena, u8)
-	_ = collections.array_reserve(&golden_bytes, 16 * 1024 * 1024)
+	golden_bytes := collections.array_make(u8, 0, memory.arena_allocator(&arena))
+	_ = collections.reserve(&golden_bytes, 16 * 1024 * 1024)
 	for face in Face {
 		if face == .None {
 			continue
@@ -1089,7 +1089,7 @@ the_192_characters_keep_their_golden_hashes :: proc(t: ^testing.T) {
 			text_size := size_of_scale(scale)
 			testing.expect_value(t, golden_bytes_of(t, face, text_size, &golden_bytes), Golden_Problem.None)
 			hash_buf: [2 * blake3.HASH_SIZE]u8
-			found := golden_hash_text(blake3.hash(collections.array_slice(&golden_bytes)), &hash_buf)
+			found := golden_hash_text(blake3.hash(collections.to_slice(&golden_bytes)), &hash_buf)
 			golden_hash_check(t, face, text_size, .The_192_Characters, found)
 		}
 	}
@@ -1117,10 +1117,10 @@ a_golden_hash_refuses_and_sees_one_pixel :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(slab)
 	arena := memory.arena_make(slab)
-	bytes := collections.array_make(&arena, u8)
+	bytes := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	unknown_word := u8(max(Face)) + 1
 	for face in ([2]Face{.None, Face(unknown_word)}) {
-		_ = collections.array_append(&bytes, u8(1))
+		_ = collections.append(&bytes, u8(1))
 		testing.expect_value(t, golden_bytes_of(t, face, TEXT_SIZE_OF_SCALE_ONE, &bytes), Golden_Problem.Unknown_Face)
 		testing.expect_value(t, bytes.count, 0)
 	}
@@ -1136,7 +1136,7 @@ a_golden_hash_refuses_and_sees_one_pixel :: proc(t: ^testing.T) {
 	stored, stored_found := golden_hash_stored(.Cells, TEXT_SIZE_OF_SCALE_ONE, .The_192_Characters)
 	testing.expect(t, stored_found && stored != GOLDEN_HASH_NOT_STORED)
 	hash_buf: [2 * blake3.HASH_SIZE]u8
-	slice := collections.array_slice(&bytes)
+	slice := collections.to_slice(&bytes)
 	testing.expect_value(t, golden_hash_text(blake3.hash(slice), &hash_buf), stored)
 	// The last byte: the coverage of the whole pixel of the last word of
 	// the euro sign, the last of the 192 characters.
@@ -1154,12 +1154,12 @@ a_golden_hash_refuses_and_sees_one_pixel :: proc(t: ^testing.T) {
 // golden hash of that face and size (src/md/features/text_rendering.md,
 // "The rasterizer").
 @(private = "file")
-golden_bytes_append :: proc(bytes: ^collections.Dynamic_Array(u8), box: Raster_Box) {
-	word_append :: proc(bytes: ^collections.Dynamic_Array(u8), word: u32) {
-		_ = collections.array_append(bytes, u8(word))
-		_ = collections.array_append(bytes, u8(word >> 8))
-		_ = collections.array_append(bytes, u8(word >> 16))
-		_ = collections.array_append(bytes, u8(word >> 24))
+golden_bytes_append :: proc(bytes: ^collections.Array(u8), box: Raster_Box) {
+	word_append :: proc(bytes: ^collections.Array(u8), word: u32) {
+		_ = collections.append(bytes, u8(word))
+		_ = collections.append(bytes, u8(word >> 8))
+		_ = collections.append(bytes, u8(word >> 16))
+		_ = collections.append(bytes, u8(word >> 24))
 	}
 	word_append(bytes, u32(i32(box.first_row)))
 	word_append(bytes, u32(i32(box.row_count)))
@@ -1311,8 +1311,8 @@ the_glyphs_past_the_192_characters_keep_their_golden_hashes :: proc(t: ^testing.
 	}
 	defer test_slab_free(slab)
 	arena := memory.arena_make(slab)
-	golden_bytes := collections.array_make(&arena, u8)
-	_ = collections.array_reserve(&golden_bytes, 16 * 1024 * 1024)
+	golden_bytes := collections.array_make(u8, 0, memory.arena_allocator(&arena))
+	_ = collections.reserve(&golden_bytes, 16 * 1024 * 1024)
 	Case :: struct {
 		face:   Face,
 		ranges: []font_outlines.Character_Range,
@@ -1329,7 +1329,7 @@ the_glyphs_past_the_192_characters_keep_their_golden_hashes :: proc(t: ^testing.
 		golden := golden_forms[each.face]
 		for scale in 1 ..= golden.scale_count {
 			text_size := size_of_scale(scale)
-			collections.array_clear(&golden_bytes)
+			collections.clear(&golden_bytes)
 			drawn := 0
 			for position in 0 ..< golden.past_positions[scale - 1] {
 				for range in each.ranges {
@@ -1348,7 +1348,7 @@ the_glyphs_past_the_192_characters_keep_their_golden_hashes :: proc(t: ^testing.
 			}
 			testing.expect_value(t, drawn, each.count * golden.past_positions[scale - 1])
 			hash_buf: [2 * blake3.HASH_SIZE]u8
-			found := golden_hash_text(blake3.hash(collections.array_slice(&golden_bytes)), &hash_buf)
+			found := golden_hash_text(blake3.hash(collections.to_slice(&golden_bytes)), &hash_buf)
 			golden_hash_check(t, each.face, text_size, .Past_The_192_Characters, found)
 		}
 	}
@@ -1445,7 +1445,7 @@ the_raster_time_of_one_glyph :: proc(t: ^testing.T) {
 				testing.expect_value(t, problem, Raster_Problem.None)
 				least = min(least, elapsed)
 			}
-			print_line("text_rendering: the raster of one glyph of face {} at a line of {} pixels: {} ns, the least of 200", []format.Value{format.value(int(each.face)), format.value(pixels), format.value(least)})
+			print_line("text_rendering: the raster of one glyph of face {} at a line of {} pixels: {} ns, the least of 200", int(each.face), pixels, least)
 		}
 	}
 }
@@ -1473,18 +1473,18 @@ the_measure_time_of_a_hundred_lines :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(slab)
 	arena := memory.arena_make(slab)
-	bytes := collections.array_make(&arena, u8)
+	bytes := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 	ranges: [LINES]Text_Range
 	for index in 0 ..< LINES {
 		line := sample[index % len(sample)]
 		ranges[index] = {start = u32(bytes.count), count = u32(len(line))}
 		for b in transmute([]u8)line {
-			_ = collections.array_append(&bytes, b)
+			_ = collections.append(&bytes, b)
 		}
 	}
 	spacing, ok := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
 	testing.expect(t, ok)
-	byte_slice := collections.array_slice(&bytes)
+	byte_slice := collections.to_slice(&bytes)
 	least_file := max(i64)
 	for _ in 0 ..< 200 {
 		start := os.monotonic_nanoseconds()
@@ -1495,7 +1495,7 @@ the_measure_time_of_a_hundred_lines :: proc(t: ^testing.T) {
 		alone, alone_ok := text_width(&spacing, byte_slice[range.start:][:range.count])
 		testing.expect(t, alone_ok && range.width == alone)
 	}
-	print_line("text_rendering: the measure of {} lines of B612 at a line of 16 pixels, the least of 200: {} ns from the font file", []format.Value{format.value(LINES), format.value(least_file)})
+	print_line("text_rendering: the measure of {} lines of B612 at a line of 16 pixels, the least of 200: {} ns from the font file", LINES, least_file)
 }
 
 // A change of a setting in the middle of a frame: the grid fit and the

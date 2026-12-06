@@ -39,16 +39,16 @@ lr_arena_reset :: proc() -> ^memory.Arena {
 
 @(private = "file")
 lr_concat :: proc(parts: []string) -> string {
-	b := strings.builder_make(&lr_arena)
+	b := strings.builder_make(0, memory.arena_allocator(&lr_arena))
 	total := 0
 	for p in parts {
 		total += len(p)
 	}
-	_ = strings.builder_reserve(&b, total)
+	_ = strings.reserve(&b, total)
 	for p in parts {
-		_ = strings.builder_append_string(&b, p)
+		_, _ = strings.builder_write_string(&b, p)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
@@ -72,18 +72,18 @@ literal_of :: proc(name: string) -> string {
 // tree of that name.
 @(private = "file")
 pins_text :: proc(pins: ..string) -> string {
-	builder := strings.builder_make(&lr_arena)
-	_ = strings.builder_append_string(&builder, "{\n")
+	builder := strings.builder_make(0, memory.arena_allocator(&lr_arena))
+	_, _ = strings.builder_write_string(&builder, "{\n")
 	for pin in pins {
 		equal := strings.index_byte(pin, '=')
-		_ = strings.builder_append_string(&builder, "  ")
-		_ = strings.builder_append_string(&builder, pin[:equal])
-		_ = strings.builder_append_string(&builder, " = { address = \"https://github.com/a/b\", commit = \"6e8a012f30289ebcf888dd6f41e99ace06f3b84e\", tree = ")
-		_ = strings.builder_append_string(&builder, literal_of(pin[equal + 1:]))
-		_ = strings.builder_append_string(&builder, " },\n")
+		_, _ = strings.builder_write_string(&builder, "  ")
+		_, _ = strings.builder_write_string(&builder, pin[:equal])
+		_, _ = strings.builder_write_string(&builder, " = { address = \"https://github.com/a/b\", commit = \"6e8a012f30289ebcf888dd6f41e99ace06f3b84e\", tree = ")
+		_, _ = strings.builder_write_string(&builder, literal_of(pin[equal + 1:]))
+		_, _ = strings.builder_write_string(&builder, " },\n")
 	}
-	_ = strings.builder_append_string(&builder, "}\n")
-	return strings.builder_to_string(&builder)
+	_, _ = strings.builder_write_string(&builder, "}\n")
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
@@ -96,7 +96,7 @@ Evaluation_Under_Test :: struct {
 @(private = "file")
 Tree_Group :: struct {
 	name:  string,
-	files: collections.Dynamic_Array(Test_Tree_File),
+	files: collections.Array(Test_Tree_File),
 }
 
 @(private = "file")
@@ -108,15 +108,15 @@ evaluation_make :: proc(files: []Test_File, root_tree := "root") -> ^Evaluation_
 	mem_bytes, _ := memory.arena_allocate_bytes(arena, declaration_workspace_bytes(pools), 64)
 	carved := declaration_workspace_carve(under_test.workspace, mem_bytes, pools)
 	assert(carved)
-	entries := collections.array_make(arena, declaration_eval.Bundle_Input_Entry)
-	trees := collections.array_make(arena, Tree_Group)
+	entries := collections.array_make(declaration_eval.Bundle_Input_Entry, 0, memory.arena_allocator(arena))
+	trees := collections.array_make(Tree_Group, 0, memory.arena_allocator(arena))
 	for file in files {
 		if file.tree == "" {
-			_ = collections.array_append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = file.path, content = file.content})
+			_ = collections.append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = file.path, content = file.content})
 			continue
 		}
 		found_idx := -1
-		tslice := collections.array_slice(&trees)
+		tslice := collections.to_slice(&trees)
 		for i in 0 ..< len(tslice) {
 			if tslice[i].name == file.tree {
 				found_idx = i
@@ -124,22 +124,22 @@ evaluation_make :: proc(files: []Test_File, root_tree := "root") -> ^Evaluation_
 			}
 		}
 		if found_idx < 0 {
-			_ = collections.array_append(&trees, Tree_Group{
+			_ = collections.append(&trees, Tree_Group{
 				name  = file.tree,
-				files = collections.array_make(arena, Test_Tree_File),
+				files = collections.array_make(Test_Tree_File, 0, memory.arena_allocator(arena)),
 			})
 			found_idx = trees.count - 1
 		}
-		tslice = collections.array_slice(&trees)
-		_ = collections.array_append(&tslice[found_idx].files, Test_Tree_File{path = file.path, content = file.content})
+		tslice = collections.to_slice(&trees)
+		_ = collections.append(&tslice[found_idx].files, Test_Tree_File{path = file.path, content = file.content})
 	}
 	source := test_tree_source_make()
-	tslice := collections.array_slice(&trees)
+	tslice := collections.to_slice(&trees)
 	for i in 0 ..< len(tslice) {
-		_ = test_tree_put(source, tree_of(tslice[i].name), collections.array_slice(&tslice[i].files))
+		_ = test_tree_put(source, tree_of(tslice[i].name), collections.to_slice(&tslice[i].files))
 	}
 	buffer, _ := memory.arena_allocate_bytes(arena, 1 << 16)
-	written, refusal := declaration_eval.bundle_write(buffer, collections.array_slice(&entries), true, tree_of(root_tree))
+	written, refusal := declaration_eval.bundle_write(buffer, collections.to_slice(&entries), true, tree_of(root_tree))
 	assert(refusal == .None)
 	source.bundle = buffer[:written]
 	under_test.bundle = source.bundle

@@ -155,13 +155,13 @@ devanagari_syllables_on_a_line :: proc(t: ^testing.T) {
 devanagari_syllables_are_bounded :: proc(t: ^testing.T) {
 	buf: [512]u8
 	arena := memory.arena_make(buf[:])
-	b := strings.builder_make(&arena)
-	_ = strings.builder_reserve(&b, 256)
+	b := strings.builder_make(0, memory.arena_allocator(&arena))
+	_ = strings.reserve(&b, 256)
 	for _ in 0 ..< 20 {
-		_ = strings.builder_append_string(&b, "क्")
+		_, _ = strings.builder_write_string(&b, "क्")
 	}
-	_ = strings.builder_append_string(&b, "क")
-	long := strings.builder_to_bytes(&b)
+	_, _ = strings.builder_write_string(&b, "क")
+	long := transmute([]u8)strings.to_string(&b)
 	place, syllables := 0, 0
 	for {
 		syllable, read := indic_syllable_read(long, place)

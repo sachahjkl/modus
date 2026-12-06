@@ -5,7 +5,6 @@
 // the tool cannot draw stops the command with its file and its line.
 #module site
 
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "resources"
@@ -30,7 +29,7 @@ site_diagram_fence_write :: proc(renderer: ^Site_Renderer, body: string, fence_l
 		return
 	}
 	if !site.document_headings_pending {
-		rt.arr_push(&site.diagram_problems, rt.fmt3("{}, line {}: {}", format.value(site_renderer_place(renderer)), format.value(fence_line + problem.line), format.value(problem.text)))
+		rt.arr_push(&site.diagram_problems, rt.fmt3("{}, line {}: {}", site_renderer_place(renderer), fence_line + problem.line, problem.text))
 	}
 	rt.sb_write(&renderer.builder, "<pre><code>")
 	foundation.html_escape(&renderer.builder, body)
@@ -41,7 +40,7 @@ site_diagram_fence_write :: proc(renderer: ^Site_Renderer, body: string, fence_l
 site_diagram_html :: proc(renderer: ^Site_Renderer, body: string) -> (html: string, problem: Site_Diagram_Problem) {
 	bytes, read_ok := rt.read_file(SITE_DIAGRAM_FONT_SOURCE)
 	if !read_ok {
-		return "", Site_Diagram_Problem{line = 0, text = rt.fmt1("cannot read the font of the diagrams {}", format.value(SITE_DIAGRAM_FONT_SOURCE))}
+		return "", Site_Diagram_Problem{line = 0, text = rt.fmt1("cannot read the font of the diagrams {}", SITE_DIAGRAM_FONT_SOURCE)}
 	}
 	font, font_problem := site_diagram_font_open(bytes)
 	if font_problem != "" {
@@ -68,16 +67,16 @@ site_diagram_html :: proc(renderer: ^Site_Renderer, body: string) -> (html: stri
 // picture in the page.
 site_diagram_title :: proc(diagram: ^Site_Diagram, heading: string) -> string {
 	if diagram.kind == .Sequence {
-		return rt.fmt3("{}: a sequence diagram of {} participants and {} messages", format.value(heading), format.value(len(rt.arr_slice(&diagram.sequence.participants))), format.value(len(rt.arr_slice(&diagram.sequence.messages))))
+		return rt.fmt3("{}: a sequence diagram of {} participants and {} messages", heading, len(rt.arr_slice(&diagram.sequence.participants)), len(rt.arr_slice(&diagram.sequence.messages)))
 	}
-	return rt.fmt4("{}: a flowchart of {} boxes, {} subgraphs and {} edges", format.value(heading), format.value(len(rt.arr_slice(&diagram.flowchart.nodes))), format.value(len(rt.arr_slice(&diagram.flowchart.groups))), format.value(len(rt.arr_slice(&diagram.flowchart.edges))))
+	return rt.fmt4("{}: a flowchart of {} boxes, {} subgraphs and {} edges", heading, len(rt.arr_slice(&diagram.flowchart.nodes)), len(rt.arr_slice(&diagram.flowchart.groups)), len(rt.arr_slice(&diagram.flowchart.edges)))
 }
 
 // site_diagram_html_write writes the figure: the picture, then the text of
 // the diagram in a disclosure. The order of the drawing: the lifelines,
 // the subgraphs, the nodes and the participants, the edges and the
 // messages, then the labels on their background over the lines.
-site_diagram_html_write :: proc(b: ^strings.String_Builder, picture: ^Site_Diagram_Picture, font: ^Site_Diagram_Font, id, title, body: string) {
+site_diagram_html_write :: proc(b: ^strings.Builder, picture: ^Site_Diagram_Picture, font: ^Site_Diagram_Font, id, title, body: string) {
 	rt.sb_write(b, "<figure class=\"diagram\" id=\"")
 	rt.sb_write(b, id)
 	rt.sb_write(b, "\">\n<svg class=\"diagram-picture\" width=\"")
@@ -131,7 +130,7 @@ site_diagram_html_write :: proc(b: ^strings.String_Builder, picture: ^Site_Diagr
 // each line. Each line is held to the width that the layout measured, so
 // that a browser that sets the font a little wider or narrower still keeps
 // the text inside its box.
-site_diagram_box_write :: proc(b: ^strings.String_Builder, font: ^Site_Diagram_Font, box: ^Site_Diagram_Box, box_class, text_class: string) {
+site_diagram_box_write :: proc(b: ^strings.Builder, font: ^Site_Diagram_Font, box: ^Site_Diagram_Box, box_class, text_class: string) {
 	rectangle := box.rectangle
 	rt.sb_write(b, "<rect class=\"")
 	rt.sb_write(b, box_class)
@@ -164,7 +163,7 @@ site_diagram_box_write :: proc(b: ^strings.String_Builder, font: ^Site_Diagram_F
 // site_diagram_line_write writes a line, and its arrow head at its last
 // point: the line stops at the base of the head, so its end does not show
 // past the point of the head.
-site_diagram_line_write :: proc(b: ^strings.String_Builder, line: ^Site_Diagram_Line, class: string) {
+site_diagram_line_write :: proc(b: ^strings.Builder, line: ^Site_Diagram_Line, class: string) {
 	count := len(line.points)
 	if count < 2 {
 		return

@@ -13,10 +13,9 @@
 #import "modus:text_rendering"
 
 @(private = "file")
-text_test_print :: proc(template: string, args: []format.Value) {
+text_test_print :: proc(template: string, args: ..any) {
 	backing: [512]u8
-	arena := memory.arena_make(backing[:])
-	if text, ok := format.format_arena(&arena, template, args); ok {
+	if text, err := format.to_buffer(backing[:], template, ..args); err == .None {
 		_ = os.write_standard_output(text)
 	}
 }
@@ -55,8 +54,7 @@ blend_error_against_srgb :: proc(t: ^testing.T) {
 				worst_plain = max(worst_plain, math.absolute(plain - exact))
 			}
 		}
-		args := [4]format.Value{format.value(u32(pair.front)), format.value(u32(pair.back)), format.value(worst_gamma_two), format.value(worst_plain)}
-		text_test_print("graphics: {0:06x} over {1:06x}: a gamma of 2 is at most {2:.1f} levels from sRGB; a blend with no gamma, {3:.1f} levels\n", args[:])
+		text_test_print("graphics: {0:06x} over {1:06x}: a gamma of 2 is at most {2:.1f} levels from sRGB; a blend with no gamma, {3:.1f} levels\n", u32(pair.front), u32(pair.back), worst_gamma_two, worst_plain)
 		testing.expect(t, worst_gamma_two < 16.0)
 	}
 	// Coverage 0 keeps the pixel; coverage 255 on each stripe is the color.
@@ -186,8 +184,7 @@ glyph_draw_cost :: proc(t: ^testing.T) {
 		character_spleen(canvas, 8, 8, rune(sample[index % len(sample)]), DARK_TEXT)
 	}
 	spleen := (os.monotonic_nanoseconds() - start) / REPEAT
-	args := [2]format.Value{format.value(vector), format.value(spleen)}
-	text_test_print("graphics: one glyph on the host: from its words {0} ns, Spleen 8x16 {1} ns\n", args[:])
+	text_test_print("graphics: one glyph on the host: from its words {0} ns, Spleen 8x16 {1} ns\n", vector, spleen)
 }
 
 // The fast blend gives the pixels of the reference blend, bit for bit, for
@@ -242,8 +239,7 @@ fast_blend_is_the_reference :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, differences == 0, "the fast blend differs from the reference")
-	args := [2]format.Value{format.value(differences), format.value(tables.made)}
-	text_test_print("graphics: the fast blend and the reference: {0} pixels differ; {1} tables made\n", args[:])
+	text_test_print("graphics: the fast blend and the reference: {0} pixels differ; {1} tables made\n", differences, tables.made)
 }
 
 // A text with alpha: the fast blend, its tables shared with the opaque

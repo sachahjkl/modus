@@ -7,7 +7,6 @@
 
 #import "base:intrinsics"
 #import "std:collections"
-#import "std:format"
 #import "std:strings"
 rt :: #import "../rt"
 
@@ -106,7 +105,7 @@ source_files_in_folder :: proc(folder: string) -> (paths: []string, ok: bool) {
 	}
 	list := rt.arr_make(string)
 	for entry in entries {
-		if entry.is_directory {
+		if entry.is_dir {
 			continue
 		}
 		if path_is_system_source(entry.name) && !rt.str_has_suffix(entry.name, "_test.fm") {
@@ -134,7 +133,7 @@ files_with_suffix :: proc(folder, suffix: string) -> (paths: []string, ok: bool)
 	}
 	list := rt.arr_make(string)
 	for entry in entries {
-		if !entry.is_directory && rt.str_has_suffix(entry.name, suffix) {
+		if !entry.is_dir && rt.str_has_suffix(entry.name, suffix) {
 			rt.arr_push(&list, join(folder, "/", entry.name))
 		}
 	}
@@ -180,7 +179,7 @@ file_copy_as_new :: proc(target, source: string) -> bool {
 }
 
 // source_files_of_a_folder appends the .fm files of a folder and of its subfolders.
-source_files_of_a_folder :: proc(folder: string, files: ^collections.Dynamic_Array(string)) -> bool {
+source_files_of_a_folder :: proc(folder: string, files: ^collections.Array(string)) -> bool {
 	entries, listed := rt.list_dir(folder)
 	if !listed {
 		rt.err_str(join("modustool: cannot list ", folder, "\n"))
@@ -188,7 +187,7 @@ source_files_of_a_folder :: proc(folder: string, files: ^collections.Dynamic_Arr
 	}
 	for entry in entries {
 		p := join(folder, "/", entry.name)
-		if entry.is_directory {
+		if entry.is_dir {
 			if !source_files_of_a_folder(p, files) {
 				return false
 			}
@@ -212,7 +211,7 @@ read_text_file :: proc(p: string) -> (text: string, ok: bool) {
 
 // html_escape writes a text of a file as HTML text: each character that
 // HTML reads as markup becomes its reference.
-html_escape :: proc(builder: ^strings.String_Builder, text: string) {
+html_escape :: proc(builder: ^strings.Builder, text: string) {
 	for index in 0 ..< len(text) {
 		switch text[index] {
 		case '&':
@@ -324,7 +323,7 @@ is_word_byte :: proc(character: u8) -> bool {
 // is put inside a page or a script: the quote, the backslash, the control
 // characters, < > & (no "</script>" in the text), U+2028 and U+2029 (line
 // ends for a script). A byte that is not UTF-8 becomes U+FFFD.
-json_string_write :: proc(b: ^strings.String_Builder, text: string) {
+json_string_write :: proc(b: ^strings.Builder, text: string) {
 	RUNE_ERROR :: u32(0xFFFD)
 	rt.sb_write_byte(b, '"')
 	index := 0
@@ -390,7 +389,7 @@ enum_member_at :: proc($Enum: typeid, place: int) -> Enum where intrinsics.type_
 		}
 		count += 1
 	}
-	rt.err_str(rt.fmt1("modustool: enum_member_at place {} is out of range\n", format.value(place)))
+	rt.err_str(rt.fmt1("modustool: enum_member_at place {} is out of range\n", place))
 	first: Enum
 	return first
 }

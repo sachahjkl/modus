@@ -64,9 +64,7 @@ interner_dedup_and_clear :: proc(t: ^testing.T) {
 	ids: [400]Sym_Id
 	name_buf: [32]u8
 	for i in 0 ..< 400 {
-		args := [1]format.Value{format.value(i)}
-		name_bytes, _ := format.format_slice(name_buf[:], "field_{:04}", args[:])
-		name := string(name_bytes)
+		name, _ := format.to_buffer(name_buf[:], "field_{:04}", i)
 		id, ok_i := intern(&in1, name)
 		testing.expect(t, ok_i)
 		ids[i] = id
@@ -75,9 +73,7 @@ interner_dedup_and_clear :: proc(t: ^testing.T) {
 
 	// Lookup and re-intern must return identical Sym_Id and exact UTF-8 bytes.
 	for i in 0 ..< 400 {
-		args := [1]format.Value{format.value(i)}
-		name_bytes, _ := format.format_slice(name_buf[:], "field_{:04}", args[:])
-		name := string(name_bytes)
+		name, _ := format.to_buffer(name_buf[:], "field_{:04}", i)
 		id, ok_i := intern(&in1, name)
 		testing.expect(t, ok_i && id == ids[i])
 		looked, found := intern_lookup(&in1, name)

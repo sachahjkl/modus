@@ -17,7 +17,6 @@
 #module resources
 
 #import "std:collections"
-#import "std:format"
 #import "std:memory"
 #import "std:sort"
 #import "modus:mark"
@@ -98,7 +97,7 @@ mark_font_mapping_less :: proc(first, second: Mark_Font_Mapping) -> bool {
 // append_units writes a number of 16 bits, big endian. A number under 0 is
 // written in two's complement: its low 16 bits.
 @(private = "file")
-append_units :: proc(bytes: ^collections.Dynamic_Array(u8), value: int) {
+append_units :: proc(bytes: ^collections.Array(u8), value: int) {
 	append_u16(bytes, u16(value & 0xFFFF))
 }
 
@@ -645,11 +644,11 @@ mark_font_check :: proc() -> bool {
 	expected := mark_font_of_the_repository() or_return
 	data, read_ok := rt.read_file(MARK_FONT_FILE)
 	if !read_ok {
-		rt.err_str(rt.fmt1("modustool: test failed: cannot read {}: run modustool logo\n", format.value(MARK_FONT_FILE)))
+		rt.err_str(rt.fmt1("modustool: test failed: cannot read {}: run modustool logo\n", MARK_FONT_FILE))
 		return false
 	}
 	if !memory.bytes_equal(data, expected) {
-		rt.err_str(rt.fmt2("modustool: test failed: {} is not the font of the letters of " + MARK_SOURCE_FOLDER + " and of {}: run modustool logo\n", format.value(MARK_FONT_FILE), format.value(MARK_FONT_LICENSE_FILE)))
+		rt.err_str(rt.fmt2("modustool: test failed: {} is not the font of the letters of " + MARK_SOURCE_FOLDER + " and of {}: run modustool logo\n", MARK_FONT_FILE, MARK_FONT_LICENSE_FILE))
 		return false
 	}
 	foundation.test_passed_print(MARK_FONT_FILE, " is the font of the letters of ", MARK_SOURCE_FOLDER)

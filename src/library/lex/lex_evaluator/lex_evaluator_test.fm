@@ -329,27 +329,27 @@ le_arena_ensure :: proc() -> ^memory.Arena {
 @(private = "file")
 le_repeat :: proc(part: string, count: int) -> string {
 	arena := le_arena_ensure()
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, len(part) * max(count, 0))
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&b, len(part) * max(count, 0))
 	for _ in 0 ..< count {
-		_ = strings.builder_append_string(&b, part)
+		_, _ = strings.builder_write_string(&b, part)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 le_concat :: proc(parts: []string) -> string {
 	arena := le_arena_ensure()
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	total := 0
 	for p in parts {
 		total += len(p)
 	}
-	_ = strings.builder_reserve(&b, total)
+	_ = strings.reserve(&b, total)
 	for p in parts {
-		_ = strings.builder_append_string(&b, p)
+		_, _ = strings.builder_write_string(&b, p)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // The stack bound of the evaluations of the tests: a host test builds with
@@ -1102,11 +1102,11 @@ items_of :: proc(run: ^Run, value: Host_Value) -> []i64 {
 		return nil
 	}
 	vm_val := value.vm_value.kind == .List ? value.vm_value : Value{kind = .List, data = u64(value.integer), meta = value.detail}
-	items := collections.array_make(le_arena_ensure(), i64)
+	items := collections.array_make(i64, 0, memory.arena_allocator(le_arena_ensure()))
 	for item in list_items_of(&run.evaluation, vm_val) {
-		_ = collections.array_append(&items, value_integer(item))
+		_ = collections.append(&items, value_integer(item))
 	}
-	return collections.array_slice(&items)
+	return collections.to_slice(&items)
 }
 
 // Each refusal of the functions and the lists, at its place, with its

@@ -78,10 +78,10 @@ Indexed_Declaration :: struct {
 // The declaration index: each declaration, the declarations of each name,
 // and the folders that hold one.
 Declaration_Index :: struct {
-	declarations:          collections.Dynamic_Array(Indexed_Declaration),
-	by_name:               collections.Hash_Map(string, collections.Dynamic_Array(int)),
-	folders:               collections.Hash_Map(string, bool),
-	packages:              collections.Hash_Map(string, bool),
+	declarations:          collections.Array(Indexed_Declaration),
+	by_name:               collections.Map(string, collections.Array(int)),
+	folders:               collections.Map(string, bool),
+	packages:              collections.Map(string, bool),
 	files_not_parsed:      int,
 	first_file_not_parsed: string,
 }
@@ -90,7 +90,7 @@ Declaration_Index :: struct {
 declaration_index_make :: proc() -> Declaration_Index {
 	return Declaration_Index{
 		declarations = rt.arr_make(Indexed_Declaration),
-		by_name      = rt.map_str_make(collections.Dynamic_Array(int)),
+		by_name      = rt.map_str_make(collections.Array(int)),
 		folders      = rt.map_str_make(bool),
 		packages     = rt.map_str_make(bool),
 	}
@@ -196,6 +196,10 @@ declaration_signature_of_fm :: proc(decl: rt.Fm_Decl) -> string {
 	if text == "" {
 		return ""
 	}
+	// Tokenize procedure bodies and signatures in scratch memory so large
+	// ephemeral token arrays do not accumulate in `site_arena`.
+	prev := rt.scratch_enter()
+	sig := ""
 	if decl.kind == .Proc {
 		// Cut before the procedure body `{` (skipping any `{` inside `()` / `[]`).
 		tokens, ok := odin_tokens(text)
@@ -215,12 +219,15 @@ declaration_signature_of_fm :: proc(decl: rt.Fm_Decl) -> string {
 				if tt == "[" { d_b += 1 } else if tt == "]" && d_b > 0 { d_b -= 1 }
 			}
 		}
-		return declaration_one_line(text)
+		sig = declaration_one_line(text)
+	} else {
+		if brace := declaration_first_brace(text); brace >= 0 {
+			text = foundation.join(text[:brace], "{...}")
+		}
+		sig = declaration_one_line(text)
 	}
-	if brace := declaration_first_brace(text); brace >= 0 {
-		text = foundation.join(text[:brace], "{...}")
-	}
-	return declaration_one_line(text)
+	rt.scratch_leave(prev)
+	return rt.str_clone(sig)
 }
 
 // declarations_of_file gives the declarations of one Formula source file.

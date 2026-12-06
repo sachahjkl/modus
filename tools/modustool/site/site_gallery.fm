@@ -10,7 +10,6 @@
 
 #import "build"
 #import "checks"
-#import "std:format"
 #import "std:media/image"
 #import "std:strings"
 #import "foundation"
@@ -309,7 +308,7 @@ site_gallery_caption_problem :: proc(caption: string) -> string {
 	case caption == "":
 		return "no caption"
 	case len(caption) > SITE_GALLERY_CAPTION_LIMIT:
-		return rt.fmt2("a caption of {} bytes; at most {}", format.value(len(caption)), format.value(SITE_GALLERY_CAPTION_LIMIT))
+		return rt.fmt2("a caption of {} bytes; at most {}", len(caption), SITE_GALLERY_CAPTION_LIMIT)
 	case !rt.str_has_suffix(caption, "."):
 		return "a caption that does not end with a period"
 	case site_first_sentence(caption) != caption:
@@ -377,7 +376,7 @@ site_gallery_table_problems :: proc(rows: []Site_Gallery_Row, excluded: []Site_G
 		}
 	}
 	if home_count == 0 || home_count > SITE_HOME_PICTURE_LIMIT {
-		rt.arr_push(&problems, rt.fmt2("the home shows {} pictures of the table of the gallery; at least 1 and at most {}", format.value(home_count), format.value(SITE_HOME_PICTURE_LIMIT)))
+		rt.arr_push(&problems, rt.fmt2("the home shows {} pictures of the table of the gallery; at least 1 and at most {}", home_count, SITE_HOME_PICTURE_LIMIT))
 	}
 	return rt.arr_slice(&problems)
 }
@@ -413,7 +412,7 @@ site_gallery_read :: proc(site: ^Site) -> bool {
 		for problem in problems {
 			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
 		}
-		rt.err_str(rt.fmt1("modustool: site: {} problems of the table of the gallery; no page is written\n", format.value(len(problems))))
+		rt.err_str(rt.fmt1("modustool: site: {} problems of the table of the gallery; no page is written\n", len(problems)))
 		return false
 	}
 	pictures := rt.arr_make(Site_Gallery_Picture)
@@ -426,7 +425,7 @@ site_gallery_read :: proc(site: ^Site) -> bool {
 		data := foundation.read_file(source) or_return
 		width, height, is_screen := site_screen_picture_size(data)
 		if !is_screen {
-			rt.err_str(rt.fmt3("modustool: site: {} is not a PNG file of {} by {} pixels, the reference screen of the system: the gallery shows pictures of the screen only, and `modustool screenshots` makes each of them again at that size\n", format.value(source), format.value(SITE_SCREEN_PICTURE_WIDTH), format.value(SITE_SCREEN_PICTURE_HEIGHT)))
+			rt.err_str(rt.fmt3("modustool: site: {} is not a PNG file of {} by {} pixels, the reference screen of the system: the gallery shows pictures of the screen only, and `modustool screenshots` makes each of them again at that size\n", source, SITE_SCREEN_PICTURE_WIDTH, SITE_SCREEN_PICTURE_HEIGHT))
 			return false
 		}
 		picture := Site_Gallery_Picture{row = row, width = width, height = height}
@@ -532,7 +531,7 @@ site_gallery_thumbnails_write :: proc(site: ^Site) -> bool {
 		thumbnail, encoded := site_thumbnail_encode(data)
 		rt.scratch_leave(prev_arena)
 		if !encoded {
-			rt.err_str(rt.fmt2("modustool: site: cannot write the thumbnail of {}: a PNG file of 8 bits a channel whose width and height are multiples of {}\n", format.value(source), format.value(SITE_THUMBNAIL_DIVISOR)))
+			rt.err_str(rt.fmt2("modustool: site: cannot write the thumbnail of {}: a PNG file of 8 bits a channel whose width and height are multiples of {}\n", source, SITE_THUMBNAIL_DIVISOR))
 			return false
 		}
 		site_write_file(site, picture.thumbnail_path, thumbnail) or_return
@@ -541,13 +540,13 @@ site_gallery_thumbnails_write :: proc(site: ^Site) -> bool {
 		picture_bytes += pic_size
 		count += 1
 	}
-	rt.out_str(rt.fmt3("modustool: site: {} thumbnails of the gallery: {} bytes; the same pictures at full size: {} bytes\n", format.value(count), format.value(thumbnail_bytes), format.value(picture_bytes)))
+	rt.out_str(rt.fmt3("modustool: site: {} thumbnails of the gallery: {} bytes; the same pictures at full size: {} bytes\n", count, thumbnail_bytes, picture_bytes))
 	return true
 }
 
 // site_gallery_guide_link writes the link to the guide of a picture, with
 // the title of the guide.
-site_gallery_guide_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page, guide: string) {
+site_gallery_guide_link :: proc(site: ^Site, b: ^strings.Builder, from_page, guide: string) {
 	page, is_page := rt.map_str_get(&site.documents, guide)
 	if !is_page {
 		return
@@ -569,7 +568,7 @@ site_gallery_guide_link :: proc(site: ^Site, b: ^strings.String_Builder, from_pa
 // the pictures of the carousel when it has one, its sentence, and the link
 // to its guide. The sentence is the alt text of the picture too, so a
 // screen reader reads it there once.
-site_gallery_caption :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, picture: Site_Gallery_Picture, place: string) {
+site_gallery_caption :: proc(site: ^Site, b: ^strings.Builder, from_page: string, picture: Site_Gallery_Picture, place: string) {
 	rt.sb_write(b, "<figcaption>")
 	if place != "" {
 		rt.sb_write(b, "<span class=\"carousel-place\">")
@@ -587,7 +586,7 @@ site_gallery_caption :: proc(site: ^Site, b: ^strings.String_Builder, from_page:
 // a link to the picture at its full size, then its caption. A row with a
 // film shows the film, by the procedure of the news, over the whole width
 // of the group.
-site_gallery_figure :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, picture: Site_Gallery_Picture) {
+site_gallery_figure :: proc(site: ^Site, b: ^strings.Builder, from_page: string, picture: Site_Gallery_Picture) {
 	id := site_gallery_picture_id(picture.row.file)
 	if picture.film.film != "" {
 		rt.sb_write(b, "<div class=\"gallery-film\" id=\"")
@@ -630,7 +629,7 @@ site_gallery_group_count :: proc(pictures: []Site_Gallery_Picture, group: Site_G
 // site_gallery_group_html writes one group of the gallery: its heading,
 // its sentence with the count of its pictures, and its pictures in the
 // order of the table.
-site_gallery_group_html :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, group: Site_Gallery_Group) {
+site_gallery_group_html :: proc(site: ^Site, b: ^strings.Builder, from_page: string, group: Site_Gallery_Group) {
 	count := site_gallery_group_count(site.gallery, group)
 	if count == 0 {
 		return
@@ -694,7 +693,7 @@ site_gallery_add :: proc(site: ^Site) {
 		site_gallery_group_html(site, &b, path, group)
 	}
 	site_source_line(site, &b, SITE_GALLERY_SOURCE_FILE, SITE_SCREEN_PICTURE_FOLDER)
-	description := rt.fmt3("{} pictures of the screen of {}, in {} groups: what each picture shows, with the guide of its subject.", format.value(len(site.gallery)), format.value(SITE_SYSTEM_NAME), format.value(group_count))
+	description := rt.fmt3("{} pictures of the screen of {}, in {} groups: what each picture shows, with the guide of its subject.", len(site.gallery), SITE_SYSTEM_NAME, group_count)
 	site_page_add(site, Site_Page{path = path, title = "Gallery", description = site_description_cut(description), section = .Gallery, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(SITE_GALLERY_SOURCE_FILE)})
 }
 
@@ -717,7 +716,7 @@ site_gallery_home_pictures :: proc(pictures: []Site_Gallery_Picture) -> []Site_G
 // the scroll bar of the row or by a swipe. Each picture has its width and
 // its height, so the row has its room before a picture came. Nothing
 // moves by itself.
-site_carousel_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+site_carousel_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
 	shown := site_gallery_home_pictures(site.gallery)
 	if len(shown) == 0 {
 		return
@@ -755,7 +754,7 @@ site_carousel_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: 
 		rt.sb_write(b, "\" loading=\"lazy\" decoding=\"async\" alt=\"")
 		foundation.html_escape(b, picture.row.caption)
 		rt.sb_write(b, "\"></a>")
-		site_gallery_caption(site, b, from_page, picture, rt.fmt2("{} of {}", format.value(index + 1), format.value(len(shown))))
+		site_gallery_caption(site, b, from_page, picture, rt.fmt2("{} of {}", index + 1, len(shown)))
 		rt.sb_write(b, "</figure>\n")
 	}
 	rt.sb_write(b, "</div>\n")

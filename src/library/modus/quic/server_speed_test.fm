@@ -80,19 +80,19 @@ the_cost_of_the_work_of_new_connections :: proc(t: ^testing.T) {
 	}
 	buf: [512]u8
 	arena := memory.arena_make(buf[:])
-	builder := strings.builder_make(&arena)
-	strings.builder_append_string(&builder, "quic: the work of new connections on the host: one Retry ")
-	strings.builder_append_int(&builder, retry_least / SPEED_CALLS)
-	strings.builder_append_string(&builder, " ns, one token check ")
-	strings.builder_append_int(&builder, token_least / SPEED_CALLS)
-	strings.builder_append_string(&builder, " ns, one Initial check ")
-	strings.builder_append_int(&builder, initial_least / SPEED_CALLS)
-	strings.builder_append_string(&builder, " ns; the least of ")
-	strings.builder_append_int(&builder, SPEED_BATCHES)
-	strings.builder_append_string(&builder, " batches of ")
-	strings.builder_append_int(&builder, SPEED_CALLS)
-	strings.builder_append_string(&builder, " calls\n")
-	os.write_standard_output(strings.builder_to_string(&builder))
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&builder, "quic: the work of new connections on the host: one Retry ")
+	_, _ = strings.builder_write_i64(&builder, retry_least / SPEED_CALLS)
+	_, _ = strings.builder_write_string(&builder, " ns, one token check ")
+	_, _ = strings.builder_write_i64(&builder, token_least / SPEED_CALLS)
+	_, _ = strings.builder_write_string(&builder, " ns, one Initial check ")
+	_, _ = strings.builder_write_i64(&builder, initial_least / SPEED_CALLS)
+	_, _ = strings.builder_write_string(&builder, " ns; the least of ")
+	_, _ = strings.builder_write_i64(&builder, SPEED_BATCHES)
+	_, _ = strings.builder_write_string(&builder, " batches of ")
+	_, _ = strings.builder_write_i64(&builder, SPEED_CALLS)
+	_, _ = strings.builder_write_string(&builder, " calls\n")
+	os.write_standard_output(strings.to_string(&builder))
 }
 
 // The cost of one take of the table of source ranges when it is full and
@@ -119,13 +119,13 @@ the_cost_of_a_take_on_a_full_table_of_source_ranges :: proc(t: ^testing.T) {
 	}
 	buf: [256]u8
 	arena := memory.arena_make(buf[:])
-	builder := strings.builder_make(&arena)
-	strings.builder_append_string(&builder, "measure: one take of a full table of ")
-	strings.builder_append_int(&builder, i64(SOURCE_BUDGET_CAPACITY))
-	strings.builder_append_string(&builder, " source ranges, for a new range: ")
-	strings.builder_append_int(&builder, least)
-	strings.builder_append_string(&builder, " ns\n")
-	os.write_standard_output(strings.builder_to_string(&builder))
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&builder, "measure: one take of a full table of ")
+	_, _ = strings.builder_write_i64(&builder, i64(SOURCE_BUDGET_CAPACITY))
+	_, _ = strings.builder_write_string(&builder, " source ranges, for a new range: ")
+	_, _ = strings.builder_write_i64(&builder, least)
+	_, _ = strings.builder_write_string(&builder, " ns\n")
+	os.write_standard_output(strings.to_string(&builder))
 }
 
 run_server_speed_test :: proc() -> int {

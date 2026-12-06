@@ -51,17 +51,17 @@ Model :: struct {
 	generator:             Model_Generator,
 	stoppable_calls:       bool, // The lines may wait in a call that Escape can stop.
 	// The typist and the queue of the terminal.
-	typed:                 collections.Dynamic_Array(string), // Each line with text, in the order of its Enter.
-	keys_to_type:          collections.Dynamic_Array(Model_Key),
+	typed:                 collections.Array(string), // Each line with text, in the order of its Enter.
+	keys_to_type:          collections.Array(Model_Key),
 	typed_count:           int,
 	queue:                 [MODEL_QUEUE_CAPACITY]Model_Key,
 	queue_read:            u64,
 	queue_written:         u64,
 	// The first thread.
 	running:               bool,
-	edit:                  collections.Dynamic_Array(u8),
+	edit:                  collections.Array(u8),
 	waiting:               Waiting_Keys(Model_Key, MODEL_WAITING_CAPACITY),
-	entered:               collections.Dynamic_Array(string),
+	entered:               collections.Array(string),
 	dropped:               int,
 	escapes_dropped:       int,
 	drops_that_could_stay: int,
@@ -73,7 +73,7 @@ Model :: struct {
 	history_lines:         u64,
 	// The thread that runs the lines.
 	done:                  u32,
-	ran:                   collections.Dynamic_Array(string),
+	ran:                   collections.Array(string),
 	work:                  Line_Thread_Work,
 	busy:                  int,
 	history_tried:         u64,
@@ -84,7 +84,7 @@ Model :: struct {
 
 @(private = "file")
 model_queue_push :: proc(model: ^Model) {
-	keys := collections.array_slice(&model.keys_to_type)
+	keys := collections.to_slice(&model.keys_to_type)
 	for model.typed_count < len(keys) && model.queue_written - model.queue_read < MODEL_QUEUE_CAPACITY {
 		model.queue[model.queue_written % MODEL_QUEUE_CAPACITY] = keys[model.typed_count]
 		model.queue_written += 1
@@ -111,8 +111,8 @@ model_key :: proc(model: ^Model, key: Model_Key) {
 	switch {
 	case key.enter:
 		if model.edit.count > 0 {
-			_ = collections.array_append(&model.entered, string(collections.array_slice(&model.edit)))
-			model.edit = collections.array_make(model.arena, u8)
+			_ = collections.append(&model.entered, string(collections.to_slice(&model.edit)))
+			model.edit = collections.array_make(u8, 0, memory.arena_allocator(model.arena))
 			model.history_lines += 1
 			model.stop_asked = false
 			model.running = true
@@ -121,7 +121,7 @@ model_key :: proc(model: ^Model, key: Model_Key) {
 	case key.escape:
 		// No list in this model: Escape changes nothing of the line.
 	case:
-		_ = collections.array_append(&model.edit, u8(key.character))
+		_ = collections.append(&model.edit, u8(key.character))
 	}
 }
 
@@ -151,8 +151,8 @@ model_line_thread_step :: proc(model: ^Model) {
 	switch model.work {
 	case .Run_Line:
 		model.done += 1
-		entered_slice := collections.array_slice(&model.entered)
-		_ = collections.array_append(&model.ran, entered_slice[model.done - 1])
+		entered_slice := collections.to_slice(&model.entered)
+		_ = collections.append(&model.ran, entered_slice[model.done - 1])
 		model.call_stoppable = model.stoppable_calls && model_next(&model.generator, 2) == 0
 		model.busy = 1 + int(model_next(&model.generator, 6))
 	case .History_Save:
@@ -241,25 +241,25 @@ model_first_thread_turn :: proc(model: ^Model) {
 model_run :: proc(arena: ^memory.Arena, seed: u64, stoppable_calls: bool) -> Model {
 	memory.arena_clear(arena)
 	model := Model{arena = arena, generator = {seed}, stoppable_calls = stoppable_calls}
-	model.edit = collections.array_make(arena, u8)
-	model.typed = collections.array_make(arena, string)
-	model.keys_to_type = collections.array_make(arena, Model_Key)
-	model.entered = collections.array_make(arena, string)
-	model.ran = collections.array_make(arena, string)
+	model.edit = collections.array_make(u8, 0, memory.arena_allocator(arena))
+	model.typed = collections.array_make(string, 0, memory.arena_allocator(arena))
+	model.keys_to_type = collections.array_make(Model_Key, 0, memory.arena_allocator(arena))
+	model.entered = collections.array_make(string, 0, memory.arena_allocator(arena))
+	model.ran = collections.array_make(string, 0, memory.arena_allocator(arena))
 	for line_number in 0 ..< MODEL_LINES {
-		text := collections.array_make(arena, u8)
+		text := collections.array_make(u8, 0, memory.arena_allocator(arena))
 		for _ in 0 ..< model_next(&model.generator, MODEL_LINE_TEXT) {
 			character := rune('a' + model_next(&model.generator, 26))
-			_ = collections.array_append(&text, u8(character))
-			_ = collections.array_append(&model.keys_to_type, Model_Key{character = character})
+			_ = collections.append(&text, u8(character))
+			_ = collections.append(&model.keys_to_type, Model_Key{character = character})
 		}
 		// Escape inside a line, while the line before can still run.
 		if model_next(&model.generator, 4) == 0 {
-			_ = collections.array_append(&model.keys_to_type, Model_Key{escape = true})
+			_ = collections.append(&model.keys_to_type, Model_Key{escape = true})
 		}
-		_ = collections.array_append(&model.keys_to_type, Model_Key{enter = true})
+		_ = collections.append(&model.keys_to_type, Model_Key{enter = true})
 		if text.count > 0 {
-			_ = collections.array_append(&model.typed, string(collections.array_slice(&text)))
+			_ = collections.append(&model.typed, string(collections.to_slice(&text)))
 		}
 		_ = line_number
 	}
@@ -286,8 +286,8 @@ typed_lines_all_run_in_order_through_bursts_full_queues_and_line_ends :: proc(t:
 		testing.expect(t, model.dropped == 0, "keys dropped with no call that Escape can stop")
 		testing.expect(t, model.entered.count == model.typed.count, "entered line count differs from typed count")
 		testing.expect(t, model.ran.count == model.typed.count, "ran line count differs from typed count")
-		typed_slice := collections.array_slice(&model.typed)
-		ran_slice := collections.array_slice(&model.ran)
+		typed_slice := collections.to_slice(&model.typed)
+		ran_slice := collections.to_slice(&model.ran)
 		for text, index in typed_slice {
 			if index < len(ran_slice) && ran_slice[index] != text {
 				testing.expect(t, false, "ran line differs from typed line")
@@ -310,7 +310,7 @@ a_call_that_ends_between_the_read_and_the_action_drops_no_escape :: proc(t: ^tes
 		testing.expect(t, model.escapes_dropped == 0, "Escape keys dropped")
 		testing.expect(t, model.drops_that_could_stay == 0, "keys dropped that could stay in the queue")
 		escapes_typed := 0
-		for key in collections.array_slice(&model.keys_to_type) {
+		for key in collections.to_slice(&model.keys_to_type) {
 			escapes_typed += int(key.escape)
 		}
 		testing.expect(t, escapes_typed > 0, "the model typed no Escape")
@@ -374,9 +374,9 @@ line_that_ends_before_long_burst_runs_enter_in_one_turn :: proc(t: ^testing.T) {
 		finished  = 1,
 		done      = 1,
 	}
-	model.edit = collections.array_make(&arena, u8)
-	model.entered = collections.array_make(&arena, string)
-	model.ran = collections.array_make(&arena, string)
+	model.edit = collections.array_make(u8, 0, memory.arena_allocator(&arena))
+	model.entered = collections.array_make(string, 0, memory.arena_allocator(&arena))
+	model.ran = collections.array_make(string, 0, memory.arena_allocator(&arena))
 
 	// Queue holds MODEL_WAITING_CAPACITY + 2 characters plus Enter: more than
 	// the waiting buffer can hold if running were still treated as true.
@@ -393,7 +393,7 @@ line_that_ends_before_long_burst_runs_enter_in_one_turn :: proc(t: ^testing.T) {
 	testing.expect_value(t, model.queue_read, model.queue_written)
 	testing.expect_value(t, model.entered.count, 1)
 	if model.entered.count == 1 {
-		entered_slice := collections.array_slice(&model.entered)
+		entered_slice := collections.to_slice(&model.entered)
 		testing.expect_value(t, entered_slice[0], line_text)
 	}
 	testing.expect(t, model.running)

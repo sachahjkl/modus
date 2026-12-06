@@ -691,12 +691,12 @@ link_source_view_walk :: proc(
 	total_links: ^int,
 	created_links: ^int,
 ) -> bool {
-	entries, ok := os.list_directory(arena, src_dir)
+	entries, ok := list_dir(arena, src_dir)
 	if !ok do return true
 	has_fm := false
 	has_assets := false
 	for entry in entries {
-		if entry.is_directory || strings.has_prefix(entry.name, ".") do continue
+		if entry.is_dir || strings.has_prefix(entry.name, ".") do continue
 		if is_non_test_fm(entry.name) {
 			has_fm = true
 		} else if inside_pkg && is_native_asset(entry.name) {
@@ -705,33 +705,33 @@ link_source_view_walk :: proc(
 	}
 	now_pkg := inside_pkg || has_fm
 	if has_fm || has_assets {
-		if !os.make_directory_all(dst_dir) do return false
+		if os.make_directory_all(dst_dir) != .None do return false
 		// Remove stale `.fm` links in `dst_dir` whose source disappeared.
-		if existing, list_ok := os.list_directory(arena, dst_dir); list_ok {
+		if existing, list_ok := list_dir(arena, dst_dir); list_ok {
 			for ex in existing {
-				if ex.is_directory || !strings.has_suffix(ex.name, ".fm") do continue
+				if ex.is_dir || !strings.has_suffix(ex.name, ".fm") do continue
 				if strings.has_prefix(ex.name, "modus_") || strings.has_prefix(ex.name, "mod_build_") do continue
 				still_there := false
 				for se in entries {
-					if !se.is_directory && se.name == ex.name && is_non_test_fm(se.name) {
+					if !se.is_dir && se.name == ex.name && is_non_test_fm(se.name) {
 						still_there = true
 						break
 					}
 				}
 				if !still_there {
-					p, _ := path.join(arena, dst_dir, ex.name)
-					_ = os.remove_file(p)
+					p, _ := join_path(arena, dst_dir, ex.name)
+					_ = os.remove(p)
 				}
 			}
 		}
 		for entry in entries {
-			if entry.is_directory || strings.has_prefix(entry.name, ".") do continue
+			if entry.is_dir || strings.has_prefix(entry.name, ".") do continue
 			want := is_non_test_fm(entry.name) || (inside_pkg && is_native_asset(entry.name))
 			if !want do continue
-			rel_src, _ := path.join(arena, src_dir, entry.name)
-			abs_src, _ := path.join(arena, cwd, rel_src)
-			dst_file, _ := path.join(arena, dst_dir, entry.name)
-			if !os.path_exists(dst_file) {
+			rel_src, _ := join_path(arena, src_dir, entry.name)
+			abs_src, _ := join_path(arena, cwd, rel_src)
+			dst_file, _ := join_path(arena, dst_dir, entry.name)
+			if !os.exists(dst_file) {
 				if !make_symlink(abs_src, dst_file) do return false
 				created_links^ += 1
 			}
@@ -739,10 +739,10 @@ link_source_view_walk :: proc(
 		}
 	}
 	for entry in entries {
-		if !entry.is_directory || strings.has_prefix(entry.name, ".") do continue
+		if !entry.is_dir || strings.has_prefix(entry.name, ".") do continue
 		if src_dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
-		next_src, _ := path.join(arena, src_dir, entry.name)
-		next_dst, _ := path.join(arena, dst_dir, entry.name)
+		next_src, _ := join_path(arena, src_dir, entry.name)
+		next_dst, _ := join_path(arena, dst_dir, entry.name)
 		if !link_source_view_walk(arena, cwd, next_src, next_dst, now_pkg, total_links, created_links) do return false
 	}
 	return true
@@ -752,17 +752,17 @@ link_source_view_walk :: proc(
 // directly at native `src/` (zero `formula-translate`, zero file copies).
 prepare_source_view :: proc(arena: ^memory.Arena, clean: bool) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	if !os.make_directory_all(WORK_ROOT) {
+	if os.make_directory_all(WORK_ROOT) != .None {
 		err_str("modustool: cannot create work root\n")
 		return false
 	}
-	cwd, cwd_ok := os.current_working_directory(arena)
-	if !cwd_ok {
+	cwd, cwd_err := os.working_directory(memory.arena_allocator(arena))
+	if cwd_err != .None {
 		err_str("modustool: cannot read current working directory\n")
 		return false
 	}
-	if os.is_directory("resources") {
-		abs_res, _ := path.join(arena, cwd, "resources")
+	if os.is_dir("resources") {
+		abs_res, _ := join_path(arena, cwd, "resources")
 		_ = make_symlink(abs_res, WORK_ROOT + "/resources")
 	}
 	if clean {
@@ -771,7 +771,7 @@ prepare_source_view :: proc(arena: ^memory.Arena, clean: bool) -> bool {
 			return false
 		}
 	}
-	if !os.make_directory_all(WORK_SRC_VIEW) {
+	if os.make_directory_all(WORK_SRC_VIEW) != .None {
 		err_str("modustool: cannot create source view\n")
 		return false
 	}
@@ -787,8 +787,7 @@ prepare_source_view :: proc(arena: ^memory.Arena, clean: bool) -> bool {
 	}
 	if created_links > 0 {
 		elapsed := os.monotonic_nanoseconds() - t0
-		args := [3]format.Value{format.value(created_links), format.value(total_links), format.value(format_duration_ms(arena, elapsed))}
-		out_fmt(arena, "modustool: [SRC] zero-copy non-test view ready ({} linked / {} native .fm) in {}\n", args[:])
+		out_fmt(arena, "modustool: [SRC] zero-copy non-test view ready ({} linked / {} native .fm) in {}\n", created_links, total_links, format_duration_ms(arena, elapsed))
 	}
 	return true
 }
@@ -821,9 +820,9 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	}
 
 	kern_dir := work_dir_override if len(work_dir_override) > 0 else WORK_KERNEL_DIR
-	obj_dir, _ := path.join(arena, kern_dir, "objects")
+	obj_dir, _ := join_path(arena, kern_dir, "objects")
 	_ = remove_all(obj_dir)
-	if !os.make_directory_all(obj_dir) {
+	if os.make_directory_all(obj_dir) != .None {
 		err_str("modustool: cannot create kernel objects folder\n")
 		return stats
 	}
@@ -836,28 +835,28 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 
 	// 1. Compile `src/modulus` with Formula (`--no-simd`).
 	t_fm := os.monotonic_nanoseconds()
-	cmd := collections.array_make(arena, string)
-	_ = collections.array_append(&cmd, "--no-simd")
-	if release do _ = collections.array_append(&cmd, "--release")
+	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&cmd, "--no-simd")
+	if release do _ = collections.append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "std=")
-		_ = strings.builder_append_string(&b, tc.formula_library)
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "std=")
+		_ = sb_append_str(&b, tc.formula_library)
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, strings.to_string(&b))
 	}
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "TARGET_OS=Freestanding")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "TEST_BUILD_CHECKS_LOCK_ORDER=false")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "TEST_BUILD_CHECKS_FRAME_SUMS=false")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "TEST_BUILD_CHECKS_PLACEMENT=false")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "KERNEL_EDGE_COUNTERS=false")
-	_ = collections.array_append(&cmd, "--out"); _ = collections.array_append(&cmd, obj_dir)
-	_ = collections.array_append(&cmd, "build"); _ = collections.array_append(&cmd, kernel_build_file)
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TARGET_OS=Freestanding")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TEST_BUILD_CHECKS_LOCK_ORDER=false")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TEST_BUILD_CHECKS_FRAME_SUMS=false")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TEST_BUILD_CHECKS_PLACEMENT=false")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "KERNEL_EDGE_COUNTERS=false")
+	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, obj_dir)
+	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, kernel_build_file)
 
-	fres, fran := os.run_process_capture(arena, tc.formula_bin, collections.array_slice(&cmd))
+	fres, fran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	stats.formula_ns = os.monotonic_nanoseconds() - t_fm
 	if !fran || fres.exit_code != 0 {
 		err_str("modustool: Formula kernel compile failed:\n")
@@ -868,18 +867,18 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 
 	// 2. Assemble `src/modulus/processor.asm` and `src/runtime/memory.asm -DWITHOUT_VECTOR_REGISTERS`.
 	t_link := os.monotonic_nanoseconds()
-	proc_obj, _ := path.join(arena, obj_dir, "processor.asm.o")
-	mem_obj, _ := path.join(arena, obj_dir, "memory.asm.o")
-	kern_obj, _ := path.join(arena, obj_dir, "kernel_formula.o")
+	proc_obj, _ := join_path(arena, obj_dir, "processor.asm.o")
+	mem_obj, _ := join_path(arena, obj_dir, "memory.asm.o")
+	kern_obj, _ := join_path(arena, obj_dir, "kernel_formula.o")
 	nasm1 := [5]string{"-f", "elf64", "-o", proc_obj, "src/modulus/processor.asm"}
-	n1, n1_ok := os.run_process_capture(arena, tc.nasm_bin, nasm1[:])
+	n1, n1_ok := run_capture(arena, tc.nasm_bin, nasm1[:])
 	if !n1_ok || n1.exit_code != 0 {
 		err_str("modustool: nasm failed on src/modulus/processor.asm\n")
 		if len(n1.stderr_bytes) > 0 do err_str(transmute(string)n1.stderr_bytes)
 		return stats
 	}
 	nasm2 := [6]string{"-f", "elf64", "-DWITHOUT_VECTOR_REGISTERS", "-o", mem_obj, "src/runtime/memory.asm"}
-	n2, n2_ok := os.run_process_capture(arena, tc.nasm_bin, nasm2[:])
+	n2, n2_ok := run_capture(arena, tc.nasm_bin, nasm2[:])
 	if !n2_ok || n2.exit_code != 0 {
 		err_str("modustool: nasm failed on src/runtime/memory.asm\n")
 		if len(n2.stderr_bytes) > 0 do err_str(transmute(string)n2.stderr_bytes)
@@ -887,23 +886,23 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	}
 
 	// 3. Link `kernel_formula.o` + `processor.asm.o` + `memory.asm.o` with `ld.lld`.
-	ver_script, _ := path.join(arena, kern_dir, "exports.version")
+	ver_script, _ := join_path(arena, kern_dir, "exports.version")
 	if !write_text_file(ver_script, "{ global: entry; local: *; };\n") {
 		err_str("modustool: cannot write exports.version\n")
 		return stats
 	}
-	linked_elf, _ := path.join(arena, kern_dir, "linked.elf")
-	vs_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&vs_b, "--version-script=")
-	_ = strings.builder_append_string(&vs_b, ver_script)
+	linked_elf, _ := join_path(arena, kern_dir, "linked.elf")
+	vs_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&vs_b, "--version-script=")
+	_ = sb_append_str(&vs_b, ver_script)
 	lld_args := [15]string{
 		"-shared", "-nostdlib", "-Bsymbolic", "--gc-sections", "--build-id=none",
 		"-z", "now", "-z", "relro",
-		strings.builder_to_string(&vs_b),
+		strings.to_string(&vs_b),
 		"-o", linked_elf,
 		kern_obj, proc_obj, mem_obj,
 	}
-	lres, lran := os.run_process_capture(arena, tc.lld_bin, lld_args[:])
+	lres, lran := run_capture(arena, tc.lld_bin, lld_args[:])
 	stats.link_ns = os.monotonic_nanoseconds() - t_link
 	if !lran || lres.exit_code != 0 {
 		err_str("modustool: ld.lld failed linking kernel:\n")
@@ -915,7 +914,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	t_simd := os.monotonic_nanoseconds()
 	simd_mark := memory.arena_mark(arena)
 	od_args := [4]string{"-d", "--no-show-raw-insn", "--x86-asm-syntax=att", linked_elf}
-	ores, oran := os.run_process_capture(arena, tc.objdump_bin, od_args[:])
+	ores, oran := run_capture(arena, tc.objdump_bin, od_args[:])
 	if !oran || ores.exit_code != 0 {
 		memory.arena_reset(arena, simd_mark)
 		err_str("modustool: llvm-objdump failed on linked.elf\n")
@@ -927,14 +926,12 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	stats.insns_refused = len(vc.refused)
 	if len(vc.refused) > 0 || len(vc.problems) > 0 {
 		for p in vc.problems {
-			a := [1]format.Value{format.value(p)}
-			err_fmt(arena, "  SIMD check problem: {}\n", a[:])
+			err_fmt(arena, "  SIMD check problem: {}\n", p)
 		}
 		limit := len(vc.refused)
 		if limit > 20 do limit = 20
 		for i in 0 ..< limit {
-			a := [2]format.Value{format.value(vc.refused[i].procedure), format.value(vc.refused[i].instruction)}
-			err_fmt(arena, "  FORBIDDEN vector insn in {}: {}\n", a[:])
+			err_fmt(arena, "  FORBIDDEN vector insn in {}: {}\n", vc.refused[i].procedure, vc.refused[i].instruction)
 		}
 		memory.arena_reset(arena, simd_mark)
 		err_str("modustool: kernel failed 0-SIMD/x87 verification\n")
@@ -944,15 +941,14 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 
 	// 5. Convert linked.elf -> v9 `kernel.module` in pure Formula & validate.
 	t_conv := os.monotonic_nanoseconds()
-	elf_bytes, elf_ok := os.read_entire_file(arena, linked_elf)
+	elf_bytes, elf_ok := read_file_bytes(arena, linked_elf)
 	if !elf_ok {
 		err_str("modustool: cannot read linked.elf\n")
 		return stats
 	}
 	mod_bytes, cerr := elf_to_v9_kernel_module(arena, elf_bytes)
 	if len(cerr) > 0 {
-		a := [1]format.Value{format.value(cerr)}
-		err_fmt(arena, "modustool: ELF -> v9 kernel.module conversion failed: {}\n", a[:])
+		err_fmt(arena, "modustool: ELF -> v9 kernel.module conversion failed: {}\n", cerr)
 		return stats
 	}
 	hdr_info, verr := validate_v9_module(mod_bytes)
@@ -960,8 +956,8 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 		err_str("modustool: kernel.module failed v9 header validation\n")
 		return stats
 	}
-	out_path, _ := path.join(arena, kern_dir, "kernel.module")
-	if !os.write_entire_file(out_path, mod_bytes) {
+	out_path, _ := join_path(arena, kern_dir, "kernel.module")
+	if os.write_entire_file(out_path, mod_bytes) != .None {
 		err_str("modustool: cannot write kernel.module\n")
 		return stats
 	}
@@ -972,18 +968,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	stats.module_bytes = len(mod_bytes)
 	stats.blake3_prefix = blake3_short_hex(arena, mod_bytes)
 
-	pargs := [9]format.Value{
-		format.value(len(mod_bytes)),
-		format.value(int(hdr_info.segment_count)),
-		format.value(int(hdr_info.rebase_count)),
-		format.value(vc.instructions),
-		format.value(stats.blake3_prefix),
-		format.value(format_duration_ms(arena, stats.total_ns)),
-		format.value(format_duration_ms(arena, stats.formula_ns)),
-		format.value(format_duration_ms(arena, stats.link_ns)),
-		format.value(format_duration_ms(arena, stats.simd_check_ns)),
-	}
-	out_fmt(arena, "modustool: [PASS] kernel.module: {} bytes ({} segs, {} rebases, {} insns scanned, 0 forbidden SIMD, blake3={}) in {} [formula {}, nasm+lld {}, simd-check {}]\n", pargs[:])
+	out_fmt(arena, "modustool: [PASS] kernel.module: {} bytes ({} segs, {} rebases, {} insns scanned, 0 forbidden SIMD, blake3={}) in {} [formula {}, nasm+lld {}, simd-check {}]\n", len(mod_bytes), int(hdr_info.segment_count), int(hdr_info.rebase_count), vc.instructions, stats.blake3_prefix, format_duration_ms(arena, stats.total_ns), format_duration_ms(arena, stats.formula_ns), format_duration_ms(arena, stats.link_ns), format_duration_ms(arena, stats.simd_check_ns))
 	return stats
 }
 
@@ -1019,7 +1004,7 @@ ensure_boot_system_key :: proc(arena: ^memory.Arena, key_path: string) -> bool {
 	}
 	// Key number 1 (little-endian u64) matching `resources/keys/key_numbers`.
 	write_u64_le(buf[:], 32, 1)
-	return os.write_entire_file(key_path, buf[:])
+	return os.write_entire_file(key_path, buf[:]) == .None
 }
 
 Boot_Build_Stats :: struct {
@@ -1046,7 +1031,7 @@ build_boot_formula :: proc(
 		return stats
 	}
 	boot_out_dir := out_dir_override if len(out_dir_override) > 0 else WORK_BOOT_DIR
-	if !os.make_directory_all(boot_out_dir) {
+	if os.make_directory_all(boot_out_dir) != .None {
 		err_str("modustool: cannot create boot work folder\n")
 		return stats
 	}
@@ -1057,7 +1042,7 @@ build_boot_formula :: proc(
 		return stats
 	}
 
-	sys_key_path, _ := path.join(arena, boot_out_dir, "system_key.bin")
+	sys_key_path, _ := join_path(arena, boot_out_dir, "system_key.bin")
 	if !ensure_boot_system_key(arena, sys_key_path) {
 		err_str("modustool: cannot write system_key.bin from resources/keys/test_signing_key.public\n")
 		return stats
@@ -1070,7 +1055,7 @@ build_boot_formula :: proc(
 		} else if is_regular_file("build/modules/kernel.module") {
 			kpath = "build/modules/kernel.module"
 		} else {
-			kpath, _ = path.join(arena, boot_out_dir, "placeholder_kernel.module")
+			kpath, _ = join_path(arena, boot_out_dir, "placeholder_kernel.module")
 			placeholder: [64]u8
 			_ = os.write_entire_file(kpath, placeholder[:])
 		}
@@ -1080,7 +1065,7 @@ build_boot_formula :: proc(
 	if len(bimg_path) == 0 {
 		bimg_path = "build/boot.image"
 		if !is_regular_file(bimg_path) {
-			bimg_path, _ = path.join(arena, boot_out_dir, "boot_placeholder.image")
+			bimg_path, _ = join_path(arena, boot_out_dir, "boot_placeholder.image")
 			placeholder: [64]u8
 			_ = os.write_entire_file(bimg_path, placeholder[:])
 		}
@@ -1090,46 +1075,46 @@ build_boot_formula :: proc(
 	// `build/tool/work/src/boot` (5 levels deep from repo root).
 	to_root :: "../../../../../"
 
-	cmd := collections.array_make(arena, string)
-	if release do _ = collections.array_append(&cmd, "--release")
+	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
+	if release do _ = collections.append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "std=")
-		_ = strings.builder_append_string(&b, tc.formula_library)
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "std=")
+		_ = sb_append_str(&b, tc.formula_library)
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, strings.to_string(&b))
 	}
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "TARGET_OS=Freestanding")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "SELF_TEST=0")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TARGET_OS=Freestanding")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "SELF_TEST=0")
 	{
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "KERNEL_MODULE=")
-		_ = strings.builder_append_string(&b, to_root)
-		_ = strings.builder_append_string(&b, kpath)
-		_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, strings.builder_to_string(&b))
-	}
-	{
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "BOOT_IMAGE=")
-		_ = strings.builder_append_string(&b, to_root)
-		_ = strings.builder_append_string(&b, bimg_path)
-		_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "KERNEL_MODULE=")
+		_ = sb_append_str(&b, to_root)
+		_ = sb_append_str(&b, kpath)
+		_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, strings.to_string(&b))
 	}
 	{
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "SYSTEM_KEY=")
-		_ = strings.builder_append_string(&b, to_root)
-		_ = strings.builder_append_string(&b, sys_key_path)
-		_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "BOOT_IMAGE=")
+		_ = sb_append_str(&b, to_root)
+		_ = sb_append_str(&b, bimg_path)
+		_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, strings.to_string(&b))
 	}
-	_ = collections.array_append(&cmd, "--out"); _ = collections.array_append(&cmd, boot_out_dir)
-	_ = collections.array_append(&cmd, "build"); _ = collections.array_append(&cmd, boot_build_file)
+	{
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "SYSTEM_KEY=")
+		_ = sb_append_str(&b, to_root)
+		_ = sb_append_str(&b, sys_key_path)
+		_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, strings.to_string(&b))
+	}
+	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, boot_out_dir)
+	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, boot_build_file)
 
-	res, ran := os.run_process_capture(arena, tc.formula_bin, collections.array_slice(&cmd))
+	res, ran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || res.exit_code != 0 {
 		err_str("modustool: Formula boot compile failed:\n")
 		if len(res.stderr_bytes) > 0 do err_str(transmute(string)res.stderr_bytes)
@@ -1137,9 +1122,9 @@ build_boot_formula :: proc(
 		return stats
 	}
 
-	efi_path, _ := path.join(arena, boot_out_dir, "BOOTX64.EFI")
+	efi_path, _ := join_path(arena, boot_out_dir, "BOOTX64.EFI")
 	efi_mark := memory.arena_mark(arena)
-	efi_bytes, read_ok := os.read_entire_file(arena, efi_path)
+	efi_bytes, read_ok := read_file_bytes(arena, efi_path)
 	if !read_ok || len(efi_bytes) < 0x400 || efi_bytes[0] != 'M' || efi_bytes[1] != 'Z' {
 		memory.arena_reset(arena, efi_mark)
 		err_str("modustool: generated BOOTX64.EFI is missing valid MZ/PE32+ header\n")
@@ -1165,12 +1150,7 @@ build_boot_formula :: proc(
 		stats.blake3_prefix = "0000000000000000"
 	}
 
-	pargs := [3]format.Value{
-		format.value(efi_len),
-		format.value(stats.blake3_prefix),
-		format.value(format_duration_ms(arena, stats.total_ns)),
-	}
-	out_fmt(arena, "modustool: [PASS] BOOTX64.EFI: {} bytes (PE32+ AMD64, blake3={}) in {}\n", pargs[:])
+	out_fmt(arena, "modustool: [PASS] BOOTX64.EFI: {} bytes (PE32+ AMD64, blake3={}) in {}\n", efi_len, stats.blake3_prefix, format_duration_ms(arena, stats.total_ns))
 	return stats
 }
 
@@ -1196,10 +1176,10 @@ Module_Compile_Result :: struct {
 
 @(private)
 module_has_asm_files :: proc(arena: ^memory.Arena, folder: string) -> bool {
-	entries, ok := os.list_directory(arena, folder)
+	entries, ok := list_dir(arena, folder)
 	if !ok do return false
 	for e in entries {
-		if !e.is_directory && strings.has_suffix(e.name, ".asm") do return true
+		if !e.is_dir && strings.has_suffix(e.name, ".asm") do return true
 	}
 	return false
 }
@@ -1213,24 +1193,24 @@ is_ident_char :: proc "contextless" (ch: u8) -> bool {
 // and `entry :: proc` definitions so we can emit v9 module exports without Odin AST.
 @(private)
 scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovered_Export {
-	arr := collections.array_make(arena, Discovered_Export)
-	entries, ok := os.list_directory(arena, folder)
+	arr := collections.array_make(Discovered_Export, 0, memory.arena_allocator(arena))
+	entries, ok := list_dir(arena, folder)
 	if !ok do return nil
 
-	has_export :: proc(arr: ^collections.Dynamic_Array(Discovered_Export), link: string) -> bool {
-		for item in collections.array_slice(arr) {
+	has_export :: proc(arr: ^collections.Array(Discovered_Export), link: string) -> bool {
+		for item in collections.to_slice(arr) {
 			if item.link_name == link do return true
 		}
 		return false
 	}
 
 	for entry in entries {
-		if entry.is_directory || !is_non_test_fm(entry.name) do continue
-		fpath, _ := path.join(arena, folder, entry.name)
+		if entry.is_dir || !is_non_test_fm(entry.name) do continue
+		fpath, _ := join_path(arena, folder, entry.name)
 		text, tok := read_text_file(arena, fpath)
 		if !tok do continue
 
-		lines, lok := strings.split_byte(arena, text, '\n')
+		lines, lok := split_by_byte(arena, text, '\n')
 		if !lok do continue
 
 		pending_export := false
@@ -1276,10 +1256,10 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 							if !has_export(&arr, link) {
 								cl_link, _ := memory.arena_clone_string(arena, link)
 								cl_proc, _ := memory.arena_clone_string(arena, pname)
-								_ = collections.array_append(&arr, Discovered_Export{link_name = cl_link, proc_name = cl_proc})
+								_ = collections.append(&arr, Discovered_Export{link_name = cl_link, proc_name = cl_proc})
 							}
 						} else if pname == "entry" && !has_export(&arr, "entry") {
-							_ = collections.array_append(&arr, Discovered_Export{link_name = "entry", proc_name = "entry"})
+							_ = collections.append(&arr, Discovered_Export{link_name = "entry", proc_name = "entry"})
 						}
 					}
 				}
@@ -1288,7 +1268,7 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 			pending_link = ""
 		}
 	}
-	return collections.array_slice(&arr)
+	return collections.to_slice(&arr)
 }
 
 @(private)
@@ -1416,7 +1396,7 @@ extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -
 	}
 	if open_idx < 0 do return "", false
 	depth := 0
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	j := open_idx + 1
 	for j < len(text) {
 		ch := text[j]
@@ -1426,15 +1406,15 @@ extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -
 		}
 		if ch == '{' {
 			depth += 1
-			_ = strings.builder_append_byte(&b, ch)
+			_ = sb_append_byte(&b, ch)
 		} else if ch == '}' {
 			if depth == 0 {
-				return strings.builder_to_string(&b), true
+				return strings.to_string(&b), true
 			}
 			depth -= 1
-			_ = strings.builder_append_byte(&b, ch)
+			_ = sb_append_byte(&b, ch)
 		} else {
-			_ = strings.builder_append_byte(&b, ch)
+			_ = sb_append_byte(&b, ch)
 		}
 		j += 1
 	}
@@ -1442,24 +1422,24 @@ extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -
 }
 
 @(private)
-resolve_budget_atom :: proc(consts: ^collections.Hash_Map(string, u64), raw: string) -> (val: u64, ok: bool) {
+resolve_budget_atom :: proc(consts: ^collections.Map(string, u64), raw: string) -> (val: u64, ok: bool) {
 	s := strings.trim_space(raw)
 	if len(s) == 0 do return 0, false
 	if v, pok := parse_u64_literal(s); pok do return v, true
-	return collections.map_get(consts, s)
+	return collections.get(consts, s)
 }
 
 @(private)
 module_has_root_ring_grant :: proc(arena: ^memory.Arena, mod_name: string) -> bool {
 	text, ok := read_text_file(arena, "src/modules/system/root/start_grant_sets.fm")
 	if !ok do return false
-	lines, lok := strings.split_byte(arena, text, '\n')
+	lines, lok := split_by_byte(arena, text, '\n')
 	if !lok do return false
-	needle_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&needle_b, "name = \"")
-	_ = strings.builder_append_string(&needle_b, mod_name)
-	_ = strings.builder_append_byte(&needle_b, '"')
-	needle := strings.builder_to_string(&needle_b)
+	needle_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&needle_b, "name = \"")
+	_ = sb_append_str(&needle_b, mod_name)
+	_ = sb_append_byte(&needle_b, '"')
+	needle := strings.to_string(&needle_b)
 	for line in lines {
 		code := strip_line_comment(line)
 		if !strings.contains(code, needle) do continue
@@ -1474,21 +1454,21 @@ module_has_root_ring_grant :: proc(arena: ^memory.Arena, mod_name: string) -> bo
 // MODULE_START_OBJECTS, MODULE_START_BUDGETS, and derived wiring usage.
 scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: string) -> Module_Floor_Spec {
 	spec: Module_Floor_Spec
-	entries, ok := os.list_directory(arena, folder)
+	entries, ok := list_dir(arena, folder)
 	if !ok do return spec
 
-	consts := collections.map_make(arena, string, u64, collections.hash_string, collections.equal_string)
-	sources := collections.array_make(arena, string)
+	consts := collections.map_make(string, u64, 0, memory.arena_allocator(arena))
+	sources := collections.array_make(string, 0, memory.arena_allocator(arena))
 
 	// Pass 1: read all non-test `.fm` sources and collect package-level integer literal constants.
 	for entry in entries {
-		if entry.is_directory || !is_non_test_fm(entry.name) do continue
-		fpath, _ := path.join(arena, folder, entry.name)
+		if entry.is_dir || !is_non_test_fm(entry.name) do continue
+		fpath, _ := join_path(arena, folder, entry.name)
 		text, tok := read_text_file(arena, fpath)
 		if !tok do continue
-		_ = collections.array_append(&sources, text)
+		_ = collections.append(&sources, text)
 
-		lines, lok := strings.split_byte(arena, text, '\n')
+		lines, lok := split_by_byte(arena, text, '\n')
 		if !lok do continue
 		for line in lines {
 			if len(line) == 0 || line[0] == ' ' || line[0] == '\t' do continue
@@ -1508,17 +1488,17 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: s
 			if !valid_ident do continue
 			if v, pok := parse_u64_literal(rhs); pok {
 				cl_k, _ := memory.arena_clone_string(arena, lhs)
-				_ = collections.map_set(&consts, cl_k, v)
+				_ = collections.set(&consts, cl_k, v)
 			}
 		}
 	}
 
-	start_objs := collections.array_make(arena, u64)
-	start_buds := collections.array_make(arena, u64)
+	start_objs := collections.array_make(u64, 0, memory.arena_allocator(arena))
+	start_buds := collections.array_make(u64, 0, memory.arena_allocator(arena))
 	uses_wire := false
 
 	// Pass 2: parse MODULE_BUDGET, MODULE_START_OBJECTS, MODULE_START_BUDGETS, and Wire calls.
-	for text in collections.array_slice(&sources) {
+	for text in collections.to_slice(&sources) {
 		if strings.contains(text, "Root_Command.Wire") ||
 		   strings.contains(text, "Wire_Step.List_Page") ||
 		   strings.contains(text, "Wire_Step.Apply") ||
@@ -1536,7 +1516,7 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: s
 				if strings.has_prefix(line, "MODULE_BUDGET") &&
 				   len(line) > len("MODULE_BUDGET") && !is_ident_char(line[len("MODULE_BUDGET")]) {
 					if body, bok := extract_brace_body(arena, text, pos); bok {
-						items, iok := strings.split_byte(arena, body, ',')
+						items, iok := split_by_byte(arena, body, ',')
 						if iok {
 							for item in items {
 								it := strings.trim_space(item)
@@ -1564,11 +1544,11 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: s
 				} else if strings.has_prefix(line, "MODULE_START_OBJECTS") &&
 				   len(line) > len("MODULE_START_OBJECTS") && !is_ident_char(line[len("MODULE_START_OBJECTS")]) {
 					if body, bok := extract_brace_body(arena, text, pos); bok {
-						items, iok := strings.split_byte(arena, body, ',')
+						items, iok := split_by_byte(arena, body, ',')
 						if iok {
 							for item in items {
 								if val, vok := resolve_budget_atom(&consts, item); vok {
-									_ = collections.array_append(&start_objs, val)
+									_ = collections.append(&start_objs, val)
 								}
 							}
 						}
@@ -1576,11 +1556,11 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: s
 				} else if strings.has_prefix(line, "MODULE_START_BUDGETS") &&
 				   len(line) > len("MODULE_START_BUDGETS") && !is_ident_char(line[len("MODULE_START_BUDGETS")]) {
 					if body, bok := extract_brace_body(arena, text, pos); bok {
-						items, iok := strings.split_byte(arena, body, ',')
+						items, iok := split_by_byte(arena, body, ',')
 						if iok {
 							for item in items {
 								if val, vok := resolve_budget_atom(&consts, item); vok {
-									_ = collections.array_append(&start_buds, val)
+									_ = collections.append(&start_buds, val)
 								}
 							}
 						}
@@ -1591,8 +1571,8 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: s
 		}
 	}
 
-	spec.start_objects = collections.array_slice(&start_objs)
-	spec.start_budgets = collections.array_slice(&start_buds)
+	spec.start_objects = collections.to_slice(&start_objs)
+	spec.start_budgets = collections.to_slice(&start_buds)
 	if spec.wiring_pages == 0 && uses_wire && module_has_root_ring_grant(arena, mod_name) {
 		spec.wiring_derived = true
 	}
@@ -1610,13 +1590,13 @@ read_module_cost_info :: proc(arena: ^memory.Arena, file: []u8) -> (cost: Module
 	seg_cnt := read_u32_le(file, entry_pos + 8)
 	seg_rsz := read_u32_le(file, entry_pos + 12)
 	if seg_cnt <= 1 || seg_rsz < 36 do return cost, true
-	segs := collections.array_make(arena, u64)
+	segs := collections.array_make(u64, 0, memory.arena_allocator(arena))
 	for i in u32(1) ..< seg_cnt {
 		pos := int(seg_off + u64(i) * u64(seg_rsz))
 		m_sz := read_u64_le(file, pos + 24)
-		_ = collections.array_append(&segs, m_sz / MODULE_PAGE_SIZE)
+		_ = collections.append(&segs, m_sz / MODULE_PAGE_SIZE)
 	}
-	cost.segment_pages = collections.array_slice(&segs)
+	cost.segment_pages = collections.to_slice(&segs)
 	return cost, true
 }
 
@@ -1626,44 +1606,44 @@ collect_transitive_import_costs :: proc(
 	desc: Module_Desc,
 	modules_out: string,
 	all_results: []Module_Compile_Result,
-	name_to_idx: ^collections.Hash_Map(string, int),
+	name_to_idx: ^collections.Map(string, int),
 ) -> []Module_Cost_Info {
-	names := collections.array_make(arena, string)
+	names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for imp in desc.imports {
-		if imp != desc.name do _ = collections.array_append(&names, imp)
+		if imp != desc.name do _ = collections.append(&names, imp)
 	}
 	for walked := 0; walked < names.count; walked += 1 {
-		cur_name := collections.array_slice(&names)[walked]
-		if idx, found := collections.map_get(name_to_idx, cur_name); found {
+		cur_name := collections.to_slice(&names)[walked]
+		if idx, found := collections.get(name_to_idx, cur_name); found {
 			for inner in all_results[idx].desc.imports {
 				if inner == desc.name do continue
 				seen := false
-				for existing in collections.array_slice(&names) {
+				for existing in collections.to_slice(&names) {
 					if existing == inner {
 						seen = true
 						break
 					}
 				}
-				if !seen do _ = collections.array_append(&names, inner)
+				if !seen do _ = collections.append(&names, inner)
 			}
 		}
 	}
-	costs := collections.array_make(arena, Module_Cost_Info)
-	for name in collections.array_slice(&names) {
-		mb := strings.builder_make(arena)
-		_ = strings.builder_append_string(&mb, modules_out)
-		_ = strings.builder_append_byte(&mb, '/')
-		_ = strings.builder_append_string(&mb, name)
-		_ = strings.builder_append_byte(&mb, '/')
-		_ = strings.builder_append_string(&mb, name)
-		_ = strings.builder_append_string(&mb, ".module")
-		if bytes, rok := os.read_entire_file(arena, strings.builder_to_string(&mb)); rok {
+	costs := collections.array_make(Module_Cost_Info, 0, memory.arena_allocator(arena))
+	for name in collections.to_slice(&names) {
+		mb := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&mb, modules_out)
+		_ = sb_append_byte(&mb, '/')
+		_ = sb_append_str(&mb, name)
+		_ = sb_append_byte(&mb, '/')
+		_ = sb_append_str(&mb, name)
+		_ = sb_append_str(&mb, ".module")
+		if bytes, rok := read_file_bytes(arena, strings.to_string(&mb)); rok {
 			if c, cok := read_module_cost_info(arena, bytes); cok {
-				_ = collections.array_append(&costs, c)
+				_ = collections.append(&costs, c)
 			}
 		}
 	}
-	return collections.array_slice(&costs)
+	return collections.to_slice(&costs)
 }
 
 // Generates a self-contained Formula `#run` build file for one Modus module.
@@ -1681,39 +1661,37 @@ generate_module_build_fm :: proc(
 	for exp in exports {
 		if exp.link_name == "entry" do has_entry = true
 	}
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/module_image\"\nmodule :: #import \"modus:contract/module\"\nwriter :: #import \"modus:contract/module_file_writer\"\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/module_image\"\nmodule :: #import \"modus:contract/module\"\nwriter :: #import \"modus:contract/module_file_writer\"\n")
 	if has_entry {
-		_ = strings.builder_append_string(&b, "op :: #import \"modus:contract/operation\"\n#import \"modus:contract/ring\"\n#import \"modus:contract/scale_factor\"\n")
+		_ = sb_append_str(&b, "op :: #import \"modus:contract/operation\"\n#import \"modus:contract/ring\"\n#import \"modus:contract/scale_factor\"\n")
 	}
-	_ = strings.builder_append_string(&b, "\n#run build()\n\n")
-	_ = strings.builder_append_string(&b, MODULE_RUNTIME_PRELUDE_FM)
-	_ = strings.builder_append_string(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, ")
+	_ = sb_append_str(&b, "\n#run build()\n\n")
+	_ = sb_append_str(&b, MODULE_RUNTIME_PRELUDE_FM)
+	_ = sb_append_str(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, ")
 	_ = append_quoted_literal(&b, rel_src)
-	_ = strings.builder_append_string(&b, "))\n\traw_image := compiler.output_image(w)\n\trodata := compiler.output_rodata_start(w)\n\tdata := compiler.output_data_start(w)\n\tplaces := compiler.output_rebases(w)\n\timage_bytes := compiler.bytes_new(len(raw_image))\n\tcopy(image_bytes, raw_image)\n\trebases_bytes := compiler.bytes_new(8 * len(places))\n\trebases := ([^]u64)(raw_data(rebases_bytes))[:len(places)]\n\tfor place, index in places do rebases[index] = u64(place)\n\tsort_u64(rebases)\n\tcursor := module_image.pages_round(u64(len(image_bytes)))\n")
+	_ = sb_append_str(&b, "))\n\traw_image := compiler.output_image(w)\n\trodata := compiler.output_rodata_start(w)\n\tdata := compiler.output_data_start(w)\n\tplaces := compiler.output_rebases(w)\n\timage_bytes := compiler.bytes_new(len(raw_image))\n\tcopy(image_bytes, raw_image)\n\trebases_bytes := compiler.bytes_new(8 * len(places))\n\trebases := ([^]u64)(raw_data(rebases_bytes))[:len(places)]\n\tfor place, index in places do rebases[index] = u64(place)\n\tsort_u64(rebases)\n\tcursor := module_image.pages_round(u64(len(image_bytes)))\n")
 
 	// Emit inter-module import table & RIP-relative import slots if this module has imports.
 	if len(dep_results) > 0 {
-		hargs := [1]format.Value{format.value(len(dep_results))}
-		_ = format.write_template(&b, "\timport_hashes := [{}][module.HASH_SIZE]u8{{\n", hargs[:])
+		_, _ = format.write(&b, "\timport_hashes := [{}][module.HASH_SIZE]u8{{\n", len(dep_results))
 		for dep in dep_results {
-			_ = strings.builder_append_string(&b, "\t\t{")
+			_ = sb_append_str(&b, "\t\t{")
 			for byte_idx in 0 ..< 32 {
-				if byte_idx > 0 do _ = strings.builder_append_string(&b, ", ")
-				_ = strings.builder_append_string(&b, "0x")
-				_ = strings.builder_append_hex(&b, u64(dep.hash[byte_idx]), false, 2)
+				if byte_idx > 0 do _ = sb_append_str(&b, ", ")
+				_ = sb_append_str(&b, "0x")
+				_, _ = strings.builder_write_hex(&b, u64(dep.hash[byte_idx]), 2, false)
 			}
-			_ = strings.builder_append_string(&b, "},\n")
+			_ = sb_append_str(&b, "},\n")
 		}
-		_ = strings.builder_append_string(&b, "\t}\n")
+		_ = sb_append_str(&b, "\t}\n")
 
 		total_slots := 0
 		for dep in dep_results {
 			total_slots += len(dep.exports)
 		}
 		if total_slots < 1 do total_slots = 1
-		sargs := [1]format.Value{format.value(total_slots)}
-		_ = format.write_template(&b, "\tslots_buffer: [{}]module.Import_Slot\n\tslots_count := 0\n\tslots_base := cursor\n", sargs[:])
+		_, _ = format.write(&b, "\tslots_buffer: [{}]module.Import_Slot\n\tslots_count := 0\n\tslots_base := cursor\n", total_slots)
 		for dep_idx in 0 ..< len(dep_results) {
 			dep := dep_results[dep_idx]
 			for exp_idx in 0 ..< len(dep.exports) {
@@ -1727,25 +1705,24 @@ generate_module_build_fm :: proc(
 				case "execute_draw_table_in_rectangles_20": alias = "module_execute_draw_table_in_rectangles"
 				case "draw_table_to_venus_20":              alias = "module_draw_table_to_venus"
 				case:
-					ab := strings.builder_make(arena)
-					_ = strings.builder_append_string(&ab, "module_")
-					_ = strings.builder_append_string(&ab, exp.link_name)
-					alias = strings.builder_to_string(&ab)
+					ab := strings.builder_make(0, memory.arena_allocator(arena))
+					_ = sb_append_str(&ab, "module_")
+					_ = sb_append_str(&ab, exp.link_name)
+					alias = strings.to_string(&ab)
 				}
-				_ = strings.builder_append_string(&b, "\t{\n\t\tslot_assigned := false\n\t\tslot_offset := u64(0)\n\t\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\t\tif compiler.procedure_size(w, p_idx) == 6 && (compiler.procedure_name(w, p_idx) == ")
+				_ = sb_append_str(&b, "\t{\n\t\tslot_assigned := false\n\t\tslot_offset := u64(0)\n\t\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\t\tif compiler.procedure_size(w, p_idx) == 6 && (compiler.procedure_name(w, p_idx) == ")
 				_ = append_quoted_literal(&b, exp.link_name)
-				_ = strings.builder_append_string(&b, " || compiler.procedure_name(w, p_idx) == ")
+				_ = sb_append_str(&b, " || compiler.procedure_name(w, p_idx) == ")
 				_ = append_quoted_literal(&b, alias)
-				_ = strings.builder_append_string(&b, ") {\n\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n\t\t\t\tif !slot_assigned {\n\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
-				iargs := [2]format.Value{format.value(dep_idx + 1), format.value(exp_idx + 1)}
-				_ = format.write_template(&b, "\t\t\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\t\t\tslots_count += 1\n\t\t\t\t\tslot_assigned = true\n\t\t\t\t}}\n\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\t\trel := u32(i32(disp))\n\t\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n\t\t\t}}\n\t\t}}\n\t}}\n", iargs[:])
+				_ = sb_append_str(&b, ") {\n\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n\t\t\t\tif !slot_assigned {\n\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
+				_, _ = format.write(&b, "\t\t\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\t\t\tslots_count += 1\n\t\t\t\t\tslot_assigned = true\n\t\t\t\t}}\n\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\t\trel := u32(i32(disp))\n\t\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n\t\t\t}}\n\t\t}}\n\t}}\n", dep_idx + 1, exp_idx + 1)
 			}
 		}
-		_ = strings.builder_append_string(&b, "\timport_slots := slots_buffer[:slots_count]\n\tif slots_count > 0 { cursor += module_image.pages_round(u64(slots_count) * 8) }\n")
+		_ = sb_append_str(&b, "\timport_slots := slots_buffer[:slots_count]\n\tif slots_count > 0 { cursor += module_image.pages_round(u64(slots_count) * 8) }\n")
 	}
 
 	// Bind referenced runtime assembly routines.
-	_ = strings.builder_append_string(&b, `	rt_sys_enter := RT_SYSTEM_ENTER
+	_ = sb_append_str(&b, `	rt_sys_enter := RT_SYSTEM_ENTER
 	rt_thread_rec := RT_THREAD_RECORD
 	rt_pw8 := RT_PORT_WRITE_8
 	rt_pr8 := RT_PORT_READ_8
@@ -1827,29 +1804,28 @@ generate_module_build_fm :: proc(
 	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, data, len(image_bytes), {.Read, .Write})
 `)
 	if len(dep_results) > 0 {
-		_ = strings.builder_append_string(&b, "\tif slots_count > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = slots_base, memory_size = module_image.pages_round(u64(slots_count) * 8), flags = {.Read, .Write, .Read_Only_After_Load}}\n\t\tseg_count += 1\n\t}\n")
+		_ = sb_append_str(&b, "\tif slots_count > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = slots_base, memory_size = module_image.pages_round(u64(slots_count) * 8), flags = {.Read, .Write, .Read_Only_After_Load}}\n\t\tseg_count += 1\n\t}\n")
 	}
-	_ = strings.builder_append_string(&b, "\tif bound_size > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = bound_base, memory_size = module_image.pages_round(u64(bound_size)), flags = {.Read, .Execute}, data = bound_bytes}\n\t\tseg_count += 1\n\t}\n")
+	_ = sb_append_str(&b, "\tif bound_size > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = bound_base, memory_size = module_image.pages_round(u64(bound_size)), flags = {.Read, .Execute}, data = bound_bytes}\n\t\tseg_count += 1\n\t}\n")
 
 	// Exports table.
 	exp_cap := len(exports)
 	if exp_cap < 1 do exp_cap = 1
-	eargs := [1]format.Value{format.value(exp_cap)}
-	_ = format.write_template(&b, "\texports_buf: [{}]writer.Export_Part\n\texports_count := 0\n", eargs[:])
+	_, _ = format.write(&b, "\texports_buf: [{}]writer.Export_Part\n\texports_count := 0\n", exp_cap)
 	for exp in exports {
-		_ = strings.builder_append_string(&b, "\t{\n\t\tp := compiler.procedure_place(w, ")
+		_ = sb_append_str(&b, "\t{\n\t\tp := compiler.procedure_place(w, ")
 		_ = append_quoted_literal(&b, exp.proc_name)
-		_ = strings.builder_append_string(&b, ")\n\t\tif p >= 0 {\n\t\t\texports_buf[exports_count] = writer.Export_Part{name = ")
+		_ = sb_append_str(&b, ")\n\t\tif p >= 0 {\n\t\t\texports_buf[exports_count] = writer.Export_Part{name = ")
 		_ = append_quoted_literal(&b, exp.link_name)
-		_ = strings.builder_append_string(&b, ", code_offset = u64(p)}\n\t\t\texports_count += 1\n\t\t}\n\t}\n")
+		_ = sb_append_str(&b, ", code_offset = u64(p)}\n\t\t\texports_count += 1\n\t\t}\n\t}\n")
 	}
 
-	_ = strings.builder_append_string(&b, "\tmemory_pages := cursor / module.PAGE_SIZE\n")
+	_ = sb_append_str(&b, "\tmemory_pages := cursor / module.PAGE_SIZE\n")
 	if has_entry {
 		// Exact Modus contract floor calculation matching `floor_count.odin`:
 		// address space + ready ring + self module + transitive imports + threads
 		// + window surfaces + start objects + start budgets + working memory + wiring.
-		_ = strings.builder_append_string(&b, `	floor_load_pages: u64 = 1 + op.mapping_table_pages_most(1) + op.memory_cost(ring.pages(ring.CAPACITY)) + op.mapping_table_pages_most(ring.pages(ring.CAPACITY))
+		_ = sb_append_str(&b, `	floor_load_pages: u64 = 1 + op.mapping_table_pages_most(1) + op.memory_cost(ring.pages(ring.CAPACITY)) + op.mapping_table_pages_most(ring.pages(ring.CAPACITY))
 	floor_module_pages: u64 = memory_pages
 	{
 		seg_lists: u64 = 0
@@ -1861,73 +1837,56 @@ generate_module_build_fm :: proc(
 	}
 `)
 		for ic in import_costs {
-			ic_args := [1]format.Value{format.value(ic.pages)}
-			_ = format.write_template(&b, "\t{{\n\t\timp_pages := u64({})\n\t\tfloor_module_pages += imp_pages\n\t\timp_seg_lists: u64 = 0\n", ic_args[:])
+			_, _ = format.write(&b, "\t{{\n\t\timp_pages := u64({})\n\t\tfloor_module_pages += imp_pages\n\t\timp_seg_lists: u64 = 0\n", ic.pages)
 			for sp in ic.segment_pages {
-				sp_args := [1]format.Value{format.value(sp)}
-				_ = format.write_template(&b, "\t\timp_seg_lists += op.memory_list_pages(u64({}))\n", sp_args[:])
+				_, _ = format.write(&b, "\t\timp_seg_lists += op.memory_list_pages(u64({}))\n", sp)
 			}
-			_ = strings.builder_append_string(&b, "\t\timp_whole := op.memory_list_pages(imp_pages)\n\t\tfloor_load_pages += (imp_seg_lists if imp_seg_lists > imp_whole else imp_whole) + op.mapping_table_pages_most(imp_pages)\n\t}\n")
+			_ = sb_append_str(&b, "\t\timp_whole := op.memory_list_pages(imp_pages)\n\t\tfloor_load_pages += (imp_seg_lists if imp_seg_lists > imp_whole else imp_whole) + op.mapping_table_pages_most(imp_pages)\n\t}\n")
 		}
 		st_threads := floor_spec.threads
 		if st_threads < 1 do st_threads = 1
 		st_procs := floor_spec.processes
 		if st_procs < 1 do st_procs = 1
-		th_args := [1]format.Value{format.value(st_threads)}
-		_ = format.write_template(&b, "\tfloor_threads := u64({})\n", th_args[:])
-		_ = strings.builder_append_string(&b, "\tfloor_thread_pages: u64 = (op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1)) + (floor_threads - 1) * (op.THREAD_STACK_PAGES + (op.THREAD_AREA_PAGES - 1))\n")
-		_ = strings.builder_append_string(&b, "\tfloor_load_pages += op.memory_list_pages(op.STACK_PAGES) + op.mapping_table_pages_most(op.STACK_PAGES) + op.mapping_table_pages_most(1) + (floor_threads - 1) * (op.memory_list_pages(op.THREAD_STACK_PAGES) + op.mapping_table_pages_most(op.THREAD_STACK_PAGES))\n")
-		_ = strings.builder_append_string(&b, "\tfloor_window_pages: u64 = 0\n")
+		_, _ = format.write(&b, "\tfloor_threads := u64({})\n", st_threads)
+		_ = sb_append_str(&b, "\tfloor_thread_pages: u64 = (op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1)) + (floor_threads - 1) * (op.THREAD_STACK_PAGES + (op.THREAD_AREA_PAGES - 1))\n")
+		_ = sb_append_str(&b, "\tfloor_load_pages += op.memory_list_pages(op.STACK_PAGES) + op.mapping_table_pages_most(op.STACK_PAGES) + op.mapping_table_pages_most(1) + (floor_threads - 1) * (op.memory_list_pages(op.THREAD_STACK_PAGES) + op.mapping_table_pages_most(op.THREAD_STACK_PAGES))\n")
+		_ = sb_append_str(&b, "\tfloor_window_pages: u64 = 0\n")
 		if floor_spec.window_width > 0 && floor_spec.window_height > 0 {
-			w_args := [4]format.Value{
-				format.value(floor_spec.window_width),
-				format.value(floor_spec.window_height),
-				format.value(floor_spec.window_least_width),
-				format.value(floor_spec.window_least_height),
-			}
-			_ = format.write_template(&b, "\t{{\n\t\tbw, bh := scale_factor.window_surface_largest(i32({}), i32({}), i32({}), i32({}))\n\t\tpic_bytes := u64(bw) * u64(bh) * 4\n\t\tpic_pages := pic_bytes / module.PAGE_SIZE + u64(pic_bytes % module.PAGE_SIZE != 0)\n\t\tif pic_pages > 0 {{\n\t\t\tfloor_window_pages = pic_pages * 2\n\t\t\tfloor_load_pages += (op.memory_list_pages(pic_pages) + op.mapping_table_pages_most(pic_pages)) * 2\n\t\t}}\n\t}}\n", w_args[:])
+			_, _ = format.write(&b, "\t{{\n\t\tbw, bh := scale_factor.window_surface_largest(i32({}), i32({}), i32({}), i32({}))\n\t\tpic_bytes := u64(bw) * u64(bh) * 4\n\t\tpic_pages := pic_bytes / module.PAGE_SIZE + u64(pic_bytes % module.PAGE_SIZE != 0)\n\t\tif pic_pages > 0 {{\n\t\t\tfloor_window_pages = pic_pages * 2\n\t\t\tfloor_load_pages += (op.memory_list_pages(pic_pages) + op.mapping_table_pages_most(pic_pages)) * 2\n\t\t}}\n\t}}\n", floor_spec.window_width, floor_spec.window_height, floor_spec.window_least_width, floor_spec.window_least_height)
 		}
-		_ = strings.builder_append_string(&b, "\tfloor_start_obj_pages: u64 = 0\n")
+		_ = sb_append_str(&b, "\tfloor_start_obj_pages: u64 = 0\n")
 		for so in floor_spec.start_objects {
-			so_args := [2]format.Value{format.value(so), format.value(so)}
-			_ = format.write_template(&b, "\tfloor_start_obj_pages += op.memory_cost(u64({})) + op.mapping_table_pages_most(u64({}))\n", so_args[:])
+			_, _ = format.write(&b, "\tfloor_start_obj_pages += op.memory_cost(u64({})) + op.mapping_table_pages_most(u64({}))\n", so, so)
 		}
 		children_sum: u64 = 0
 		for sb in floor_spec.start_budgets do children_sum += sb
-		base_args := [4]format.Value{
-			format.value(floor_spec.working_memory_pages),
-			format.value(children_sum),
-			format.value(floor_spec.wiring_pages),
-			format.value(st_procs),
-		}
-		_ = format.write_template(&b, "\tfloor_total_pages: u64 = u64({}) + floor_module_pages + floor_load_pages + floor_thread_pages + floor_window_pages + floor_start_obj_pages + u64({})\n\tfloor_wiring_pages: u64 = u64({})\n\tfloor_processes: u64 = u64({})\n", base_args[:])
+		_, _ = format.write(&b, "\tfloor_total_pages: u64 = u64({}) + floor_module_pages + floor_load_pages + floor_thread_pages + floor_window_pages + floor_start_obj_pages + u64({})\n\tfloor_wiring_pages: u64 = u64({})\n\tfloor_processes: u64 = u64({})\n", floor_spec.working_memory_pages, children_sum, floor_spec.wiring_pages, st_procs)
 		if floor_spec.wiring_pages == 0 && floor_spec.wiring_derived {
-			_ = strings.builder_append_string(&b, "\tfloor_wiring_pages = floor_total_pages\n")
+			_ = sb_append_str(&b, "\tfloor_wiring_pages = floor_total_pages\n")
 		}
-		_ = strings.builder_append_string(&b, "\tfloor_total_pages += floor_wiring_pages\n")
+		_ = sb_append_str(&b, "\tfloor_total_pages += floor_wiring_pages\n")
 	}
-	_ = strings.builder_append_string(&b, "\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
+	_ = sb_append_str(&b, "\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
 	if len(dep_results) > 0 {
-		_ = strings.builder_append_string(&b, "\t\timports = import_hashes[:],\n\t\timport_slots = import_slots,\n")
+		_ = sb_append_str(&b, "\t\timports = import_hashes[:],\n\t\timport_slots = import_slots,\n")
 	}
-	_ = strings.builder_append_string(&b, "\t\tabout = ")
+	_ = sb_append_str(&b, "\t\tabout = ")
 	about_text := desc.about
 	if len(about_text) > 150 do about_text = about_text[:150]
 	_ = append_quoted_literal(&b, about_text)
-	_ = strings.builder_append_string(&b, ",\n\t\tcategory = ")
-	_ = strings.builder_append_string(&b, category_enum_literal(desc))
-	_ = strings.builder_append_string(&b, ",\n")
+	_ = sb_append_str(&b, ",\n\t\tcategory = ")
+	_ = sb_append_str(&b, category_enum_literal(desc))
+	_ = sb_append_str(&b, ",\n")
 	if has_entry {
-		sp_args := [1]format.Value{format.value(floor_spec.screen_pictures)}
-		_ = format.write_template(&b, "\t\thas_floor = true,\n\t\tfloor = {{pages = floor_total_pages, processes = floor_processes, threads = floor_threads, screen_pictures = u64({}), wiring_pages = floor_wiring_pages}},\n", sp_args[:])
+		_, _ = format.write(&b, "\t\thas_floor = true,\n\t\tfloor = {{pages = floor_total_pages, processes = floor_processes, threads = floor_threads, screen_pictures = u64({}), wiring_pages = floor_wiring_pages}},\n", floor_spec.screen_pictures)
 	}
-	_ = strings.builder_append_string(&b, "\t}\n\tsize, refusal := writer.file_size_needed(parts)\n\tassert(refusal.refusal == .None)\n\tfile := compiler.bytes_new(int(size))\n\t_, refusal = writer.write(parts, file)\n\tassert(refusal.refusal == .None)\n\tassert(module.validate(file) == .None)\n\tassert(compiler.output_write(")
-	out_mod_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&out_mod_b, desc.name)
-	_ = strings.builder_append_string(&out_mod_b, ".module")
-	_ = append_quoted_literal(&b, strings.builder_to_string(&out_mod_b))
-	_ = strings.builder_append_string(&b, ", file, false))\n}\n")
-	return strings.builder_to_string(&b)
+	_ = sb_append_str(&b, "\t}\n\tsize, refusal := writer.file_size_needed(parts)\n\tassert(refusal.refusal == .None)\n\tfile := compiler.bytes_new(int(size))\n\t_, refusal = writer.write(parts, file)\n\tassert(refusal.refusal == .None)\n\tassert(module.validate(file) == .None)\n\tassert(compiler.output_write(")
+	out_mod_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&out_mod_b, desc.name)
+	_ = sb_append_str(&out_mod_b, ".module")
+	_ = append_quoted_literal(&b, strings.to_string(&out_mod_b))
+	_ = sb_append_str(&b, ", file, false))\n}\n")
+	return strings.to_string(&b)
 }
 
 FORMULA_STAMP_HEADER :: "formula build stamp, form 1"
@@ -1956,42 +1915,42 @@ sort_strings :: proc(values: []string) {
 }
 
 @(private)
-stamp_append_field :: proc(b: ^strings.String_Builder, label: string, value: string) {
-	_ = strings.builder_append_string(b, label)
-	_ = strings.builder_append_byte(b, '=')
-	_ = strings.builder_append_string(b, value)
-	_ = strings.builder_append_byte(b, '\n')
+stamp_append_field :: proc(b: ^strings.Builder, label: string, value: string) {
+	_ = sb_append_str(b, label)
+	_ = sb_append_byte(b, '=')
+	_ = sb_append_str(b, value)
+	_ = sb_append_byte(b, '\n')
 }
 
 @(private)
-hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.String_Builder, dir_path: string, prefix: string, recursive: bool) {
-	entries, ok := os.list_directory(arena, dir_path)
+hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.Builder, dir_path: string, prefix: string, recursive: bool) {
+	entries, ok := list_dir(arena, dir_path)
 	if !ok do return
-	names := collections.array_make(arena, string)
+	names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
-		_ = collections.array_append(&names, e.name)
+		_ = collections.append(&names, e.name)
 	}
-	name_slice := collections.array_slice(&names)
+	name_slice := collections.to_slice(&names)
 	sort_strings(name_slice)
 	for name in name_slice {
-		full, _ := path.join(arena, dir_path, name)
+		full, _ := join_path(arena, dir_path, name)
 		rel := name
 		if len(prefix) > 0 {
-			rb := strings.builder_make(arena)
-			_ = strings.builder_append_string(&rb, prefix)
-			_ = strings.builder_append_byte(&rb, '/')
-			_ = strings.builder_append_string(&rb, name)
-			rel = strings.builder_to_string(&rb)
+			rb := strings.builder_make(0, memory.arena_allocator(arena))
+			_ = sb_append_str(&rb, prefix)
+			_ = sb_append_byte(&rb, '/')
+			_ = sb_append_str(&rb, name)
+			rel = strings.to_string(&rb)
 		}
-		if os.is_directory(full) {
+		if os.is_dir(full) {
 			if recursive {
 				hash_dir_files_into(arena, b, full, rel, true)
 			}
 			continue
 		}
 		mark := memory.arena_mark(arena)
-		bytes, rok := os.read_entire_file(arena, full)
+		bytes, rok := read_file_bytes(arena, full)
 		digest: crypto.Digest_256
 		if rok {
 			digest = crypto.blake3_hash(bytes)
@@ -2005,20 +1964,20 @@ hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.String_Builder, di
 				hex_buf[i * 2 + 0] = alphabet[v >> 4]
 				hex_buf[i * 2 + 1] = alphabet[v & 0x0F]
 			}
-			_ = strings.builder_append_string(b, "file ")
-			_ = strings.builder_append_string(b, rel)
-			_ = strings.builder_append_byte(b, ' ')
-			_ = strings.builder_append_string(b, transmute(string)hex_buf[:])
-			_ = strings.builder_append_byte(b, '\n')
+			_ = sb_append_str(b, "file ")
+			_ = sb_append_str(b, rel)
+			_ = sb_append_byte(b, ' ')
+			_ = sb_append_str(b, transmute(string)hex_buf[:])
+			_ = sb_append_byte(b, '\n')
 		}
 	}
 }
 
 @(private)
 compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	ver_args := [1]string{"--version"}
-	vres, vran := os.run_process_capture(arena, tc.formula_bin, ver_args[:])
+	vres, vran := run_capture(arena, tc.formula_bin, ver_args[:])
 	if vran && vres.exit_code == 0 {
 		vtxt := transmute(string)vres.stdout_bytes
 		if len(vtxt) == 0 do vtxt = transmute(string)vres.stderr_bytes
@@ -2026,47 +1985,47 @@ compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> st
 	} else {
 		stamp_append_field(&b, "version", "unknown")
 	}
-	if bin_bytes, bok := os.read_entire_file(arena, tc.formula_bin); bok {
+	if bin_bytes, bok := read_file_bytes(arena, tc.formula_bin); bok {
 		if hex, hok := blake3_hex(arena, crypto.blake3_hash(bin_bytes)); hok {
 			stamp_append_field(&b, "compiler_blake3", hex)
 		}
 	}
-	if len(tc.formula_library) > 0 && os.is_directory(tc.formula_library) {
-		lib_b := strings.builder_make(arena)
+	if len(tc.formula_library) > 0 && os.is_dir(tc.formula_library) {
+		lib_b := strings.builder_make(0, memory.arena_allocator(arena))
 		hash_dir_files_into(arena, &lib_b, tc.formula_library, "", true)
-		lib_hex, hok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&lib_b)))
+		lib_hex, hok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&lib_b)))
 		if hok do stamp_append_field(&b, "formula_lib_blake3", lib_hex)
 	}
-	fp_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&b)))
+	fp_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return fp_hex
 }
 
 @(private)
 compute_library_tree_hash :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/library", "library", true)
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/modulus", "modulus", true)
-	hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&b)))
+	hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return hex
 }
 
 format_formula_stamp :: proc(arena: ^memory.Arena, key_hex: string, output_hex: string, output_path: string) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, FORMULA_STAMP_HEADER)
-	_ = strings.builder_append_string(&b, "\nkey ")
-	_ = strings.builder_append_string(&b, key_hex)
-	_ = strings.builder_append_string(&b, "\noutput ")
-	_ = strings.builder_append_string(&b, output_hex)
-	_ = strings.builder_append_byte(&b, ' ')
-	_ = strings.builder_append_string(&b, output_path)
-	_ = strings.builder_append_byte(&b, '\n')
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, FORMULA_STAMP_HEADER)
+	_ = sb_append_str(&b, "\nkey ")
+	_ = sb_append_str(&b, key_hex)
+	_ = sb_append_str(&b, "\noutput ")
+	_ = sb_append_str(&b, output_hex)
+	_ = sb_append_byte(&b, ' ')
+	_ = sb_append_str(&b, output_path)
+	_ = sb_append_byte(&b, '\n')
+	return strings.to_string(&b)
 }
 
 parse_formula_stamp :: proc(arena: ^memory.Arena, text: string) -> (key_hex: string, output_hex: string, output_path: string, ok: bool) {
-	lines, lok := strings.split_byte(arena, text, '\n')
+	lines, lok := split_by_byte(arena, text, '\n')
 	if !lok || len(lines) < 3 do return "", "", "", false
 	if strings.trim_space(lines[0]) != FORMULA_STAMP_HEADER do return "", "", "", false
 	got_key := false
@@ -2104,7 +2063,7 @@ compute_module_stamp_key :: proc(
 	toolchain_fp: string,
 	lib_tree_hash: string,
 ) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	stamp_append_field(&b, "toolchain", toolchain_fp)
 	stamp_append_field(&b, "library_tree", lib_tree_hash)
 	stamp_append_field(&b, "release", "1" if release else "0")
@@ -2123,7 +2082,7 @@ compute_module_stamp_key :: proc(
 	if src_dir != desc.source {
 		hash_dir_files_into(arena, &b, src_dir, "work", false)
 	}
-	key_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&b)))
+	key_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return key_hex
 }
@@ -2138,7 +2097,7 @@ Module_Level_Job_Context :: struct {
 	lib_tree_hash: string,
 	all_results:   []Module_Compile_Result,
 	level_indices: []int,
-	name_to_idx:   ^collections.Hash_Map(string, int),
+	name_to_idx:   ^collections.Map(string, int),
 }
 
 @(private)
@@ -2151,8 +2110,8 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 
 	t0 := os.monotonic_nanoseconds()
 	rel_src := strings.trim_prefix(desc.source, "src/")
-	view_dir, _ := path.join(worker_arena, WORK_SRC_VIEW, rel_src)
-	if !os.is_directory(view_dir) {
+	view_dir, _ := join_path(worker_arena, WORK_SRC_VIEW, rel_src)
+	if !os.is_dir(view_dir) {
 		res.ok = false
 		res.error_text = "source view folder missing"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
@@ -2160,38 +2119,38 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	}
 
 	// Resolve already-built imports from earlier levels.
-	deps := collections.array_make(worker_arena, ^Module_Compile_Result)
+	deps := collections.array_make(^Module_Compile_Result, 0, memory.arena_allocator(worker_arena))
 	for imp_name in desc.imports {
-		dep_idx, found := collections.map_get(ctx.name_to_idx, imp_name)
+		dep_idx, found := collections.get(ctx.name_to_idx, imp_name)
 		if !found || !ctx.all_results[dep_idx].ok {
 			res.ok = false
 			res.error_text = "imported dependency was not built"
 			res.compile_ns = os.monotonic_nanoseconds() - t0
 			return
 		}
-		_ = collections.array_append(&deps, &ctx.all_results[dep_idx])
+		_ = collections.append(&deps, &ctx.all_results[dep_idx])
 	}
 
 	floor_spec := scan_module_floor_spec(worker_arena, view_dir, desc.name)
 	import_costs := collect_transitive_import_costs(worker_arena, desc, ctx.modules_out, ctx.all_results, ctx.name_to_idx)
-	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.array_slice(&deps), floor_spec, import_costs)
+	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs)
 
-	out_dir, _ := path.join(worker_arena, ctx.modules_out, desc.name)
-	if !os.make_directory_all(out_dir) {
+	out_dir, _ := join_path(worker_arena, ctx.modules_out, desc.name)
+	if os.make_directory_all(out_dir) != .None {
 		res.ok = false
 		res.error_text = "cannot create module output dir"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return
 	}
 
-	mod_file_builder := strings.builder_make(worker_arena)
-	_ = strings.builder_append_string(&mod_file_builder, out_dir)
-	_ = strings.builder_append_byte(&mod_file_builder, '/')
-	_ = strings.builder_append_string(&mod_file_builder, desc.name)
-	_ = strings.builder_append_string(&mod_file_builder, ".module")
-	mod_file_path := strings.builder_to_string(&mod_file_builder)
+	mod_file_builder := strings.builder_make(0, memory.arena_allocator(worker_arena))
+	_ = sb_append_str(&mod_file_builder, out_dir)
+	_ = sb_append_byte(&mod_file_builder, '/')
+	_ = sb_append_str(&mod_file_builder, desc.name)
+	_ = sb_append_str(&mod_file_builder, ".module")
+	mod_file_path := strings.to_string(&mod_file_builder)
 
-	stamp_path, _ := path.join(worker_arena, out_dir, FORMULA_STAMP_FILE)
+	stamp_path, _ := join_path(worker_arena, out_dir, FORMULA_STAMP_FILE)
 	stamp_key := compute_module_stamp_key(worker_arena, desc, view_dir, build_fm_src, ctx.release, ctx.toolchain_fp, ctx.lib_tree_hash)
 
 	// Incremental BLAKE3 cache check: skip invoking `formula` when inputs and output match.
@@ -2199,7 +2158,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		if stamp_txt, sok := read_text_file(worker_arena, stamp_path); sok {
 			s_key, s_out_hex, s_out_path, parsed := parse_formula_stamp(worker_arena, stamp_txt)
 			if parsed && s_key == stamp_key && s_out_path == mod_file_path {
-				if cached_bytes, rok := os.read_entire_file(worker_arena, mod_file_path); rok {
+				if cached_bytes, rok := read_file_bytes(worker_arena, mod_file_path); rok {
 					cached_hash := crypto.blake3_hash(cached_bytes)
 					if cached_hex, hok := blake3_hex(worker_arena, cached_hash); hok && cached_hex == s_out_hex {
 						_, verr := validate_v9_module(cached_bytes)
@@ -2217,12 +2176,12 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		}
 	}
 
-	bfile_builder := strings.builder_make(worker_arena)
-	_ = strings.builder_append_string(&bfile_builder, WORK_SRC_VIEW)
-	_ = strings.builder_append_string(&bfile_builder, "/mod_build_")
-	_ = strings.builder_append_string(&bfile_builder, desc.name)
-	_ = strings.builder_append_string(&bfile_builder, "_gen.fm")
-	build_fm_path := strings.builder_to_string(&bfile_builder)
+	bfile_builder := strings.builder_make(0, memory.arena_allocator(worker_arena))
+	_ = sb_append_str(&bfile_builder, WORK_SRC_VIEW)
+	_ = sb_append_str(&bfile_builder, "/mod_build_")
+	_ = sb_append_str(&bfile_builder, desc.name)
+	_ = sb_append_str(&bfile_builder, "_gen.fm")
+	build_fm_path := strings.to_string(&bfile_builder)
 
 	if !write_text_file(build_fm_path, build_fm_src) {
 		res.ok = false
@@ -2231,33 +2190,33 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		return
 	}
 
-	cmd := collections.array_make(worker_arena, string)
-	if ctx.release do _ = collections.array_append(&cmd, "--release")
+	cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
+	if ctx.release do _ = collections.append(&cmd, "--release")
 	if len(ctx.tc.formula_library) > 0 {
-		lb := strings.builder_make(worker_arena)
-		_ = strings.builder_append_string(&lb, "std=")
-		_ = strings.builder_append_string(&lb, ctx.tc.formula_library)
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, strings.builder_to_string(&lb))
+		lb := strings.builder_make(0, memory.arena_allocator(worker_arena))
+		_ = sb_append_str(&lb, "std=")
+		_ = sb_append_str(&lb, ctx.tc.formula_library)
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, strings.to_string(&lb))
 	}
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
-	_ = collections.array_append(&cmd, "--collection"); _ = collections.array_append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
-	_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, "TARGET_OS=Freestanding")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TARGET_OS=Freestanding")
 	for def in desc.defines {
-		db := strings.builder_make(worker_arena)
-		_ = strings.builder_append_string(&db, def.key)
-		_ = strings.builder_append_byte(&db, '=')
-		_ = strings.builder_append_string(&db, def.value)
-		_ = collections.array_append(&cmd, "--define")
-		_ = collections.array_append(&cmd, strings.builder_to_string(&db))
+		db := strings.builder_make(0, memory.arena_allocator(worker_arena))
+		_ = sb_append_str(&db, def.key)
+		_ = sb_append_byte(&db, '=')
+		_ = sb_append_str(&db, def.value)
+		_ = collections.append(&cmd, "--define")
+		_ = collections.append(&cmd, strings.to_string(&db))
 	}
-	_ = collections.array_append(&cmd, "--out"); _ = collections.array_append(&cmd, out_dir)
-	_ = collections.array_append(&cmd, "build"); _ = collections.array_append(&cmd, build_fm_path)
+	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, out_dir)
+	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, build_fm_path)
 
-	proc_res, ran := os.run_process_capture(worker_arena, ctx.tc.formula_bin, collections.array_slice(&cmd))
+	proc_res, ran := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || proc_res.exit_code != 0 {
 		res.ok = false
 		res.error_text = "formula compile failed"
@@ -2265,7 +2224,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		return
 	}
 
-	mod_bytes, read_ok := os.read_entire_file(worker_arena, mod_file_path)
+	mod_bytes, read_ok := read_file_bytes(worker_arena, mod_file_path)
 	if !read_ok {
 		res.ok = false
 		res.error_text = "cannot read emitted .module file"
@@ -2315,74 +2274,73 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		return stats
 	}
 	modules_out := out_dir_override if len(out_dir_override) > 0 else WORK_MODULES_DIR
-	if !os.make_directory_all(modules_out) {
+	if os.make_directory_all(modules_out) != .None {
 		err_str("modustool: cannot create modules output directory\n")
 		return stats
 	}
 
 	all_mods, derr := discover_all_modules(arena)
 	if len(derr) > 0 {
-		a := [1]format.Value{format.value(derr)}
-		err_fmt(arena, "modustool: module discovery failed: {}\n", a[:])
+		err_fmt(arena, "modustool: module discovery failed: {}\n", derr)
 		return stats
 	}
 
 	// Parse optional comma-separated module filter.
-	filter_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	filter_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
 	has_filter := len(filter_csv) > 0
 	if has_filter {
-		parts, _ := strings.split_byte(arena, filter_csv, ',')
+		parts, _ := split_by_byte(arena, filter_csv, ',')
 		for p in parts {
 			tp := strings.trim_space(p)
-			if len(tp) > 0 do _ = collections.map_set(&filter_map, tp, true)
+			if len(tp) > 0 do _ = collections.set(&filter_map, tp, true)
 		}
 	}
 
 	// Select eligible freestanding pure-Formula/translated modules under `src/modules/`.
-	selected := collections.array_make(arena, Module_Desc)
+	selected := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
 	for m in all_mods {
 		if !strings.has_prefix(m.source, "src/modules/") do continue
 		if m.target != "Freestanding" || m.form == "Kernel" do continue
 		if len(m.outside_source) > 0 do continue
 		if module_has_asm_files(arena, m.source) do continue
 		if has_filter {
-			if _, ok := collections.map_get(&filter_map, m.name); !ok do continue
+			if _, ok := collections.get(&filter_map, m.name); !ok do continue
 		}
-		_ = collections.array_append(&selected, m)
+		_ = collections.append(&selected, m)
 	}
-	sel_slice := collections.array_slice(&selected)
+	sel_slice := collections.to_slice(&selected)
 
 	// If filter omitted a dependency of a selected module, pull in transitive dependencies.
 	if has_filter {
-		all_by_name := collections.map_make(arena, string, Module_Desc, collections.hash_string, collections.equal_string)
-		for m in all_mods do _ = collections.map_set(&all_by_name, m.name, m)
-		added := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
-		for m in sel_slice do _ = collections.map_set(&added, m.name, true)
+		all_by_name := collections.map_make(string, Module_Desc, 0, memory.arena_allocator(arena))
+		for m in all_mods do _ = collections.set(&all_by_name, m.name, m)
+		added := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
+		for m in sel_slice do _ = collections.set(&added, m.name, true)
 		cursor := 0
 		for cursor < selected.count {
 			cur := selected.data[cursor]
 			cursor += 1
 			for imp in cur.imports {
-				if _, already := collections.map_get(&added, imp); already do continue
-				if dep, exists := collections.map_get(&all_by_name, imp); exists {
-					_ = collections.map_set(&added, dep.name, true)
-					_ = collections.array_append(&selected, dep)
+				if _, already := collections.get(&added, imp); already do continue
+				if dep, exists := collections.get(&all_by_name, imp); exists {
+					_ = collections.set(&added, dep.name, true)
+					_ = collections.append(&selected, dep)
 				}
 			}
 		}
-		sel_slice = collections.array_slice(&selected)
+		sel_slice = collections.to_slice(&selected)
 	}
 
 	// Drop modules whose imports aren't in `sel_slice` (e.g. depend on C/asm modules).
-	eligible_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
-	for m in sel_slice do _ = collections.map_set(&eligible_map, m.name, true)
+	eligible_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
+	for m in sel_slice do _ = collections.set(&eligible_map, m.name, true)
 	for {
 		removed := false
 		for m in sel_slice {
-			if _, active := collections.map_get(&eligible_map, m.name); !active do continue
+			if _, active := collections.get(&eligible_map, m.name); !active do continue
 			for imp in m.imports {
-				if _, ok := collections.map_get(&eligible_map, imp); !ok {
-					_ = collections.map_remove(&eligible_map, m.name)
+				if _, ok := collections.get(&eligible_map, imp); !ok {
+					_ = collections.remove(&eligible_map, m.name)
 					removed = true
 					break
 				}
@@ -2391,18 +2349,18 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		if !removed do break
 	}
 
-	final_mods := collections.array_make(arena, Module_Desc)
+	final_mods := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
 	for m in sel_slice {
-		if _, ok := collections.map_get(&eligible_map, m.name); ok {
-			_ = collections.array_append(&final_mods, m)
+		if _, ok := collections.get(&eligible_map, m.name); ok {
+			_ = collections.append(&final_mods, m)
 		}
 	}
-	final_slice := collections.array_slice(&final_mods)
+	final_slice := collections.to_slice(&final_mods)
 
 	// Compute topological levels over final_slice (ignoring children for compilation order).
-	name_to_idx := collections.map_make(arena, string, int, collections.hash_string, collections.equal_string)
+	name_to_idx := collections.map_make(string, int, 0, memory.arena_allocator(arena))
 	for i in 0 ..< len(final_slice) {
-		_ = collections.map_set(&name_to_idx, final_slice[i].name, i)
+		_ = collections.set(&name_to_idx, final_slice[i].name, i)
 	}
 	levels, lv_ok := memory.arena_allocate_slice(arena, int, len(final_slice))
 	if !lv_ok do return stats
@@ -2411,7 +2369,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		changed := false
 		for i in 0 ..< len(final_slice) {
 			for imp in final_slice[i].imports {
-				if dep_idx, found := collections.map_get(&name_to_idx, imp); found {
+				if dep_idx, found := collections.get(&name_to_idx, imp); found {
 					if levels[dep_idx] + 1 > levels[i] {
 						levels[i] = levels[dep_idx] + 1
 						changed = true
@@ -2443,13 +2401,13 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 
 	// Compile level by level using the `formula:threads` parallel worker pool.
 	for lvl in 0 ..= max_level {
-		lvl_idxs := collections.array_make(arena, int)
+		lvl_idxs := collections.array_make(int, 0, memory.arena_allocator(arena))
 		for i in 0 ..< len(final_slice) {
 			if levels[i] == lvl {
-				_ = collections.array_append(&lvl_idxs, i)
+				_ = collections.append(&lvl_idxs, i)
 			}
 		}
-		idx_slice := collections.array_slice(&lvl_idxs)
+		idx_slice := collections.to_slice(&lvl_idxs)
 		if len(idx_slice) == 0 do continue
 
 		job_ctx := Module_Level_Job_Context{
@@ -2490,44 +2448,24 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 			hex, _ := blake3_hex(arena, r.hash)
 			short_hex := hex[:16] if len(hex) >= 16 else hex
 			tag := "cached" if r.skipped else "built "
-			margs := [5]format.Value{
-				format.value(r.desc.name),
-				format.value(r.module_bytes),
-				format.value(short_hex),
-				format.value(tag),
-				format.value(format_duration_ms(arena, r.compile_ns)),
-			}
-			out_fmt(arena, "  module {:<24} {:>8} B  blake3={}  [{}] ({})\n", margs[:])
+			out_fmt(arena, "  module {:<24} {:>8} B  blake3={}  [{}] ({})\n", r.desc.name, r.module_bytes, short_hex, tag, format_duration_ms(arena, r.compile_ns))
 			shown += 1
 		}
 	}
 	if stats.built_count > shown {
-		more_args := [1]format.Value{format.value(stats.built_count - shown)}
-		out_fmt(arena, "  ... and {} more validated v9 modules\n", more_args[:])
+		out_fmt(arena, "  ... and {} more validated v9 modules\n", stats.built_count - shown)
 	}
 	if stats.failed_count > 0 {
 		shown_fail := 0
 		for r in results {
 			if !r.ok && shown_fail < 15 {
-				fargs := [2]format.Value{format.value(r.desc.name), format.value(r.error_text)}
-				err_fmt(arena, "  FAIL module {}: {}\n", fargs[:])
+				err_fmt(arena, "  FAIL module {}: {}\n", r.desc.name, r.error_text)
 				shown_fail += 1
 			}
 		}
 	}
 
-	sargs := [9]format.Value{
-		format.value(stats.built_count),
-		format.value(len(final_slice)),
-		format.value(stats.compiled_count),
-		format.value(stats.kept_count),
-		format.value(native_direct_count),
-		format.value(stats.total_bytes),
-		format.value(format_duration_ms(arena, stats.wall_ns)),
-		format.value(format_duration_ms(arena, stats.cpu_sum_ns)),
-		format.value(workers),
-	}
-	out_fmt(arena, "modustool: [MODULES] {}/{} modules v9-validated ({} compiled, {} kept via BLAKE3 cache, {} native .fm; {} bytes) in {} wall ({} sum across {} threads)\n", sargs[:])
+	out_fmt(arena, "modustool: [MODULES] {}/{} modules v9-validated ({} compiled, {} kept via BLAKE3 cache, {} native .fm; {} bytes) in {} wall ({} sum across {} threads)\n", stats.built_count, len(final_slice), stats.compiled_count, stats.kept_count, native_direct_count, stats.total_bytes, format_duration_ms(arena, stats.wall_ns), format_duration_ms(arena, stats.cpu_sum_ns), workers)
 	return stats
 }
 
@@ -2576,9 +2514,9 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	root_mod_path := WORK_MODULES_DIR + "/root/root.module"
 	math_mod_path := WORK_MODULES_DIR + "/math/math.module"
 	if is_regular_file(root_mod_path) && is_regular_file(math_mod_path) {
-		kbytes, kok := os.read_entire_file(arena, kres.module_path)
-		rbytes, rok := os.read_entire_file(arena, root_mod_path)
-		mbytes, mok := os.read_entire_file(arena, math_mod_path)
+		kbytes, kok := read_file_bytes(arena, kres.module_path)
+		rbytes, rok := read_file_bytes(arena, root_mod_path)
+		mbytes, mok := read_file_bytes(arena, math_mod_path)
 		seed, sok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
 		if kok && rok && mok && sok {
 			bmods := [2]Boot_Image_File{
@@ -2587,10 +2525,9 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			}
 			if signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, bmods[:], nil, seed); sign_ok {
 				_ = os.make_directory_all("build")
-				if os.write_entire_file("build/boot.image", signed_img) {
+				if os.write_entire_file("build/boot.image", signed_img) == .None {
 					boot_image_path = "build/boot.image"
-					bia := [2]format.Value{format.value(len(signed_img)), format.value(blake3_short_hex(arena, signed_img))}
-					out_fmt(arena, "modustool: [BOOT-IMG] build/boot.image: {} bytes (Ed25519+BLAKE3, blake3={})\n", bia[:])
+					out_fmt(arena, "modustool: [BOOT-IMG] build/boot.image: {} bytes (Ed25519+BLAKE3, blake3={})\n", len(signed_img), blake3_short_hex(arena, signed_img))
 				}
 			}
 		}
@@ -2600,28 +2537,21 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if !bres.ok do return EXIT_FAILURE
 
 	// Assemble standalone UEFI FAT32 `build/boot_volume.img` from compiled BOOTX64.EFI.
-	if efi_bytes, eok := os.read_entire_file(arena, bres.efi_path); eok {
+	if efi_bytes, eok := read_file_bytes(arena, bres.efi_path); eok {
 		vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 		vlayout := volume_layout_of(vfiles[:])
 		if vslab, vok := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024); vok {
 			defer _ = os.memory_free(vslab)
 			varena := memory.arena_make(vslab)
 			if vbytes, enc_ok := volume_encode(&varena, vfiles[:]); enc_ok {
-				if os.write_entire_file("build/boot_volume.img", vbytes) {
-					va := [2]format.Value{format.value(len(vbytes)), format.value(blake3_short_hex(arena, vbytes))}
-					out_fmt(arena, "modustool: [FAT32] build/boot_volume.img: {} bytes (blake3={})\n", va[:])
+				if os.write_entire_file("build/boot_volume.img", vbytes) == .None {
+					out_fmt(arena, "modustool: [FAT32] build/boot_volume.img: {} bytes (blake3={})\n", len(vbytes), blake3_short_hex(arena, vbytes))
 				}
 			}
 		}
 	}
 
 	total_ns := os.monotonic_nanoseconds() - t_all
-	sargs := [4]format.Value{
-		format.value(format_duration_ms(arena, bres.total_ns)),
-		format.value(format_duration_ms(arena, kres.total_ns)),
-		format.value(format_duration_ms(arena, mres.wall_ns)),
-		format.value(format_duration_ms(arena, total_ns)),
-	}
-	out_fmt(arena, "modustool: [BUILD SUMMARY] BOOTX64.EFI={} | kernel.module={} | modules={} | total={}\n", sargs[:])
+	out_fmt(arena, "modustool: [BUILD SUMMARY] BOOTX64.EFI={} | kernel.module={} | modules={} | total={}\n", format_duration_ms(arena, bres.total_ns), format_duration_ms(arena, kres.total_ns), format_duration_ms(arena, mres.wall_ns), format_duration_ms(arena, total_ns))
 	return EXIT_OK if (kres.ok && bres.ok && mres.ok) else EXIT_FAILURE
 }

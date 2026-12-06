@@ -25,54 +25,54 @@ REAL_KERNEL_MEMORY_BYTES :: 128 * 1024 * 1024
 // name, the data, each padded to 4 bytes, then the entry TRAILER!!!.
 @(private = "file")
 test_cpio_newc :: proc(arena: ^memory.Arena, names: []string, contents: []string) -> []u8 {
-	builder := strings.builder_make(arena)
-	pad :: proc(builder: ^strings.String_Builder) {
-		for len(strings.builder_to_bytes(builder)) % 4 != 0 {
-			_ = strings.builder_append_byte(builder, 0)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	pad :: proc(builder: ^strings.Builder) {
+		for len(transmute([]u8)strings.to_string(builder)) % 4 != 0 {
+			_ = strings.builder_write_byte(builder, 0)
 		}
 	}
-	entry :: proc(builder: ^strings.String_Builder, inode: int, name: string, data: string, mode: u32) {
-		hex :: proc(builder: ^strings.String_Builder, value: u32) {
+	entry :: proc(builder: ^strings.Builder, inode: int, name: string, data: string, mode: u32) {
+		hex :: proc(builder: ^strings.Builder, value: u32) {
 			digits := "0123456789ABCDEF"
 			for shift := 28; shift >= 0; shift -= 4 {
-				_ = strings.builder_append_byte(builder, digits[(value >> u32(shift)) & 0xF])
+				_ = strings.builder_write_byte(builder, digits[(value >> u32(shift)) & 0xF])
 			}
 		}
-		_ = strings.builder_append_string(builder, "070701")
+		_, _ = strings.builder_write_string(builder, "070701")
 		fields := [13]u32{u32(inode), mode, 0, 0, 1, 0, u32(len(data)), 0, 0, 0, 0, u32(len(name) + 1), 0}
 		for field in fields {
 			hex(builder, field)
 		}
-		_ = strings.builder_append_string(builder, name)
-		_ = strings.builder_append_byte(builder, 0)
+		_, _ = strings.builder_write_string(builder, name)
+		_ = strings.builder_write_byte(builder, 0)
 		pad(builder)
-		_ = strings.builder_append_string(builder, data)
+		_, _ = strings.builder_write_string(builder, data)
 		pad(builder)
 	}
 	for name, index in names {
 		entry(&builder, index + 1, name, contents[index], 0o100755)
 	}
 	entry(&builder, 0, "TRAILER!!!", "", 0)
-	return strings.builder_to_bytes(&builder)
+	return transmute([]u8)strings.to_string(&builder)
 }
 
 @(test)
 real_linux_bz_image_boot_prepare :: proc(t: ^testing.T) {
 	env_backing: [4096]u8
 	env_arena := memory.arena_make(env_backing[:])
-	path, found := os.environment_get(&env_arena, LINUX_KERNEL_IMAGE_VARIABLE)
+	path, found := os.lookup_env(LINUX_KERNEL_IMAGE_VARIABLE, memory.arena_allocator(&env_arena))
 	if !found || path == "" {
 		return
 	}
-	size, size_ok := os.file_size(path)
-	if !testing.expect(t, size_ok && size > 0, "failed to stat kernel image") {
+	size, size_err := os.file_size_path(path)
+	if !testing.expect(t, size_err == .None && size > 0, "failed to stat kernel image") {
 		return
 	}
 	file_arena_bytes := ([^]u8)(_rt.heap_alloc(int(size) + 4096))[:int(size) + 4096]
 	defer _rt.heap_free(raw_data(file_arena_bytes))
 	file_arena := memory.arena_make(file_arena_bytes)
-	image, read_ok := os.read_entire_file(&file_arena, path)
-	if !testing.expect(t, read_ok, "failed to read kernel image") {
+	image, read_err := os.read_entire_file(path, memory.arena_allocator(&file_arena))
+	if !testing.expect(t, read_err == .None, "failed to read kernel image") {
 		return
 	}
 

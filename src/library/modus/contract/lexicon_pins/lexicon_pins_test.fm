@@ -44,11 +44,11 @@ repeat_byte_string :: proc(arena: ^memory.Arena, value: u8, count: int) -> strin
 
 @(private = "file")
 concat_strings :: proc(arena: ^memory.Arena, parts: []string) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	for part in parts {
-		assert(strings.builder_append_string(&builder, part))
+		{ _, _werr := strings.builder_write_string(&builder, part); assert(_werr == .None) }
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 // test_output writes the canonical output of a record of pins, as the
@@ -175,8 +175,8 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	// Commits: 39 and 41 digits, upper case, empty.
 	commit_41_parts := [2]string{COMMIT_A, "0"}
 	commit_41 := concat_strings(&arena, commit_41_parts[:])
-	commit_upper, upper_ok := strings.ascii_upper(&arena, COMMIT_A)
-	testing.expect(t, upper_ok)
+	commit_upper, upper_err := strings.to_upper(COMMIT_A, memory.arena_allocator(&arena))
+	testing.expect(t, upper_err == .None)
 	for commit in ([?]string{COMMIT_A[:39], commit_41, commit_upper}) {
 		pins_in := [1]Test_Pin{{name = "lexpkgs", fields = good_fields(&arena, commit = commit)}}
 		problem = read_refusal(test_output(&arena, pins_in[:]))

@@ -6,7 +6,6 @@
 // and a host test read it.
 #module resources
 
-#import "std:format"
 #import "std:media/image"
 foundation :: #import "../foundation"
 rt :: #import "../rt"
@@ -55,12 +54,12 @@ hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_
 		inner := rt.str_trim_suffix(rt.str_trim_space(line[len("| "):]), " |")
 		cells := rt.str_split(inner, " | ")
 		if len(cells) != 5 {
-			return nil, rt.fmt3("{}: line {}: a row has {} cells, not 5", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1), format.value(len(cells)))
+			return nil, rt.fmt3("{}: line {}: a row has {} cells, not 5", HALL_OF_FAME_CREDITS_FILE, index + 1, len(cells))
 		}
 		for i in 0 ..< len(cells) {
 			cells[i] = rt.str_trim_space(cells[i])
 			if cells[i] == "" {
-				return nil, rt.fmt2("{}: line {}: a cell is empty", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1))
+				return nil, rt.fmt2("{}: line {}: a cell is empty", HALL_OF_FAME_CREDITS_FILE, index + 1)
 			}
 		}
 		credit := Hall_Of_Fame_Credit {
@@ -72,11 +71,11 @@ hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_
 		}
 		stem := rt.str_trim_suffix(credit.file, ".png")
 		if !rt.str_has_suffix(credit.file, ".png") || stem == "" || !hall_of_fame_name_valid(stem) {
-			return nil, rt.fmt3("{}: line {}: \"{}\" is not the name of a PNG file of lower case letters, digits and _", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1), format.value(credit.file))
+			return nil, rt.fmt3("{}: line {}: \"{}\" is not the name of a PNG file of lower case letters, digits and _", HALL_OF_FAME_CREDITS_FILE, index + 1, credit.file)
 		}
 		start := rt.str_index(credit.source, "https://")
 		if start < 0 {
-			return nil, rt.fmt2("{}: line {}: the source has no address https://", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1))
+			return nil, rt.fmt2("{}: line {}: the source has no address https://", HALL_OF_FAME_CREDITS_FILE, index + 1)
 		}
 		credit.address = credit.source[start:]
 		// An address of Wikimedia Commons can hold parentheses, so only a
@@ -87,7 +86,7 @@ hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_
 		rt.arr_push(&rows, credit)
 	}
 	if rows.count == 0 {
-		return nil, rt.fmt1("{}: the table has no row", format.value(HALL_OF_FAME_CREDITS_FILE))
+		return nil, rt.fmt1("{}: the table has no row", HALL_OF_FAME_CREDITS_FILE)
 	}
 	return rt.arr_slice(&rows), ""
 }
@@ -107,7 +106,7 @@ hall_of_fame_name_valid :: proc(name: string) -> bool {
 hall_of_fame_credits_read :: proc() -> (credits: []Hall_Of_Fame_Credit, problem: string) {
 	data, ok := rt.read_text(HALL_OF_FAME_CREDITS_FILE)
 	if !ok {
-		return nil, rt.fmt1("cannot read {}", format.value(HALL_OF_FAME_CREDITS_FILE))
+		return nil, rt.fmt1("cannot read {}", HALL_OF_FAME_CREDITS_FILE)
 	}
 	return hall_of_fame_credits_parse(data)
 }
@@ -149,7 +148,7 @@ run_portraits :: proc(args: []string) -> int {
 			return foundation.EXIT_FAILURE
 		}
 		if header.channels < 3 || header.bit_depth != 8 || picture.width != HALL_OF_FAME_SOURCE_WIDTH || picture.height != HALL_OF_FAME_SOURCE_HEIGHT {
-			rt.err_str(rt.fmt4("modustool: {} has {}x{} pixels of {} channels: it must have 480x640 pixels of 3 or 4 channels of 8 bits\n", format.value(source_path), format.value(picture.width), format.value(picture.height), format.value(int(header.channels))))
+			rt.err_str(rt.fmt4("modustool: {} has {}x{} pixels of {} channels: it must have 480x640 pixels of 3 or 4 channels of 8 bits\n", source_path, picture.width, picture.height, int(header.channels)))
 			return foundation.EXIT_FAILURE
 		}
 		bytes := picture.pixels
@@ -182,7 +181,7 @@ run_portraits :: proc(args: []string) -> int {
 			rt.err_str(foundation.join("modustool: cannot write ", output, "\n"))
 			return foundation.EXIT_FAILURE
 		}
-		rt.out_str(rt.fmt4("modustool: wrote {}: {}x{} pixels from {}\n", format.value(output), format.value(HALL_OF_FAME_PORTRAIT_WIDTH), format.value(HALL_OF_FAME_PORTRAIT_HEIGHT), format.value(source_path)))
+		rt.out_str(rt.fmt4("modustool: wrote {}: {}x{} pixels from {}\n", output, HALL_OF_FAME_PORTRAIT_WIDTH, HALL_OF_FAME_PORTRAIT_HEIGHT, source_path))
 	}
 	return 0
 }

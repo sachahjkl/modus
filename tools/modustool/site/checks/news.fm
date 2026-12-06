@@ -317,7 +317,7 @@ news_entry_newer :: proc(a, b: News_Entry) -> bool {
 }
 
 // news_read reads each entry of a folder, newest first.
-news_read :: proc(folder: string, problems: ^collections.Dynamic_Array(string)) -> []News_Entry {
+news_read :: proc(folder: string, problems: ^collections.Array(string)) -> []News_Entry {
 	entries := rt.arr_make(News_Entry)
 	if !rt.file_exists(folder) {
 		return nil
@@ -331,7 +331,7 @@ news_read :: proc(folder: string, problems: ^collections.Dynamic_Array(string)) 
 		if file.name == NEWS_FOLDER_GUIDE {
 			continue
 		}
-		if file.is_directory {
+		if file.is_dir {
 			rt.arr_push(problems, foundation.join(NEWS_FOLDER, "/", file.name, ": a folder; the news folder holds only entry files"))
 			continue
 		}
@@ -352,7 +352,7 @@ news_read :: proc(folder: string, problems: ^collections.Dynamic_Array(string)) 
 }
 
 // news_files_problems checks what an entry names outside itself.
-news_files_problems :: proc(entries: []News_Entry, changelog: Changelog, problems: ^collections.Dynamic_Array(string)) {
+news_files_problems :: proc(entries: []News_Entry, changelog: Changelog, problems: ^collections.Array(string)) {
 	releases := rt.map_str_make(bool)
 	for changelog_release in changelog.releases {
 		rt.map_str_set(&releases, release_number_text(changelog_release.number), true)

@@ -8,7 +8,6 @@
 #module site
 
 #import "std:collections"
-#import "std:format"
 #import "std:sort"
 #import "std:text/utf8"
 #import "modus:vector_font"
@@ -67,14 +66,14 @@ site_diagram_ceiling_divide :: proc(value, divisor: int) -> int {
 site_diagram_font_open :: proc(bytes: []u8) -> (font: Site_Diagram_Font, problem: string) {
 	file, file_problem := vector_font.font_open(bytes)
 	if file_problem != .None {
-		return Site_Diagram_Font{}, rt.fmt2("the font of the diagrams {}: {}", format.value(SITE_DIAGRAM_FONT_SOURCE), format.value(vector_font.font_problem_names[file_problem]))
+		return Site_Diagram_Font{}, rt.fmt2("the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[file_problem])
 	}
 	if file.units_per_em <= 0 {
-		return Site_Diagram_Font{}, rt.fmt1("the font of the diagrams {} has no units in its em", format.value(SITE_DIAGRAM_FONT_SOURCE))
+		return Site_Diagram_Font{}, rt.fmt1("the font of the diagrams {} has no units in its em", SITE_DIAGRAM_FONT_SOURCE)
 	}
 	pairs, pairs_problem := vector_font.pair_table_open(&file)
 	if pairs_problem != .None {
-		return Site_Diagram_Font{}, rt.fmt2("the pairs of the font of the diagrams {}: {}", format.value(SITE_DIAGRAM_FONT_SOURCE), format.value(vector_font.font_problem_names[pairs_problem]))
+		return Site_Diagram_Font{}, rt.fmt2("the pairs of the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[pairs_problem])
 	}
 	font.file = file
 	font.pairs = pairs
@@ -120,7 +119,7 @@ site_diagram_font_problem :: proc(font: ^Site_Diagram_Font, text: string, line: 
 		if _, problem := vector_font.glyph_of(&font.file, character); problem != .None {
 			return Site_Diagram_Problem{
 				line = line,
-				text = rt.fmt2("the character U+{:04X} of {} is not in the font of the diagrams", format.value(int(character)), format.value(site_diagram_quote(text))),
+				text = rt.fmt2("the character U+{:04X} of {} is not in the font of the diagrams", int(character), site_diagram_quote(text)),
 			}
 		}
 	}
@@ -224,8 +223,8 @@ Site_Diagram_Line :: struct {
 Site_Diagram_Picture :: struct {
 	kind:          Site_Diagram_Kind,
 	width, height: int,
-	boxes:         collections.Dynamic_Array(Site_Diagram_Box),
-	lines:         collections.Dynamic_Array(Site_Diagram_Line),
+	boxes:         collections.Array(Site_Diagram_Box),
+	lines:         collections.Array(Site_Diagram_Line),
 }
 
 // site_diagram_draw lays out a diagram that site_diagram_parse accepted.
@@ -427,7 +426,7 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 	units := rt.arr_make(Site_Diagram_Unit)
 	node_units := rt.alloc_slice(int, len(chart_nodes))
 	group_units := rt.alloc_slice(int, len(chart_groups))
-	add_unit :: proc(units: ^collections.Dynamic_Array(Site_Diagram_Unit), left_to_right: bool, kind: Site_Diagram_Unit_Kind, index, width, height: int) -> int {
+	add_unit :: proc(units: ^collections.Array(Site_Diagram_Unit), left_to_right: bool, kind: Site_Diagram_Unit_Kind, index, width, height: int) -> int {
 		rt.arr_push(units, Site_Diagram_Unit{kind = kind, index = index, flow_size = left_to_right ? width : height, across_size = left_to_right ? height : width})
 		return len(rt.arr_slice(units)) - 1
 	}
@@ -536,8 +535,8 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 		}
 		return units[unit].across_size / 2
 	}
-	ups := rt.alloc_slice(collections.Dynamic_Array(Site_Diagram_Link), len(all_units))
-	downs := rt.alloc_slice(collections.Dynamic_Array(Site_Diagram_Link), len(all_units))
+	ups := rt.alloc_slice(collections.Array(Site_Diagram_Link), len(all_units))
+	downs := rt.alloc_slice(collections.Array(Site_Diagram_Link), len(all_units))
 	for unit_index in 0 ..< len(all_units) {
 		ups[unit_index] = rt.arr_make(Site_Diagram_Link)
 		downs[unit_index] = rt.arr_make(Site_Diagram_Link)
@@ -563,7 +562,7 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 	for unit in all_units {
 		rank_count = max(rank_count, unit.rank + 1)
 	}
-	ranks := rt.alloc_slice(collections.Dynamic_Array(int), rank_count)
+	ranks := rt.alloc_slice(collections.Array(int), rank_count)
 	for rank in 0 ..< rank_count {
 		ranks[rank] = rt.arr_make(int)
 	}
@@ -716,7 +715,7 @@ site_diagram_flowchart_draw :: proc(chart: ^Site_Diagram_Flowchart, font: ^Site_
 	to_across := site_diagram_spread(picture_boxes, to_boxes, chains, all_units, left_to_right, false)
 	// A point that is the point before it adds nothing: a box can end at
 	// the end of its rank, and a lane has no thickness.
-	add :: proc(points: ^collections.Dynamic_Array([2]int), point: [2]int) {
+	add :: proc(points: ^collections.Array([2]int), point: [2]int) {
 		s := rt.arr_slice(points)
 		if len(s) == 0 || s[len(s) - 1][0] != point[0] || s[len(s) - 1][1] != point[1] {
 			rt.arr_push(points, point)
@@ -793,11 +792,11 @@ site_diagram_cycle_problem :: proc(chart: ^Site_Diagram_Flowchart, units: []Site
 	rt.arr_push(&names, unit_name(chart, units[current]))
 	return Site_Diagram_Problem{
 		line = line,
-		text = rt.fmt1("the edges make a cycle, {}: a flowchart is drawn in ranks, each target after its sources, and a cycle has no such order", format.value(rt.str_join(rt.arr_slice(&names), " --> "))),
+		text = rt.fmt1("the edges make a cycle, {}: a flowchart is drawn in ranks, each target after its sources, and a cycle has no such order", rt.str_join(rt.arr_slice(&names), " --> ")),
 	}
 }
 
-site_diagram_positions_set :: proc(ranks: []collections.Dynamic_Array(int), positions: []int) {
+site_diagram_positions_set :: proc(ranks: []collections.Array(int), positions: []int) {
 	for rank_index in 0 ..< len(ranks) {
 		for unit, place in rt.arr_slice(&ranks[rank_index]) {
 			positions[unit] = place
@@ -805,7 +804,7 @@ site_diagram_positions_set :: proc(ranks: []collections.Dynamic_Array(int), posi
 	}
 }
 
-site_diagram_orders_copy :: proc(ranks: []collections.Dynamic_Array(int)) -> [][]int {
+site_diagram_orders_copy :: proc(ranks: []collections.Array(int)) -> [][]int {
 	orders := rt.alloc_slice([]int, len(ranks))
 	for rank_index in 0 ..< len(ranks) {
 		orders[rank_index] = rt.clone_slice(rt.arr_slice(&ranks[rank_index]))
@@ -815,7 +814,7 @@ site_diagram_orders_copy :: proc(ranks: []collections.Dynamic_Array(int)) -> [][
 
 // site_diagram_crossings counts the pairs of steps of edges between two
 // next ranks that cross.
-site_diagram_crossings :: proc(ranks: []collections.Dynamic_Array(int), downs: []collections.Dynamic_Array(Site_Diagram_Link), positions: []int) -> int {
+site_diagram_crossings :: proc(ranks: []collections.Array(int), downs: []collections.Array(Site_Diagram_Link), positions: []int) -> int {
 	crossings := 0
 	steps := rt.arr_make([2]int)
 	for rank_index in 0 ..< len(ranks) {
@@ -841,7 +840,7 @@ site_diagram_crossings :: proc(ranks: []collections.Dynamic_Array(int), downs: [
 // site_diagram_rank_order orders one rank by the barycenter: the mean place
 // of the neighbours of each unit in the rank before it in the sweep. A unit
 // with no neighbour there keeps its place; a tie keeps the order before.
-site_diagram_rank_order :: proc(rank: []int, links: []collections.Dynamic_Array(Site_Diagram_Link), positions: []int) {
+site_diagram_rank_order :: proc(rank: []int, links: []collections.Array(Site_Diagram_Link), positions: []int) {
 	keyed := rt.alloc_slice(Site_Diagram_Keyed, len(rank))
 	for unit, place in rank {
 		key := f64(place)
@@ -879,7 +878,7 @@ site_diagram_rank_width :: proc(units: []Site_Diagram_Unit, rank: []int) -> int 
 // places of its neighbours, in its order and with the gap between two
 // units, then moves the whole rank so that its mean is the mean that the
 // units asked for.
-site_diagram_rank_place :: proc(units: []Site_Diagram_Unit, rank: []int, links: []collections.Dynamic_Array(Site_Diagram_Link)) {
+site_diagram_rank_place :: proc(units: []Site_Diagram_Unit, rank: []int, links: []collections.Array(Site_Diagram_Link)) {
 	if len(rank) == 0 {
 		return
 	}

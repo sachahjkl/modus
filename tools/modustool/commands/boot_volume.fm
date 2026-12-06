@@ -9,7 +9,6 @@
 #import "base:intrinsics"
 #import "std:collections"
 #import "std:crypto"
-#import "std:format"
 #import "std:sys/linux"
 #import "std:memory"
 #import "std:os"
@@ -223,10 +222,10 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 	vol_table_set(buf, layout, 0, 0x0FFF_FFF8)
 	vol_table_set(buf, layout, 1, VOLUME_CHAIN_END)
 
-	folders := collections.array_make(arena, Volume_Folder)
+	folders := collections.array_make(Volume_Folder, 0, memory.arena_allocator(arena))
 	root_cluster, root_ok := vol_allocate(buf, layout, &next, limit, 1)
 	if !root_ok do return nil, false
-	if !collections.array_append(&folders, Volume_Folder{path = "", cluster = root_cluster, count = 0}) do return nil, false
+	if collections.append(&folders, Volume_Folder{path = "", cluster = root_cluster, count = 0}) != .None do return nil, false
 
 	for file in files {
 		parent := 0
@@ -236,7 +235,7 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 			if slash < 0 do break
 			dir_path := file.path[:len(file.path) - len(rest) + slash]
 			found := -1
-			fslice := collections.array_slice(&folders)
+			fslice := collections.to_slice(&folders)
 			for idx in 0 ..< len(fslice) {
 				if fslice[idx].path == dir_path {
 					found = idx
@@ -247,7 +246,7 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 				if !name_ok do return nil, false
 				cluster, cl_ok := vol_allocate(buf, layout, &next, limit, 1)
 				if !cl_ok do return nil, false
-				fslice_mut := collections.array_slice(&folders)
+				fslice_mut := collections.to_slice(&folders)
 				if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FOLDER, cluster, 0) do return nil, false
 				folder := Volume_Folder{path = dir_path, cluster = cluster, count = 0}
 				dot: [11]u8
@@ -257,7 +256,7 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 				dot[1] = '.'
 				parent_cl := u32(0) if parent == 0 else fslice_mut[parent].cluster
 				if !vol_entry_add(buf, layout, &folder, dot, VOLUME_ATTRIBUTE_FOLDER, parent_cl, 0) do return nil, false
-				if !collections.array_append(&folders, folder) do return nil, false
+				if collections.append(&folders, folder) != .None do return nil, false
 				found = folders.count - 1
 			}
 			parent = found
@@ -268,7 +267,7 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 		file_clusters := u32((len(file.data) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
 		cluster, cl_ok := vol_allocate(buf, layout, &next, limit, file_clusters)
 		if !cl_ok do return nil, false
-		fslice_mut := collections.array_slice(&folders)
+		fslice_mut := collections.to_slice(&folders)
 		if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FILE, cluster, len(file.data)) do return nil, false
 		if cluster != 0 && len(file.data) > 0 {
 			off := volume_cluster_offset(layout, cluster)
@@ -412,14 +411,14 @@ signed_boot_image_encode :: proc(
 	seed:            crypto.Ed25519_Seed,
 ) -> (image: []u8, ok: bool) {
 	if arena == nil do return nil, false
-	base_files := collections.array_make(arena, Boot_Image_File)
+	base_files := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	for m in modules {
-		if !collections.array_append(&base_files, m) do return nil, false
+		if collections.append(&base_files, m) != .None do return nil, false
 	}
 	for r in extra_resources {
-		if !collections.array_append(&base_files, r) do return nil, false
+		if collections.append(&base_files, r) != .None do return nil, false
 	}
-	desc, desc_ok := system_description_encode(arena, kernel_bytes, collections.array_slice(&base_files), len(modules))
+	desc, desc_ok := system_description_encode(arena, kernel_bytes, collections.to_slice(&base_files), len(modules))
 	if !desc_ok do return nil, false
 
 	// 64-byte signed message: 32-byte zero-padded label + 32-byte BLAKE3(description).
@@ -445,9 +444,9 @@ signed_boot_image_encode :: proc(
 		sig_slice[i] = sig[i]
 	}
 
-	if !collections.array_append(&base_files, Boot_Image_File{name = "system_description", data = desc}) do return nil, false
-	if !collections.array_append(&base_files, Boot_Image_File{name = "system_description_signature", data = sig_slice}) do return nil, false
-	return boot_image_encode(arena, collections.array_slice(&base_files), len(modules))
+	if collections.append(&base_files, Boot_Image_File{name = "system_description", data = desc}) != .None do return nil, false
+	if collections.append(&base_files, Boot_Image_File{name = "system_description_signature", data = sig_slice}) != .None do return nil, false
+	return boot_image_encode(arena, collections.to_slice(&base_files), len(modules))
 }
 
 // Reads a 32-byte hex-encoded Ed25519 seed from `key_path`.
@@ -517,37 +516,37 @@ run_qemu_boot_verify :: proc(
 	res.required_count = len(BOOT_MILESTONES)
 	t0 := os.monotonic_nanoseconds()
 
-	qargs := collections.array_make(arena, string)
-	_ = collections.array_append(&qargs, "-machine"); _ = collections.array_append(&qargs, "q35")
-	_ = collections.array_append(&qargs, "-m"); _ = collections.array_append(&qargs, "512M")
-	_ = collections.array_append(&qargs, "-smp"); _ = collections.array_append(&qargs, "2")
-	_ = collections.array_append(&qargs, "-display"); _ = collections.array_append(&qargs, "none")
-	_ = collections.array_append(&qargs, "-monitor"); _ = collections.array_append(&qargs, "none")
-	_ = collections.array_append(&qargs, "-serial"); _ = collections.array_append(&qargs, "stdio")
-	_ = collections.array_append(&qargs, "-no-reboot")
+	qargs := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&qargs, "-machine"); _ = collections.append(&qargs, "q35")
+	_ = collections.append(&qargs, "-m"); _ = collections.append(&qargs, "512M")
+	_ = collections.append(&qargs, "-smp"); _ = collections.append(&qargs, "2")
+	_ = collections.append(&qargs, "-display"); _ = collections.append(&qargs, "none")
+	_ = collections.append(&qargs, "-monitor"); _ = collections.append(&qargs, "none")
+	_ = collections.append(&qargs, "-serial"); _ = collections.append(&qargs, "stdio")
+	_ = collections.append(&qargs, "-no-reboot")
 	{
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "if=pflash,format=raw,readonly=on,file=")
-		_ = strings.builder_append_string(&b, tc.ovmf_code)
-		_ = collections.array_append(&qargs, "-drive")
-		_ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
+		_ = sb_append_str(&b, tc.ovmf_code)
+		_ = collections.append(&qargs, "-drive")
+		_ = collections.append(&qargs, strings.to_string(&b))
 	}
 	if len(ovmf_vars_copy) > 0 && is_regular_file(ovmf_vars_copy) {
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "if=pflash,format=raw,file=")
-		_ = strings.builder_append_string(&b, ovmf_vars_copy)
-		_ = collections.array_append(&qargs, "-drive")
-		_ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "if=pflash,format=raw,file=")
+		_ = sb_append_str(&b, ovmf_vars_copy)
+		_ = collections.append(&qargs, "-drive")
+		_ = collections.append(&qargs, strings.to_string(&b))
 	}
 	{
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "format=raw,file=")
-		_ = strings.builder_append_string(&b, volume_path)
-		_ = collections.array_append(&qargs, "-drive")
-		_ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "format=raw,file=")
+		_ = sb_append_str(&b, volume_path)
+		_ = collections.append(&qargs, "-drive")
+		_ = collections.append(&qargs, strings.to_string(&b))
 	}
 
-	arg_slice := collections.array_slice(&qargs)
+	arg_slice := collections.to_slice(&qargs)
 	exec_cstr, exec_ok := cstr_alloc(arena, tc.qemu_bin)
 	if !exec_ok {
 		res.failure_reason = "cannot allocate qemu path"
@@ -606,7 +605,7 @@ run_qemu_boot_verify :: proc(
 	if timeout <= 0 do timeout = 20
 	deadline_ns := t0 + i64(timeout) * 1_000_000_000
 
-	log_builder := strings.builder_make(arena)
+	log_builder := strings.builder_make(0, memory.arena_allocator(arena))
 	chunk: [4096]u8
 	pipe_open := true
 	milestones := BOOT_MILESTONES
@@ -633,7 +632,7 @@ run_qemu_boot_verify :: proc(
 			for {
 				n := linux.read_bytes(out_read, chunk[:])
 				if n > 0 {
-					_ = strings.builder_append_bytes(&log_builder, chunk[:int(n)])
+					_ = sb_append_bytes(&log_builder, chunk[:int(n)])
 				} else if n == 0 {
 					pipe_open = false
 					break
@@ -646,7 +645,7 @@ run_qemu_boot_verify :: proc(
 					break
 				}
 			}
-			current := strings.builder_to_string(&log_builder)
+			current := strings.to_string(&log_builder)
 			for marker in failures {
 				if strings.contains(current, marker) {
 					res.failure_reason = marker
@@ -681,7 +680,7 @@ run_qemu_boot_verify :: proc(
 	}
 
 	res.boot_ns = os.monotonic_nanoseconds() - t0
-	res.serial_log = strings.builder_to_string(&log_builder)
+	res.serial_log = strings.to_string(&log_builder)
 	if !res.passed && len(res.failure_reason) == 0 {
 		res.failure_reason = "qemu exited before all Modus boot milestones appeared"
 	}
@@ -704,7 +703,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_str("modustool: boot-run requires `OVMF_CODE` environment variable pointing to OVMF_CODE.fd\n")
 		return EXIT_FAILURE
 	}
-	if !os.make_directory_all(WORK_BOOT_RUN_DIR) {
+	if os.make_directory_all(WORK_BOOT_RUN_DIR) != .None {
 		err_str("modustool: boot-run: cannot create work directory\n")
 		return EXIT_FAILURE
 	}
@@ -720,9 +719,9 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, "root,math", opts.clean)
 	if !mres.ok do return EXIT_FAILURE
 
-	kernel_bytes, k_ok := os.read_entire_file(arena, kres.module_path)
-	root_bytes, r_ok := os.read_entire_file(arena, WORK_MODULES_DIR + "/root/root.module")
-	math_bytes, ma_ok := os.read_entire_file(arena, WORK_MODULES_DIR + "/math/math.module")
+	kernel_bytes, k_ok := read_file_bytes(arena, kres.module_path)
+	root_bytes, r_ok := read_file_bytes(arena, WORK_MODULES_DIR + "/root/root.module")
+	math_bytes, ma_ok := read_file_bytes(arena, WORK_MODULES_DIR + "/math/math.module")
 	if !k_ok || !r_ok || !ma_ok {
 		err_str("modustool: boot-run: cannot read Formula kernel/root/math modules\n")
 		return EXIT_FAILURE
@@ -744,17 +743,16 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 	signed_img_path := WORK_BOOT_RUN_DIR + "/boot_signed.image"
-	if !os.write_entire_file(signed_img_path, signed_img) {
+	if os.write_entire_file(signed_img_path, signed_img) != .None {
 		err_str("modustool: boot-run: cannot write signed boot image\n")
 		return EXIT_FAILURE
 	}
-	si_args := [2]format.Value{format.value(len(signed_img)), format.value(blake3_short_hex(arena, signed_img))}
-	out_fmt(arena, "modustool: [BOOT-IMG] signed pure-Formula boot image: {} bytes (Ed25519+BLAKE3, blake3={})\n", si_args[:])
+	out_fmt(arena, "modustool: [BOOT-IMG] signed pure-Formula boot image: {} bytes (Ed25519+BLAKE3, blake3={})\n", len(signed_img), blake3_short_hex(arena, signed_img))
 
 	// 5. Compile Formula `BOOTX64.EFI` embedding `kernel.module` + `boot_signed.image`.
 	bres := build_boot_formula(arena, tc, opts.release, kres.module_path, signed_img_path, WORK_BOOT_RUN_DIR)
 	if !bres.ok do return EXIT_FAILURE
-	efi_bytes, efi_ok := os.read_entire_file(arena, bres.efi_path)
+	efi_bytes, efi_ok := read_file_bytes(arena, bres.efi_path)
 	if !efi_ok {
 		err_str("modustool: boot-run: cannot read compiled BOOTX64.EFI\n")
 		return EXIT_FAILURE
@@ -779,19 +777,18 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 	vol_path := WORK_BOOT_RUN_DIR + "/boot_volume.img"
-	if !os.write_entire_file(vol_path, vol_bytes) {
+	if os.write_entire_file(vol_path, vol_bytes) != .None {
 		err_str("modustool: boot-run: cannot write boot_volume.img\n")
 		return EXIT_FAILURE
 	}
 	vol_ns := os.monotonic_nanoseconds() - t_vol
-	va := [2]format.Value{format.value(len(vol_bytes)), format.value(format_duration_ms(arena, vol_ns))}
-	out_fmt(arena, "modustool: [FAT32] encoded UEFI disk image: {} bytes ({})\n", va[:])
+	out_fmt(arena, "modustool: [FAT32] encoded UEFI disk image: {} bytes ({})\n", len(vol_bytes), format_duration_ms(arena, vol_ns))
 
 	// Prepare writable OVMF_VARS scratch copy when available.
 	vars_copy := ""
 	if len(tc.ovmf_vars) > 0 && is_regular_file(tc.ovmf_vars) {
 		vars_copy = WORK_BOOT_RUN_DIR + "/OVMF_VARS.fd"
-		if !os.copy_file(arena, tc.ovmf_vars, vars_copy) {
+		if !copy_file_writable(tc.ovmf_vars, vars_copy) {
 			vars_copy = ""
 		}
 	}
@@ -803,12 +800,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	total_ns := os.monotonic_nanoseconds() - t_all
 
 	if !qres.passed {
-		fa := [3]format.Value{
-			format.value(qres.matched_count),
-			format.value(qres.required_count),
-			format.value(qres.failure_reason),
-		}
-		err_fmt(arena, "modustool: [BOOT-RUN FAIL] matched {}/{} milestones: {}\n", fa[:])
+		err_fmt(arena, "modustool: [BOOT-RUN FAIL] matched {}/{} milestones: {}\n", qres.matched_count, qres.required_count, qres.failure_reason)
 		if len(qres.serial_log) > 0 {
 			err_str("--- QEMU serial output ---\n")
 			err_str(qres.serial_log)
@@ -817,12 +809,6 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 
-	pa := [4]format.Value{
-		format.value(qres.matched_count),
-		format.value(qres.required_count),
-		format.value(format_duration_ms(arena, qres.boot_ns)),
-		format.value(format_duration_ms(arena, total_ns)),
-	}
-	out_fmt(arena, "modustool: [PASS] live QEMU/OVMF boot verified ({}/{} milestones: BOOTX64.EFI -> Ed25519+BLAKE3 -> kernel.module -> SMP -> root.module, zero Odin) in {} boot ({} total)\n", pa[:])
+	out_fmt(arena, "modustool: [PASS] live QEMU/OVMF boot verified ({}/{} milestones: BOOTX64.EFI -> Ed25519+BLAKE3 -> kernel.module -> SMP -> root.module, zero Odin) in {} boot ({} total)\n", qres.matched_count, qres.required_count, format_duration_ms(arena, qres.boot_ns), format_duration_ms(arena, total_ns))
 	return EXIT_OK
 }

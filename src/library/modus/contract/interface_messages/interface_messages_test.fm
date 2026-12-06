@@ -287,14 +287,14 @@ mf2_parser_refusals_and_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, d5_status, Message_Status.Nesting_Too_Deep)
 
 	// Too many declarations (17 > 16).
-	b := strings.builder_make(&arena)
+	b := strings.builder_make(0, memory.arena_allocator(&arena))
 	for index in 0 ..< MESSAGE_MAX_DECLARATIONS + 1 {
-		strings.builder_append_string(&b, ".local $v")
-		strings.builder_append_byte(&b, u8('a' + index))
-		strings.builder_append_string(&b, " = {1 :integer} ")
+		_, _ = strings.builder_write_string(&b, ".local $v")
+		_ = strings.builder_write_byte(&b, u8('a' + index))
+		_, _ = strings.builder_write_string(&b, " = {1 :integer} ")
 	}
-	strings.builder_append_string(&b, "{{ok}}")
-	_, decl_over_status, _ := message_parse(strings.builder_to_string(&b))
+	_, _ = strings.builder_write_string(&b, "{{ok}}")
+	_, decl_over_status, _ := message_parse(strings.to_string(&b))
 	testing.expect_value(t, decl_over_status, Message_Status.Too_Many_Declarations)
 
 	// Too many selectors (5 > 4).
@@ -302,23 +302,23 @@ mf2_parser_refusals_and_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, sel_over_status, Message_Status.Too_Many_Selectors)
 
 	// Too many variants (33 > 32).
-	vb := strings.builder_make(&arena)
-	strings.builder_append_string(&vb, ".match $c ")
+	vb := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&vb, ".match $c ")
 	for index in 0 ..< MESSAGE_MAX_VARIANTS {
-		strings.builder_append_byte(&vb, u8('a' + index / 26))
-		strings.builder_append_byte(&vb, u8('a' + index % 26))
-		strings.builder_append_string(&vb, " {{v}} ")
+		_ = strings.builder_write_byte(&vb, u8('a' + index / 26))
+		_ = strings.builder_write_byte(&vb, u8('a' + index % 26))
+		_, _ = strings.builder_write_string(&vb, " {{v}} ")
 	}
-	strings.builder_append_string(&vb, "* {{fallback}}")
-	_, var_over_status, _ := message_parse(strings.builder_to_string(&vb))
+	_, _ = strings.builder_write_string(&vb, "* {{fallback}}")
+	_, var_over_status, _ := message_parse(strings.to_string(&vb))
 	testing.expect_value(t, var_over_status, Message_Status.Too_Many_Variants)
 
 	// Too many parts (65 > 64).
-	pb := strings.builder_make(&arena)
+	pb := strings.builder_make(0, memory.arena_allocator(&arena))
 	for _ in 0 ..< MESSAGE_MAX_PARTS + 1 {
-		strings.builder_append_string(&pb, "{$a}")
+		_, _ = strings.builder_write_string(&pb, "{$a}")
 	}
-	_, part_over_status, _ := message_parse(strings.builder_to_string(&pb))
+	_, part_over_status, _ := message_parse(strings.to_string(&pb))
 	testing.expect_value(t, part_over_status, Message_Status.Too_Many_Parts)
 
 	// Too many options (9 > 8).

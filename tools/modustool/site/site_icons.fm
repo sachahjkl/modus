@@ -8,7 +8,6 @@
 #module site
 
 #import "std:collections"
-#import "std:format"
 #import "std:encoding/json"
 #import "foundation"
 #import "resources"
@@ -39,7 +38,7 @@ site_manifest_icons := [?]Site_Manifest_Icon {
 //   one of 512.
 // The icon files are each file of the site that the check reads: their path
 // in the site and their bytes.
-site_icon_problems :: proc(pages: []Site_Page, written: collections.Hash_Map(string, string), manifest: string, icon_files: collections.Hash_Map(string, []u8)) -> []string {
+site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, string), manifest: string, icon_files: collections.Map(string, []u8)) -> []string {
 	written_map := written
 	icon_map := icon_files
 	problems := rt.arr_make(string)
@@ -48,7 +47,7 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Hash_Map(str
 	} else {
 		entries, problem := resources.mark_ico_read(favicon)
 		if problem != "" {
-			rt.arr_push(&problems, rt.fmt2("{}: {}", format.value(resources.SITE_FAVICON), format.value(problem)))
+			rt.arr_push(&problems, rt.fmt2("{}: {}", resources.SITE_FAVICON, problem))
 		}
 		has_32 := false
 		for entry in entries {
@@ -60,21 +59,21 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Hash_Map(str
 	}
 	// size_problem checks one icon: it exists, a stated size is its size,
 	// and an icon that must be opaque is.
-	size_problem :: proc(icon_files: ^collections.Hash_Map(string, []u8), path, sizes: string, must_be_opaque: bool) -> string {
+	size_problem :: proc(icon_files: ^collections.Map(string, []u8), path, sizes: string, must_be_opaque: bool) -> string {
 		data, found := rt.map_str_get(icon_files, path)
 		if !found {
-			return rt.fmt1("{} is not an icon that the command wrote", format.value(path))
+			return rt.fmt1("{} is not an icon that the command wrote", path)
 		}
 		if rt.str_has_suffix(path, ".png") {
 			width, height, _ := foundation.png_size(data)
-			if sizes != "" && sizes != rt.fmt2("{}x{}", format.value(width), format.value(height)) {
-				return rt.fmt4("{} is {} by {}, and its size is stated as {}", format.value(path), format.value(width), format.value(height), format.value(sizes))
+			if sizes != "" && sizes != rt.fmt2("{}x{}", width, height) {
+				return rt.fmt4("{} is {} by {}, and its size is stated as {}", path, width, height, sizes)
 			}
 			if must_be_opaque && !site_png_is_opaque(data) {
-				return rt.fmt1("{} is not opaque", format.value(path))
+				return rt.fmt1("{} is not opaque", path)
 			}
 		} else if must_be_opaque {
-			return rt.fmt1("{} must be an opaque PNG file", format.value(path))
+			return rt.fmt1("{} must be an opaque PNG file", path)
 		}
 		return ""
 	}
@@ -105,11 +104,11 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Hash_Map(str
 				sizes = "" // The ICO holds several sizes; its directory is checked above.
 			}
 			if problem := size_problem(&icon_map, path, sizes, relation == "apple-touch-icon"); problem != "" {
-				rt.arr_push(&problems, rt.fmt2("{}: {}", format.value(page.path), format.value(problem)))
+				rt.arr_push(&problems, rt.fmt2("{}: {}", page.path, problem))
 			}
 		}
 		if head_icons == 0 {
-			rt.arr_push(&problems, rt.fmt1("{}: no icon in the head", format.value(page.path)))
+			rt.arr_push(&problems, rt.fmt1("{}: no icon in the head", page.path))
 		}
 	}
 	tape, parsed := rt.json_parse(manifest)
@@ -140,7 +139,7 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Hash_Map(str
 			}
 			maskable := purpose == "maskable"
 			if problem := size_problem(&icon_map, source, sizes, maskable); problem != "" {
-				rt.arr_push(&problems, rt.fmt2("{}: {}", format.value(SITE_MANIFEST), format.value(problem)))
+				rt.arr_push(&problems, rt.fmt2("{}: {}", SITE_MANIFEST, problem))
 			}
 			any_192 ||= !maskable && sizes == "192x192"
 			any_512 ||= !maskable && sizes == "512x512"

@@ -113,11 +113,11 @@ an_update_moves_one_input_as_one_line :: proc(t: ^testing.T) {
 	hex_buf: [64]u8
 	line_backing: [256]u8
 	line_arena := memory.arena_make(line_backing[:])
-	line_b := strings.builder_make(&line_arena)
-	strings.builder_append_string(&line_b, "    tree = blake3:")
-	strings.builder_append_string(&line_b, hash_hex(&hex_buf, loaded_hash(9)))
-	strings.builder_append_string(&line_b, ",")
-	testing.expect(t, string(outcome.new_line) == strings.builder_to_string(&line_b), "the new line is the tree of odin")
+	line_b := strings.builder_make(0, memory.arena_allocator(&line_arena))
+	_, _ = strings.builder_write_string(&line_b, "    tree = blake3:")
+	_, _ = strings.builder_write_string(&line_b, hash_hex(&hex_buf, loaded_hash(9)))
+	_, _ = strings.builder_write_string(&line_b, ",")
+	testing.expect(t, string(outcome.new_line) == strings.to_string(&line_b), "the new line is the tree of odin")
 	testing.expect(t, outcome.old_tree_hash == loaded_hash(4), "the old tree of the input")
 	testing.expect(t, outcome.new_tree_hash == loaded_hash(9), "the new tree of the input")
 	lexicon := find_loaded(table, 1, kernel)

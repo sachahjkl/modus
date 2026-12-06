@@ -34,26 +34,26 @@ dt_arena_reset :: proc() -> ^memory.Arena {
 
 @(private = "file")
 dt_concat :: proc(parts: []string) -> string {
-	b := strings.builder_make(&dt_arena)
+	b := strings.builder_make(0, memory.arena_allocator(&dt_arena))
 	total := 0
 	for p in parts {
 		total += len(p)
 	}
-	_ = strings.builder_reserve(&b, total)
+	_ = strings.reserve(&b, total)
 	for p in parts {
-		_ = strings.builder_append_string(&b, p)
+		_, _ = strings.builder_write_string(&b, p)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 dt_repeat :: proc(part: string, count: int) -> string {
-	b := strings.builder_make(&dt_arena)
-	_ = strings.builder_reserve(&b, len(part) * max(count, 0))
+	b := strings.builder_make(0, memory.arena_allocator(&dt_arena))
+	_ = strings.reserve(&b, len(part) * max(count, 0))
 	for _ in 0 ..< count {
-		_ = strings.builder_append_string(&b, part)
+		_, _ = strings.builder_write_string(&b, part)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
@@ -647,10 +647,10 @@ the_largest_recipe_fits_its_written_arguments :: proc(t: ^testing.T) {
 	ws := new_workspace()
 	_, builder_lit := hash_literal_of("the C builder")
 	recipe_source :: proc(arena: ^memory.Arena, builder_lit: string, text_bytes: int) -> string {
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "recipe(module(")
-		_ = strings.builder_append_string(&b, builder_lit)
-		_ = strings.builder_append_string(&b, "), {\n")
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&b, "recipe(module(")
+		_, _ = strings.builder_write_string(&b, builder_lit)
+		_, _ = strings.builder_write_string(&b, "), {\n")
 		name: [plans_recipes.MAX_ENTRY_NAME_BYTES]u8
 		for index in 0 ..< plans_recipes.MAX_RECIPE_INPUTS {
 			for &item in name {
@@ -659,16 +659,16 @@ the_largest_recipe_fits_its_written_arguments :: proc(t: ^testing.T) {
 			name[0] = 'a' + u8(index / 26)
 			name[1] = 'a' + u8(index % 26)
 			_, module_lit := hash_literal_of(string(name[:]))
-			_ = strings.builder_append_string(&b, "  ")
-			_ = strings.builder_append_string(&b, string(name[:]))
-			_ = strings.builder_append_string(&b, " = module(")
-			_ = strings.builder_append_string(&b, module_lit)
-			_ = strings.builder_append_string(&b, "),\n")
+			_, _ = strings.builder_write_string(&b, "  ")
+			_, _ = strings.builder_write_string(&b, string(name[:]))
+			_, _ = strings.builder_write_string(&b, " = module(")
+			_, _ = strings.builder_write_string(&b, module_lit)
+			_, _ = strings.builder_write_string(&b, "),\n")
 		}
-		_ = strings.builder_append_string(&b, "  t = \"")
-		_ = strings.builder_append_repeated(&b, 'x', text_bytes)
-		_ = strings.builder_append_string(&b, "\",\n})\n")
-		return strings.builder_to_string(&b)
+		_, _ = strings.builder_write_string(&b, "  t = \"")
+		_, _ = strings.builder_write_repeated(&b, 'x', text_bytes)
+		_, _ = strings.builder_write_string(&b, "\",\n})\n")
+		return strings.to_string(&b)
 	}
 	// The record of the other fields: its head (5 bytes), the name "t" (5),
 	// the tag (1) and the length of the text (4), then the text.
@@ -695,10 +695,9 @@ a_record_has_the_most_fields_and_the_pool_the_most_names :: proc(t: ^testing.T) 
 	arena := dt_arena_reset()
 	ws := new_workspace(2)
 	cfg := Declaration_Config{stack_bytes = DECL_TEST_STACK, text_bytes_most = 256 * 1024}
-	fields :: proc(builder: ^strings.String_Builder, prefix: string, count: int) {
+	fields :: proc(builder: ^strings.Builder, prefix: string, count: int) {
 		for index in 0 ..< count {
-			args := [3]format.Value{format.value(prefix), format.value(index), format.value(index)}
-			_ = format.write_template(builder, "{}{} = {},\n", args[:])
+			_, _ = format.write(builder, "{}{} = {},\n", prefix, index, index)
 		}
 	}
 	serialize :: proc(arena: ^memory.Arena, ws: ^Declaration_Workspace, source: string, cfg: Declaration_Config) -> declaration_eval.Failure_Kind {
@@ -712,23 +711,23 @@ a_record_has_the_most_fields_and_the_pool_the_most_names :: proc(t: ^testing.T) 
 	}
 	for count in ([?]int{DECLARATION_RECORD_FIELDS_LIMIT, DECLARATION_RECORD_FIELDS_LIMIT + 500}) {
 		mark := memory.arena_mark(arena)
-		builder := strings.builder_make(arena)
-		_ = strings.builder_append_string(&builder, "{\n")
+		builder := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&builder, "{\n")
 		fields(&builder, "f", count)
-		_ = strings.builder_append_string(&builder, "}\n")
-		failure := serialize(arena, ws, strings.builder_to_string(&builder), cfg)
+		_, _ = strings.builder_write_string(&builder, "}\n")
+		failure := serialize(arena, ws, strings.to_string(&builder), cfg)
 		testing.expect(t, failure == .None, "large record serialization failed")
 		memory.arena_reset(arena, mark)
 	}
 	// Three nested large records succeed with zero static 2048-name cap.
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "{\n")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "{\n")
 	fields(&builder, "outer", DECLARATION_RECORD_FIELDS_LIMIT - 1)
-	_ = strings.builder_append_string(&builder, "inner = {\n")
+	_, _ = strings.builder_write_string(&builder, "inner = {\n")
 	fields(&builder, "f", DECLARATION_RECORD_FIELDS_LIMIT - 1)
-	_ = strings.builder_append_string(&builder, "last = { x = 1 },\n")
-	_ = strings.builder_append_string(&builder, "},\n}\n")
-	failure := serialize(arena, ws, strings.builder_to_string(&builder), cfg)
+	_, _ = strings.builder_write_string(&builder, "last = { x = 1 },\n")
+	_, _ = strings.builder_write_string(&builder, "},\n}\n")
+	failure := serialize(arena, ws, strings.to_string(&builder), cfg)
 	testing.expect(t, failure == .None, "three nested large records serialization failed")
 }
 
@@ -748,16 +747,15 @@ a_declaration_file_past_64_kib_takes_a_larger_scale :: proc(t: ^testing.T) {
 
 	// A list of small records: about 8 nodes for each 20 bytes, so a file of
 	// 80 KiB passes the node pool of the scale 0.
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "{ items = [\n")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "{ items = [\n")
 	count := 0
 	for builder.length < 80 * 1024 {
-		args := [2]format.Value{format.value(count), format.value(count + 1)}
-		_ = format.write_template(&builder, "  {{ a = {}, b = {} }},\n", args[:])
+		_, _ = format.write(&builder, "  {{ a = {}, b = {} }},\n", count, count + 1)
 		count += 1
 	}
-	_ = strings.builder_append_string(&builder, "], n = 7 }\n")
-	source := strings.builder_to_string(&builder)
+	_, _ = strings.builder_write_string(&builder, "], n = 7 }\n")
+	source := strings.to_string(&builder)
 	cfg := Declaration_Config{stack_bytes = DECL_TEST_STACK, text_bytes_most = lex_parser.DECLARATION_TEXT_BYTES_MOST}
 	scale := uint(0)
 	small := new_workspace(scale)
@@ -807,15 +805,13 @@ a_declaration_file_past_64_kib_takes_a_larger_scale :: proc(t: ^testing.T) {
 declaration_shape_hash_index_and_overlay_compaction :: proc(t: ^testing.T) {
 	arena := dt_arena_reset()
 	make_rec_src :: proc(arena: ^memory.Arena, count: int, query_field: string) -> string {
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "let r = {\n")
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&b, "let r = {\n")
 		for i in 0 ..< count {
-			args := [2]format.Value{format.value(i), format.value(i * 10 + 1)}
-			_ = format.write_template(&b, "  f_{:04} = {},\n", args[:])
+			_, _ = format.write(&b, "  f_{:04} = {},\n", i, i * 10 + 1)
 		}
-		qargs := [1]format.Value{format.value(query_field)}
-		_ = format.write_template(&b, "  broken = 1 / 0,\n}} in r.{}\n", qargs[:])
-		return strings.builder_to_string(&b)
+		_, _ = format.write(&b, "  broken = 1 / 0,\n}} in r.{}\n", query_field)
+		return strings.to_string(&b)
 	}
 
 	ws := new_workspace(2)
@@ -842,20 +838,18 @@ declaration_shape_hash_index_and_overlay_compaction :: proc(t: ^testing.T) {
 
 	// 20 chained overlays over a 64-field record containing a broken field:
 	// crosses OVERLAY_COMPACT_THRESHOLD (16) and compacts without forcing broken!
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "let r0 = {\n  broken = 1 / 0,\n")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let r0 = {\n  broken = 1 / 0,\n")
 	for i in 0 ..< 64 {
-		args := [2]format.Value{format.value(i), format.value(i)}
-		_ = format.write_template(&b, "  k_{:02} = {},\n", args[:])
+		_, _ = format.write(&b, "  k_{:02} = {},\n", i, i)
 	}
-	_ = strings.builder_append_string(&b, "},\n")
+	_, _ = strings.builder_write_string(&b, "},\n")
 	for ov in 1 ..= 20 {
-		args := [4]format.Value{format.value(ov), format.value(ov - 1), format.value(ov % 64), format.value(ov * 100)}
-		_ = format.write_template(&b, "  r{} = r{} with {{ k_{:02} = {} }},\n", args[:])
+		_, _ = format.write(&b, "  r{} = r{} with {{ k_{:02} = {} }},\n", ov, ov - 1, ov % 64, ov * 100)
 	}
-	_ = strings.builder_append_string(&b, "in r20.k_01 + r20.k_20 + r20.k_60\n")
+	_, _ = strings.builder_write_string(&b, "in r20.k_01 + r20.k_20 + r20.k_60\n")
 	prof = {}
-	res = declaration_evaluate(ws, strings.builder_to_string(&b), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
+	res = declaration_evaluate(ws, strings.to_string(&b), "", {stack_bytes = DECL_TEST_STACK, profile = &prof})
 	testing.expect(t, res.ok && value_integer(res.value) == 100 + 2000 + 60, "overlay compact failed")
 	testing.expect(t, prof.overlay_compacts >= 1)
 	testing.expect(t, prof.shape_indices_built >= 1)

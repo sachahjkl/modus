@@ -1,6 +1,5 @@
 #module resources
 
-#import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "modus:contract/font_characters"
@@ -63,7 +62,7 @@ bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
 				first_box = rt.str_clone(line)
 			}
 			if box_width != width || box_height != height || line != first_box {
-				rt.err_str(rt.fmt4("modustool: {}: a glyph is not {}x{} at the offsets of the first glyph: {}\n", format.value(p), format.value(width), format.value(height), format.value(line)))
+				rt.err_str(rt.fmt4("modustool: {}: a glyph is not {}x{} at the offsets of the first glyph: {}\n", p, width, height, line))
 				return false
 			}
 		} else if line == "BITMAP" {
@@ -82,7 +81,7 @@ bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
 		}
 	}
 	if found != font_characters.CHARACTER_COUNT {
-		rt.err_str(rt.fmt3("modustool: {} has {} of the {} characters\n", format.value(p), format.value(found), format.value(font_characters.CHARACTER_COUNT)))
+		rt.err_str(rt.fmt3("modustool: {} has {} of the {} characters\n", p, found, font_characters.CHARACTER_COUNT))
 		return false
 	}
 	return true
@@ -90,12 +89,12 @@ bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
 
 // bdf_path gives the BDF file of a size in the folder of the font.
 bdf_path :: proc(folder: string, width, height: int) -> string {
-	return rt.fmt3("{}/spleen-{}x{}.bdf", format.value(folder), format.value(width), format.value(height))
+	return rt.fmt3("{}/spleen-{}x{}.bdf", folder, width, height)
 }
 
 run_font :: proc(args: []string) -> int {
 	_ = args
-	folder, _ := os.environment_get(rt.site_arena, FONT_SOURCE_VARIABLE)
+	folder, _ := os.lookup_env(FONT_SOURCE_VARIABLE, rt.site_alloc())
 	if folder == "" {
 		rt.err_str("modustool: " + FONT_SOURCE_VARIABLE + " is not set. Use the development shell: nix develop\n")
 		return foundation.EXIT_FAILURE
@@ -116,8 +115,8 @@ run_font :: proc(args: []string) -> int {
 	rt.sb_write(&out, "// One glyph is one byte per line, from the top. Bit 7 is the left pixel.\n")
 	rt.sb_write(&out, "// The glyphs are in the order of font_characters.character_index: the comment\n")
 	rt.sb_write(&out, "// of each glyph is its code point.\n")
-	rt.sb_write(&out, rt.fmt1("CELL_WIDTH :: {}\n", format.value(FONT_WIDTH)))
-	rt.sb_write(&out, rt.fmt1("CELL_HEIGHT :: {}\n\n", format.value(FONT_HEIGHT)))
+	rt.sb_write(&out, rt.fmt1("CELL_WIDTH :: {}\n", FONT_WIDTH))
+	rt.sb_write(&out, rt.fmt1("CELL_HEIGHT :: {}\n\n", FONT_HEIGHT))
 	rt.sb_write(&out, "@(rodata)\n")
 	rt.sb_write(&out, "font := [font_characters.CHARACTER_COUNT][CELL_HEIGHT]u8 {\n")
 	glyph_rows_write(&out, glyphs, FONT_HEIGHT, 2)
@@ -126,7 +125,7 @@ run_font :: proc(args: []string) -> int {
 		rt.err_str(foundation.join("modustool: cannot write ", foundation.FONT_OUTPUT, "\n"))
 		return foundation.EXIT_FAILURE
 	}
-	rt.out_str(rt.fmt4("modustool: wrote {}: {} characters of {}x{} pixels\n", format.value(foundation.FONT_OUTPUT), format.value(font_characters.CHARACTER_COUNT), format.value(FONT_WIDTH), format.value(FONT_HEIGHT)))
+	rt.out_str(rt.fmt4("modustool: wrote {}: {} characters of {}x{} pixels\n", foundation.FONT_OUTPUT, font_characters.CHARACTER_COUNT, FONT_WIDTH, FONT_HEIGHT))
 
 	// 12x24 and 16x32, the cells of the boot display: 16 bits for each row,
 	// the left pixel in bit 15. A row of the BDF file of a width of 9 to 16
@@ -149,7 +148,7 @@ run_font :: proc(args: []string) -> int {
 		// 16 pixels, 4 bytes for 25 to 32, so its left pixel is the high bit.
 		row_bits := width <= 16 ? 16 : 32
 		if width <= row_bits / 2 || width > FONT_ROW_BITS_MOST || (row_bits == 32 && width <= 24) {
-			rt.err_str(rt.fmt2("modustool: a size of {}x{} does not take rows of 16 or 32 bits\n", format.value(width), format.value(height)))
+			rt.err_str(rt.fmt2("modustool: a size of {}x{} does not take rows of 16 or 32 bits\n", width, height))
 			return foundation.EXIT_FAILURE
 		}
 		rows := rt.alloc_slice(u32, font_characters.CHARACTER_COUNT * height)
@@ -157,8 +156,8 @@ run_font :: proc(args: []string) -> int {
 			return foundation.EXIT_FAILURE
 		}
 		rt.sb_write(&sizes, "\n")
-		rt.sb_write(&sizes, rt.fmt3("SPLEEN_{}X{}_WIDTH :: {}\n", format.value(width), format.value(height), format.value(width)))
-		rt.sb_write(&sizes, rt.fmt3("SPLEEN_{}X{}_HEIGHT :: {}\n\n", format.value(width), format.value(height), format.value(height)))
+		rt.sb_write(&sizes, rt.fmt3("SPLEEN_{}X{}_WIDTH :: {}\n", width, height, width))
+		rt.sb_write(&sizes, rt.fmt3("SPLEEN_{}X{}_HEIGHT :: {}\n\n", width, height, height))
 		rt.sb_write(&sizes, "@(rodata)\n")
 		rt.sb_write(&sizes, "spleen_")
 		rt.sb_write_int(&sizes, width)
@@ -178,13 +177,13 @@ run_font :: proc(args: []string) -> int {
 		rt.err_str(foundation.join("modustool: cannot write ", foundation.BOOT_DISPLAY_FONT_OUTPUT, "\n"))
 		return foundation.EXIT_FAILURE
 	}
-	rt.out_str(rt.fmt2("modustool: wrote {}: {} characters of 12x24, 16x32 and 32x64 pixels\n", format.value(foundation.BOOT_DISPLAY_FONT_OUTPUT), format.value(font_characters.CHARACTER_COUNT)))
+	rt.out_str(rt.fmt2("modustool: wrote {}: {} characters of 12x24, 16x32 and 32x64 pixels\n", foundation.BOOT_DISPLAY_FONT_OUTPUT, font_characters.CHARACTER_COUNT))
 	return 0
 }
 
 // glyph_rows_write writes one line for each glyph: its rows in hexadecimal
 // with two, four or eight digits, then its code point as a comment.
-glyph_rows_write :: proc(out: ^strings.String_Builder, rows: []u32, height, digits: int) {
+glyph_rows_write :: proc(out: ^strings.Builder, rows: []u32, height, digits: int) {
 	for glyph_index in 0 ..< font_characters.CHARACTER_COUNT {
 		rt.sb_write(out, "\t{")
 		for line in 0 ..< height {

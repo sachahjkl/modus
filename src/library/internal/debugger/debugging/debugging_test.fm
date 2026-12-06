@@ -220,13 +220,13 @@ the_walk_of_the_frames_ends :: proc(t: ^testing.T) {
 // The names of a debug object made by hand, one after the other.
 @(private = "file")
 Names :: struct {
-	builder: strings.String_Builder,
+	builder: strings.Builder,
 }
 
 @(private = "file")
 name_put :: proc(names: ^Names, text: string) -> u32 {
-	offset := u32(len(strings.builder_to_bytes(&names.builder)))
-	assert(strings.builder_append_string(&names.builder, text))
+	offset := u32(len(transmute([]u8)strings.to_string(&names.builder)))
+	{ _, _werr := strings.builder_write_string(&names.builder, text); assert(_werr == .None) }
 	return offset
 }
 
@@ -274,7 +274,7 @@ TYPE_RAW_POINTER :: 18
 object_make :: proc(t: ^testing.T, arena: ^memory.Arena) -> []u8 {
 	names, ok_names := memory.arena_allocate(arena, Names)
 	assert(ok_names)
-	names.builder = strings.builder_make(arena)
+	names.builder = strings.builder_make(0, memory.arena_allocator(arena))
 	type :: proc(pool: ^Names, text: string, size: u32, kind: debug_object.Type_Kind, element: u32 = 0, count: u32 = 0, first: u32 = 0) -> debug_object.Type {
 		return {name_offset = name_put(pool, text), name_count = u32(len(text)), size = size, kind = kind, element = element, count = count, first = first}
 	}
@@ -337,7 +337,7 @@ object_make :: proc(t: ^testing.T, arena: ^memory.Arena) -> []u8 {
 		types       = types,
 		fields      = fields,
 		values      = values,
-		strings     = strings.builder_to_bytes(&names.builder),
+		strings     = transmute([]u8)strings.to_string(&names.builder),
 	}
 	bytes, ok_b := memory.arena_allocate_bytes(arena, int(debug_object.encoded_size(parts)))
 	assert(ok_b)

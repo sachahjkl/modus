@@ -30,23 +30,23 @@ slice_to_bytes :: proc(items: []$T) -> []u8 {
 @(private = "file")
 fmt_prefix_int :: proc(buf: []u8, prefix: string, value: int, suffix: string) -> string {
 	arena := memory.arena_make(buf)
-	b := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&b, prefix))
-	assert(strings.builder_append_int(&b, i64(value)))
-	assert(strings.builder_append_string(&b, suffix))
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&b, prefix); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_i64(&b, i64(value)); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&b, suffix); assert(_werr == .None) }
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 fmt_flood_cookie :: proc(buf: []u8, value: int) -> string {
 	arena := memory.arena_make(buf)
-	b := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&b, "flood"))
-	assert(strings.builder_append_int(&b, i64(value)))
-	assert(strings.builder_append_string(&b, "=v"))
-	assert(strings.builder_append_int(&b, i64(value)))
-	assert(strings.builder_append_string(&b, "; Secure; Path=/; Max-Age=600"))
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&b, "flood"); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_i64(&b, i64(value)); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&b, "=v"); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_i64(&b, i64(value)); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&b, "; Secure; Path=/; Max-Age=600"); assert(_werr == .None) }
+	return strings.to_string(&b)
 }
 
 @(test)
@@ -388,11 +388,14 @@ test_jar_and_cache_grow_with_their_memory :: proc(t: ^testing.T) {
 	long_hdr_backing := ([^]u8)(_rt.heap_alloc(4200))[:4200]
 	defer _rt.heap_free(raw_data(long_hdr_backing))
 	long_arena := memory.arena_make(long_hdr_backing)
-	long_builder := strings.builder_make(&long_arena)
-	testing.expect(t, strings.builder_append_string(&long_builder, "long="))
-	testing.expect(t, strings.builder_append_repeated(&long_builder, 'v', 4000))
-	testing.expect(t, strings.builder_append_string(&long_builder, "; Secure; Path=/"))
-	testing.expect_value(t, cookie_jar_set_from_header(jar, &last, "/", strings.builder_to_string(&long_builder), now), Store_Refusal.None)
+	long_builder := strings.builder_make(0, memory.arena_allocator(&long_arena))
+	_, werr1 := strings.builder_write_string(&long_builder, "long=")
+	testing.expect(t, werr1 == .None)
+	_, werr2 := strings.builder_write_repeated(&long_builder, 'v', 4000)
+	testing.expect(t, werr2 == .None)
+	_, werr3 := strings.builder_write_string(&long_builder, "; Secure; Path=/")
+	testing.expect(t, werr3 == .None)
+	testing.expect_value(t, cookie_jar_set_from_header(jar, &last, "/", strings.to_string(&long_builder), now), Store_Refusal.None)
 
 	big := ([^]u8)(_rt.heap_alloc(64 << 10))[:64 << 10]
 	defer _rt.heap_free(raw_data(big))

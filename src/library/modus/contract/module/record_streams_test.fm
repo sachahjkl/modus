@@ -19,11 +19,11 @@ _rt :: #import "base:runtime"
 // 2 "orders" of Probe, One.
 @(private = "file")
 Stream_File :: struct {
-	records:      collections.Dynamic_Array(Record),
-	fields:       collections.Dynamic_Array(Field),
-	strings:      collections.Dynamic_Array(u8),
-	outputs:      collections.Dynamic_Array(Record_Output),
-	inputs:       collections.Dynamic_Array(Record_Input),
+	records:      collections.Array(Record),
+	fields:       collections.Array(Field),
+	strings:      collections.Array(u8),
+	outputs:      collections.Array(Record_Output),
+	inputs:       collections.Array(Record_Input),
 	output_count: u32, // Not 0: the count that the directory states for Record_Outputs, past the rows that the file holds.
 	input_count:  u32, // The same for Record_Inputs.
 }
@@ -36,14 +36,14 @@ PADDED :: 2
 LENT :: 3
 
 @(private = "file")
-append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 	for b in bytes {
-		_ = collections.array_append(buf, b)
+		_ = collections.append(buf, b)
 	}
 }
 
 @(private = "file")
-stream_string_add :: proc(table: ^collections.Dynamic_Array(u8), text: string) -> (offset, count: u32) {
+stream_string_add :: proc(table: ^collections.Array(u8), text: string) -> (offset, count: u32) {
 	offset = u32(table.count)
 	append_bytes(table, transmute([]u8)text)
 	return offset, u32(len(text))
@@ -51,21 +51,21 @@ stream_string_add :: proc(table: ^collections.Dynamic_Array(u8), text: string) -
 
 @(private = "file")
 stream_file_parts :: proc(arena: ^memory.Arena) -> (parts: Stream_File) {
-	parts.records = collections.array_make(arena, Record)
-	parts.fields = collections.array_make(arena, Field)
-	parts.strings = collections.array_make(arena, u8)
-	parts.outputs = collections.array_make(arena, Record_Output)
-	parts.inputs = collections.array_make(arena, Record_Input)
-	_ = collections.array_append(&parts.strings, 0)
-	_ = collections.array_append(&parts.records, Record{})
-	_ = collections.array_append(&parts.fields, Field{})
+	parts.records = collections.array_make(Record, 0, memory.arena_allocator(arena))
+	parts.fields = collections.array_make(Field, 0, memory.arena_allocator(arena))
+	parts.strings = collections.array_make(u8, 0, memory.arena_allocator(arena))
+	parts.outputs = collections.array_make(Record_Output, 0, memory.arena_allocator(arena))
+	parts.inputs = collections.array_make(Record_Input, 0, memory.arena_allocator(arena))
+	_ = collections.append(&parts.strings, 0)
+	_ = collections.append(&parts.records, Record{})
+	_ = collections.append(&parts.fields, Field{})
 	field_add :: proc(parts: ^Stream_File, name: string, offset: u32, type: Type, detail: u32) {
 		name_offset, name_count := stream_string_add(&parts.strings, name)
-		_ = collections.array_append(&parts.fields, Field{name_offset = name_offset, name_count = name_count, offset = offset, type = u8(type), detail = detail, unsigned = type == .Integer})
+		_ = collections.append(&parts.fields, Field{name_offset = name_offset, name_count = name_count, offset = offset, type = u8(type), detail = detail, unsigned = type == .Integer})
 	}
 	record_add :: proc(parts: ^Stream_File, name: string, size, field_count: u32) {
 		name_offset, name_count := stream_string_add(&parts.strings, name)
-		_ = collections.array_append(&parts.records, Record{name_offset = name_offset, name_count = name_count, size = size, first_field = u32(parts.fields.count), field_count = field_count})
+		_ = collections.append(&parts.records, Record{name_offset = name_offset, name_count = name_count, size = size, first_field = u32(parts.fields.count), field_count = field_count})
 	}
 	record_add(&parts, "Probe", 16, 2)
 	field_add(&parts, "value", 0, .Integer, 0)
@@ -81,16 +81,16 @@ stream_file_parts :: proc(arena: ^memory.Arena) -> (parts: Stream_File) {
 	text_offset, text_count := stream_string_add(&parts.strings, "One line of help.\n\nThe text.")
 	output_add :: proc(parts: ^Stream_File, name: string, record: u32, pairing: Record_Output_Pairing, about_offset, about_count, text_offset, text_count: u32) {
 		name_offset, name_count := stream_string_add(&parts.strings, name)
-		_ = collections.array_append(&parts.outputs, Record_Output{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = text_offset, text_count = text_count, record = record, pairing = u8(pairing)})
+		_ = collections.append(&parts.outputs, Record_Output{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = text_offset, text_count = text_count, record = record, pairing = u8(pairing)})
 	}
 	input_add :: proc(parts: ^Stream_File, name: string, record, terms: u32, wirings: Wiring_Count, about_offset, about_count, text_offset, text_count: u32) {
 		name_offset, name_count := stream_string_add(&parts.strings, name)
-		_ = collections.array_append(&parts.inputs, Record_Input{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = text_offset, text_count = text_count, record = record, terms = terms, wirings = u8(wirings)})
+		_ = collections.append(&parts.inputs, Record_Input{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = text_offset, text_count = text_count, record = record, terms = terms, wirings = u8(wirings)})
 	}
-	_ = collections.array_append(&parts.outputs, Record_Output{})
+	_ = collections.append(&parts.outputs, Record_Output{})
 	output_add(&parts, "alpha", PROBE, .Unpaired, about_offset, about_count, text_offset, text_count)
 	output_add(&parts, "beta", 0, .Paired, about_offset, about_count, text_offset, text_count)
-	_ = collections.array_append(&parts.inputs, Record_Input{})
+	_ = collections.append(&parts.inputs, Record_Input{})
 	input_add(&parts, "gamma", 0, PROBE, .Many_Types, about_offset, about_count, text_offset, text_count)
 	input_add(&parts, "orders", PROBE, 0, .One, about_offset, about_count, text_offset, text_count)
 	return parts
@@ -105,23 +105,23 @@ stream_bytes_of :: proc(items: []$T) -> []u8 {
 // and each table, with no segment.
 @(private = "file")
 stream_file :: proc(arena: ^memory.Arena, parts: ^Stream_File) -> []u8 {
-	file := collections.array_make(arena, u8)
+	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	for _ in 0 ..< size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
-		_ = collections.array_append(&file, 0)
+		_ = collections.append(&file, 0)
 	}
 	directory: [TABLE_COUNT]Table_Entry
-	add :: proc(file: ^collections.Dynamic_Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
+	add :: proc(file: ^collections.Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
 		for file.count % 8 != 0 {
-			_ = collections.array_append(file, 0)
+			_ = collections.append(file, 0)
 		}
 		directory[kind] = {offset = u64(file.count), count = count, record_size = record_size}
 		append_bytes(file, bytes)
 	}
-	rec_slice := collections.array_slice(&parts.records)
-	fld_slice := collections.array_slice(&parts.fields)
-	str_slice := collections.array_slice(&parts.strings)
-	out_slice := collections.array_slice(&parts.outputs)
-	in_slice := collections.array_slice(&parts.inputs)
+	rec_slice := collections.to_slice(&parts.records)
+	fld_slice := collections.to_slice(&parts.fields)
+	str_slice := collections.to_slice(&parts.strings)
+	out_slice := collections.to_slice(&parts.outputs)
+	in_slice := collections.to_slice(&parts.inputs)
 	add(&file, &directory, .Records, stream_bytes_of(rec_slice), u32(len(rec_slice)), size_of(Record))
 	add(&file, &directory, .Fields, stream_bytes_of(fld_slice), u32(len(fld_slice)), size_of(Field))
 	add(&file, &directory, .Strings, str_slice, u32(len(str_slice)), 1)
@@ -133,7 +133,7 @@ stream_file :: proc(arena: ^memory.Arena, parts: ^Stream_File) -> []u8 {
 	if parts.input_count != 0 {
 		directory[Table_Kind.Record_Inputs].count = parts.input_count
 	}
-	out := collections.array_slice(&file)
+	out := collections.to_slice(&file)
 	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	(^[TABLE_COUNT]Table_Entry)(&out[size_of(Header)])^ = directory
 	return out
@@ -325,8 +325,8 @@ the_tables_of_the_record_streams_keep_their_rules :: proc(t: ^testing.T) {
 	two_fault, _ := record_streams_check(stream_file(&arena, &two))
 	testing.expect_value(t, two_fault, Record_Stream_Fault.None)
 	empty := stream_file_parts(&arena)
-	collections.array_clear(&empty.outputs)
-	collections.array_clear(&empty.inputs)
+	collections.clear(&empty.outputs)
+	collections.clear(&empty.inputs)
 	empty_fault, _ := record_streams_check(stream_file(&arena, &empty))
 	testing.expect_value(t, empty_fault, Record_Stream_Fault.None)
 	valid_parts := stream_file_parts(&arena)

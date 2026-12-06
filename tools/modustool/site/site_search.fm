@@ -19,7 +19,6 @@
 
 #import "checks"
 #import "std:collections"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "modus:contract/value_kinds"
@@ -328,7 +327,7 @@ site_search_plain :: proc(text: string) -> string {
 
 // site_search_add appends one entry, with its title and its text made plain
 // and cut to their bounds.
-site_search_add :: proc(entries: ^collections.Dynamic_Array(Site_Search_Entry), title, page, anchor: string, kind: Site_Search_Kind, text: string) {
+site_search_add :: proc(entries: ^collections.Array(Site_Search_Entry), title, page, anchor: string, kind: Site_Search_Kind, text: string) {
 	rt.arr_push(entries, Site_Search_Entry{title = site_search_cut(site_search_plain(title), SITE_SEARCH_TITLE_LIMIT), page = page, anchor = anchor, kind = kind, text = site_search_cut(site_search_plain(text), SITE_SEARCH_TEXT_LIMIT)})
 }
 
@@ -414,12 +413,12 @@ site_search_entries :: proc(site: ^Site) -> []Site_Search_Entry {
 // site_search_problems checks the index against the pages that the command
 // writes: the count and the bounds, each page of the site has at least one
 // entry, and each entry names a page and an id of that page.
-site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.Hash_Map(string, string)) -> []string {
+site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.Map(string, string)) -> []string {
 	problems := rt.arr_make(string)
 	if len(entries) > SITE_SEARCH_ENTRY_LIMIT {
-		rt.arr_push(&problems, rt.fmt3("{}: {} entries; at most {}, the names that one ranking of the console reads", format.value(SITE_SEARCH_INDEX), format.value(len(entries)), format.value(SITE_SEARCH_ENTRY_LIMIT)))
+		rt.arr_push(&problems, rt.fmt3("{}: {} entries; at most {}, the names that one ranking of the console reads", SITE_SEARCH_INDEX, len(entries), SITE_SEARCH_ENTRY_LIMIT))
 	}
-	ids := rt.map_str_make(collections.Hash_Map(string, bool))
+	ids := rt.map_str_make(collections.Map(string, bool))
 	for item in written.entries {
 		if item.state != .Occupied {
 			continue
@@ -434,15 +433,15 @@ site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.
 	for entry in entries {
 		page_ids, is_page := rt.map_str_get(&ids, entry.page)
 		if !is_page {
-			rt.arr_push(&problems, rt.fmt3("{}: the entry \"{}\" names {}, which is not a page of the site", format.value(SITE_SEARCH_INDEX), format.value(entry.title), format.value(entry.page)))
+			rt.arr_push(&problems, rt.fmt3("{}: the entry \"{}\" names {}, which is not a page of the site", SITE_SEARCH_INDEX, entry.title, entry.page))
 			continue
 		}
 		rt.map_str_set(&covered, entry.page, true)
 		if entry.anchor != "" && !rt.map_str_has(&page_ids, entry.anchor) {
-			rt.arr_push(&problems, rt.fmt4("{}: the entry \"{}\" names the id \"{}\", which {} does not have", format.value(SITE_SEARCH_INDEX), format.value(entry.title), format.value(entry.anchor), format.value(entry.page)))
+			rt.arr_push(&problems, rt.fmt4("{}: the entry \"{}\" names the id \"{}\", which {} does not have", SITE_SEARCH_INDEX, entry.title, entry.anchor, entry.page))
 		}
 		if entry.title == "" {
-			rt.arr_push(&problems, rt.fmt3("{}: an entry of {}#{} has no title", format.value(SITE_SEARCH_INDEX), format.value(entry.page), format.value(entry.anchor)))
+			rt.arr_push(&problems, rt.fmt3("{}: an entry of {}#{} has no title", SITE_SEARCH_INDEX, entry.page, entry.anchor))
 		}
 	}
 	for item in written.entries {
@@ -450,7 +449,7 @@ site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.
 			continue
 		}
 		if !rt.map_str_has(&covered, item.key) {
-			rt.arr_push(&problems, rt.fmt2("{}: the page {} has no entry", format.value(SITE_SEARCH_INDEX), format.value(item.key)))
+			rt.arr_push(&problems, rt.fmt2("{}: the page {} has no entry", SITE_SEARCH_INDEX, item.key))
 		}
 	}
 	return rt.arr_slice(&problems)
@@ -681,7 +680,7 @@ site_search_field_html :: proc(place: Site_Search_Place) -> string {
 	case .Docs_Home:
 		class, placeholder = "search search-door", "Search the whole site  /"
 	}
-	return rt.fmt2(SITE_SEARCH_FIELD_FORMAT, format.value(class), format.value(placeholder))
+	return rt.fmt2(SITE_SEARCH_FIELD_FORMAT, class, placeholder)
 }
 
 // site_search_field_problem gives the fault of the search field of a
@@ -690,7 +689,7 @@ site_search_field_html :: proc(place: Site_Search_Place) -> string {
 site_search_field_problem :: proc(page: Site_Page, html: string) -> string {
 	mark :: "id=\"" + SITE_SEARCH_FIELD_ID + "\""
 	if count := rt.str_count(html, mark); count != 1 {
-		return rt.fmt1("{} search fields; a page has one", format.value(count))
+		return rt.fmt1("{} search fields; a page has one", count)
 	}
 	bar_end := rt.str_index(html, "</header>")
 	in_bar := bar_end >= 0 && rt.str_index(html, mark) < bar_end

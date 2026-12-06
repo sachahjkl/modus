@@ -14,11 +14,11 @@ op :: #import "modus:contract/operation"
 // the facts and the own-hash place. Each table holds its record 0.
 @(private = "file")
 Facts_File :: struct {
-	records: collections.Dynamic_Array(Record),
-	fields:  collections.Dynamic_Array(Field),
-	strings: collections.Dynamic_Array(u8),
-	facts:   collections.Dynamic_Array(Fact),
-	places:  collections.Dynamic_Array(Own_Hash_Place), // Empty: no table Own_Hash.
+	records: collections.Array(Record),
+	fields:  collections.Array(Field),
+	strings: collections.Array(u8),
+	facts:   collections.Array(Fact),
+	places:  collections.Array(Own_Hash_Place), // Empty: no table Own_Hash.
 }
 
 // The two keys of the facts of the file, in their order.
@@ -31,14 +31,14 @@ SECOND_KEY :: u64(0x2000)
 PLACE :: u64(PAGE_SIZE + 64)
 
 @(private = "file")
-append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 	for b in bytes {
-		_ = collections.array_append(buf, b)
+		_ = collections.append(buf, b)
 	}
 }
 
 @(private = "file")
-string_add :: proc(table: ^collections.Dynamic_Array(u8), text: string) -> (offset, count: u32) {
+string_add :: proc(table: ^collections.Array(u8), text: string) -> (offset, count: u32) {
 	offset = u32(table.count)
 	append_bytes(table, transmute([]u8)text)
 	return offset, u32(len(text))
@@ -50,28 +50,28 @@ string_add :: proc(table: ^collections.Dynamic_Array(u8), text: string) -> (offs
 // that names a field that the record does not have.
 @(private = "file")
 facts_file_parts :: proc(arena: ^memory.Arena) -> (parts: Facts_File) {
-	parts.records = collections.array_make(arena, Record)
-	parts.fields = collections.array_make(arena, Field)
-	parts.strings = collections.array_make(arena, u8)
-	parts.facts = collections.array_make(arena, Fact)
-	parts.places = collections.array_make(arena, Own_Hash_Place)
-	_ = collections.array_append(&parts.strings, 0)
+	parts.records = collections.array_make(Record, 0, memory.arena_allocator(arena))
+	parts.fields = collections.array_make(Field, 0, memory.arena_allocator(arena))
+	parts.strings = collections.array_make(u8, 0, memory.arena_allocator(arena))
+	parts.facts = collections.array_make(Fact, 0, memory.arena_allocator(arena))
+	parts.places = collections.array_make(Own_Hash_Place, 0, memory.arena_allocator(arena))
+	_ = collections.append(&parts.strings, 0)
 	name_offset, name_count := string_add(&parts.strings, "Probe")
-	_ = collections.array_append(&parts.records, Record{})
-	_ = collections.array_append(&parts.records, Record{name_offset = name_offset, name_count = name_count, size = 16, first_field = 1, field_count = 2})
+	_ = collections.append(&parts.records, Record{})
+	_ = collections.append(&parts.records, Record{name_offset = name_offset, name_count = name_count, size = 16, first_field = 1, field_count = 2})
 	value_offset, value_count := string_add(&parts.strings, "value")
 	mark_offset, mark_count := string_add(&parts.strings, "mark")
-	_ = collections.array_append(&parts.fields, Field{})
-	_ = collections.array_append(&parts.fields, Field{name_offset = value_offset, name_count = value_count, offset = 0, type = u8(Type.Integer), unsigned = true})
-	_ = collections.array_append(&parts.fields, Field{name_offset = mark_offset, name_count = mark_count, offset = 8, type = u8(Type.Integer), unsigned = true})
+	_ = collections.append(&parts.fields, Field{})
+	_ = collections.append(&parts.fields, Field{name_offset = value_offset, name_count = value_count, offset = 0, type = u8(Type.Integer), unsigned = true})
+	_ = collections.append(&parts.fields, Field{name_offset = mark_offset, name_count = mark_count, offset = 8, type = u8(Type.Integer), unsigned = true})
 	package_offset, package_count := string_add(&parts.strings, "probe")
 	good_offset, good_count := string_add(&parts.strings, "the value {value} and the mark {mark}")
 	bad_offset, bad_count := string_add(&parts.strings, "the value {value} and the {other}")
-	_ = collections.array_append(&parts.facts, Fact{})
-	_ = collections.array_append(&parts.facts, Fact{key = FIRST_KEY, record = 1, template_offset = good_offset, template_count = good_count, package_offset = package_offset, package_count = package_count})
-	_ = collections.array_append(&parts.facts, Fact{key = SECOND_KEY, record = 1, template_offset = bad_offset, template_count = bad_count, package_offset = package_offset, package_count = package_count})
-	_ = collections.array_append(&parts.places, Own_Hash_Place{})
-	_ = collections.array_append(&parts.places, Own_Hash_Place{memory_offset = PLACE})
+	_ = collections.append(&parts.facts, Fact{})
+	_ = collections.append(&parts.facts, Fact{key = FIRST_KEY, record = 1, template_offset = good_offset, template_count = good_count, package_offset = package_offset, package_count = package_count})
+	_ = collections.append(&parts.facts, Fact{key = SECOND_KEY, record = 1, template_offset = bad_offset, template_count = bad_count, package_offset = package_offset, package_count = package_count})
+	_ = collections.append(&parts.places, Own_Hash_Place{})
+	_ = collections.append(&parts.places, Own_Hash_Place{memory_offset = PLACE})
 	return parts
 }
 
@@ -84,24 +84,24 @@ bytes_of :: proc(items: []$T) -> []u8 {
 // the two segments, and each table.
 @(private = "file")
 facts_file :: proc(arena: ^memory.Arena, parts: ^Facts_File) -> []u8 {
-	file := collections.array_make(arena, u8)
+	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	for _ in 0 ..< size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
-		_ = collections.array_append(&file, 0)
+		_ = collections.append(&file, 0)
 	}
 	directory: [TABLE_COUNT]Table_Entry
-	add :: proc(file: ^collections.Dynamic_Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
+	add :: proc(file: ^collections.Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
 		for file.count % 8 != 0 {
-			_ = collections.array_append(file, 0)
+			_ = collections.append(file, 0)
 		}
 		directory[kind] = {offset = u64(file.count), count = count, record_size = record_size}
 		append_bytes(file, bytes)
 	}
 	segments := [3]Segment{{}, {memory_offset = 0, memory_size = PAGE_SIZE, flags = {.Read, .Execute}}, {memory_offset = PAGE_SIZE, memory_size = PAGE_SIZE, flags = {.Read, .Write}}}
-	rec_slice := collections.array_slice(&parts.records)
-	fld_slice := collections.array_slice(&parts.fields)
-	str_slice := collections.array_slice(&parts.strings)
-	fct_slice := collections.array_slice(&parts.facts)
-	plc_slice := collections.array_slice(&parts.places)
+	rec_slice := collections.to_slice(&parts.records)
+	fld_slice := collections.to_slice(&parts.fields)
+	str_slice := collections.to_slice(&parts.strings)
+	fct_slice := collections.to_slice(&parts.facts)
+	plc_slice := collections.to_slice(&parts.places)
 	add(&file, &directory, .Segments, bytes_of(segments[:]), len(segments), size_of(Segment))
 	add(&file, &directory, .Records, bytes_of(rec_slice), u32(len(rec_slice)), size_of(Record))
 	add(&file, &directory, .Fields, bytes_of(fld_slice), u32(len(fld_slice)), size_of(Field))
@@ -110,7 +110,7 @@ facts_file :: proc(arena: ^memory.Arena, parts: ^Facts_File) -> []u8 {
 	if len(plc_slice) > 0 {
 		add(&file, &directory, .Own_Hash, bytes_of(plc_slice), u32(len(plc_slice)), size_of(Own_Hash_Place))
 	}
-	out := collections.array_slice(&file)
+	out := collections.to_slice(&file)
 	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT, memory_size = 2 * PAGE_SIZE}
 	(^[TABLE_COUNT]Table_Entry)(&out[size_of(Header)])^ = directory
 	return out
@@ -175,7 +175,7 @@ the_own_hash_place_is_in_writable_data :: proc(t: ^testing.T) {
 
 	// A file with no table Own_Hash has no place, and writes nothing.
 	without := facts_file_parts(&arena)
-	collections.array_clear(&without.places)
+	collections.clear(&without.places)
 	none := facts_file(&arena, &without)
 	_, none_present := own_hash_place(none)
 	clean := ([^]u8)(_rt.heap_alloc(2 * PAGE_SIZE))[:2 * PAGE_SIZE]
@@ -262,7 +262,7 @@ a_record_is_a_fact_type_only_when_a_fact_names_it :: proc(t: ^testing.T) {
 	parts := facts_file_parts(&arena)
 	// A second record of the same fields, which no fact names.
 	plain_offset, plain_count := string_add(&parts.strings, "Plain")
-	_ = collections.array_append(&parts.records, Record{name_offset = plain_offset, name_count = plain_count, size = 16, first_field = 1, field_count = 2})
+	_ = collections.append(&parts.records, Record{name_offset = plain_offset, name_count = plain_count, size = 16, first_field = 1, field_count = 2})
 	file := facts_file(&arena, &parts)
 	testing.expect(t, !record_is_fact(file, 0), "the record 0 is a fact type")
 	testing.expect(t, !record_is_fact(file, 3), "a record past the table is a fact type")

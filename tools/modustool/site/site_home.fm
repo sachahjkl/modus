@@ -187,7 +187,7 @@ site_boot_name_box_width :: proc(window_width: int) -> int {
 // site_home_guide_link writes a link to a heading of a guide, with the
 // title of the guide and the words of the heading as its text. It writes
 // nothing when the guide is not a page of the site.
-site_home_guide_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page, document, heading: string) -> bool {
+site_home_guide_link :: proc(site: ^Site, b: ^strings.Builder, from_page, document, heading: string) -> bool {
 	page, is_page := rt.map_str_get(&site.documents, document)
 	if !is_page {
 		return false
@@ -231,7 +231,7 @@ site_home_guide_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page,
 // of the start, so on one scale the stages of the system are too thin to
 // see. Two lines at an angle say which part of the first bar the second
 // one enlarges, and a sentence under each bar states its scale.
-site_boot_timeline_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+site_boot_timeline_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
 	stages := site.boot_stages
 	rt.sb_write(b, "<section class=\"card accent-kernel boot-timeline\" aria-labelledby=\"start\">\n<h2 id=\"start\">The start of the machine</h2>\n")
 	total := 0
@@ -471,7 +471,7 @@ site_chart_bar_width :: proc(value, most: int) -> int {
 
 // site_measure_charts_write writes the charts of the measures that the
 // build has. It writes nothing, not a heading, when no chart can be drawn.
-site_measure_charts_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+site_measure_charts_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
 	charts := site_measure_charts
 	drawn := 0
 	numbers_page := site_page_file(SITE_NUMBERS_FOLDER)
@@ -565,7 +565,7 @@ site_change_id :: proc(release_number: string, place: int) -> string {
 // number as the one large value of the band, its date, the count of its
 // changes, then its first changes by their summaries,
 // each a link to the change on the page of the releases.
-site_release_band_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+site_release_band_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
 	if len(site.changelog.releases) == 0 {
 		return
 	}
@@ -685,7 +685,7 @@ SITE_HOME_RULES :: `
 `
 
 @(private = "file")
-site_boot_rules_write :: proc(b: ^strings.String_Builder, parts: ..string) {
+site_boot_rules_write :: proc(b: ^strings.Builder, parts: ..string) {
 	for part in parts {
 		rt.sb_write(b, part)
 	}

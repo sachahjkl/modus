@@ -1,6 +1,5 @@
 #module resources
 
-#import "std:format"
 #import "std:os"
 rt :: #import "../rt"
 
@@ -30,22 +29,22 @@ IWAD_MAGIC :: "IWAD"
 // is not an IWAD stops the build: an image without the WAD gives a doom that
 // does not start.
 freedoom_resources :: proc() -> (wad: Resource_File, license: Resource_File, ok: bool) {
-	wad_path, _ := os.environment_get(rt.site_arena, FREEDOOM_WAD_VARIABLE)
+	wad_path, _ := os.lookup_env(FREEDOOM_WAD_VARIABLE, rt.site_alloc())
 	if wad_path == "" {
-		rt.err_str(rt.fmt1("modustool: the build needs the variable {}, the file freedoom1.wad of the package freedoom: run the tool in a shell of the flake\n", format.value(FREEDOOM_WAD_VARIABLE)))
+		rt.err_str(rt.fmt1("modustool: the build needs the variable {}, the file freedoom1.wad of the package freedoom: run the tool in a shell of the flake\n", FREEDOOM_WAD_VARIABLE))
 		return {}, {}, false
 	}
 	data, read_ok := rt.read_file(wad_path)
 	if !read_ok {
-		rt.err_str(rt.fmt2("modustool: cannot open {} ({})\n", format.value(wad_path), format.value(FREEDOOM_WAD_VARIABLE)))
+		rt.err_str(rt.fmt2("modustool: cannot open {} ({})\n", wad_path, FREEDOOM_WAD_VARIABLE))
 		return {}, {}, false
 	}
 	if len(data) < WAD_HEADER_BYTES || transmute(string)data[:len(IWAD_MAGIC)] != IWAD_MAGIC {
-		rt.err_str(rt.fmt4("modustool: {} ({}) is not an IWAD: its first {} bytes are not a WAD header that starts with \"{}\"\n", format.value(wad_path), format.value(FREEDOOM_WAD_VARIABLE), format.value(WAD_HEADER_BYTES), format.value(IWAD_MAGIC)))
+		rt.err_str(rt.fmt4("modustool: {} ({}) is not an IWAD: its first {} bytes are not a WAD header that starts with \"{}\"\n", wad_path, FREEDOOM_WAD_VARIABLE, WAD_HEADER_BYTES, IWAD_MAGIC))
 		return {}, {}, false
 	}
 	if !rt.file_exists(FREEDOOM_LICENSE_FILE) {
-		rt.err_str(rt.fmt1("modustool: cannot find {}, the license notice of Freedoom\n", format.value(FREEDOOM_LICENSE_FILE)))
+		rt.err_str(rt.fmt1("modustool: cannot find {}, the license notice of Freedoom\n", FREEDOOM_LICENSE_FILE))
 		return {}, {}, false
 	}
 	return Resource_File{name = FREEDOOM_WAD_OBJECT, path = wad_path}, Resource_File{name = FREEDOOM_LICENSE_OBJECT, path = FREEDOOM_LICENSE_FILE}, true

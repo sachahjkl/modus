@@ -14,7 +14,6 @@
 
 #import "checks"
 #import "std:collections"
-#import "std:format"
 #import "std:encoding/json"
 #import "std:strings"
 #import "foundation"
@@ -130,7 +129,7 @@ site_account_address :: proc() -> string {
 // site_feed_author writes the author of a feed: the holder of the line
 // "Copyright" of LICENSE and the account that owns the repository, or the
 // system and its repository when LICENSE names no holder.
-site_feed_author :: proc(site: ^Site, b: ^strings.String_Builder) {
+site_feed_author :: proc(site: ^Site, b: ^strings.Builder) {
 	name := site.author != "" ? site.author : SITE_SYSTEM_NAME
 	address := site.author != "" ? site_account_address() : checks.REPOSITORY_ADDRESS
 	rt.sb_write(b, "<author><name>")
@@ -162,7 +161,7 @@ site_guide_index :: proc(site: ^Site, p: string) -> int {
 // programs read: the feeds, the manifest, the guides before and after, and,
 // with an address, the canonical address, Open Graph, the summary card and
 // the JSON-LD graph.
-site_head_metadata :: proc(site: ^Site, page: Site_Page, b: ^strings.String_Builder) {
+site_head_metadata :: proc(site: ^Site, page: Site_Page, b: ^strings.Builder) {
 	rt.sb_write(b, "<link rel=\"alternate\" type=\"application/atom+xml\" title=\"Releases of ")
 	rt.sb_write(b, SITE_SYSTEM_NAME)
 	rt.sb_write(b, "\" href=\"")
@@ -194,7 +193,7 @@ site_head_metadata :: proc(site: ^Site, page: Site_Page, b: ^strings.String_Buil
 	}
 	page_address := site_page_address(site.address, page.path)
 	card_address := site_file_address(site.address, resources.SITE_PICTURE_FOLDER + "/" + resources.SITE_MARK_CARD)
-	meta :: proc(b: ^strings.String_Builder, property, value: string) {
+	meta :: proc(b: ^strings.Builder, property, value: string) {
 		rt.sb_write(b, "<meta property=\"")
 		rt.sb_write(b, property)
 		rt.sb_write(b, "\" content=\"")
@@ -226,11 +225,11 @@ site_head_metadata :: proc(site: ^Site, page: Site_Page, b: ^strings.String_Buil
 // first. The text goes through json_string_write, which escapes each
 // character that can end a script element or a line of a script.
 Site_Json_Object :: struct {
-	builder: ^strings.String_Builder,
+	builder: ^strings.Builder,
 	first:   bool,
 }
 
-site_json_open :: proc(builder: ^strings.String_Builder, type_name: string, id: string = "") -> Site_Json_Object {
+site_json_open :: proc(builder: ^strings.Builder, type_name: string, id: string = "") -> Site_Json_Object {
 	rt.sb_write_byte(builder, '{')
 	object := Site_Json_Object{builder = builder, first = true}
 	if type_name != "" {
@@ -827,7 +826,7 @@ site_manifest :: proc(site: ^Site) -> string {
 		}
 		entry := site_json_open(&b, "")
 		site_json_text(&entry, "src", foundation.join(resources.SITE_PICTURE_FOLDER, "/", icon.file_name))
-		site_json_text(&entry, "sizes", rt.fmt2("{}x{}", format.value(icon_width), format.value(icon_height)))
+		site_json_text(&entry, "sizes", rt.fmt2("{}x{}", icon_width, icon_height))
 		site_json_text(&entry, "type", "image/png")
 		site_json_text(&entry, "purpose", icon.maskable ? "maskable" : "any")
 		site_json_close(&entry)
@@ -857,7 +856,7 @@ site_language_model_index :: proc(site: ^Site) -> string {
 	rt.sb_write(&b, ".\n\n## Agent skills\n\n- [Lex SKILL.md](")
 	rt.sb_write(&b, site_lex_skill_url(site.address))
 	rt.sb_write(&b, "): Concise reference for AI agents writing, formatting, linting, and evaluating Lex expressions and `.lex` files.\n")
-	line :: proc(site: ^Site, b: ^strings.String_Builder, page: Site_Page) {
+	line :: proc(site: ^Site, b: ^strings.Builder, page: Site_Page) {
 		address := site_feed_page_address(site, page.path)
 		rt.sb_write(b, "- [")
 		rt.sb_write(b, page.title)
@@ -965,7 +964,7 @@ site_structured_data_texts :: proc(html: string) -> []string {
 // site_structured_data_walk records each id that a node defines (an object
 // with an "@id" and other fields) and each id that a field names (an object
 // with only an "@id").
-site_structured_data_walk :: proc(tape: ^json.Tape, value: json.Value_Index, defined: ^collections.Hash_Map(string, bool), referenced: ^collections.Dynamic_Array(string)) {
+site_structured_data_walk :: proc(tape: ^json.Tape, value: json.Value_Index, defined: ^collections.Map(string, bool), referenced: ^collections.Array(string)) {
 	kind := json.tape_kind(tape, value)
 	if kind == .Object {
 		if id_idx, has_id := json.tape_object_get(tape, value, "@id"); has_id {
@@ -994,7 +993,7 @@ site_structured_data_walk :: proc(tape: ^json.Tape, value: json.Value_Index, def
 // site_structured_data_problems checks the JSON-LD of one page: it parses
 // as JSON, it is one graph of schema.org, and each id that a node names is
 // a node of the graph or the address of a page of the site.
-site_structured_data_problems :: proc(text: string, page_addresses: collections.Hash_Map(string, bool)) -> []string {
+site_structured_data_problems :: proc(text: string, page_addresses: collections.Map(string, bool)) -> []string {
 	addresses_map := page_addresses
 	problems := rt.arr_make(string)
 	tape, parsed := rt.json_parse(text)
@@ -1024,7 +1023,7 @@ site_structured_data_problems :: proc(text: string, page_addresses: collections.
 	site_structured_data_walk(&tape, root, &defined, &referenced)
 	for id in rt.arr_slice(&referenced) {
 		if !rt.map_str_has(&defined, id) && !rt.map_str_has(&addresses_map, id) {
-			rt.arr_push(&problems, rt.fmt1("the JSON-LD names the id {}, which is not a node of the graph or a page of the site", format.value(id)))
+			rt.arr_push(&problems, rt.fmt1("the JSON-LD names the id {}, which is not a node of the graph or a page of the site", id))
 		}
 	}
 	return rt.arr_slice(&problems)
@@ -1039,7 +1038,7 @@ site_structured_data_problems :: proc(text: string, page_addresses: collections.
 //   with no address, no page has a canonical address, Open Graph or
 //   JSON-LD, and there is no sitemap.
 // The picture sizes are those of the PNG files that the command wrote.
-site_check_metadata :: proc(address: string, pages: []Site_Page, written: collections.Hash_Map(string, string), sitemap: string, picture_sizes: collections.Hash_Map(string, [2]int)) -> []string {
+site_check_metadata :: proc(address: string, pages: []Site_Page, written: collections.Map(string, string), sitemap: string, picture_sizes: collections.Map(string, [2]int)) -> []string {
 	written_map := written
 	sizes_map := picture_sizes
 	problems := rt.arr_make(string)
@@ -1047,7 +1046,7 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 		for page in pages {
 			html, _ := rt.map_str_get(&written_map, page.path)
 			if rt.str_contains(html, "rel=\"canonical\"") || rt.str_contains(html, "property=\"og:") || rt.str_contains(html, SITE_STRUCTURED_DATA_OPEN) {
-				rt.arr_push(&problems, rt.fmt1("{}: an absolute address (canonical, Open Graph or JSON-LD) with no address of the site", format.value(page.path)))
+				rt.arr_push(&problems, rt.fmt1("{}: an absolute address (canonical, Open Graph or JSON-LD) with no address of the site", page.path))
 			}
 		}
 		if sitemap != "" {
@@ -1065,7 +1064,7 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 		html, _ := rt.map_str_get(&written_map, page.path)
 		expected := site_page_address(address, page.path)
 		if count := rt.str_count(html, "<link rel=\"canonical\""); count != 1 {
-			rt.arr_push(&problems, rt.fmt2("{}: {} canonical addresses; a page has one", format.value(page.path), format.value(count)))
+			rt.arr_push(&problems, rt.fmt2("{}: {} canonical addresses; a page has one", page.path, count))
 		} else {
 			canonical := ""
 			if start := rt.str_index(html, prefix); start >= 0 {
@@ -1075,21 +1074,21 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 				}
 			}
 			if canonical != expected {
-				rt.arr_push(&problems, rt.fmt3("{}: the canonical address is {}, not {}", format.value(page.path), format.value(canonical), format.value(expected)))
+				rt.arr_push(&problems, rt.fmt3("{}: the canonical address is {}, not {}", page.path, canonical, expected))
 			}
 			if other, found := rt.map_str_get(&canonical_pages, canonical); found {
-				rt.arr_push(&problems, rt.fmt2("{}: the canonical address is also that of {}", format.value(page.path), format.value(other)))
+				rt.arr_push(&problems, rt.fmt2("{}: the canonical address is also that of {}", page.path, other))
 			}
 			rt.map_str_set(&canonical_pages, canonical, page.path)
 		}
 		// Open Graph: its address and its picture.
 		if url, has_url := site_meta_content(html, "og:url"); !has_url || url != expected {
-			rt.arr_push(&problems, rt.fmt1("{}: og:url is not the address of the page", format.value(page.path)))
+			rt.arr_push(&problems, rt.fmt1("{}: og:url is not the address of the page", page.path))
 		}
 		properties := [5]string{"og:type", "og:title", "og:description", "og:site_name", "og:image:alt"}
 		for property in properties {
 			if value, found := site_meta_content(html, property); !found || value == "" {
-				rt.arr_push(&problems, rt.fmt2("{}: no {}", format.value(page.path), format.value(property)))
+				rt.arr_push(&problems, rt.fmt2("{}: no {}", page.path, property))
 			}
 		}
 		image, has_image := site_meta_content(html, "og:image")
@@ -1099,20 +1098,20 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 		height, height_ok := site_decimal(height_text)
 		site_prefix := foundation.join(address, "/")
 		if !has_image || !rt.str_has_prefix(image, site_prefix) {
-			rt.arr_push(&problems, rt.fmt1("{}: og:image is not a picture of the site", format.value(page.path)))
+			rt.arr_push(&problems, rt.fmt1("{}: og:image is not a picture of the site", page.path))
 		} else if size, is_picture := rt.map_str_get(&sizes_map, image[len(site_prefix):]); !is_picture {
-			rt.arr_push(&problems, rt.fmt2("{}: og:image names {}, which the command did not write", format.value(page.path), format.value(image)))
+			rt.arr_push(&problems, rt.fmt2("{}: og:image names {}, which the command did not write", page.path, image))
 		} else if !width_ok || !height_ok || size[0] != width || size[1] != height {
-			rt.arr_push(&problems, rt.fmt4("{}: og:image is {} by {}, and the page states {}", format.value(page.path), format.value(size[0]), format.value(size[1]), format.value(foundation.join(width_text, " by ", height_text))))
+			rt.arr_push(&problems, rt.fmt4("{}: og:image is {} by {}, and the page states {}", page.path, size[0], size[1], foundation.join(width_text, " by ", height_text)))
 		}
 		// The JSON-LD graph.
 		texts := site_structured_data_texts(html)
 		if len(texts) != 1 {
-			rt.arr_push(&problems, rt.fmt2("{}: {} JSON-LD scripts; a page has one", format.value(page.path), format.value(len(texts))))
+			rt.arr_push(&problems, rt.fmt2("{}: {} JSON-LD scripts; a page has one", page.path, len(texts)))
 		}
 		for text in texts {
 			for problem in site_structured_data_problems(text, page_addresses) {
-				rt.arr_push(&problems, rt.fmt2("{}: {}", format.value(page.path), format.value(problem)))
+				rt.arr_push(&problems, rt.fmt2("{}: {}", page.path, problem))
 			}
 		}
 	}
@@ -1140,10 +1139,10 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 			continue
 		}
 		if !rt.map_str_has(&page_addresses, entry.key) {
-			rt.arr_push(&problems, rt.fmt1("the sitemap lists {}, which is not a page that the command writes", format.value(entry.key)))
+			rt.arr_push(&problems, rt.fmt1("the sitemap lists {}, which is not a page that the command writes", entry.key))
 		}
 		if entry.value > 1 {
-			rt.arr_push(&problems, rt.fmt2("the sitemap lists {} {} times", format.value(entry.key), format.value(entry.value)))
+			rt.arr_push(&problems, rt.fmt2("the sitemap lists {} {} times", entry.key, entry.value))
 		}
 	}
 	for entry in page_addresses.entries {
@@ -1151,7 +1150,7 @@ site_check_metadata :: proc(address: string, pages: []Site_Page, written: collec
 			continue
 		}
 		if !rt.map_str_has(&listed, entry.key) {
-			rt.arr_push(&problems, rt.fmt1("the sitemap does not list {}", format.value(entry.key)))
+			rt.arr_push(&problems, rt.fmt1("the sitemap does not list {}", entry.key))
 		}
 	}
 	return rt.arr_slice(&problems)

@@ -6,7 +6,6 @@
 #module commands
 
 #import "std:collections"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
@@ -162,16 +161,16 @@ discover_test_files_walk :: proc(
 	arena: ^memory.Arena,
 	dir: string,
 	domain: Test_Domain,
-	out: ^collections.Dynamic_Array(Test_Case),
+	out: ^collections.Array(Test_Case),
 ) {
-	if !os.is_directory(dir) do return
-	entries, ok := os.list_directory(arena, dir)
+	if !os.is_dir(dir) do return
+	entries, ok := list_dir(arena, dir)
 	if !ok do return
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
-		full, join_ok := path.join(arena, dir, entry.name)
+		full, join_ok := join_path(arena, dir, entry.name)
 		if !join_ok do continue
-		if entry.is_directory {
+		if entry.is_dir {
 			discover_test_files_walk(arena, full, domain, out)
 		} else if strings.has_suffix(entry.name, "_test.fm") {
 			mode := Test_Mode.Invalid
@@ -196,7 +195,7 @@ discover_test_files_walk :: proc(
 			} else {
 				memory.arena_reset(arena, read_mark)
 			}
-			_ = collections.array_append(out, Test_Case{
+			_ = collections.append(out, Test_Case{
 				file_path  = full,
 				dir_path   = dir,
 				entry_proc = entry_proc,
@@ -211,23 +210,23 @@ discover_test_files_walk :: proc(
 // `src/runtime/`, `src/library/`, and `tools/modustool/tests/`, sorted by path
 // and filtered by `filter`.
 discover_all_tests :: proc(arena: ^memory.Arena, filter: string) -> []Test_Case {
-	all := collections.array_make(arena, Test_Case)
+	all := collections.array_make(Test_Case, 0, memory.arena_allocator(arena))
 	discover_test_files_walk(arena, "src/modules", .Modules, &all)
 	discover_test_files_walk(arena, "src/modulus", .Modulus, &all)
 	discover_test_files_walk(arena, "src/runtime", .Runtime, &all)
 	discover_test_files_walk(arena, "src/library", .Library, &all)
 	discover_test_files_walk(arena, "tools/modustool/tests", .Tool, &all)
-	slice_all := collections.array_slice(&all)
+	slice_all := collections.to_slice(&all)
 	sort_test_cases(slice_all)
 	if len(filter) == 0 do return slice_all
 
-	filtered := collections.array_make(arena, Test_Case)
+	filtered := collections.array_make(Test_Case, 0, memory.arena_allocator(arena))
 	for tc in slice_all {
 		if matches_test_filter(tc, filter) {
-			_ = collections.array_append(&filtered, tc)
+			_ = collections.append(&filtered, tc)
 		}
 	}
-	return collections.array_slice(&filtered)
+	return collections.to_slice(&filtered)
 }
 
 @(private)
@@ -245,15 +244,15 @@ append_diag :: proc "contextless" (res: ^Test_Case_Result, text: string) {
 
 @(private)
 sanitize_test_name :: proc(arena: ^memory.Arena, text: string) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	for ch in transmute([]u8)text {
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
-			_ = strings.builder_append_byte(&b, ch)
+			_ = sb_append_byte(&b, ch)
 		} else {
-			_ = strings.builder_append_byte(&b, '_')
+			_ = sb_append_byte(&b, '_')
 		}
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // Compiles a `src/runtime/*_test.fm` suite with `formula:elf` (`write_object`),
@@ -275,7 +274,7 @@ run_runtime_asm_test :: proc(
 		append_diag(res, "runtime asm test requires `nasm` and `ld.lld` on PATH")
 		return
 	}
-	asm_path, asm_join_ok := path.join(worker_arena, tc_case.dir_path, "memory_for_host_tests.asm")
+	asm_path, asm_join_ok := join_path(worker_arena, tc_case.dir_path, "memory_for_host_tests.asm")
 	if !asm_join_ok || !is_regular_file(asm_path) {
 		res.passed = false
 		res.exit_code = -1
@@ -285,9 +284,9 @@ run_runtime_asm_test :: proc(
 	}
 
 	tag := sanitize_test_name(worker_arena, tc_case.file_path)
-	work_dir, wd_ok := path.join(worker_arena, WORK_ROOT + "/runtime_tests", tag)
-	src_dir, sd_ok := path.join(worker_arena, work_dir, "src")
-	if !wd_ok || !sd_ok || !remove_all(work_dir) || !os.make_directory_all(src_dir) {
+	work_dir, wd_ok := join_path(worker_arena, WORK_ROOT + "/runtime_tests", tag)
+	src_dir, sd_ok := join_path(worker_arena, work_dir, "src")
+	if !wd_ok || !sd_ok || !remove_all(work_dir) || os.make_directory_all(src_dir) != .None {
 		res.passed = false
 		res.exit_code = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
@@ -295,9 +294,9 @@ run_runtime_asm_test :: proc(
 		return
 	}
 
-	src_bytes, src_ok := os.read_entire_file(worker_arena, tc_case.file_path)
-	dst_src, dsrc_ok := path.join(worker_arena, src_dir, "memory_test.fm")
-	if !src_ok || !dsrc_ok || !os.write_entire_file(dst_src, src_bytes) {
+	src_bytes, src_ok := read_file_bytes(worker_arena, tc_case.file_path)
+	dst_src, dsrc_ok := join_path(worker_arena, src_dir, "memory_test.fm")
+	if !src_ok || !dsrc_ok || os.write_entire_file(dst_src, src_bytes) != .None {
 		res.passed = false
 		res.exit_code = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
@@ -305,12 +304,12 @@ run_runtime_asm_test :: proc(
 		return
 	}
 
-	b := strings.builder_make(worker_arena)
-	_ = strings.builder_append_string(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\"))\n\tassert(elf.write_object(w, \"test.o\", ")
+	b := strings.builder_make(0, memory.arena_allocator(worker_arena))
+	_ = sb_append_str(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\"))\n\tassert(elf.write_object(w, \"test.o\", ")
 	_ = append_quoted_literal(&b, tc_case.entry_proc)
-	_ = strings.builder_append_string(&b, "))\n}\n")
-	build_fm, bfm_ok := path.join(worker_arena, work_dir, "build.fm")
-	if !bfm_ok || !write_text_file(build_fm, strings.builder_to_string(&b)) {
+	_ = sb_append_str(&b, "))\n}\n")
+	build_fm, bfm_ok := join_path(worker_arena, work_dir, "build.fm")
+	if !bfm_ok || !write_text_file(build_fm, strings.to_string(&b)) {
 		res.passed = false
 		res.exit_code = -1
 		res.duration_ns = os.monotonic_nanoseconds() - t0
@@ -319,19 +318,19 @@ run_runtime_asm_test :: proc(
 	}
 
 	// 1. Compile Formula test suite to ET_REL object `test.o` with C-ABI `main`.
-	fcmd := collections.array_make(worker_arena, string)
+	fcmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
 	if len(tc.formula_library) > 0 {
-		lb := strings.builder_make(worker_arena)
-		_ = strings.builder_append_string(&lb, "std=")
-		_ = strings.builder_append_string(&lb, tc.formula_library)
-		_ = collections.array_append(&fcmd, "--collection")
-		_ = collections.array_append(&fcmd, strings.builder_to_string(&lb))
+		lb := strings.builder_make(0, memory.arena_allocator(worker_arena))
+		_ = sb_append_str(&lb, "std=")
+		_ = sb_append_str(&lb, tc.formula_library)
+		_ = collections.append(&fcmd, "--collection")
+		_ = collections.append(&fcmd, strings.to_string(&lb))
 	}
-	_ = collections.array_append(&fcmd, "--out")
-	_ = collections.array_append(&fcmd, work_dir)
-	_ = collections.array_append(&fcmd, "build")
-	_ = collections.array_append(&fcmd, build_fm)
-	fres, fran := os.run_process_capture(worker_arena, tc.formula_bin, collections.array_slice(&fcmd))
+	_ = collections.append(&fcmd, "--out")
+	_ = collections.append(&fcmd, work_dir)
+	_ = collections.append(&fcmd, "build")
+	_ = collections.append(&fcmd, build_fm)
+	fres, fran := run_capture(worker_arena, tc.formula_bin, collections.to_slice(&fcmd))
 	if !fran || fres.exit_code != 0 {
 		res.passed = false
 		res.exit_code = fran ? fres.exit_code : -1
@@ -342,11 +341,11 @@ run_runtime_asm_test :: proc(
 	}
 
 	// 2. Assemble `_start` stub and `memory_for_host_tests.asm`.
-	start_asm, sa_ok := path.join(worker_arena, work_dir, "start.asm")
-	start_obj, so_ok := path.join(worker_arena, work_dir, "start.o")
-	mem_obj, mo_ok := path.join(worker_arena, work_dir, "memory.asm.o")
-	test_obj, to_ok := path.join(worker_arena, work_dir, "test.o")
-	exe_path, ex_ok := path.join(worker_arena, work_dir, "run_test")
+	start_asm, sa_ok := join_path(worker_arena, work_dir, "start.asm")
+	start_obj, so_ok := join_path(worker_arena, work_dir, "start.o")
+	mem_obj, mo_ok := join_path(worker_arena, work_dir, "memory.asm.o")
+	test_obj, to_ok := join_path(worker_arena, work_dir, "test.o")
+	exe_path, ex_ok := join_path(worker_arena, work_dir, "run_test")
 	start_src :: "bits 64\nsection .text\nglobal _start\nextern main\n_start:\n\txor rbp, rbp\n\tand rsp, -16\n\tcall main\n\tmov edi, eax\n\tmov eax, 231\n\tsyscall\n"
 	if !sa_ok || !so_ok || !mo_ok || !to_ok || !ex_ok || !write_text_file(start_asm, start_src) {
 		res.passed = false
@@ -357,10 +356,10 @@ run_runtime_asm_test :: proc(
 	}
 
 	nasm_start := [4]string{"-f", "elf64", "-o", start_obj}
-	ns_cmd := collections.array_make(worker_arena, string)
-	for arg in nasm_start do _ = collections.array_append(&ns_cmd, arg)
-	_ = collections.array_append(&ns_cmd, start_asm)
-	ns_res, ns_ran := os.run_process_capture(worker_arena, tc.nasm_bin, collections.array_slice(&ns_cmd))
+	ns_cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
+	for arg in nasm_start do _ = collections.append(&ns_cmd, arg)
+	_ = collections.append(&ns_cmd, start_asm)
+	ns_res, ns_ran := run_capture(worker_arena, tc.nasm_bin, collections.to_slice(&ns_cmd))
 	if !ns_ran || ns_res.exit_code != 0 {
 		res.passed = false
 		res.exit_code = ns_ran ? ns_res.exit_code : -1
@@ -369,13 +368,13 @@ run_runtime_asm_test :: proc(
 		return
 	}
 
-	nm_cmd := collections.array_make(worker_arena, string)
-	_ = collections.array_append(&nm_cmd, "-f")
-	_ = collections.array_append(&nm_cmd, "elf64")
-	_ = collections.array_append(&nm_cmd, "-o")
-	_ = collections.array_append(&nm_cmd, mem_obj)
-	_ = collections.array_append(&nm_cmd, asm_path)
-	nm_res, nm_ran := os.run_process_capture(worker_arena, tc.nasm_bin, collections.array_slice(&nm_cmd))
+	nm_cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
+	_ = collections.append(&nm_cmd, "-f")
+	_ = collections.append(&nm_cmd, "elf64")
+	_ = collections.append(&nm_cmd, "-o")
+	_ = collections.append(&nm_cmd, mem_obj)
+	_ = collections.append(&nm_cmd, asm_path)
+	nm_res, nm_ran := run_capture(worker_arena, tc.nasm_bin, collections.to_slice(&nm_cmd))
 	if !nm_ran || nm_res.exit_code != 0 {
 		res.passed = false
 		res.exit_code = nm_ran ? nm_res.exit_code : -1
@@ -385,16 +384,16 @@ run_runtime_asm_test :: proc(
 	}
 
 	// 3. Link static native ELF64 test binary and execute it.
-	ld_cmd := collections.array_make(worker_arena, string)
-	_ = collections.array_append(&ld_cmd, "-static")
-	_ = collections.array_append(&ld_cmd, "-e")
-	_ = collections.array_append(&ld_cmd, "_start")
-	_ = collections.array_append(&ld_cmd, "-o")
-	_ = collections.array_append(&ld_cmd, exe_path)
-	_ = collections.array_append(&ld_cmd, start_obj)
-	_ = collections.array_append(&ld_cmd, test_obj)
-	_ = collections.array_append(&ld_cmd, mem_obj)
-	ld_res, ld_ran := os.run_process_capture(worker_arena, tc.lld_bin, collections.array_slice(&ld_cmd))
+	ld_cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
+	_ = collections.append(&ld_cmd, "-static")
+	_ = collections.append(&ld_cmd, "-e")
+	_ = collections.append(&ld_cmd, "_start")
+	_ = collections.append(&ld_cmd, "-o")
+	_ = collections.append(&ld_cmd, exe_path)
+	_ = collections.append(&ld_cmd, start_obj)
+	_ = collections.append(&ld_cmd, test_obj)
+	_ = collections.append(&ld_cmd, mem_obj)
+	ld_res, ld_ran := run_capture(worker_arena, tc.lld_bin, collections.to_slice(&ld_cmd))
 	if !ld_ran || ld_res.exit_code != 0 {
 		res.passed = false
 		res.exit_code = ld_ran ? ld_res.exit_code : -1
@@ -403,7 +402,7 @@ run_runtime_asm_test :: proc(
 		return
 	}
 
-	run_res, run_ran := os.run_process_capture(worker_arena, exe_path, nil)
+	run_res, run_ran := run_capture(worker_arena, exe_path, nil)
 	res.duration_ns = os.monotonic_nanoseconds() - t0
 	if !run_ran {
 		res.passed = false
@@ -439,37 +438,37 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 		return
 	}
 
-	cmd := collections.array_make(worker_arena, string)
+	cmd := collections.array_make(string, 0, memory.arena_allocator(worker_arena))
 	if len(ctx.tc.formula_library) > 0 {
-		b := strings.builder_make(worker_arena)
-		_ = strings.builder_append_string(&b, "std=")
-		_ = strings.builder_append_string(&b, ctx.tc.formula_library)
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(worker_arena))
+		_ = sb_append_str(&b, "std=")
+		_ = sb_append_str(&b, ctx.tc.formula_library)
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, strings.to_string(&b))
 	}
 
 	if tc_case.mode == .Formula_Test {
-		_ = collections.array_append(&cmd, "test")
-		_ = collections.array_append(&cmd, tc_case.file_path)
+		_ = collections.append(&cmd, "test")
+		_ = collections.append(&cmd, tc_case.file_path)
 	} else {
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
-		_ = collections.array_append(&cmd, "--collection")
-		_ = collections.array_append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
-		_ = collections.array_append(&cmd, "--define")
-		_ = collections.array_append(&cmd, "TARGET_OS=Linux")
-		_ = collections.array_append(&cmd, "run")
-		_ = collections.array_append(&cmd, tc_case.dir_path)
-		_ = collections.array_append(&cmd, tc_case.entry_proc)
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, "driver=" + WORK_SRC_VIEW + "/library/driver")
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
+		_ = collections.append(&cmd, "--define")
+		_ = collections.append(&cmd, "TARGET_OS=Linux")
+		_ = collections.append(&cmd, "run")
+		_ = collections.append(&cmd, tc_case.dir_path)
+		_ = collections.append(&cmd, tc_case.entry_proc)
 	}
 
-	proc_res, ran := os.run_process_capture(worker_arena, ctx.tc.formula_bin, collections.array_slice(&cmd))
+	proc_res, ran := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))
 	res.duration_ns = os.monotonic_nanoseconds() - t0
 	if !ran {
 		res.passed = false
@@ -509,8 +508,7 @@ cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	cases := discover_all_tests(arena, opts.test_filter)
 	if len(cases) == 0 {
 		if len(opts.test_filter) > 0 {
-			a := [1]format.Value{format.value(opts.test_filter)}
-			err_fmt(arena, "modustool: test: 0 *_test.fm suites matched filter `{}`\n", a[:])
+			err_fmt(arena, "modustool: test: 0 *_test.fm suites matched filter `{}`\n", opts.test_filter)
 		} else {
 			err_str("modustool: test: 0 *_test.fm suites found\n")
 		}
@@ -572,13 +570,7 @@ cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			failed += 1
 			label := c.entry_proc
 			if c.mode == .Formula_Test do label = "formula test"
-			a := [4]format.Value{
-				format.value(c.file_path),
-				format.value(label),
-				format.value(r.exit_code),
-				format.value(format_duration_ms(arena, r.duration_ns)),
-			}
-			err_fmt(arena, "modustool: FAIL {} ({}, exit {}, {})\n", a[:])
+			err_fmt(arena, "modustool: FAIL {} ({}, exit {}, {})\n", c.file_path, label, r.exit_code, format_duration_ms(arena, r.duration_ns))
 			if r.diag_len > 0 {
 				err_str(transmute(string)r.diag_buf[:r.diag_len])
 				if r.diag_buf[r.diag_len - 1] != '\n' do err_str("\n")
@@ -587,20 +579,10 @@ cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	elapsed_str := format_duration_ms(arena, os.monotonic_nanoseconds() - t_total)
-	summary_args := [8]format.Value{
-		format.value(passed),
-		format.value(len(cases)),
-		format.value(modules_count),
-		format.value(modulus_count),
-		format.value(runtime_count),
-		format.value(library_count),
-		format.value(tool_count),
-		format.value(elapsed_str),
-	}
 	if failed == 0 {
-		out_fmt(arena, "modustool: test passed: {}/{} suites ({} modules, {} modulus, {} runtime, {} library, {} tool) in {}\n", summary_args[:])
+		out_fmt(arena, "modustool: test passed: {}/{} suites ({} modules, {} modulus, {} runtime, {} library, {} tool) in {}\n", passed, len(cases), modules_count, modulus_count, runtime_count, library_count, tool_count, elapsed_str)
 		return EXIT_OK
 	}
-	err_fmt(arena, "modustool: test failed: {}/{} suites passed ({} modules, {} modulus, {} runtime, {} library, {} tool) in {}\n", summary_args[:])
+	err_fmt(arena, "modustool: test failed: {}/{} suites passed ({} modules, {} modulus, {} runtime, {} library, {} tool) in {}\n", passed, len(cases), modules_count, modulus_count, runtime_count, library_count, tool_count, elapsed_str)
 	return EXIT_FAILURE
 }

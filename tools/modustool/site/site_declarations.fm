@@ -226,7 +226,7 @@ site_declaration_type_key :: proc(site: ^Site, declaration: build.Indexed_Declar
 // declaration as a link in the color and with the icon of its kind, whose
 // card the script opens when the pointer rests on it or the focus reaches
 // it. With no script the link works and no card opens.
-site_declaration_reference :: proc(site: ^Site, b: ^strings.String_Builder, from_page, code: string, place: int) {
+site_declaration_reference :: proc(site: ^Site, b: ^strings.Builder, from_page, code: string, place: int) {
 	decls := rt.arr_slice(&site.declarations.declarations)
 	declaration := decls[place]
 	if key := site_declaration_type_key(site, declaration); key != "" {
@@ -249,7 +249,7 @@ site_declaration_reference :: proc(site: ^Site, b: ^strings.String_Builder, from
 // site_declaration_link_in_code writes a name inside a colored fragment of
 // code as a link to its declaration, with no card: the link is enough
 // inside an expression.
-site_declaration_link_in_code :: proc(site: ^Site, b: ^strings.String_Builder, from_page, text: string, class: Site_Code_Class, place: int) {
+site_declaration_link_in_code :: proc(site: ^Site, b: ^strings.Builder, from_page, text: string, class: Site_Code_Class, place: int) {
 	decls := rt.arr_slice(&site.declarations.declarations)
 	declaration := decls[place]
 	rt.sb_write(b, "<a class=\"declaration-link\" href=\"")
@@ -369,7 +369,7 @@ site_code_span_is_odin :: proc(code: string) -> bool {
 // or be a fragment of Formula/Odin, and tells whether it wrote it. A span of one
 // name is resolved and counted; a fragment of Formula/Odin is colored, each name of
 // the index in it a link; any other span is left to the caller.
-site_declaration_code_span :: proc(site: ^Site, b: ^strings.String_Builder, from_page, place, code: string, context_folders: []string) -> bool {
+site_declaration_code_span :: proc(site: ^Site, b: ^strings.Builder, from_page, place, code: string, context_folders: []string) -> bool {
 	if site == nil {
 		return false
 	}
@@ -430,7 +430,7 @@ site_declaration_cards_html :: proc(site: ^Site, from_page, body: string) -> str
 // site_declaration_card_write writes the card of a declaration: its name
 // as the link to it, its kind and its package, its one line colored, the
 // first sentence of its comment, and its file and line.
-site_declaration_card_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, place: int) {
+site_declaration_card_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string, place: int) {
 	decls := rt.arr_slice(&site.declarations.declarations)
 	declaration := decls[place]
 	id := site_declaration_card_id(place)

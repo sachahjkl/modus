@@ -6,7 +6,6 @@
 
 #import "checks"
 #import "std:collections"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "rt"
@@ -71,7 +70,7 @@ site_roadmap_entry_id :: proc(entry: checks.Roadmap_Entry) -> string {
 // site_roadmap_entry_words gives the count of entries in words: "1 entry",
 // "5 entries".
 site_roadmap_entry_words :: proc(count: int) -> string {
-	return count == 1 ? "1 entry" : rt.fmt1("{} entries", format.value(count))
+	return count == 1 ? "1 entry" : rt.fmt1("{} entries", count)
 }
 
 // site_roadmap_read reads and checks ROADMAP.md, before any page is
@@ -91,7 +90,7 @@ site_roadmap_read :: proc(site: ^Site) -> bool {
 // site_roadmap_section_write writes one section: its heading with its
 // count, the line of what it holds, and its cards. The cards of the section
 // Maybe go in a grid of their own, because that section is not a column.
-site_roadmap_section_write :: proc(site: ^Site, b: ^strings.String_Builder, renderer: ^Site_Renderer, section: checks.Roadmap_Section) {
+site_roadmap_section_write :: proc(site: ^Site, b: ^strings.Builder, renderer: ^Site_Renderer, section: checks.Roadmap_Section) {
 	roadmap := site.roadmap
 	section_id := site_roadmap_section_id(section)
 	count := checks.roadmap_section_count(roadmap, section)
@@ -195,7 +194,7 @@ site_roadmap_add :: proc(site: ^Site) {
 // site_roadmap_link_line writes one line that leads to the page of the
 // roadmap, on a page that shows what is done (the releases, the home, the
 // status).
-site_roadmap_link_line :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+site_roadmap_link_line :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
 	roadmap := site.roadmap
 	rt.sb_write(b, "<p>What is planned: the <a href=\"")
 	rt.sb_write(b, site_page_link(site, from_page, site_section_page(.Roadmap)))
@@ -210,7 +209,7 @@ site_roadmap_link_line :: proc(site: ^Site, b: ^strings.String_Builder, from_pag
 
 // site_roadmap_search_add adds each entry of the roadmap to the index of
 // the search: a reader finds a planned work by its summary.
-site_roadmap_search_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Search_Entry)) {
+site_roadmap_search_add :: proc(site: ^Site, entries: ^collections.Array(Site_Search_Entry)) {
 	page := site_section_page(.Roadmap)
 	for entry in site.roadmap.entries {
 		site_search_add(entries, entry.summary, page, site_roadmap_entry_id(entry), .Roadmap_Entry, foundation.join(checks.roadmap_section_names[entry.section], ": ", entry.text))

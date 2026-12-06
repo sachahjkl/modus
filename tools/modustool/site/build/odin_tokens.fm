@@ -119,14 +119,14 @@ path_without_dots :: proc(p: string) -> string {
 
 // odin_files_under adds the path of each Formula source file of a folder and
 // of its subfolders, excluding tests, to paths.
-odin_files_under :: proc(folder: string, paths: ^collections.Dynamic_Array(string)) {
+odin_files_under :: proc(folder: string, paths: ^collections.Array(string)) {
 	entries, listed := rt.list_dir(folder)
 	if !listed {
 		return
 	}
 	for entry in entries {
 		p := foundation.join(folder, "/", entry.name)
-		if entry.is_directory {
+		if entry.is_dir {
 			odin_files_under(p, paths)
 		} else if foundation.path_is_system_source(entry.name) && !rt.str_has_suffix(entry.name, "_test.fm") && !rt.str_has_suffix(entry.name, "_test.odin") {
 			rt.arr_push(paths, p)

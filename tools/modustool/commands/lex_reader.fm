@@ -110,27 +110,27 @@ lex_read_string :: proc(r: ^Lex_Reader) -> (value: string, ok: bool) {
 		return "", false
 	}
 	r.pos += 1
-	builder := strings.builder_make(r.arena)
+	builder := strings.builder_make(0, memory.arena_allocator(r.arena))
 	for r.pos < len(r.source) {
 		ch := r.source[r.pos]
 		r.pos += 1
 		if ch == '"' {
-			return strings.builder_to_string(&builder), true
+			return strings.to_string(&builder), true
 		}
 		if ch == '\\' && r.pos < len(r.source) {
 			esc := r.source[r.pos]
 			r.pos += 1
 			switch esc {
-			case '"':  _ = strings.builder_append_byte(&builder, '"')
-			case '\\': _ = strings.builder_append_byte(&builder, '\\')
-			case 'n':  _ = strings.builder_append_byte(&builder, '\n')
-			case 'r':  _ = strings.builder_append_byte(&builder, '\r')
-			case 't':  _ = strings.builder_append_byte(&builder, '\t')
-			case:      _ = strings.builder_append_byte(&builder, esc)
+			case '"':  _ = sb_append_byte(&builder, '"')
+			case '\\': _ = sb_append_byte(&builder, '\\')
+			case 'n':  _ = sb_append_byte(&builder, '\n')
+			case 'r':  _ = sb_append_byte(&builder, '\r')
+			case 't':  _ = sb_append_byte(&builder, '\t')
+			case:      _ = sb_append_byte(&builder, esc)
 			}
 			continue
 		}
-		_ = strings.builder_append_byte(&builder, ch)
+		_ = sb_append_byte(&builder, ch)
 	}
 	r.error = "unterminated string literal in module.lex"
 	return "", false
@@ -169,12 +169,12 @@ lex_read_string_list :: proc(r: ^Lex_Reader) -> (items: []string, ok: bool) {
 		return nil, false
 	}
 	r.pos += 1
-	arr := collections.array_make(r.arena, string)
+	arr := collections.array_make(string, 0, memory.arena_allocator(r.arena))
 	for {
 		ch := lex_peek(r)
 		if ch == ']' {
 			r.pos += 1
-			return collections.array_slice(&arr), true
+			return collections.to_slice(&arr), true
 		}
 		if ch == 0 {
 			r.error = "unterminated list"
@@ -182,7 +182,7 @@ lex_read_string_list :: proc(r: ^Lex_Reader) -> (items: []string, ok: bool) {
 		}
 		item, item_ok := lex_read_atom(r)
 		if !item_ok do return nil, false
-		_ = collections.array_append(&arr, item)
+		_ = collections.append(&arr, item)
 		if lex_peek(r) == ',' {
 			r.pos += 1
 		}
@@ -196,12 +196,12 @@ lex_read_defines_map :: proc(r: ^Lex_Reader) -> (defines: []Module_Define, ok: b
 		return nil, false
 	}
 	r.pos += 1
-	arr := collections.array_make(r.arena, Module_Define)
+	arr := collections.array_make(Module_Define, 0, memory.arena_allocator(r.arena))
 	for {
 		ch := lex_peek(r)
 		if ch == '}' {
 			r.pos += 1
-			return collections.array_slice(&arr), true
+			return collections.to_slice(&arr), true
 		}
 		if ch == 0 {
 			r.error = "unterminated defines map"
@@ -219,7 +219,7 @@ lex_read_defines_map :: proc(r: ^Lex_Reader) -> (defines: []Module_Define, ok: b
 		r.pos += 1
 		val, val_ok := lex_read_atom(r)
 		if !val_ok do return nil, false
-		_ = collections.array_append(&arr, Module_Define{key = key, value = val})
+		_ = collections.append(&arr, Module_Define{key = key, value = val})
 		if lex_peek(r) == ',' {
 			r.pos += 1
 		}
@@ -378,15 +378,15 @@ default_module_desc :: proc(source_folder: string) -> Module_Desc {
 // Parses one `module.lex` file into one or more `Module_Desc` entries.
 parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: string) -> (descs: []Module_Desc, err: string) {
 	r := Lex_Reader{arena = arena, source = content, pos = 0}
-	out := collections.array_make(arena, Module_Desc)
+	out := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
 	ch := lex_peek(&r)
 	if ch == '{' {
 		d := default_module_desc(source_folder)
 		if !lex_read_record_into(&r, &d) {
 			return nil, r.error
 		}
-		_ = collections.array_append(&out, d)
-		return collections.array_slice(&out), ""
+		_ = collections.append(&out, d)
+		return collections.to_slice(&out), ""
 	}
 	if ch == '[' {
 		r.pos += 1
@@ -400,10 +400,10 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 			if !lex_read_record_into(&r, &d) {
 				return nil, r.error
 			}
-			_ = collections.array_append(&out, d)
+			_ = collections.append(&out, d)
 			if lex_peek(&r) == ',' do r.pos += 1
 		}
-		return collections.array_slice(&out), ""
+		return collections.to_slice(&out), ""
 	}
 
 	// Handle `let <var> = { ... } in [ <var>, <var> with { ... }, ... ]`.
@@ -438,7 +438,7 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 			if c == '{' {
 				d := default_module_desc(source_folder)
 				if !lex_read_record_into(&r, &d) do return nil, r.error
-				_ = collections.array_append(&out, d)
+				_ = collections.append(&out, d)
 			} else {
 				ref_name, ref_ok := lex_read_ident(&r)
 				if !ref_ok || ref_name != var_name {
@@ -452,11 +452,11 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 				} else {
 					r.pos = save
 				}
-				_ = collections.array_append(&out, d)
+				_ = collections.append(&out, d)
 			}
 			if lex_peek(&r) == ',' do r.pos += 1
 		}
-		return collections.array_slice(&out), ""
+		return collections.to_slice(&out), ""
 	}
 	return nil, "expected '[' after 'in' in module.lex"
 }
@@ -466,14 +466,14 @@ parse_module_lex :: proc(arena: ^memory.Arena, source_folder: string, content: s
 // ============================================================================
 
 @(private)
-discover_module_lex_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Dynamic_Array(Module_Desc), err_out: ^string) -> bool {
-	entries, ok := os.list_directory(arena, dir)
+discover_module_lex_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(Module_Desc), err_out: ^string) -> bool {
+	entries, ok := list_dir(arena, dir)
 	if !ok do return true
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
-		child, join_ok := path.join(arena, dir, entry.name)
+		child, join_ok := join_path(arena, dir, entry.name)
 		if !join_ok do continue
-		if entry.is_directory {
+		if entry.is_dir {
 			if dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
 			if !discover_module_lex_walk(arena, child, out, err_out) do return false
 		} else if entry.name == "module.lex" {
@@ -488,7 +488,7 @@ discover_module_lex_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collec
 				return false
 			}
 			for item in parsed {
-				_ = collections.array_append(out, item)
+				_ = collections.append(out, item)
 			}
 		}
 	}
@@ -502,12 +502,12 @@ module_desc_less :: proc(left: Module_Desc, right: Module_Desc) -> bool {
 
 // Discovers all `module.lex` files under `src/` and returns them sorted by name.
 discover_all_modules :: proc(arena: ^memory.Arena) -> (modules: []Module_Desc, err: string) {
-	arr := collections.array_make(arena, Module_Desc)
+	arr := collections.array_make(Module_Desc, 0, memory.arena_allocator(arena))
 	walk_err := ""
 	if !discover_module_lex_walk(arena, "src", &arr, &walk_err) {
 		return nil, walk_err
 	}
-	result := collections.array_slice(&arr)
+	result := collections.to_slice(&arr)
 	sort.sort_slice(result, module_desc_less)
 	return result, ""
 }
@@ -525,12 +525,12 @@ compute_module_levels :: proc(arena: ^memory.Arena, modules: []Module_Desc) -> (
 	if !state_ok do return nil, 0, "arena exhausted computing module levels"
 
 	// Build name -> index map and verify uniqueness.
-	index_map := collections.map_make(arena, string, int, collections.hash_string, collections.equal_string)
+	index_map := collections.map_make(string, int, 0, memory.arena_allocator(arena))
 	for i in 0 ..< n {
-		if _, dup := collections.map_get(&index_map, modules[i].name); dup {
+		if _, dup := collections.get(&index_map, modules[i].name); dup {
 			return nil, 0, "duplicate module name in module.lex catalog"
 		}
-		_ = collections.map_set(&index_map, modules[i].name, i)
+		_ = collections.set(&index_map, modules[i].name, i)
 	}
 
 	// Iterative relaxation over edges up to n rounds detects cycles cleanly without deep recursion.
@@ -539,7 +539,7 @@ compute_module_levels :: proc(arena: ^memory.Arena, modules: []Module_Desc) -> (
 		for i in 0 ..< n {
 			m := modules[i]
 			for imp in m.imports {
-				dep_idx, found := collections.map_get(&index_map, imp)
+				dep_idx, found := collections.get(&index_map, imp)
 				if !found {
 					return nil, 0, "module imports an unknown module"
 				}
@@ -549,7 +549,7 @@ compute_module_levels :: proc(arena: ^memory.Arena, modules: []Module_Desc) -> (
 				}
 			}
 			for child in m.children {
-				dep_idx, found := collections.map_get(&index_map, child)
+				dep_idx, found := collections.get(&index_map, child)
 				if !found {
 					return nil, 0, "module names an unknown child module"
 				}

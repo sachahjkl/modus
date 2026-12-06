@@ -70,12 +70,12 @@ mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
 		}
 		width, height := mark_picture_size(entry)
 		if width > MARK_ICON_FILE_SIDE_MOST || height > MARK_ICON_FILE_SIDE_MOST {
-			return rt.fmt3("an entry of an icon file is at most {} pixels on a side, not {} by {}", format.value(MARK_ICON_FILE_SIDE_MOST), format.value(width), format.value(height))
+			return rt.fmt3("an entry of an icon file is at most {} pixels on a side, not {} by {}", MARK_ICON_FILE_SIDE_MOST, width, height)
 		}
 		for other in entries[:index] {
 			other_width, other_height := mark_picture_size(other)
 			if other_width == width && other_height == height {
-				return rt.fmt2("two entries of an icon file are {} by {} pixels: a reader chooses an entry by its size", format.value(width), format.value(height))
+				return rt.fmt2("two entries of an icon file are {} by {} pixels: a reader chooses an entry by its size", width, height)
 			}
 		}
 	}
@@ -114,11 +114,11 @@ mark_ico_encode :: proc(pictures: [][]u8) -> (file: []u8, ok: bool) {
 		return nil, false
 	}
 	output := rt.arr_make(u8)
-	little_16 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+	little_16 :: proc(out: ^collections.Array(u8), value: int) {
 		rt.arr_push(out, u8(value))
 		rt.arr_push(out, u8(value >> 8))
 	}
-	little_32 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+	little_32 :: proc(out: ^collections.Array(u8), value: int) {
 		rt.arr_push(out, u8(value))
 		rt.arr_push(out, u8(value >> 8))
 		rt.arr_push(out, u8(value >> 16))
@@ -177,11 +177,11 @@ mark_ico_read :: proc(file: []u8) -> (entries: []Mark_Icon_File_Entry, problem: 
 			offset = little(entry_bytes[12:16]),
 		}
 		if entry.offset < 0 || entry.bytes <= 0 || entry.offset > len(file) || entry.bytes > len(file) - entry.offset {
-			return nil, rt.fmt1("the entry {} lies outside the file", format.value(index))
+			return nil, rt.fmt1("the entry {} lies outside the file", index)
 		}
 		width, height, is_png := foundation.png_size(file[entry.offset:entry.offset + entry.bytes])
 		if !is_png || width != entry.width || height != entry.height {
-			return nil, rt.fmt3("the entry {} is not a PNG file of {} by {}", format.value(index), format.value(entry.width), format.value(entry.height))
+			return nil, rt.fmt3("the entry {} is not a PNG file of {} by {}", index, entry.width, entry.height)
 		}
 		list[index] = entry
 	}
@@ -383,8 +383,8 @@ mark_png_chunks :: proc(file: []u8) -> (chunks: []Mark_Png_Chunk, ok: bool) {
 
 // mark_png_chunk_write adds one chunk to a PNG file: the length of the
 // data, the type, the data, and the sum of the type and the data.
-mark_png_chunk_write :: proc(output: ^collections.Dynamic_Array(u8), type: string, data: []u8) {
-	big_32 :: proc(out: ^collections.Dynamic_Array(u8), value: u32) {
+mark_png_chunk_write :: proc(output: ^collections.Array(u8), type: string, data: []u8) {
+	big_32 :: proc(out: ^collections.Array(u8), value: u32) {
 		rt.arr_push(out, u8(value >> 24))
 		rt.arr_push(out, u8(value >> 16))
 		rt.arr_push(out, u8(value >> 8))
@@ -410,11 +410,11 @@ MARK_APNG_PLAYS :: 0
 // the table of the animations gives it. It does not show the move of the
 // heron across a page.
 mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> (file: []u8, ok: bool) {
-	big_16 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+	big_16 :: proc(out: ^collections.Array(u8), value: int) {
 		rt.arr_push(out, u8(value >> 8))
 		rt.arr_push(out, u8(value))
 	}
-	big_32 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+	big_32 :: proc(out: ^collections.Array(u8), value: int) {
 		rt.arr_push(out, u8(value >> 24))
 		rt.arr_push(out, u8(value >> 16))
 		rt.arr_push(out, u8(value >> 8))
@@ -430,13 +430,13 @@ mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> 
 		cells, cells_found := mark.animation_frame_cells(animation, frame)
 		row, row_found := mark.animation_frame(animation, frame)
 		if !cells_found || !row_found {
-			rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", format.value(mark.animation_names[animation]), format.value(frame)))
+			rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
 			return nil, false
 		}
 		data := mark_frame_png(picture, &cells) or_return
 		chunks := mark_png_chunks(data) or_return
 		if len(chunks) == 0 || chunks[0].type != "IHDR" {
-			rt.err_str(rt.fmt2("modustool: the PNG file of the frame {} of {} has no header\n", format.value(frame), format.value(picture.file_name)))
+			rt.err_str(rt.fmt2("modustool: the PNG file of the frame {} of {} has no header\n", frame, picture.file_name))
 			return nil, false
 		}
 		if frame == 1 {
@@ -447,7 +447,7 @@ mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> 
 			big_32(&animation_control, MARK_APNG_PLAYS)
 			mark_png_chunk_write(&output, "acTL", rt.arr_slice(&animation_control))
 		} else if !memory.bytes_equal(chunks[0].data, header) {
-			rt.err_str(rt.fmt2("modustool: the PNG file of the frame {} of {} has another header than the first frame\n", format.value(frame), format.value(picture.file_name)))
+			rt.err_str(rt.fmt2("modustool: the PNG file of the frame {} of {} has another header than the first frame\n", frame, picture.file_name))
 			return nil, false
 		}
 		frame_control := rt.arr_make(u8)
@@ -477,7 +477,7 @@ mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> 
 			} else if chunk.type == "IEND" {
 			} else {
 				if len(chunk.type) > 0 && chunk.type[0] >= 'A' && chunk.type[0] <= 'Z' {
-					rt.err_str(rt.fmt3("modustool: the PNG file of the frame {} of {} has a chunk {} that an animated file cannot hold for one frame\n", format.value(frame), format.value(picture.file_name), format.value(chunk.type)))
+					rt.err_str(rt.fmt3("modustool: the PNG file of the frame {} of {} has a chunk {} that an animated file cannot hold for one frame\n", frame, picture.file_name, chunk.type))
 					return nil, false
 				}
 			}

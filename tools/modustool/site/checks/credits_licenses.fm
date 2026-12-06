@@ -231,7 +231,7 @@ credits_table_cells :: proc(line: string) -> []string {
 
 // credits_parse reads all four tables of docs/CREDITS.md: Reused code,
 // Build inputs, Reimplemented algorithms, and Inspirations.
-credits_parse :: proc(document: string, problems: ^collections.Dynamic_Array(string)) -> Credits_Document {
+credits_parse :: proc(document: string, problems: ^collections.Array(string)) -> Credits_Document {
 	reused := rt.arr_make(Reuse_Row)
 	build_inputs := rt.arr_make(Build_Input_Row)
 	algorithms := rt.arr_make(Algorithm_Row)
@@ -546,7 +546,7 @@ reuse_source_is_host_only :: proc(source: string) -> bool {
 
 // reuse_core_imports_of_source appends each package of the core library
 // that one source imports, once.
-reuse_core_imports_of_source :: proc(source: string, imports: ^collections.Dynamic_Array(string)) {
+reuse_core_imports_of_source :: proc(source: string, imports: ^collections.Array(string)) {
 	for line in foundation.lines_of_text(source) {
 		trimmed := rt.str_trim_space(line)
 		if !rt.str_has_prefix(trimmed, "import ") {

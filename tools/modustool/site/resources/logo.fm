@@ -1,6 +1,5 @@
 #module resources
 
-#import "std:format"
 #import "modus:mark"
 foundation :: #import "../foundation"
 rt :: #import "../rt"
@@ -111,11 +110,11 @@ logo_check :: proc() -> bool {
 		still := mark.still_cells(picture.drawn_mark)
 		data, read_ok := rt.read_file(picture.file_name)
 		if !read_ok {
-			rt.err_str(rt.fmt1("modustool: test failed: cannot read {}: run modustool logo\n", format.value(picture.file_name)))
+			rt.err_str(rt.fmt1("modustool: test failed: cannot read {}: run modustool logo\n", picture.file_name))
 			return false
 		}
 		if refusal := mark_picture_refusal(picture); refusal != "" {
-			rt.err_str(rt.fmt2("modustool: test failed: the picture {} of the table of the uses of the mark is refused: {}\n", format.value(picture.file_name), format.value(refusal)))
+			rt.err_str(rt.fmt2("modustool: test failed: the picture {} of the table of the uses of the mark is refused: {}\n", picture.file_name, refusal))
 			return false
 		}
 		width, height := mark_picture_size(picture)

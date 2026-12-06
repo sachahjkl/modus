@@ -19,8 +19,8 @@ Used_Form :: struct {
 // used_forms gives each form with each frame that plays during a key of
 // that form, once.
 @(private = "file")
-used_forms :: proc(arena: ^memory.Arena) -> collections.Dynamic_Array(Used_Form) {
-	used := collections.array_make(arena, Used_Form)
+used_forms :: proc(arena: ^memory.Arena) -> collections.Array(Used_Form) {
+	used := collections.array_make(Used_Form, 0, memory.arena_allocator(arena))
 	for key, index in move_keys {
 		// The time of the key, and of the next key of its animation.
 		until := animation_duration(key.animation)
@@ -34,13 +34,13 @@ used_forms :: proc(arena: ^memory.Arena) -> collections.Dynamic_Array(Used_Form)
 			if start < until && end > key.at_milliseconds {
 				entry := Used_Form{key.animation, animation_pose_frame(key.animation, frame), key.form}
 				known := false
-				for other in collections.array_slice(&used) {
+				for other in collections.to_slice(&used) {
 					if other == entry {
 						known = true
 					}
 				}
 				if !known {
-					_ = collections.array_append(&used, entry)
+					_ = collections.append(&used, entry)
 				}
 			}
 			start = end
@@ -198,7 +198,7 @@ drawn_forms_keep_the_eye_the_beak_and_the_legs :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
 	used := used_forms(&arena)
-	used_slice := collections.array_slice(&used)
+	used_slice := collections.to_slice(&used)
 	testing.expect(t, len(used_slice) >= 19)
 	for entry in used_slice {
 		cells, cells_found := animation_frame_cells(entry.animation, entry.frame)
@@ -325,7 +325,7 @@ every_correction_is_a_cell_of_its_form :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
 	used := used_forms(&arena)
-	used_slice := collections.array_slice(&used)
+	used_slice := collections.to_slice(&used)
 	for correction, index in form_corrections {
 		columns, rows := form_size(correction.form)
 		testing.expect(t, int(correction.column) < columns && int(correction.row) < rows, "correction cell is outside form")

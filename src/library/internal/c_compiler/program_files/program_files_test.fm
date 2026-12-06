@@ -54,10 +54,10 @@ file_lists_that_break_their_form_are_refused :: proc(t: ^testing.T) {
 	expect_list_refusal(t, files, good[:RECORD_HEAD_BYTES], "chibicc/main.c", .Content_Cut, 0, u64(len(good)))
 	expect_list_refusal(t, files, good[:len(good) - 1], "chibicc/main.c", .Content_Cut, 0, u64(len(good)))
 	// A second record cut after a whole first one.
-	two_builder := strings.builder_make(&arena)
-	assert(strings.builder_append_bytes(&two_builder, good))
-	assert(strings.builder_append_bytes(&two_builder, good[:3]))
-	expect_list_refusal(t, files, strings.builder_to_bytes(&two_builder), "chibicc/main.c", .Head_Cut, u64(len(good)), u64(len(good)) + RECORD_HEAD_BYTES)
+	two_builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_bytes(&two_builder, good); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_bytes(&two_builder, good[:3]); assert(_werr == .None) }
+	expect_list_refusal(t, files, transmute([]u8)strings.to_string(&two_builder), "chibicc/main.c", .Head_Cut, u64(len(good)), u64(len(good)) + RECORD_HEAD_BYTES)
 	// The largest sizes of a head: the sum does not wrap, and the record
 	// passes the end.
 	largest := [RECORD_HEAD_BYTES]u8{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
@@ -76,11 +76,11 @@ file_lists_that_break_their_form_are_refused :: proc(t: ^testing.T) {
 	many, many_ok := memory.arena_allocate_slice(&arena, File, FILES_MOST + 1)
 	assert(many_ok)
 	for index in 0 ..< len(many) {
-		nb := strings.builder_make(&arena)
-		assert(strings.builder_append_byte(&nb, 'h'))
-		assert(strings.builder_append_int(&nb, i64(index)))
-		assert(strings.builder_append_string(&nb, ".h"))
-		many[index] = {name = strings.builder_to_string(&nb)}
+		nb := strings.builder_make(0, memory.arena_allocator(&arena))
+		assert(strings.builder_write_byte(&nb, 'h') == .None)
+		{ _, _werr := strings.builder_write_i64(&nb, i64(index)); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&nb, ".h"); assert(_werr == .None) }
+		many[index] = {name = strings.to_string(&nb)}
 	}
 	many_list := list_of(&arena, many)
 	count, record := file_list_read(many_list, "a.c", files)
@@ -182,13 +182,13 @@ export_lists_are_read_and_their_breaks_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal.refusal, Refusal.None)
 	testing.expect_value(t, count, 1)
 	// The bound of the exports, and one past it.
-	builder := strings.builder_make(&arena)
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
 	for index in 0 ..< EXPORTS_MOST + 1 {
-		assert(strings.builder_append_byte(&builder, 'x'))
-		assert(strings.builder_append_int(&builder, i64(index)))
-		assert(strings.builder_append_byte(&builder, ' '))
+		assert(strings.builder_write_byte(&builder, 'x') == .None)
+		{ _, _werr := strings.builder_write_i64(&builder, i64(index)); assert(_werr == .None) }
+		assert(strings.builder_write_byte(&builder, ' ') == .None)
 	}
-	all := strings.builder_to_string(&builder)
+	all := strings.to_string(&builder)
 	count, refusal = export_list_read(all, names)
 	testing.expect_value(t, refusal.refusal, Refusal.Too_Many_Names)
 	testing.expect_value(t, refusal.value, u64(EXPORTS_MOST + 1))

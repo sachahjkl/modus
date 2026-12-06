@@ -95,12 +95,12 @@ a_window_meets_its_bounds :: proc(t: ^testing.T) {
 	tibetan := &font_at(&state.font_set, .Noto_Serif_Tibetan).file
 	long_buf: [256]u8
 	long_arena := memory.arena_make(long_buf[:])
-	long_b := strings.builder_make(&long_arena)
-	_ = strings.builder_reserve(&long_b, 3 * (SYLLABIC_WINDOW_LIMIT + 1))
+	long_b := strings.builder_make(0, memory.arena_allocator(&long_arena))
+	_ = strings.reserve(&long_b, 3 * (SYLLABIC_WINDOW_LIMIT + 1))
 	for _ in 0 ..< SYLLABIC_WINDOW_LIMIT + 1 {
-		_ = strings.builder_append_string(&long_b, "ក")
+		_, _ = strings.builder_write_string(&long_b, "ក")
 	}
-	long := strings.builder_to_bytes(&long_b)
+	long := transmute([]u8)strings.to_string(&long_b)
 	window, read := syllabic_window_read(long, 0, khmer)
 	testing.expect(t, read && window.count == SYLLABIC_WINDOW_LIMIT && window.end == SYLLABIC_WINDOW_LIMIT * 3)
 	testing.expect(t, syllabic_insert(&window, 0, DOTTED_CIRCLE) && window.count == INDIC_SYLLABLE_LIMIT && window.characters[0] == DOTTED_CIRCLE)
@@ -173,11 +173,11 @@ representatives :: proc(script: Syllabic_Script, out: []rune) -> []rune {
 }
 
 @(private = "file")
-text_append_one :: proc(text: ^collections.Dynamic_Array(u8), character: rune) {
+text_append_one :: proc(text: ^collections.Array(u8), character: rune) {
 	bytes: [4]u8
 	length := text_encoding.character_encode(character, bytes[:])
 	for b in bytes[:length] {
-		_ = collections.array_append(text, b)
+		_ = collections.append(text, b)
 	}
 }
 
@@ -233,8 +233,8 @@ hostile_text_of_the_syllabic_scripts :: proc(t: ^testing.T) {
 		each := representatives(script, rep_buf[:])
 		// The triples that fit one text: three characters take at most 12
 		// bytes.
-		triples := collections.array_make(&scratch, u8)
-		_ = collections.array_reserve(&triples, TEXT_LIMIT)
+		triples := collections.array_make(u8, 0, memory.arena_allocator(&scratch))
+		_ = collections.reserve(&triples, TEXT_LIMIT)
 		triples_loop: for first in each {
 			for second in each {
 				for third in each {
@@ -247,27 +247,27 @@ hostile_text_of_the_syllabic_scripts :: proc(t: ^testing.T) {
 				}
 			}
 		}
-		marks_run := collections.array_make(&scratch, u8)
-		_ = collections.array_reserve(&marks_run, 40_004)
+		marks_run := collections.array_make(u8, 0, memory.arena_allocator(&scratch))
+		_ = collections.reserve(&marks_run, 40_004)
 		text_append_one(&marks_run, base)
 		for _ in 0 ..< 10_000 {
 			text_append_one(&marks_run, marks[script])
 		}
-		joiners := collections.array_make(&scratch, u8)
-		_ = collections.array_reserve(&joiners, 40_004)
+		joiners := collections.array_make(u8, 0, memory.arena_allocator(&scratch))
+		_ = collections.reserve(&joiners, 40_004)
 		text_append_one(&joiners, base)
 		for _ in 0 ..< 5_000 {
 			text_append_one(&joiners, 0x200C)
 			text_append_one(&joiners, marks[script])
 		}
-		grapheme := collections.array_make(&scratch, u8)
-		_ = collections.array_reserve(&grapheme, 30_004)
+		grapheme := collections.array_make(u8, 0, memory.arena_allocator(&scratch))
+		_ = collections.reserve(&grapheme, 30_004)
 		text_append_one(&grapheme, base)
 		for _ in 0 ..< 10_000 {
 			text_append_one(&grapheme, 0x034F)
 		}
-		full := collections.array_make(&scratch, u8)
-		_ = collections.array_reserve(&full, 256)
+		full := collections.array_make(u8, 0, memory.arena_allocator(&scratch))
+		_ = collections.reserve(&full, 256)
 		for _ in 0 ..< SYLLABIC_WINDOW_LIMIT {
 			text_append_one(&full, base)
 		}
@@ -275,11 +275,11 @@ hostile_text_of_the_syllabic_scripts :: proc(t: ^testing.T) {
 			text_append_one(&full, marks[script])
 		}
 		text_list := [5][]u8{
-			collections.array_slice(&triples),
-			collections.array_slice(&marks_run),
-			collections.array_slice(&joiners),
-			collections.array_slice(&grapheme),
-			collections.array_slice(&full),
+			collections.to_slice(&triples),
+			collections.to_slice(&marks_run),
+			collections.to_slice(&joiners),
+			collections.to_slice(&grapheme),
+			collections.to_slice(&full),
 		}
 		for text in text_list {
 			mark := memory.arena_mark(&scratch)

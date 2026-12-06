@@ -23,10 +23,10 @@ value_of :: proc(keeper: ^Keeper, name: string) -> (u64, bool) {
 
 @(private = "file")
 format_indexed_name :: proc(arena: ^memory.Arena, prefix: string, index: int) -> string {
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, prefix)
-	_ = strings.builder_append_int(&builder, i64(index))
-	return strings.builder_to_string(&builder)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, prefix)
+	_, _ = strings.builder_write_i64(&builder, i64(index))
+	return strings.to_string(&builder)
 }
 
 @(private = "file")

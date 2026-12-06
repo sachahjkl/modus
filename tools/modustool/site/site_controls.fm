@@ -86,7 +86,7 @@ site_control_colors :: proc(light: bool) -> Site_Control_Colors {
 }
 
 // site_control_variables writes the variables of the states for one form.
-site_control_variables :: proc(builder: ^strings.String_Builder, light: bool) {
+site_control_variables :: proc(builder: ^strings.Builder, light: bool) {
 	colors := site_control_colors(light)
 	rt.sb_write(builder, ":root {\n")
 	site_variable(builder, "control-hover", colors.hover)
@@ -108,7 +108,7 @@ a:active { background: var(--track); }
 `
 
 // site_control_state_rules writes the rules of the states of one control.
-site_control_state_rules :: proc(builder: ^strings.String_Builder, control: Site_Control) {
+site_control_state_rules :: proc(builder: ^strings.Builder, control: Site_Control) {
 	indent: string = control.wide_only ? "  " : ""
 	selector := control.selector
 	if control.wide_only {

@@ -184,15 +184,18 @@ Site :: struct {
 	firmware_certificate_present: bool, // The repository holds the certificate of the firmware signing key of the publisher (site_download.fm).
 	build_time:                   string,
 	commands:                     []foundation.Command, // The table of the commands of the tool, which the command package gives.
-	documents:                    collections.Hash_Map(string, string), // A Markdown file ("docs/NETWORK.md" and "NETWORK.md") to its page.
+	documents:                    collections.Map(string, string), // A Markdown file ("docs/NETWORK.md" and "NETWORK.md") to its page.
 	glossary:                     build.Glossary, // The folder docs/glossary, as glossary_read gives it.
 	terms:                        []Site_Term,
-	not_rendered:                 collections.Dynamic_Array(string),
-	copies:                       collections.Hash_Map(string, string), // A path in the site to the file of the repository that it copies.
-	files:                        collections.Hash_Map(string, int), // Each file of the site that is not a page, with its bytes.
-	picture_sizes:                collections.Hash_Map(string, [2]int), // Each PNG file of the site, with its width and its height.
-	pages:                        collections.Dynamic_Array(Site_Page),
-	guides:                       collections.Dynamic_Array(Site_Guide),
+	terms_by_first_byte:          [256][]int, // Indices into terms (excluding second_of_name), bucketed by lowercased first byte.
+	terms_index_data:             rawptr,     // raw_data(terms) when terms_by_first_byte was built.
+	terms_index_count:            int,        // len(terms) when terms_by_first_byte was built.
+	not_rendered:                 collections.Array(string),
+	copies:                       collections.Map(string, string), // A path in the site to the file of the repository that it copies.
+	files:                        collections.Map(string, int), // Each file of the site that is not a page, with its bytes.
+	picture_sizes:                collections.Map(string, [2]int), // Each PNG file of the site, with its width and its height.
+	pages:                        collections.Array(Site_Page),
+	guides:                       collections.Array(Site_Guide),
 	principles:                   Site_Principles,
 	readme:                       Site_Readme,
 	changelog:                    checks.Changelog,
@@ -205,33 +208,33 @@ Site :: struct {
 	boot_image:                   []Site_Image_Entry,
 	licenses:                     Site_Licenses,
 	reference:                    Site_Reference,
-	code_links:                   collections.Hash_Map(string, string), // The text of a code span to the row of a reference table that it names.
+	code_links:                   collections.Map(string, string), // The text of a code span to the row of a reference table that it names.
 	tile_rules:                   string, // The rules of the style sheet for the tiles of the boot image on the home.
 	news:                         []Site_News, // Newest first.
 	roadmap:                      checks.Roadmap, // ROADMAP.md, as roadmap_read gives it.
-	redirects:                    collections.Hash_Map(string, string), // The HTML of each redirect page, by its old path.
+	redirects:                    collections.Map(string, string), // The HTML of each redirect page, by its old path.
 	redirect_counts:              [Site_Address_Generation]int, // The redirect pages of each generation of old addresses.
 	reference_entries:            []Site_Reference_Entry, // The pages of the reference, in the order of its index: the tree lists them.
-	file_versions:                collections.Hash_Map(string, string), // The version of the bytes of each file of SITE_VERSIONED_FILES that the command wrote.
+	file_versions:                collections.Map(string, string), // The version of the bytes of each file of SITE_VERSIONED_FILES that the command wrote.
 	symbol_count:                 int, // The documented symbols of the pages.
 	symbols_without_description:  int, // The symbols whose source has no comment.
-	types:                        collections.Dynamic_Array(Site_Type), // Each type that a page can show (docs/SITE.md, "The types").
-	type_keys:                    collections.Hash_Map(string, int), // The key of each type ("operation.Fault_Record") to its place in types.
-	type_ids:                     collections.Hash_Map(string, int), // The id of each type on the page of the types to its place in types.
+	types:                        collections.Array(Site_Type), // Each type that a page can show (docs/SITE.md, "The types").
+	type_keys:                    collections.Map(string, int), // The key of each type ("operation.Fault_Record") to its place in types.
+	type_ids:                     collections.Map(string, int), // The id of each type on the page of the types to its place in types.
 	type_names_without_card:      int, // The places where a page shows a type that has no card: its name is plain.
 	code_blocks_not_colored:      int, // The blocks of Odin that the tokenizer refused: written plain.
 	first_code_block_not_colored: string, // The place of the first of them, or "".
 	// Each pointer to a document that a page shows, by its document and its
 	// labels: whether each label found its heading (docs/SITE.md, "The
 	// references to documents").
-	document_references:          collections.Hash_Map(string, bool),
-	document_outlines:            collections.Hash_Map(string, Site_Document_Outline), // The title and the headings of each document that the site reads from its file.
+	document_references:          collections.Map(string, bool),
+	document_outlines:            collections.Map(string, Site_Document_Outline), // The title and the headings of each document that the site reads from its file.
 	document_headings_pending:    bool, // While the guides are read for their headings only: no reference is counted.
 	declarations:                 build.Declaration_Index, // Each declaration of the sources of the system (docs/SITE.md, "The declarations of the sources").
 	declaration_spans:            Site_Declaration_Span_Counts, // What became of the code spans that have the form of a name.
-	byte_layouts:                 collections.Hash_Map(string, Byte_Layout), // Each byte layout that a fence of a guide can name (docs/SITE.md, "The byte layouts").
-	byte_layout_problems:         collections.Dynamic_Array(string), // The faults of the fences of byte layouts: each one stops the command.
-	diagram_problems:             collections.Dynamic_Array(string), // The diagrams of the guides that the tool cannot draw: each one stops the command.
+	byte_layouts:                 collections.Map(string, Byte_Layout), // Each byte layout that a fence of a guide can name (docs/SITE.md, "The byte layouts").
+	byte_layout_problems:         collections.Array(string), // The faults of the fences of byte layouts: each one stops the command.
+	diagram_problems:             collections.Array(string), // The diagrams of the guides that the tool cannot draw: each one stops the command.
 }
 
 // run_site is the command `site`. commands is the table of the commands of
@@ -421,12 +424,12 @@ site_redirects_make :: proc(site: ^Site) -> []string {
 // the path of a page or of a file of the site, and each one names, in its
 // refresh and in each link, a page that the command writes, never another
 // redirect page.
-site_check_redirects :: proc(redirects: collections.Hash_Map(string, string), written: collections.Hash_Map(string, string), files: collections.Hash_Map(string, int), has_address: bool) -> []string {
+site_check_redirects :: proc(redirects: collections.Map(string, string), written: collections.Map(string, string), files: collections.Map(string, int), has_address: bool) -> []string {
 	redirects_map := redirects
 	written_map := written
 	files_map := files
 	problems := rt.arr_make(string)
-	ids := rt.map_str_make(collections.Hash_Map(string, bool))
+	ids := rt.map_str_make(collections.Map(string, bool))
 	for entry in written_map.entries {
 		if entry.state != .Occupied {
 			continue
@@ -1333,11 +1336,11 @@ site_attribute_values :: proc(html, attribute: string) -> []string {
 //   a page or a file of the site, and its anchor is an id of that page;
 //   a link to a page has the form of site_page_link: its folder with a
 //   site address, its index.html with none.
-site_check_pages :: proc(pages: []Site_Page, written: collections.Hash_Map(string, string), files: collections.Hash_Map(string, int), has_address: bool) -> []string {
+site_check_pages :: proc(pages: []Site_Page, written: collections.Map(string, string), files: collections.Map(string, int), has_address: bool) -> []string {
 	written_map := written
 	files_map := files
 	problems := rt.arr_make(string)
-	ids := rt.map_str_make(collections.Hash_Map(string, bool))
+	ids := rt.map_str_make(collections.Map(string, bool))
 	for entry in written_map.entries {
 		if entry.state != .Occupied {
 			continue
@@ -1471,7 +1474,7 @@ site_inline_code_problem :: proc(html: string) -> string {
 // file of the site that the link names, and the problem of the link or "".
 // A link that ends with "/" names the index.html of a folder. An address
 // of another host gives no target and no problem.
-site_link_target :: proc(page_path, folder, value: string, written: ^collections.Hash_Map(string, string), files: ^collections.Hash_Map(string, int), ids: ^collections.Hash_Map(string, collections.Hash_Map(string, bool)), has_address: bool) -> (target: string, problem: string) {
+site_link_target :: proc(page_path, folder, value: string, written: ^collections.Map(string, string), files: ^collections.Map(string, int), ids: ^collections.Map(string, collections.Map(string, bool)), has_address: bool) -> (target: string, problem: string) {
 	if value == "\x00" {
 		return "", "no closing quote"
 	}

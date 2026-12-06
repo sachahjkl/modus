@@ -2,7 +2,6 @@
 
 #import "std:collections"
 #import "std:archive/compress"
-#import "std:format"
 #import "std:media/image"
 #import "std:memory"
 foundation :: #import "../foundation"
@@ -282,7 +281,7 @@ Picture_Compression_Count :: struct {
 
 // png_files_under adds the path of each PNG file in a folder and in its
 // folders to `paths`.
-png_files_under :: proc(folder: string, paths: ^collections.Dynamic_Array(string)) -> bool {
+png_files_under :: proc(folder: string, paths: ^collections.Array(string)) -> bool {
 	entries, listed := rt.list_dir(folder)
 	if !listed {
 		rt.err_str(foundation.join("modustool: cannot list ", folder, "\n"))
@@ -290,7 +289,7 @@ png_files_under :: proc(folder: string, paths: ^collections.Dynamic_Array(string
 	}
 	for entry in entries {
 		p := foundation.join(folder, "/", entry.name)
-		if entry.is_directory {
+		if entry.is_dir {
 			if !png_files_under(p, paths) {
 				return false
 			}
@@ -345,7 +344,7 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 		return false
 	}
 	if header.bit_depth != 8 {
-		rt.err_str(rt.fmt2("modustool: {} has {} bits for each channel; the tool writes 8\n", format.value(p), format.value(int(header.bit_depth))))
+		rt.err_str(rt.fmt2("modustool: {} has {} bits for each channel; the tool writes 8\n", p, int(header.bit_depth)))
 		return false
 	}
 	picture, dec_ok := rt.png_decode(before)
@@ -383,7 +382,7 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 	count.compressed_count += 1
 	count.bytes_before += len(before)
 	count.bytes_after += len(after)
-	rt.out_str(rt.fmt3("modustool: compressed {}: {} bytes before, {} bytes after\n", format.value(p), format.value(len(before)), format.value(len(after))))
+	rt.out_str(rt.fmt3("modustool: compressed {}: {} bytes before, {} bytes after\n", p, len(before), len(after)))
 	return true
 }
 

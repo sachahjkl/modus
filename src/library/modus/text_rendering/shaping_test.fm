@@ -388,20 +388,20 @@ ten_thousand_texts_in_one_call :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(work_slab)
 	arena := memory.arena_make(work_slab)
-	bytes := collections.array_make(&arena, u8)
-	_ = collections.array_reserve(&bytes, 128 * 1024)
+	bytes := collections.array_make(u8, 0, memory.arena_allocator(&arena))
+	_ = collections.reserve(&bytes, 128 * 1024)
 	ranges, _ := memory.arena_allocate_slice(&arena, Text_Range, COUNT)
 	for index in 0 ..< COUNT {
 		word := sample_words[index % len(sample_words)]
 		ranges[index] = {start = u32(bytes.count), count = u32(len(word) + index % 3)}
 		for b in transmute([]u8)word {
-			_ = collections.array_append(&bytes, b)
+			_ = collections.append(&bytes, b)
 		}
 		for _ in 0 ..< index % 3 {
-			_ = collections.array_append(&bytes, 'a' + u8(index % 26))
+			_ = collections.append(&bytes, 'a' + u8(index % 26))
 		}
 	}
-	byte_slice := collections.array_slice(&bytes)
+	byte_slice := collections.to_slice(&bytes)
 	problem, measured, _ := measure_ranges(&spacing, byte_slice, ranges)
 	testing.expect_value(t, problem, Range_Problem.None)
 	testing.expect_value(t, measured, COUNT)

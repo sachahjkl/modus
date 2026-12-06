@@ -4,7 +4,6 @@
 // an animation that moves is in mark_tile_map.fm.
 #module resources
 
-#import "std:format"
 #import "modus:graphics"
 #import "modus:mark"
 foundation :: #import "../foundation"
@@ -51,7 +50,7 @@ mark_animations_picture_write :: proc() -> bool {
 	y += MARK_ANIMATIONS_LINE
 	for animation in mark.Animation {
 		moves := mark.animation_moves(animation) ? "; the home of the site and the process heron move the heron" : ""
-		heading := rt.fmt4("{}: {} frames, {} ms{}", format.value(mark.animation_names[animation]), format.value(mark.animation_frame_count(animation)), format.value(mark.animation_duration(animation)), format.value(moves))
+		heading := rt.fmt4("{}: {} frames, {} ms{}", mark.animation_names[animation], mark.animation_frame_count(animation), mark.animation_duration(animation), moves)
 		graphics.text(canvas, MARK_ANIMATIONS_MARGIN, y, heading, graphics.DARK_KERNEL)
 		count := mark.animation_frame_count(animation)
 		for frame in 0 ..= count {
@@ -63,7 +62,7 @@ mark_animations_picture_write :: proc() -> bool {
 			if frame > 0 {
 				row, _ := mark.animation_frame(animation, frame)
 				still := mark.still_cells(.Modus_Heron)
-				caption = rt.fmt3("{}: {} ms, {} cells", format.value(frame), format.value(int(row.duration_milliseconds)), format.value(mark.cells_differ_count(&cells, &still)))
+				caption = rt.fmt3("{}: {} ms, {} cells", frame, int(row.duration_milliseconds), mark.cells_differ_count(&cells, &still))
 			}
 			assert(len(caption) * MARK_ANIMATIONS_CHARACTER_WIDTH <= heron)
 			graphics.text(canvas, x, y + MARK_ANIMATIONS_LINE + heron + 4, caption, graphics.DARK_DIM)
@@ -75,7 +74,7 @@ mark_animations_picture_write :: proc() -> bool {
 		}
 	}
 	still_least, still_most := mark.still_bounds()
-	graphics.text(canvas, MARK_ANIMATIONS_MARGIN, y, rt.fmt2("On the home of the site: each animation once in a round, in an order of chance; still for {} to {} ms between two", format.value(still_least), format.value(still_most)), graphics.DARK_TEXT)
+	graphics.text(canvas, MARK_ANIMATIONS_MARGIN, y, rt.fmt2("On the home of the site: each animation once in a round, in an order of chance; still for {} to {} ms between two", still_least, still_most), graphics.DARK_TEXT)
 
 	rgb := rt.alloc_bytes(3 * len(colors), 1)
 	for color, index in colors {
@@ -91,6 +90,6 @@ mark_animations_picture_write :: proc() -> bool {
 		rt.err_str(foundation.join("modustool: cannot write ", MARK_ANIMATIONS_PICTURE, "\n"))
 		return false
 	}
-	rt.out_str(rt.fmt4("modustool: wrote {} ({} by {} pixels, {} bytes): every frame of the animations of the mark\n", format.value(MARK_ANIMATIONS_PICTURE), format.value(width), format.value(height), format.value(len(data))))
+	rt.out_str(rt.fmt4("modustool: wrote {} ({} by {} pixels, {} bytes): every frame of the animations of the mark\n", MARK_ANIMATIONS_PICTURE, width, height, len(data)))
 	return true
 }

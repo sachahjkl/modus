@@ -479,13 +479,13 @@ Fm_Parsed_Source :: struct {
 @(private = "file")
 Describe_State :: struct {
 	folder:            string,
-	structs:           collections.Hash_Map(string, Fm_Struct_Source),
-	enums:             collections.Hash_Map(string, Fm_Enum_Source),
-	imports:           collections.Hash_Map(string, string), // alias (or "prefix.alias") -> folder
-	read:              collections.Hash_Map(string, bool),
-	records:           collections.Dynamic_Array(Record_Description),
-	enum_descriptions: collections.Dynamic_Array(Enum_Description),
-	enum_keys:         collections.Dynamic_Array(string),
+	structs:           collections.Map(string, Fm_Struct_Source),
+	enums:             collections.Map(string, Fm_Enum_Source),
+	imports:           collections.Map(string, string), // alias (or "prefix.alias") -> folder
+	read:              collections.Map(string, bool),
+	records:           collections.Array(Record_Description),
+	enum_descriptions: collections.Array(Enum_Description),
+	enum_keys:         collections.Array(string),
 }
 
 @(private = "file")
@@ -1076,7 +1076,7 @@ file_package_doc_comment :: proc(tokens: []rt.Fm_Token) -> string {
 scan_file_metadata :: proc(
 	pf: Fm_Parsed_Source,
 	has_main: ^bool,
-	constants: ^collections.Hash_Map(string, u64),
+	constants: ^collections.Map(string, u64),
 	budget: ^Budget_Description,
 ) -> bool {
 	tokens := pf.tokens
@@ -1238,7 +1238,7 @@ parse_budget_literal :: proc(pf: Fm_Parsed_Source, decl_idx, rhs_idx: int, decl_
 }
 
 @(private = "file")
-budget_window_resolve_fm :: proc(budget: ^Budget_Description, constants: ^collections.Hash_Map(string, u64)) -> bool {
+budget_window_resolve_fm :: proc(budget: ^Budget_Description, constants: ^collections.Map(string, u64)) -> bool {
 	if !budget.stated {
 		return true
 	}
@@ -1396,7 +1396,7 @@ parameter_attributes_read_fm :: proc(p: string, line: int, description: ^Export_
 @(private = "file")
 parameter_settings_read_fm :: proc(p: string, line: int, description: ^Export_Description, ranges_text, choices_text, instances_text: string) -> bool {
 	sources := rt.arr_make(Parameter_Setting_Source)
-	find_or_add :: proc(sources: ^collections.Dynamic_Array(Parameter_Setting_Source), parameter: int) -> ^Parameter_Setting_Source {
+	find_or_add :: proc(sources: ^collections.Array(Parameter_Setting_Source), parameter: int) -> ^Parameter_Setting_Source {
 		s := rt.arr_slice(sources)
 		for i in 0 ..< len(s) {
 			if s[i].parameter == parameter {
@@ -1534,7 +1534,7 @@ parameter_settings_resolve_fm :: proc(exports: []Export_Description) -> bool {
 
 // Describes all `@(export ...)` procedures in one parsed file.
 @(private = "file")
-describe_file_fm :: proc(pf: Fm_Parsed_Source, list: ^collections.Dynamic_Array(Export_Description), state: ^Describe_State) -> bool {
+describe_file_fm :: proc(pf: Fm_Parsed_Source, list: ^collections.Array(Export_Description), state: ^Describe_State) -> bool {
 	tokens := pf.tokens
 	n := len(tokens)
 	i := 0

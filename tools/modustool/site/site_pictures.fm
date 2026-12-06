@@ -22,6 +22,11 @@ site_png_compress :: proc(data: []u8) -> (compressed: []u8, ok: bool) {
 	if hdr_err != .None || header.bit_depth != 8 {
 		return nil, false
 	}
+	// Already deflate-compressed PNG files need no re-encoding; only stored
+	// (uncompressed) PNG files are decoded and re-encoded.
+	if stored, readable := resources.png_data_is_stored(data); readable && !stored {
+		return data, true
+	}
 	source, dec_ok := rt.png_decode(data)
 	if !dec_ok || source.width <= 0 || source.height <= 0 {
 		return nil, false

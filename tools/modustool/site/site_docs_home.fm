@@ -6,7 +6,6 @@
 // search show; no count is typed.
 #module site
 
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "modus:contract/value_kinds"
@@ -28,7 +27,7 @@ Site_Docs_Row :: struct {
 
 // site_docs_row_lead writes the lead of a row: its number, which the list
 // already says to a screen reader, or the icon of its kind.
-site_docs_row_lead :: proc(b: ^strings.String_Builder, number: int, kind: value_kinds.Value_Kind) {
+site_docs_row_lead :: proc(b: ^strings.Builder, number: int, kind: value_kinds.Value_Kind) {
 	if number > 0 {
 		rt.sb_write(b, "<span class=\"docs-row-lead docs-row-number\" aria-hidden=\"true\">")
 		rt.sb_write_int(b, number)
@@ -42,7 +41,7 @@ site_docs_row_lead :: proc(b: ^strings.String_Builder, number: int, kind: value_
 
 // site_docs_row writes one row of a card of the guides or of the
 // reference.
-site_docs_row :: proc(b: ^strings.String_Builder, row: Site_Docs_Row) {
+site_docs_row :: proc(b: ^strings.Builder, row: Site_Docs_Row) {
 	rt.sb_write(b, "<li class=\"docs-row\">")
 	site_docs_row_lead(b, row.number, row.kind)
 	rt.sb_write(b, "<span class=\"docs-row-main\"><span class=\"docs-row-name\">")
@@ -160,7 +159,7 @@ site_share_segments :: proc(counts: []int, least_share: int) -> []Site_Search_Ch
 // site_search_chart_percent gives a share in thousandths as the attribute
 // of an SVG rectangle: "74.6%". The script writes the same form.
 site_search_chart_percent :: proc(per_mille: int) -> string {
-	return rt.fmt2("{}.{}%", format.value(per_mille / 10), format.value(per_mille % 10))
+	return rt.fmt2("{}.{}%", per_mille / 10, per_mille % 10)
 }
 
 // site_search_chart writes the chart of what the search finds, in a compact
@@ -173,7 +172,7 @@ site_search_chart_percent :: proc(per_mille: int) -> string {
 // attributes are what the script of the search reads to show the matches
 // of a text of the field (docs/SITE.md, "The chart of what the search
 // finds").
-site_search_chart :: proc(b: ^strings.String_Builder, site: ^Site, path: string, rows: []Site_Search_Chart_Row) {
+site_search_chart :: proc(b: ^strings.Builder, site: ^Site, path: string, rows: []Site_Search_Chart_Row) {
 	total := 0
 	counts := rt.alloc_slice(int, len(rows))
 	for row, index in rows {
@@ -242,7 +241,7 @@ site_search_chart :: proc(b: ^strings.String_Builder, site: ^Site, path: string,
 // the pages (site_docs_home_fill). Its title and its description, which the
 // index reads, are known now.
 site_docs_home_add :: proc(site: ^Site) {
-	description := site_description_cut(rt.fmt3("The docs of {}: {} guides on how each part is designed and why, {} reference tables generated from the code, and one search over the whole site.", format.value(SITE_SYSTEM_NAME), format.value(len(rt.arr_slice(&site.guides))), format.value(len(site.reference_entries))))
+	description := site_description_cut(rt.fmt3("The docs of {}: {} guides on how each part is designed and why, {} reference tables generated from the code, and one search over the whole site.", SITE_SYSTEM_NAME, len(rt.arr_slice(&site.guides)), len(site.reference_entries)))
 	site_page_add(site, Site_Page{path = site_section_page(.Docs), is_index = true, title = site_section_titles[.Docs], description = description, section = .Docs, crumbs = site_crumbs(.Home), sources = site_sources(SITE_README_FILE), search_in_page = true})
 }
 

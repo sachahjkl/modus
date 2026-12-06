@@ -9,7 +9,6 @@
 #module resources
 
 #import "std:collections"
-#import "std:format"
 #import "std:memory"
 #import "std:strings"
 #import "modus:graphics"
@@ -29,8 +28,8 @@ Mark_Play_Step :: struct {
 // The drawn forms of all the moves. Two steps with the same cells are one
 // drawing.
 Mark_Forms :: struct {
-	drawn: collections.Dynamic_Array(mark.Form_Cells), // The distinct drawings.
-	forms: collections.Dynamic_Array(mark.Form), // For each drawing, the form that it is.
+	drawn: collections.Array(mark.Form_Cells), // The distinct drawings.
+	forms: collections.Array(mark.Form), // For each drawing, the form that it is.
 	steps: [mark.Animation][]Mark_Play_Step, // For each animation, its steps in the order of play.
 }
 
@@ -71,7 +70,7 @@ mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_F
 		for at < duration {
 			row, row_found := mark.animation_frame(animation, frame)
 			if !row_found {
-				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", format.value(mark.animation_names[animation]), format.value(frame)))
+				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
 				return {}, false
 			}
 			frame_end := frame_start + int(row.duration_milliseconds)
@@ -92,7 +91,7 @@ mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_F
 			if with_forms && pose.form != .Natural {
 				drawn, drawn_found := mark.form_cells(pose.form, animation, frame)
 				if !drawn_found {
-					rt.err_str(rt.fmt3("modustool: the frame {} of the animation {} of the mark has no form {}\n", format.value(frame), format.value(mark.animation_names[animation]), format.value(mark.form_names[pose.form])))
+					rt.err_str(rt.fmt3("modustool: the frame {} of the animation {} of the mark has no form {}\n", frame, mark.animation_names[animation], mark.form_names[pose.form]))
 					return {}, false
 				}
 				drawn_slice := rt.arr_slice(&forms.drawn)
@@ -279,7 +278,7 @@ mark_tile_map_pixels :: proc(tile_map: ^Mark_Tile_Map) -> (pixels: []u8, width, 
 // the encoder writes for its pixels.
 mark_tile_map_png :: proc(tile_map: ^Mark_Tile_Map) -> (file: []u8, ok: bool) {
 	if tile_map.layout.width > MARK_PICTURE_SIDE_MOST || tile_map.layout.height > MARK_PICTURE_SIDE_MOST {
-		rt.err_str(rt.fmt4("modustool: the tile map {} of the mark is {} by {} pixels: a side is at most {}; ask for narrower rows\n", format.value(tile_map.picture.file_name), format.value(tile_map.layout.width), format.value(tile_map.layout.height), format.value(MARK_PICTURE_SIDE_MOST)))
+		rt.err_str(rt.fmt4("modustool: the tile map {} of the mark is {} by {} pixels: a side is at most {}; ask for narrower rows\n", tile_map.picture.file_name, tile_map.layout.width, tile_map.layout.height, MARK_PICTURE_SIDE_MOST))
 		return nil, false
 	}
 	pixels, width, height, channels := mark_tile_map_pixels(tile_map)
@@ -289,7 +288,7 @@ mark_tile_map_png :: proc(tile_map: ^Mark_Tile_Map) -> (file: []u8, ok: bool) {
 // mark_tile_map_table_fields_write writes the fields of the table of a
 // tile map, with no brace around them, so that a caller adds fields of its
 // own.
-mark_tile_map_table_fields_write :: proc(b: ^strings.String_Builder, tile_map: ^Mark_Tile_Map) {
+mark_tile_map_table_fields_write :: proc(b: ^strings.Builder, tile_map: ^Mark_Tile_Map) {
 	layout := tile_map.layout
 	rt.sb_write(b, "\"sprites\":")
 	rt.sb_write_int(b, tile_map.sprites.cells.count)
@@ -343,7 +342,7 @@ mark_tile_map_table_fields_write :: proc(b: ^strings.String_Builder, tile_map: ^
 // same cells (a frame of an animation that is the still heron again, a pose
 // that an animation takes two times) are one sprite.
 Mark_Sprites :: struct {
-	cells:    collections.Dynamic_Array(mark.Mark_Cells), // The first is the still heron.
+	cells:    collections.Array(mark.Mark_Cells), // The first is the still heron.
 	of_frame: [mark.Animation][]int, // For each animation of the tile map, the sprite of its frames 1, 2, ...; none for the others.
 }
 
@@ -360,7 +359,7 @@ mark_sprites :: proc(has_animation := false, only := mark.Animation.Blink) -> (s
 		for frame in 1 ..= count {
 			cells, found := mark.animation_frame_cells(animation, frame)
 			if !found {
-				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", format.value(mark.animation_names[animation]), format.value(frame)))
+				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
 				return {}, false
 			}
 			place := -1
@@ -403,12 +402,12 @@ mark_move_fault_text :: proc(table: []mark.Move_Key) -> string {
 	case .Foot_Not_Above_Leg:
 		what = "the form of the key leaves out the last row of a frame with a foot in the water"
 	}
-	return rt.fmt3("the move of {}, the key at {} ms: {}", format.value(mark.animation_names[animation]), format.value(at), format.value(what))
+	return rt.fmt3("the move of {}, the key at {} ms: {}", mark.animation_names[animation], at, what)
 }
 
 // mark_forms_table_write writes the part of the table of the script
 // that says where the drawn forms are in a sheet of the home, in pixels.
-mark_forms_table_write :: proc(b: ^strings.String_Builder, home: Mark_Picture, forms: ^Mark_Forms, layout: Mark_Sheet_Layout) {
+mark_forms_table_write :: proc(b: ^strings.Builder, home: Mark_Picture, forms: ^Mark_Forms, layout: Mark_Sheet_Layout) {
 	names := [9]string{"count", "columns", "top", "width", "height", "left", "up", "reachLeft", "reachRight"}
 	values := [9]int {
 		forms.drawn.count,
@@ -434,7 +433,7 @@ mark_forms_table_write :: proc(b: ^strings.String_Builder, home: Mark_Picture, f
 }
 
 // mark_animation_play_write writes, for one animation, what the script plays.
-mark_animation_play_write :: proc(b: ^strings.String_Builder, animation: mark.Animation, forms: ^Mark_Forms) {
+mark_animation_play_write :: proc(b: ^strings.Builder, animation: mark.Animation, forms: ^Mark_Forms) {
 	rt.sb_write(b, ",\"steps\":[")
 	for step, index in forms.steps[animation] {
 		if index > 0 {
@@ -512,7 +511,7 @@ mark_animation_forms_width :: proc(forms: ^Mark_Forms) -> int {
 // (x, y) of the picture.
 mark_animation_forms_draw :: proc(canvas: graphics.Canvas, x, y: int, animation: mark.Animation, sprites: ^Mark_Sprites, forms: ^Mark_Forms) {
 	cell := MARK_ANIMATIONS_CELL_SIZE
-	graphics.text(canvas, x, y, rt.fmt1("the forms of the move of {}: whole cells; the standing leg and the water keep their place", format.value(mark.animation_names[animation])), graphics.DARK_DIM)
+	graphics.text(canvas, x, y, rt.fmt1("the forms of the move of {}: whole cells; the standing leg and the water keep their place", mark.animation_names[animation]), graphics.DARK_DIM)
 	box_x := x
 	at := 0
 	drawn_slice := rt.arr_slice(&forms.drawn)
@@ -550,7 +549,7 @@ mark_animation_forms_draw :: proc(canvas: graphics.Canvas, x, y: int, animation:
 			origin = "lines, corrected"
 		}
 		caption := [2]string {
-			rt.fmt4("{} ms: {}, {} by {}", format.value(start), format.value(mark.form_names[forms_slice[step.form]]), format.value(drawn.columns), format.value(drawn.rows)),
+			rt.fmt4("{} ms: {}, {} by {}", start, mark.form_names[forms_slice[step.form]], drawn.columns, drawn.rows),
 			origin,
 		}
 		for line, index in caption {

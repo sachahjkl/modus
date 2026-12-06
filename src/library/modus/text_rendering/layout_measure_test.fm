@@ -13,9 +13,9 @@
 MEASURE :: #config(MEASURE, false)
 
 @(private = "file")
-print_measure :: proc(template: string, args: []format.Value) {
+print_measure :: proc(template: string, args: ..any) {
 	buf: [512]u8
-	if written, ok := format.format_slice(buf[:len(buf) - 1], template, args); ok {
+	if written, err := format.to_buffer(buf[:len(buf) - 1], template, ..args); err == .None {
 		buf[len(written)] = '\n'
 		_ = os.write_standard_output(string(buf[:len(written) + 1]))
 	}
@@ -44,7 +44,7 @@ the_time_of_a_line_of_each_script :: proc(t: ^testing.T) {
 	spacing, _ := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
 	print_measure(
 		"text_rendering: the caches of the walk of {} fonts take {} entries of {} and {} lookup indices of {}",
-		[]format.Value{format.value(len(names)), format.value(state.layout_entries_used), format.value(LAYOUT_CACHE_ENTRY_LIMIT), format.value(state.layout_indices_used), format.value(LAYOUT_CACHE_INDEX_LIMIT)},
+		len(names), state.layout_entries_used, LAYOUT_CACHE_ENTRY_LIMIT, state.layout_indices_used, LAYOUT_CACHE_INDEX_LIMIT,
 	)
 	ROUNDS :: 200
 	for line in lines {
@@ -56,7 +56,7 @@ the_time_of_a_line_of_each_script :: proc(t: ^testing.T) {
 		}
 		print_measure(
 			"text_rendering: the shaping of a line of {} ({} bytes), the least of {}: {} ns",
-			[]format.Value{format.value(line.name), format.value(len(line.text)), format.value(ROUNDS), format.value(least)},
+			line.name, len(line.text), ROUNDS, least,
 		)
 	}
 }

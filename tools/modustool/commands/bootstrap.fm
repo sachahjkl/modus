@@ -15,7 +15,6 @@
 
 #import "std:collections"
 #import "std:crypto"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
@@ -25,7 +24,7 @@ WORK_BOOTSTRAP_DIR :: WORK_ROOT + "/bootstrap"
 
 // Decodes hex0 text (pairs of hex digits outside `#` / `;` comments) into raw bytes.
 decode_hex0_bytes :: proc(arena: ^memory.Arena, source: string) -> (data: []u8, ok: bool) {
-	out := collections.array_make(arena, u8)
+	out := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	raw := transmute([]u8)source
 	in_comment := false
 	has_hi := false
@@ -56,17 +55,17 @@ decode_hex0_bytes :: proc(arena: ^memory.Arena, source: string) -> (data: []u8, 
 			hi_nibble = nib
 			has_hi = true
 		} else {
-			if !collections.array_append(&out, (hi_nibble << 4) | nib) do return nil, false
+			if collections.append(&out, (hi_nibble << 4) | nib) != .None do return nil, false
 			has_hi = false
 		}
 	}
-	return collections.array_slice(&out), true
+	return collections.to_slice(&out), true
 }
 
 @(private)
 file_blake3_full :: proc(arena: ^memory.Arena, file_path: string) -> (hex: string, size: int, ok: bool) {
 	mark := memory.arena_mark(arena)
-	bytes, rok := os.read_entire_file(arena, file_path)
+	bytes, rok := read_file_bytes(arena, file_path)
 	if !rok {
 		memory.arena_reset(arena, mark)
 		return "", 0, false
@@ -81,10 +80,9 @@ file_blake3_full :: proc(arena: ^memory.Arena, file_path: string) -> (hex: strin
 
 @(private)
 run_stage_tool :: proc(arena: ^memory.Arena, exe: string, args: []string, label: string) -> bool {
-	res, ran := os.run_process_capture(arena, exe, args)
+	res, ran := run_capture(arena, exe, args)
 	if !ran || res.exit_code != 0 {
-		a := [2]format.Value{format.value(label), format.value(res.exit_code if ran else -1)}
-		err_fmt(arena, "modustool: [BOOTSTRAP FAIL] stage `{}` failed (exit {})\n", a[:])
+		err_fmt(arena, "modustool: [BOOTSTRAP FAIL] stage `{}` failed (exit {})\n", label, res.exit_code if ran else -1)
 		if len(res.stderr_bytes) > 0 do err_str(transmute(string)res.stderr_bytes)
 		if len(res.stdout_bytes) > 0 do err_str(transmute(string)res.stdout_bytes)
 		return false
@@ -95,9 +93,9 @@ run_stage_tool :: proc(arena: ^memory.Arena, exe: string, args: []string, label:
 @(private)
 verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: string) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	s0_dir, _ := path.join(arena, out_dir, "stage0_posix")
+	s0_dir, _ := join_path(arena, out_dir, "stage0_posix")
 	_ = remove_all(s0_dir)
-	if !os.make_directory_all(s0_dir) {
+	if os.make_directory_all(s0_dir) != .None {
 		err_str("modustool: [BOOTSTRAP FAIL] cannot create stage0_posix work dir\n")
 		return false
 	}
@@ -117,11 +115,10 @@ verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: st
 		err_str("modustool: [BOOTSTRAP FAIL] decoded Modus hex0.module failed v9 validation\n")
 		return false
 	}
-	modus_hex0_out, _ := path.join(arena, s0_dir, "modus_hex0.module")
-	if !os.write_entire_file(modus_hex0_out, modus_hex0_bytes) do return false
+	modus_hex0_out, _ := join_path(arena, s0_dir, "modus_hex0.module")
+	if os.write_entire_file(modus_hex0_out, modus_hex0_bytes) != .None do return false
 	mh_hex, _ := blake3_hex(arena, crypto.blake3_hash(modus_hex0_bytes))
-	ma := [2]format.Value{format.value(len(modus_hex0_bytes)), format.value(mh_hex)}
-	out_fmt(arena, "  [Stage 0] modus hex0.module   : {:>7} B  blake3={} (v9-valid)\n", ma[:])
+	out_fmt(arena, "  [Stage 0] modus hex0.module   : {:>7} B  blake3={} (v9-valid)\n", len(modus_hex0_bytes), mh_hex)
 
 	// Hash Modus bootstrap stage sources (`hex1.hex0`, `hex2.hex1`, `M0.hex2`).
 	modus_sources := [3]string{
@@ -135,36 +132,35 @@ verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: st
 			err_str("modustool: [BOOTSTRAP FAIL] missing Modus bootstrap source\n")
 			return false
 		}
-		sa := [3]format.Value{format.value(sp), format.value(sz), format.value(h[:16])}
-		out_fmt(arena, "  [Stage 0] {:<28} {:>7} B  blake3={}...\n", sa[:])
+		out_fmt(arena, "  [Stage 0] {:<28} {:>7} B  blake3={}...\n", sp, sz, h[:16])
 	}
 
 	// 2. Execute real native upstream stage0-posix chain:
 	//    hex0-seed -> hex0 (self-repro!) -> hex1 -> hex2-0 -> catm -> M0 -> cc_amd64
-	if len(tc.stage0_posix_source) == 0 || !os.is_directory(tc.stage0_posix_source) {
+	if len(tc.stage0_posix_source) == 0 || !os.is_dir(tc.stage0_posix_source) {
 		err_str("modustool: [BOOTSTRAP FAIL] STAGE0_POSIX_SOURCE is not set (run inside `nix develop`)\n")
 		return false
 	}
 
-	seed_bin, _ := path.join(arena, tc.stage0_posix_source, "bootstrap-seeds/POSIX/AMD64/hex0-seed")
-	amd64_dir, _ := path.join(arena, tc.stage0_posix_source, "AMD64")
-	hex0_src, _ := path.join(arena, amd64_dir, "hex0_AMD64.hex0")
-	hex1_src, _ := path.join(arena, amd64_dir, "hex1_AMD64.hex0")
-	hex2_src, _ := path.join(arena, amd64_dir, "hex2_AMD64.hex1")
-	catm_src, _ := path.join(arena, amd64_dir, "catm_AMD64.hex2")
-	elf_hdr, _ := path.join(arena, amd64_dir, "ELF-amd64.hex2")
-	m0_src, _ := path.join(arena, amd64_dir, "M0_AMD64.hex2")
-	cc_src, _ := path.join(arena, amd64_dir, "cc_amd64.M1")
+	seed_bin, _ := join_path(arena, tc.stage0_posix_source, "bootstrap-seeds/POSIX/AMD64/hex0-seed")
+	amd64_dir, _ := join_path(arena, tc.stage0_posix_source, "AMD64")
+	hex0_src, _ := join_path(arena, amd64_dir, "hex0_AMD64.hex0")
+	hex1_src, _ := join_path(arena, amd64_dir, "hex1_AMD64.hex0")
+	hex2_src, _ := join_path(arena, amd64_dir, "hex2_AMD64.hex1")
+	catm_src, _ := join_path(arena, amd64_dir, "catm_AMD64.hex2")
+	elf_hdr, _ := join_path(arena, amd64_dir, "ELF-amd64.hex2")
+	m0_src, _ := join_path(arena, amd64_dir, "M0_AMD64.hex2")
+	cc_src, _ := join_path(arena, amd64_dir, "cc_amd64.M1")
 
-	hex0_bin, _ := path.join(arena, s0_dir, "hex0")
-	hex1_bin, _ := path.join(arena, s0_dir, "hex1")
-	hex2_bin, _ := path.join(arena, s0_dir, "hex2-0")
-	catm_bin, _ := path.join(arena, s0_dir, "catm")
-	m0_cat, _ := path.join(arena, s0_dir, "M0.hex2")
-	m0_bin, _ := path.join(arena, s0_dir, "M0")
-	cc_hex2, _ := path.join(arena, s0_dir, "cc_amd64.hex2")
-	cc_cat, _ := path.join(arena, s0_dir, "cc_amd64-0.hex2")
-	cc_bin, _ := path.join(arena, s0_dir, "cc_amd64")
+	hex0_bin, _ := join_path(arena, s0_dir, "hex0")
+	hex1_bin, _ := join_path(arena, s0_dir, "hex1")
+	hex2_bin, _ := join_path(arena, s0_dir, "hex2-0")
+	catm_bin, _ := join_path(arena, s0_dir, "catm")
+	m0_cat, _ := join_path(arena, s0_dir, "M0.hex2")
+	m0_bin, _ := join_path(arena, s0_dir, "M0")
+	cc_hex2, _ := join_path(arena, s0_dir, "cc_amd64.hex2")
+	cc_cat, _ := join_path(arena, s0_dir, "cc_amd64-0.hex2")
+	cc_bin, _ := join_path(arena, s0_dir, "cc_amd64")
 
 	// hex0-seed -> hex0 (and prove hex0 == hex0-seed byte-for-byte!)
 	a0 := [2]string{hex0_src, hex0_bin}
@@ -219,8 +215,7 @@ verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: st
 	if !ok_cc do return false
 
 	print_stage :: proc(arena: ^memory.Arena, tag: string, sz: int, hash: string) {
-		pa := [3]format.Value{format.value(tag), format.value(sz), format.value(hash)}
-		out_fmt(arena, "  {:<28} {:>7} B  blake3={}\n", pa[:])
+		out_fmt(arena, "  {:<28} {:>7} B  blake3={}\n", tag, sz, hash)
 	}
 	print_stage(arena, "[Stage 0] hex0 (== hex0-seed)", sz_hex0, h_hex0)
 	print_stage(arena, "[Stage 1] hex1", sz_hex1, h_hex1)
@@ -230,32 +225,31 @@ verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: st
 	print_stage(arena, "[Stage 5] cc_amd64", sz_cc, h_cc)
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	ea := [1]format.Value{format.value(format_duration_ms(arena, elapsed))}
-	out_fmt(arena, "modustool: [PASS] Stage 0..5 (hex0-seed == hex0 -> hex1 -> hex2-0 -> catm -> M0 -> cc_amd64) verified in {}\n", ea[:])
+	out_fmt(arena, "modustool: [PASS] Stage 0..5 (hex0-seed == hex0 -> hex1 -> hex2-0 -> catm -> M0 -> cc_amd64) verified in {}\n", format_duration_ms(arena, elapsed))
 	return true
 }
 
 @(private)
 build_formula_stage0 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: string, use_chibicc: bool) -> (bin_path: string, ok: bool) {
-	if !os.make_directory_all(out_dir) do return "", false
-	boot_dir, _ := path.join(arena, tc.formula_source, "bootstrap")
-	formula_c, _ := path.join(arena, boot_dir, "formula.c")
-	sys_s, _ := path.join(arena, boot_dir, "system_linux.s")
-	formula_o, _ := path.join(arena, out_dir, "formula.o")
-	sys_o, _ := path.join(arena, out_dir, "system_linux.o")
-	out_bin, _ := path.join(arena, out_dir, "formula")
+	if os.make_directory_all(out_dir) != .None do return "", false
+	boot_dir, _ := join_path(arena, tc.formula_source, "bootstrap")
+	formula_c, _ := join_path(arena, boot_dir, "formula.c")
+	sys_s, _ := join_path(arena, boot_dir, "system_linux.s")
+	formula_o, _ := join_path(arena, out_dir, "formula.o")
+	sys_o, _ := join_path(arena, out_dir, "system_linux.o")
+	out_bin, _ := join_path(arena, out_dir, "formula")
 
-	inc_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&inc_b, "-I")
-	_ = strings.builder_append_string(&inc_b, boot_dir)
-	inc_flag := strings.builder_to_string(&inc_b)
+	inc_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&inc_b, "-I")
+	_ = sb_append_str(&inc_b, boot_dir)
+	inc_flag := strings.to_string(&inc_b)
 
 	// Assemble system_linux.s
 	as_sys := [3]string{"-o", sys_o, sys_s}
 	if !run_stage_tool(arena, tc.as_bin, as_sys[:], "as system_linux.s") do return "", false
 
 	if use_chibicc {
-		formula_asm, _ := path.join(arena, out_dir, "formula.s")
+		formula_asm, _ := join_path(arena, out_dir, "formula.s")
 		ch_args := [5]string{inc_flag, "-S", "-o", formula_asm, formula_c}
 		if !run_stage_tool(arena, tc.chibicc_bin, ch_args[:], "chibicc bootstrap/formula.c") do return "", false
 		as_fm := [3]string{"-o", formula_o, formula_asm}
@@ -267,10 +261,10 @@ build_formula_stage0 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			"-Wall", "-Wextra", "-Werror", "-O2",
 			inc_flag, "-c", "-o", formula_o,
 		}
-		full_cl := collections.array_make(arena, string)
-		for a in cl_args do _ = collections.array_append(&full_cl, a)
-		_ = collections.array_append(&full_cl, formula_c)
-		if !run_stage_tool(arena, tc.clang_bin, collections.array_slice(&full_cl), "clang bootstrap/formula.c") do return "", false
+		full_cl := collections.array_make(string, 0, memory.arena_allocator(arena))
+		for a in cl_args do _ = collections.append(&full_cl, a)
+		_ = collections.append(&full_cl, formula_c)
+		if !run_stage_tool(arena, tc.clang_bin, collections.to_slice(&full_cl), "clang bootstrap/formula.c") do return "", false
 	}
 
 	ld_args := [8]string{"-static", "-nostdlib", "-e", "_start", "-o", out_bin, formula_o, sys_o}
@@ -288,12 +282,12 @@ compute_lex_cache_key :: proc(
 	lib_tree_hash: string,
 	compiler_hash: string,
 ) -> string {
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	stamp_append_field(&b, "lex_eval_json", lex_json)
 	stamp_append_field(&b, "library_tree", lib_tree_hash)
 	stamp_append_field(&b, "compiler", compiler_hash)
 	hash_dir_files_into(arena, &b, module_dir, "mod", false)
-	hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&b)))
+	hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return hex
 }
@@ -308,7 +302,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 
 	// 1. Verify `lex --version` and `lex eval --json` on Modus pin declarations.
 	ver_args := [1]string{"version"}
-	vres, vran := os.run_process_capture(arena, tc.lex_bin, ver_args[:])
+	vres, vran := run_capture(arena, tc.lex_bin, ver_args[:])
 	if !vran || vres.exit_code != 0 {
 		err_str("modustool: [BOOTSTRAP FAIL] `lex version` failed\n")
 		return false
@@ -318,23 +312,21 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 	pin_files := [2]string{"src/bootstrap/pins.lex", "pins.lex"}
 	for pf in pin_files {
 		eargs := [3]string{"eval", pf, "--json"}
-		eres, eran := os.run_process_capture(arena, tc.lex_bin, eargs[:])
+		eres, eran := run_capture(arena, tc.lex_bin, eargs[:])
 		if !eran || eres.exit_code != 0 || len(eres.stdout_bytes) == 0 {
-			a := [1]format.Value{format.value(pf)}
-			err_fmt(arena, "modustool: [BOOTSTRAP FAIL] `lex eval {} --json` failed\n", a[:])
+			err_fmt(arena, "modustool: [BOOTSTRAP FAIL] `lex eval {} --json` failed\n", pf)
 			if len(eres.stderr_bytes) > 0 do err_str(transmute(string)eres.stderr_bytes)
 			return false
 		}
 		h, _ := blake3_hex(arena, crypto.blake3_hash(eres.stdout_bytes))
-		pa := [3]format.Value{format.value(pf), format.value(len(eres.stdout_bytes)), format.value(h[:16])}
-		out_fmt(arena, "  [Lex] eval --json {:<24} {:>5} B  blake3={}...\n", pa[:])
+		out_fmt(arena, "  [Lex] eval --json {:<24} {:>5} B  blake3={}...\n", pf, len(eres.stdout_bytes), h[:16])
 	}
 
 	// 2. Content-addressed Lex Object Cache: cold pass (0 hits, 3 misses) ->
 	//    warm pass (3 hits, 0 misses, 0 rebuilds, byte-identical BLAKE3!).
-	cache_dir, _ := path.join(arena, out_dir, "lex_cache")
+	cache_dir, _ := join_path(arena, out_dir, "lex_cache")
 	_ = remove_all(cache_dir)
-	if !os.make_directory_all(cache_dir) do return false
+	if os.make_directory_all(cache_dir) != .None do return false
 
 	Lex_Target :: struct {
 		name:      string,
@@ -351,13 +343,13 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 	cold_hits := 0
 	cold_misses := 0
 	t_cold := os.monotonic_nanoseconds()
-	cold_work, _ := path.join(arena, out_dir, "lex_cold_build")
+	cold_work, _ := join_path(arena, out_dir, "lex_cold_build")
 	_ = remove_all(cold_work)
 
 	for idx in 0 ..< len(targets) {
 		tgt := targets[idx]
 		eargs := [3]string{"eval", tgt.lex_file, "--json"}
-		eres, eran := os.run_process_capture(arena, tc.lex_bin, eargs[:])
+		eres, eran := run_capture(arena, tc.lex_bin, eargs[:])
 		if !eran || eres.exit_code != 0 {
 			err_str("modustool: [BOOTSTRAP FAIL] lex eval failed on module.lex\n")
 			return false
@@ -365,12 +357,12 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 		key := compute_lex_cache_key(arena, transmute(string)eres.stdout_bytes, tgt.src_dir, lib_tree_hash, compiler_hash)
 		if len(key) != 64 do return false
 
-		cache_obj_b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&cache_obj_b, cache_dir)
-		_ = strings.builder_append_byte(&cache_obj_b, '/')
-		_ = strings.builder_append_string(&cache_obj_b, key)
-		_ = strings.builder_append_string(&cache_obj_b, ".module")
-		cache_obj := strings.builder_to_string(&cache_obj_b)
+		cache_obj_b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&cache_obj_b, cache_dir)
+		_ = sb_append_byte(&cache_obj_b, '/')
+		_ = sb_append_str(&cache_obj_b, key)
+		_ = sb_append_str(&cache_obj_b, ".module")
+		cache_obj := strings.to_string(&cache_obj_b)
 
 		if is_regular_file(cache_obj) {
 			cold_hits += 1
@@ -378,18 +370,18 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			cold_misses += 1
 			mres := build_modules_formula(arena, tc, true, 4, tgt.name, true, cold_work)
 			if !mres.ok do return false
-			built_b := strings.builder_make(arena)
-			_ = strings.builder_append_string(&built_b, cold_work)
-			_ = strings.builder_append_byte(&built_b, '/')
-			_ = strings.builder_append_string(&built_b, tgt.name)
-			_ = strings.builder_append_byte(&built_b, '/')
-			_ = strings.builder_append_string(&built_b, tgt.name)
-			_ = strings.builder_append_string(&built_b, ".module")
-			built_path := strings.builder_to_string(&built_b)
-			bytes, rok := os.read_entire_file(arena, built_path)
+			built_b := strings.builder_make(0, memory.arena_allocator(arena))
+			_ = sb_append_str(&built_b, cold_work)
+			_ = sb_append_byte(&built_b, '/')
+			_ = sb_append_str(&built_b, tgt.name)
+			_ = sb_append_byte(&built_b, '/')
+			_ = sb_append_str(&built_b, tgt.name)
+			_ = sb_append_str(&built_b, ".module")
+			built_path := strings.to_string(&built_b)
+			bytes, rok := read_file_bytes(arena, built_path)
 			if !rok do return false
 			if _, verr := validate_v9_module(bytes); verr != .None do return false
-			if !os.write_entire_file(cache_obj, bytes) do return false
+			if os.write_entire_file(cache_obj, bytes) != .None do return false
 			h, _ := blake3_hex(arena, crypto.blake3_hash(bytes))
 			cold_hashes[idx] = h
 		}
@@ -403,15 +395,15 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 	for idx in 0 ..< len(targets) {
 		tgt := targets[idx]
 		eargs := [3]string{"eval", tgt.lex_file, "--json"}
-		eres, eran := os.run_process_capture(arena, tc.lex_bin, eargs[:])
+		eres, eran := run_capture(arena, tc.lex_bin, eargs[:])
 		if !eran || eres.exit_code != 0 do return false
 		key := compute_lex_cache_key(arena, transmute(string)eres.stdout_bytes, tgt.src_dir, lib_tree_hash, compiler_hash)
-		cache_obj_b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&cache_obj_b, cache_dir)
-		_ = strings.builder_append_byte(&cache_obj_b, '/')
-		_ = strings.builder_append_string(&cache_obj_b, key)
-		_ = strings.builder_append_string(&cache_obj_b, ".module")
-		cache_obj := strings.builder_to_string(&cache_obj_b)
+		cache_obj_b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&cache_obj_b, cache_dir)
+		_ = sb_append_byte(&cache_obj_b, '/')
+		_ = sb_append_str(&cache_obj_b, key)
+		_ = sb_append_str(&cache_obj_b, ".module")
+		cache_obj := strings.to_string(&cache_obj_b)
 
 		if !is_regular_file(cache_obj) {
 			warm_misses += 1
@@ -419,7 +411,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			return false
 		}
 		warm_hits += 1
-		bytes, rok := os.read_entire_file(arena, cache_obj)
+		bytes, rok := read_file_bytes(arena, cache_obj)
 		if !rok do return false
 		if _, verr := validate_v9_module(bytes); verr != .None do return false
 		warm_h, _ := blake3_hex(arena, crypto.blake3_hash(bytes))
@@ -427,8 +419,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			err_str("modustool: [BOOTSTRAP FAIL] warm Lex cache BLAKE3 mismatch\n")
 			return false
 		}
-		ta := [3]format.Value{format.value(tgt.name), format.value(key[:16]), format.value(warm_h[:16])}
-		out_fmt(arena, "  [Lex Cache] {:<14} key={}... -> HIT  out_blake3={}...\n", ta[:])
+		out_fmt(arena, "  [Lex Cache] {:<14} key={}... -> HIT  out_blake3={}...\n", tgt.name, key[:16], warm_h[:16])
 	}
 	warm_ns := os.monotonic_nanoseconds() - t_warm
 
@@ -437,15 +428,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 		return false
 	}
 	elapsed := os.monotonic_nanoseconds() - t0
-	la := [6]format.Value{
-		format.value(lex_ver),
-		format.value(cold_misses),
-		format.value(format_duration_ms(arena, cold_ns)),
-		format.value(warm_hits),
-		format.value(format_duration_ms(arena, warm_ns)),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] {} + Lex Object Cache verified (cold: {} misses in {} | warm: {} hits, 0 rebuilds in {}, byte-identical BLAKE3; total {})\n", la[:])
+	out_fmt(arena, "modustool: [PASS] {} + Lex Object Cache verified (cold: {} misses in {} | warm: {} hits, 0 rebuilds in {}, byte-identical BLAKE3; total {})\n", lex_ver, cold_misses, format_duration_ms(arena, cold_ns), warm_hits, format_duration_ms(arena, warm_ns), format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -453,7 +436,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	t_all := os.monotonic_nanoseconds()
 	tc := discover_toolchain(arena)
 
-	if len(tc.formula_source) == 0 || !os.is_directory(tc.formula_source) {
+	if len(tc.formula_source) == 0 || !os.is_dir(tc.formula_source) {
 		err_str("modustool: bootstrap-verify requires `FORMULA_SOURCE` (run inside `nix develop`)\n")
 		return EXIT_FAILURE
 	}
@@ -469,7 +452,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if !prepare_source_view(arena, opts.clean) do return EXIT_FAILURE
 
 	_ = remove_all(WORK_BOOTSTRAP_DIR)
-	if !os.make_directory_all(WORK_BOOTSTRAP_DIR) {
+	if os.make_directory_all(WORK_BOOTSTRAP_DIR) != .None {
 		err_str("modustool: bootstrap-verify: cannot create work dir\n")
 		return EXIT_FAILURE
 	}
@@ -479,8 +462,8 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	out_str("modustool: === Phase B: Stage 6 -> Stage 7 (clang vs chibicc Formula v0.4.0 + self-host fixed point) ===\n")
 	t_fm := os.monotonic_nanoseconds()
-	clang_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "formula_clang")
-	chibicc_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "formula_chibicc")
+	clang_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "formula_clang")
+	chibicc_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "formula_chibicc")
 	clang_formula, cl_ok := build_formula_stage0(arena, tc, clang_dir, false)
 	if !cl_ok do return EXIT_FAILURE
 	chibicc_formula, ch_ok := build_formula_stage0(arena, tc, chibicc_dir, true)
@@ -488,25 +471,23 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	h_s0_cl, sz_s0_cl, _ := file_blake3_full(arena, clang_formula)
 	h_s0_ch, sz_s0_ch, _ := file_blake3_full(arena, chibicc_formula)
-	fa0 := [2]format.Value{format.value(sz_s0_cl), format.value(h_s0_cl[:16])}
-	out_fmt(arena, "  [Stage 6] Formula stage0 (clang)   : {:>7} B  blake3={}...\n", fa0[:])
-	fa1 := [2]format.Value{format.value(sz_s0_ch), format.value(h_s0_ch[:16])}
-	out_fmt(arena, "  [Stage 6] Formula stage0 (chibicc) : {:>7} B  blake3={}...\n", fa1[:])
+	out_fmt(arena, "  [Stage 6] Formula stage0 (clang)   : {:>7} B  blake3={}...\n", sz_s0_cl, h_s0_cl[:16])
+	out_fmt(arena, "  [Stage 6] Formula stage0 (chibicc) : {:>7} B  blake3={}...\n", sz_s0_ch, h_s0_ch[:16])
 
 	// Formula v0.4.0 self-hosting fixed point: stage0 -> stage1 -> stage2 == stage3!
-	sh_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "formula_selfhost")
-	if !os.make_directory_all(sh_dir) do return EXIT_FAILURE
-	src_build_fm, _ := path.join(arena, tc.formula_source, "src/build.fm")
-	src_driver_dir, _ := path.join(arena, tc.formula_source, "src/driver")
-	fm_lib_dir, _ := path.join(arena, tc.formula_source, "library")
-	fm_lib_coll_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&fm_lib_coll_b, "std=")
-	_ = strings.builder_append_string(&fm_lib_coll_b, fm_lib_dir)
-	fm_lib_coll := strings.builder_to_string(&fm_lib_coll_b)
+	sh_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "formula_selfhost")
+	if os.make_directory_all(sh_dir) != .None do return EXIT_FAILURE
+	src_build_fm, _ := join_path(arena, tc.formula_source, "src/build.fm")
+	src_driver_dir, _ := join_path(arena, tc.formula_source, "src/driver")
+	fm_lib_dir, _ := join_path(arena, tc.formula_source, "library")
+	fm_lib_coll_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&fm_lib_coll_b, "std=")
+	_ = sb_append_str(&fm_lib_coll_b, fm_lib_dir)
+	fm_lib_coll := strings.to_string(&fm_lib_coll_b)
 
-	stage1_bin, _ := path.join(arena, sh_dir, "stage1")
-	stage2_bin, _ := path.join(arena, sh_dir, "stage2_release")
-	stage3_bin, _ := path.join(arena, sh_dir, "stage3_release")
+	stage1_bin, _ := join_path(arena, sh_dir, "stage1")
+	stage2_bin, _ := join_path(arena, sh_dir, "stage2_release")
+	stage3_bin, _ := join_path(arena, sh_dir, "stage3_release")
 
 	s1_args := [6]string{"--collection", fm_lib_coll, "--out", sh_dir, "build", src_build_fm}
 	if !run_stage_tool(arena, clang_formula, s1_args[:], "Formula stage0 -> stage1") do return EXIT_FAILURE
@@ -521,8 +502,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_str("modustool: [BOOTSTRAP FAIL] Formula stage2_release != stage3_release\n")
 		return EXIT_FAILURE
 	}
-	sh_args := [2]format.Value{format.value(sz_s2), format.value(h_s2)}
-	out_fmt(arena, "  [Stage 6] Formula stage2 == stage3 : {:>7} B  blake3={} (FIXED POINT)\n", sh_args[:])
+	out_fmt(arena, "  [Stage 6] Formula stage2 == stage3 : {:>7} B  blake3={} (FIXED POINT)\n", sz_s2, h_s2)
 
 	// Compile Modus targets with BOTH `stage0_clang` and `stage0_chibicc` and prove byte-for-byte BLAKE3 identity!
 	tc_clang := tc
@@ -532,12 +512,12 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	tc_chibicc.formula_bin = chibicc_formula
 	tc_chibicc.formula_library = fm_lib_dir
 
-	cl_kern_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "out_clang/kernel")
-	ch_kern_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/kernel")
-	cl_mods_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "out_clang/modules")
-	ch_mods_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/modules")
-	cl_boot_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "out_clang/boot")
-	ch_boot_dir, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/boot")
+	cl_kern_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_clang/kernel")
+	ch_kern_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/kernel")
+	cl_mods_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_clang/modules")
+	ch_mods_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/modules")
+	cl_boot_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_clang/boot")
+	ch_boot_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/boot")
 
 	k_cl := build_kernel_formula(arena, tc_clang, true, cl_kern_dir)
 	if !k_cl.ok do return EXIT_FAILURE
@@ -559,33 +539,31 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	sample_names := [4]string{"math", "entropy", "store_library", "root"}
 	for sname in sample_names {
-		cl_p_b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&cl_p_b, cl_mods_dir); _ = strings.builder_append_byte(&cl_p_b, '/')
-		_ = strings.builder_append_string(&cl_p_b, sname); _ = strings.builder_append_byte(&cl_p_b, '/')
-		_ = strings.builder_append_string(&cl_p_b, sname); _ = strings.builder_append_string(&cl_p_b, ".module")
-		ch_p_b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&ch_p_b, ch_mods_dir); _ = strings.builder_append_byte(&ch_p_b, '/')
-		_ = strings.builder_append_string(&ch_p_b, sname); _ = strings.builder_append_byte(&ch_p_b, '/')
-		_ = strings.builder_append_string(&ch_p_b, sname); _ = strings.builder_append_string(&ch_p_b, ".module")
-		hcl, szcl, ok1 := file_blake3_full(arena, strings.builder_to_string(&cl_p_b))
-		hch, szch, ok2 := file_blake3_full(arena, strings.builder_to_string(&ch_p_b))
+		cl_p_b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&cl_p_b, cl_mods_dir); _ = sb_append_byte(&cl_p_b, '/')
+		_ = sb_append_str(&cl_p_b, sname); _ = sb_append_byte(&cl_p_b, '/')
+		_ = sb_append_str(&cl_p_b, sname); _ = sb_append_str(&cl_p_b, ".module")
+		ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&ch_p_b, ch_mods_dir); _ = sb_append_byte(&ch_p_b, '/')
+		_ = sb_append_str(&ch_p_b, sname); _ = sb_append_byte(&ch_p_b, '/')
+		_ = sb_append_str(&ch_p_b, sname); _ = sb_append_str(&ch_p_b, ".module")
+		hcl, szcl, ok1 := file_blake3_full(arena, strings.to_string(&cl_p_b))
+		hch, szch, ok2 := file_blake3_full(arena, strings.to_string(&ch_p_b))
 		if !ok1 || !ok2 || hcl != hch || szcl != szch {
-			ea := [1]format.Value{format.value(sname)}
-			err_fmt(arena, "modustool: [BOOTSTRAP FAIL] {}.module differs between clang-Formula and chibicc-Formula\n", ea[:])
+			err_fmt(arena, "modustool: [BOOTSTRAP FAIL] {}.module differs between clang-Formula and chibicc-Formula\n", sname)
 			return EXIT_FAILURE
 		}
-		pa := [3]format.Value{format.value(sname), format.value(szch), format.value(hch)}
-		out_fmt(arena, "  [Stage 7] {:<14} (clang == chibicc): {:>8} B  blake3={}\n", pa[:])
+		out_fmt(arena, "  [Stage 7] {:<14} (clang == chibicc): {:>8} B  blake3={}\n", sname, szch, hch)
 	}
 
 	// Sign boot image from chibicc-Formula outputs & build BOOTX64.EFI with BOTH clang-Formula and chibicc-Formula!
-	kbytes, kok := os.read_entire_file(arena, k_ch.module_path)
-	root_ch_p_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&root_ch_p_b, ch_mods_dir); _ = strings.builder_append_string(&root_ch_p_b, "/root/root.module")
-	math_ch_p_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&math_ch_p_b, ch_mods_dir); _ = strings.builder_append_string(&math_ch_p_b, "/math/math.module")
-	rbytes, rok := os.read_entire_file(arena, strings.builder_to_string(&root_ch_p_b))
-	mbytes, mok := os.read_entire_file(arena, strings.builder_to_string(&math_ch_p_b))
+	kbytes, kok := read_file_bytes(arena, k_ch.module_path)
+	root_ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&root_ch_p_b, ch_mods_dir); _ = sb_append_str(&root_ch_p_b, "/root/root.module")
+	math_ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&math_ch_p_b, ch_mods_dir); _ = sb_append_str(&math_ch_p_b, "/math/math.module")
+	rbytes, rok := read_file_bytes(arena, strings.to_string(&root_ch_p_b))
+	mbytes, mok := read_file_bytes(arena, strings.to_string(&math_ch_p_b))
 	seed, sok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
 	if !kok || !rok || !mok || !sok {
 		err_str("modustool: [BOOTSTRAP FAIL] cannot read chibicc-built kernel/root/math or signing seed\n")
@@ -594,8 +572,8 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	bmods := [2]Boot_Image_File{{name = "root", data = rbytes}, {name = "math", data = mbytes}}
 	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, bmods[:], nil, seed)
 	if !sign_ok do return EXIT_FAILURE
-	boot_img_path, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "bootstrap_boot.image")
-	if !os.write_entire_file(boot_img_path, signed_img) do return EXIT_FAILURE
+	boot_img_path, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "bootstrap_boot.image")
+	if os.write_entire_file(boot_img_path, signed_img) != .None do return EXIT_FAILURE
 
 	b_cl := build_boot_formula(arena, tc_clang, true, k_cl.module_path, boot_img_path, cl_boot_dir)
 	if !b_cl.ok do return EXIT_FAILURE
@@ -608,21 +586,18 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_str("modustool: [BOOTSTRAP FAIL] BOOTX64.EFI differs between clang-Formula and chibicc-Formula\n")
 		return EXIT_FAILURE
 	}
-	ka := [2]format.Value{format.value(k_ch.module_bytes), format.value(hk_ch)}
-	out_fmt(arena, "  [Stage 7] kernel.module  (clang == chibicc): {:>8} B  blake3={} (0 SIMD)\n", ka[:])
-	ba := [2]format.Value{format.value(szb_ch), format.value(hb_ch)}
-	out_fmt(arena, "  [Stage 7] BOOTX64.EFI    (clang == chibicc): {:>8} B  blake3={}\n", ba[:])
+	out_fmt(arena, "  [Stage 7] kernel.module  (clang == chibicc): {:>8} B  blake3={} (0 SIMD)\n", k_ch.module_bytes, hk_ch)
+	out_fmt(arena, "  [Stage 7] BOOTX64.EFI    (clang == chibicc): {:>8} B  blake3={}\n", szb_ch, hb_ch)
 
 	fm_ns := os.monotonic_nanoseconds() - t_fm
-	fma := [1]format.Value{format.value(format_duration_ms(arena, fm_ns))}
-	out_fmt(arena, "modustool: [PASS] Stage 6..7 (clang-Formula == chibicc-Formula byte-identical Modus build) in {}\n", fma[:])
+	out_fmt(arena, "modustool: [PASS] Stage 6..7 (clang-Formula == chibicc-Formula byte-identical Modus build) in {}\n", format_duration_ms(arena, fm_ns))
 
 	out_str("modustool: === Phase C: Pure-Formula Lex & Content-Addressed Lex Object Cache ===\n")
 	lib_hash := compute_library_tree_hash(arena)
 	if !verify_lex_and_cache(arena, tc_chibicc, WORK_BOOTSTRAP_DIR, lib_hash, h_s0_ch) do return EXIT_FAILURE
 
 	out_str("modustool: === Phase D: Live Headless QEMU/OVMF Boot of chibicc-Formula Modus Image ===\n")
-	efi_bytes, eok := os.read_entire_file(arena, b_ch.efi_path)
+	efi_bytes, eok := read_file_bytes(arena, b_ch.efi_path)
 	if !eok do return EXIT_FAILURE
 	vol_files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vol_files[:])
@@ -632,20 +607,19 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	vol_arena := memory.arena_make(vol_slab)
 	vol_bytes, vol_ok := volume_encode(&vol_arena, vol_files[:])
 	if !vol_ok do return EXIT_FAILURE
-	vol_path, _ := path.join(arena, WORK_BOOTSTRAP_DIR, "bootstrap_volume.img")
-	if !os.write_entire_file(vol_path, vol_bytes) do return EXIT_FAILURE
+	vol_path, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "bootstrap_volume.img")
+	if os.write_entire_file(vol_path, vol_bytes) != .None do return EXIT_FAILURE
 
 	vars_copy := ""
 	if len(tc.ovmf_vars) > 0 && is_regular_file(tc.ovmf_vars) {
-		vars_copy, _ = path.join(arena, WORK_BOOTSTRAP_DIR, "OVMF_VARS.fd")
-		if !os.copy_file(arena, tc.ovmf_vars, vars_copy) do vars_copy = ""
+		vars_copy, _ = join_path(arena, WORK_BOOTSTRAP_DIR, "OVMF_VARS.fd")
+		if !copy_file_writable(tc.ovmf_vars, vars_copy) do vars_copy = ""
 	}
 	timeout := opts.timeout_seconds
 	if timeout <= 0 do timeout = 20
 	qres := run_qemu_boot_verify(arena, tc, vol_path, vars_copy, timeout)
 	if !qres.passed {
-		qa := [3]format.Value{format.value(qres.matched_count), format.value(qres.required_count), format.value(qres.failure_reason)}
-		err_fmt(arena, "modustool: [BOOTSTRAP FAIL] QEMU boot matched {}/{} milestones: {}\n", qa[:])
+		err_fmt(arena, "modustool: [BOOTSTRAP FAIL] QEMU boot matched {}/{} milestones: {}\n", qres.matched_count, qres.required_count, qres.failure_reason)
 		if len(qres.serial_log) > 0 {
 			err_str(qres.serial_log)
 			err_str("\n")
@@ -654,12 +628,6 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	total_ns := os.monotonic_nanoseconds() - t_all
-	qa_ok := [4]format.Value{
-		format.value(qres.matched_count),
-		format.value(qres.required_count),
-		format.value(format_duration_ms(arena, qres.boot_ns)),
-		format.value(format_duration_ms(arena, total_ns)),
-	}
-	out_fmt(arena, "modustool: [PASS] FULL ZERO-ODIN BOOTSTRAP VERIFIED (hex0..cc_amd64 -> chibicc == clang Formula v0.4.0 -> Lex + Cache -> Modus QEMU {}/{} milestones in {}; total {})\n", qa_ok[:])
+	out_fmt(arena, "modustool: [PASS] FULL ZERO-ODIN BOOTSTRAP VERIFIED (hex0..cc_amd64 -> chibicc == clang Formula v0.4.0 -> Lex + Cache -> Modus QEMU {}/{} milestones in {}; total {})\n", qres.matched_count, qres.required_count, format_duration_ms(arena, qres.boot_ns), format_duration_ms(arena, total_ns))
 	return EXIT_OK
 }

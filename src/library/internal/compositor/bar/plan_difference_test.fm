@@ -19,31 +19,31 @@ pd_arena_make :: proc() -> (arena: memory.Arena, backing: []u8) {
 
 @(private = "file")
 pd_repeat_string :: proc(arena: ^memory.Arena, piece: string, count: int) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	for _ in 0 ..< count {
-		assert(strings.builder_append_string(&builder, piece))
+		{ _, _werr := strings.builder_write_string(&builder, piece); assert(_werr == .None) }
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
 pd_concat :: proc(arena: ^memory.Arena, first, second: string) -> string {
-	builder := strings.builder_make(arena)
-	assert(strings.builder_append_string(&builder, first))
-	assert(strings.builder_append_string(&builder, second))
-	return strings.builder_to_string(&builder)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	{ _, _werr := strings.builder_write_string(&builder, first); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&builder, second); assert(_werr == .None) }
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
 pd_join :: proc(arena: ^memory.Arena, parts: []string, sep: string) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	for part, index in parts {
 		if index > 0 {
-			assert(strings.builder_append_string(&builder, sep))
+			{ _, _werr := strings.builder_write_string(&builder, sep); assert(_werr == .None) }
 		}
-		assert(strings.builder_append_string(&builder, part))
+		{ _, _werr := strings.builder_write_string(&builder, part); assert(_werr == .None) }
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 // The items of a side in the tests: past the 64 of a dialog of a fixed
@@ -65,15 +65,15 @@ pd_test_open :: proc(arena: ^memory.Arena, dialog: ^Plan_Difference_Dialog, plan
 // separate.
 @(private = "file")
 pd_items_text :: proc(arena: ^memory.Arena, count: int) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	for index in 0 ..< count {
 		if index > 0 {
-			assert(strings.builder_append_string(&builder, "\n"))
+			{ _, _werr := strings.builder_write_string(&builder, "\n"); assert(_werr == .None) }
 		}
-		assert(strings.builder_append_string(&builder, "item "))
-		assert(strings.builder_append_int(&builder, i64(index)))
+		{ _, _werr := strings.builder_write_string(&builder, "item "); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_i64(&builder, i64(index)); assert(_werr == .None) }
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(test)

@@ -69,7 +69,7 @@ site_mark_name_rules :: proc() -> string {
 // the box of the name, the font size, and the move down by the row under
 // the baseline.
 @(private = "file")
-site_mark_name_size_write :: proc(b: ^strings.String_Builder, cell_size: int) {
+site_mark_name_size_write :: proc(b: ^strings.Builder, cell_size: int) {
 	width, _ := mark.name_size(.Modus_Heron, cell_size)
 	font_size := site_mark_name_font_size(cell_size)
 	rt.sb_write(b, "width: ")
@@ -90,7 +90,7 @@ site_mark_name_size_write :: proc(b: ^strings.String_Builder, cell_size: int) {
 // the name on the first screen. A font is fetched with the rules of another
 // origin even from its own site, so the line says `crossorigin`: without
 // it the browser fetches the font two times.
-site_mark_font_preload :: proc(b: ^strings.String_Builder, page_path: string) {
+site_mark_font_preload :: proc(b: ^strings.Builder, page_path: string) {
 	rt.sb_write(b, "<link rel=\"preload\" href=\"")
 	rt.sb_write(b, site_relative(page_path, SITE_MARK_FONT))
 	rt.sb_write(b, "\" as=\"font\" type=\"font/ttf\" crossorigin>\n")

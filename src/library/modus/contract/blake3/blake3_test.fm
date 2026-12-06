@@ -64,7 +64,7 @@ official_vectors :: proc(t: ^testing.T) {
 	hex_buf: [HASH_SIZE * 2]u8
 	for vector in vectors {
 		result := hash(input[:vector.size])
-		written, err := encoding.hex_encode(hex_buf[:], result[:])
+		written, err := encoding.hex_encode_into(hex_buf[:], result[:])
 		testing.expect(t, err == .None)
 		text := transmute(string)written
 		testing.expect(t, text == vector.hash, "official vector hash mismatch")
@@ -101,7 +101,7 @@ official_keyed_vectors :: proc(t: ^testing.T) {
 	hex_buf: [HASH_SIZE * 2]u8
 	for vector in keyed_vectors {
 		result := keyed_hash(key, input[:vector.size])
-		written, err := encoding.hex_encode(hex_buf[:], result[:])
+		written, err := encoding.hex_encode_into(hex_buf[:], result[:])
 		testing.expect(t, err == .None)
 		text := transmute(string)written
 		testing.expect(t, text == vector.hash, "official keyed vector hash mismatch")

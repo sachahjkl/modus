@@ -111,21 +111,21 @@ measure_print :: proc(sample: ^Measure_Sample, render_memory: ^Render_Memory) {
 		result := measure_glyphs(sample, scale, render_memory)
 		mean_words := f64(result.words) / f64(max(result.glyphs, 1))
 		mean_bytes := mean_words * 4 + MEASURE_ENTRY_BYTES
-		line_arena := memory.arena_make(line_buf[:])
-		args := [11]format.Value {
-			format.value(sample.name),
-			format.value(scale),
-			format.value(result.least_nanoseconds),
-			format.value(MEASURE_BATCHES),
-			format.value(result.glyphs),
-			format.value(mean_words),
-			format.value(result.widest_words),
-			format.value(mean_bytes),
-			format.value(300 * mean_bytes / 1024),
-			format.value(3000 * mean_bytes / 1024),
-			format.value(10000 * mean_bytes / 1024),
-		}
-		if line, ok := format.format_arena(&line_arena, "vector_font: private glyph, {0}, scale {1}: {2:.0f} ns for one glyph (the least of {3} batches of {4} glyphs); {5:.0f} words on the mean, {6} at most; {7:.0f} bytes with its entry; a working set of 300: {8:.0f} KiB, 3 000: {9:.0f} KiB, 10 000: {10:.0f} KiB\n", args[:]); ok {
+		if line, err := format.to_buffer(
+			line_buf[:],
+			"vector_font: private glyph, {0}, scale {1}: {2:.0f} ns for one glyph (the least of {3} batches of {4} glyphs); {5:.0f} words on the mean, {6} at most; {7:.0f} bytes with its entry; a working set of 300: {8:.0f} KiB, 3 000: {9:.0f} KiB, 10 000: {10:.0f} KiB\n",
+			sample.name,
+			scale,
+			result.least_nanoseconds,
+			MEASURE_BATCHES,
+			result.glyphs,
+			mean_words,
+			result.widest_words,
+			mean_bytes,
+			300 * mean_bytes / 1024,
+			3000 * mean_bytes / 1024,
+			10000 * mean_bytes / 1024,
+		); err == .None {
 			_ = os.write_standard_output(line)
 		}
 	}
@@ -136,7 +136,7 @@ private_glyph_measure :: proc(t: ^testing.T) {
 	env_backing := ([^]u8)(_rt.heap_alloc(512 * 1024))[:512 * 1024]
 	defer _rt.heap_free(raw_data(env_backing))
 	env_arena := memory.arena_make(env_backing)
-	if enabled, found := os.environment_get(&env_arena, "MODUS_MEASURE_PRIVATE_GLYPHS"); !found || enabled == "" {
+	if enabled, found := os.lookup_env("MODUS_MEASURE_PRIVATE_GLYPHS", memory.arena_allocator(&env_arena)); !found || enabled == "" {
 		return
 	}
 	raw := _rt.heap_alloc(size_of(Render_Memory))
@@ -158,42 +158,40 @@ private_glyph_measure :: proc(t: ^testing.T) {
 
 	list_backing: [16 * 1024]u8
 	list_arena := memory.arena_make(list_backing[:])
-	latin := collections.array_make(&list_arena, rune)
+	latin := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
 	for character in rune(0x21) ..= 0x7E {
-		_ = collections.array_append(&latin, character)
+		_ = collections.append(&latin, character)
 	}
-	greek := collections.array_make(&list_arena, rune)
+	greek := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
 	for character in rune(0x0391) ..= 0x03C9 {
 		if _, missing := glyph_of(&b612, character); missing == .None {
-			_ = collections.array_append(&greek, character)
+			_ = collections.append(&greek, character)
 		}
 	}
-	box := collections.array_make(&list_arena, rune)
+	box := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
 	for character in rune(0x2500) ..= 0x259F {
-		_ = collections.array_append(&box, character)
+		_ = collections.append(&box, character)
 	}
 	samples := [?]Measure_Sample {
-		{name = "Latin of B612, placed", font = &b612, measures = b612_measures, characters = collections.array_slice(&latin), grid_fit = true},
-		{name = "Greek of B612, placed", font = &b612, measures = b612_measures, characters = collections.array_slice(&greek), grid_fit = true},
-		{name = "Latin of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.array_slice(&latin), cells = true, grid_fit = true},
-		{name = "box drawing of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.array_slice(&box), cells = true, grid_fit = true},
+		{name = "Latin of B612, placed", font = &b612, measures = b612_measures, characters = collections.to_slice(&latin), grid_fit = true},
+		{name = "Greek of B612, placed", font = &b612, measures = b612_measures, characters = collections.to_slice(&greek), grid_fit = true},
+		{name = "Latin of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.to_slice(&latin), cells = true, grid_fit = true},
+		{name = "box drawing of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.to_slice(&box), cells = true, grid_fit = true},
 	}
 	for &sample in samples {
 		measure_print(&sample, render_memory)
 	}
 
 	memory.arena_clear(&env_arena)
-	path, path_found := os.environment_get(&env_arena, "MODUS_MEASURE_DENSE_FONT")
+	path, path_found := os.lookup_env("MODUS_MEASURE_DENSE_FONT", memory.arena_allocator(&env_arena))
 	if !path_found || path == "" {
 		_ = os.write_standard_output("vector_font: private glyph, dense outlines: not measured; MODUS_MEASURE_DENSE_FONT names no font\n")
 		return
 	}
-	size, size_ok := os.file_size(path)
-	if !size_ok || size <= 0 {
+	size, size_err := os.file_size_path(path)
+	if size_err != .None || size <= 0 {
 		line_buf: [512]u8
-		line_arena := memory.arena_make(line_buf[:])
-		args := [1]format.Value{format.value(path)}
-		if line, ok := format.format_arena(&line_arena, "vector_font: private glyph, dense outlines: not measured; {0} does not read\n", args[:]); ok {
+		if line, err := format.to_buffer(line_buf[:], "vector_font: private glyph, dense outlines: not measured; {0} does not read\n", path); err == .None {
 			_ = os.write_standard_output(line)
 		}
 		return
@@ -201,12 +199,10 @@ private_glyph_measure :: proc(t: ^testing.T) {
 	file_backing := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
 	defer _rt.heap_free(raw_data(file_backing))
 	file_arena := memory.arena_make(file_backing)
-	bytes, read_ok := os.read_entire_file(&file_arena, path)
-	if !read_ok {
+	bytes, read_err := os.read_entire_file(path, memory.arena_allocator(&file_arena))
+	if read_err != .None {
 		line_buf: [512]u8
-		line_arena := memory.arena_make(line_buf[:])
-		args := [1]format.Value{format.value(path)}
-		if line, ok := format.format_arena(&line_arena, "vector_font: private glyph, dense outlines: not measured; {0} does not read\n", args[:]); ok {
+		if line, err := format.to_buffer(line_buf[:], "vector_font: private glyph, dense outlines: not measured; {0} does not read\n", path); err == .None {
 			_ = os.write_standard_output(line)
 		}
 		return
@@ -224,7 +220,7 @@ private_glyph_measure :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, Font_Problem.None)
 	// The 500 ideographs from U+4E00 that the font has: the first block of
 	// the unified ideographs, dense and of many contours.
-	ideographs := collections.array_make(&list_arena, rune)
+	ideographs := collections.array_make(rune, 0, memory.arena_allocator(&list_arena))
 	points, most_points: int
 	outline := Outline{points = render_memory.points[:], contour_ends = render_memory.contours[:]}
 	for character in rune(0x4E00) ..= 0x9FFF {
@@ -234,18 +230,16 @@ private_glyph_measure :: proc(t: ^testing.T) {
 		}
 		points += outline.point_count
 		most_points = max(most_points, outline.point_count)
-		_ = collections.array_append(&ideographs, character)
+		_ = collections.append(&ideographs, character)
 		if ideographs.count == 500 {
 			break
 		}
 	}
 	line_buf: [256]u8
-	line_arena := memory.arena_make(line_buf[:])
-	args := [3]format.Value{format.value(ideographs.count), format.value(f64(points) / f64(max(ideographs.count, 1))), format.value(most_points)}
-	if line, ok := format.format_arena(&line_arena, "vector_font: private glyph, dense outlines: {0} ideographs, {1:.0f} points on the mean, {2} at most\n", args[:]); ok {
+	if line, err := format.to_buffer(line_buf[:], "vector_font: private glyph, dense outlines: {0} ideographs, {1:.0f} points on the mean, {2} at most\n", ideographs.count, f64(points) / f64(max(ideographs.count, 1)), most_points); err == .None {
 		_ = os.write_standard_output(line)
 	}
-	dense_sample := Measure_Sample{name = "ideographs, placed", font = &dense, measures = dense_measures, characters = collections.array_slice(&ideographs), grid_fit = true}
+	dense_sample := Measure_Sample{name = "ideographs, placed", font = &dense, measures = dense_measures, characters = collections.to_slice(&ideographs), grid_fit = true}
 	measure_print(&dense_sample, render_memory)
 }
 

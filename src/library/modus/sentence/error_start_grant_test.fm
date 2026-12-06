@@ -26,11 +26,11 @@ debug_access_refused_by_a_named_grant :: proc(t: ^testing.T) {
 	last_name, _ := start_grant.grant_name(i64(max(start_grant.Grant)))
 	expected_backing: [512]u8
 	expected_arena := memory.arena_make(expected_backing[:])
-	expected_builder := strings.builder_make(&expected_arena)
-	_ = strings.builder_append_string(&expected_builder, "debugger.attach: the caller has no grant for this: the debug access to this process: the grant ")
-	_ = strings.builder_append_string(&expected_builder, last_name)
-	_ = strings.builder_append_string(&expected_builder, " of the process refuses it")
-	testing.expect_value(t, written(&writer), strings.builder_to_string(&expected_builder))
+	expected_builder := strings.builder_make(0, memory.arena_allocator(&expected_arena))
+	_, _ = strings.builder_write_string(&expected_builder, "debugger.attach: the caller has no grant for this: the debug access to this process: the grant ")
+	_, _ = strings.builder_write_string(&expected_builder, last_name)
+	_, _ = strings.builder_write_string(&expected_builder, " of the process refuses it")
+	testing.expect_value(t, written(&writer), strings.to_string(&expected_builder))
 
 	writer = Writer{buffer = buffer[:]}
 	record = errors.error_make(.No_Grant, .Debug_Access, 1, 0, 0, 1 + i64(start_grant.Grant.Root_Ring))

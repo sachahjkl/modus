@@ -22,9 +22,9 @@ Test_Text :: struct {
 }
 
 @(private = "file")
-append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 	for b in bytes {
-		_ = collections.array_append(buf, b)
+		_ = collections.append(buf, b)
 	}
 }
 
@@ -33,9 +33,9 @@ append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
 // the table Member_Texts in the order given.
 @(private = "file")
 texts_file_of :: proc(arena: ^memory.Arena, rows: []Test_Text) -> []u8 {
-	strings_table := collections.array_make(arena, u8)
-	_ = collections.array_append(&strings_table, 0)
-	add :: proc(strings_table: ^collections.Dynamic_Array(u8), text: string) -> (offset: u32, count: u32) {
+	strings_table := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	_ = collections.append(&strings_table, 0)
+	add :: proc(strings_table: ^collections.Array(u8), text: string) -> (offset: u32, count: u32) {
 		offset = u32(strings_table.count)
 		append_bytes(strings_table, transmute([]u8)text)
 		return offset, u32(len(text))
@@ -46,22 +46,22 @@ texts_file_of :: proc(arena: ^memory.Arena, rows: []Test_Text) -> []u8 {
 		count:   int,
 	}
 	sources := [2]Source{{"Font", {"vector", "spleen", ""}, 2}, {"Scale", {"ten_eighths", "eleven_eighths", "twelve_eighths"}, 3}}
-	enum_records := collections.array_make(arena, Enum_Type)
-	member_records := collections.array_make(arena, Member)
-	_ = collections.array_append(&enum_records, Enum_Type{})
-	_ = collections.array_append(&member_records, Member{})
+	enum_records := collections.array_make(Enum_Type, 0, memory.arena_allocator(arena))
+	member_records := collections.array_make(Member, 0, memory.arena_allocator(arena))
+	_ = collections.append(&enum_records, Enum_Type{})
+	_ = collections.append(&member_records, Member{})
 	for source in sources {
 		described := Enum_Type{first_member = u32(member_records.count), member_count = u32(source.count), size = 4, unsigned = true}
 		described.name_offset, described.name_count = add(&strings_table, source.name)
-		_ = collections.array_append(&enum_records, described)
+		_ = collections.append(&enum_records, described)
 		for value in 0 ..< source.count {
 			item := Member{value = i64(value)}
 			item.name_offset, item.name_count = add(&strings_table, source.members[value])
-			_ = collections.array_append(&member_records, item)
+			_ = collections.append(&member_records, item)
 		}
 	}
-	text_records := collections.array_make(arena, Member_Text)
-	_ = collections.array_append(&text_records, Member_Text{})
+	text_records := collections.array_make(Member_Text, 0, memory.arena_allocator(arena))
+	_ = collections.append(&text_records, Member_Text{})
 	for row in rows {
 		item := Member_Text{enum_index = row.enum_index, member_number = row.member_number}
 		item.text_offset, item.text_count = add(&strings_table, row.text)
@@ -72,28 +72,28 @@ texts_file_of :: proc(arena: ^memory.Arena, rows: []Test_Text) -> []u8 {
 		if row.tag_offset != 0 {
 			item.tag_offset = row.tag_offset
 		}
-		_ = collections.array_append(&text_records, item)
+		_ = collections.append(&text_records, item)
 	}
 	offset := size_of(Header) + TABLE_COUNT * size_of(Table_Entry)
-	file := collections.array_make(arena, u8)
+	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	for _ in 0 ..< offset {
-		_ = collections.array_append(&file, 0)
+		_ = collections.append(&file, 0)
 	}
-	place :: proc(file: ^collections.Dynamic_Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
+	place :: proc(file: ^collections.Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
 		entry := Table_Entry{offset = u64(file.count), count = u32(count), record_size = u32(record_size)}
 		append_bytes(file, bytes)
-		slice := collections.array_slice(file)
+		slice := collections.to_slice(file)
 		(^Table_Entry)(&slice[size_of(Header) + int(kind) * size_of(Table_Entry)])^ = entry
 	}
-	en_slice := collections.array_slice(&enum_records)
-	mb_slice := collections.array_slice(&member_records)
-	tx_slice := collections.array_slice(&text_records)
-	st_slice := collections.array_slice(&strings_table)
+	en_slice := collections.to_slice(&enum_records)
+	mb_slice := collections.to_slice(&member_records)
+	tx_slice := collections.to_slice(&text_records)
+	st_slice := collections.to_slice(&strings_table)
 	place(&file, .Enums, ([^]u8)(raw_data(en_slice))[:len(en_slice) * size_of(Enum_Type)], len(en_slice), size_of(Enum_Type))
 	place(&file, .Members, ([^]u8)(raw_data(mb_slice))[:len(mb_slice) * size_of(Member)], len(mb_slice), size_of(Member))
 	place(&file, .Member_Texts, ([^]u8)(raw_data(tx_slice))[:len(tx_slice) * size_of(Member_Text)], len(tx_slice), size_of(Member_Text))
 	place(&file, .Strings, st_slice, len(st_slice), 1)
-	out := collections.array_slice(&file)
+	out := collections.to_slice(&file)
 	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	return out
 }
@@ -113,9 +113,9 @@ a_text_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		row:     u32,
 		problem: Member_Text_Problem,
 	}
-	past_b := strings.builder_make(&arena)
-	_ = strings.builder_append_repeated(&past_b, 'a', MEMBER_TEXT_CAPACITY + 1)
-	past_bound := strings.builder_to_string(&past_b)
+	past_b := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_repeated(&past_b, 'a', MEMBER_TEXT_CAPACITY + 1)
+	past_bound := strings.to_string(&past_b)
 
 	cases := [?]Case {
 		// No enum: 0, one past the table, the largest index.
@@ -180,11 +180,11 @@ a_text_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	// byte; tags of each form, in their order of bytes; a file with no row.
 	// A letter of another script that looks like a Latin one is taken: a
 	// translation needs each script. A space between words too.
-	longest_b := strings.builder_make(&arena)
+	longest_b := strings.builder_make(0, memory.arena_allocator(&arena))
 	for _ in 0 ..< MEMBER_TEXT_CAPACITY / 2 {
-		_ = strings.builder_append_string(&longest_b, "é")
+		_, _ = strings.builder_write_string(&longest_b, "é")
 	}
-	longest := strings.builder_to_string(&longest_b)
+	longest := strings.to_string(&longest_b)
 	taken_rows := [8]Test_Text {
 		{1, 0, "en", "\xd0\x92ector", 0, 0},
 		{1, 1, "en", "S", 0, 0},

@@ -12,7 +12,6 @@
 #import "build"
 #import "checks"
 #import "std:collections"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "rt"
@@ -163,7 +162,7 @@ site_markdown_outline :: proc(content: string) -> Site_Document_Outline {
 // its file, read once: a page of the site that the command renders adds
 // its ids to it.
 site_document_file_outline :: proc(site: ^Site, doc_path: string) -> Site_Document_Outline {
-	if site.document_outlines.arena == nil {
+	if site.document_outlines.allocator.procedure == nil {
 		site.document_outlines = rt.map_str_make(Site_Document_Outline)
 	}
 	if known, is_known := rt.map_str_get(&site.document_outlines, doc_path); is_known {
@@ -546,7 +545,7 @@ site_document_references_count :: proc(site: ^Site, doc_path: string, labels: []
 	if site == nil || site.document_headings_pending || len(targets) == 0 {
 		return
 	}
-	if site.document_references.arena == nil {
+	if site.document_references.allocator.procedure == nil {
 		site.document_references = rt.map_str_make(bool)
 	}
 	key := doc_path
@@ -589,7 +588,7 @@ site_document_target_text :: proc(target: Site_Document_Target) -> string {
 // site_document_reference_write writes one reference: a link in the style
 // of the kind Guide, with the title of the document and its heading. A
 // working record is a file of the repository, and the reference says so.
-site_document_reference_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, target: Site_Document_Target) {
+site_document_reference_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string, target: Site_Document_Target) {
 	rt.sb_write(b, SITE_DOCUMENT_REFERENCE_OPEN)
 	if target.outside {
 		foundation.html_escape(b, target.link)
@@ -606,7 +605,7 @@ site_document_reference_write :: proc(site: ^Site, b: ^strings.String_Builder, f
 
 // site_document_references_write writes references, with a separator
 // between two of them.
-site_document_references_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, targets: []Site_Document_Target, separator: string) {
+site_document_references_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string, targets: []Site_Document_Target, separator: string) {
 	for target, index in targets {
 		if index > 0 {
 			rt.sb_write(b, separator)
@@ -632,7 +631,7 @@ site_document_target_listed :: proc(targets: []Site_Document_Target, target: Sit
 // marks, and it adds the references of the asides to after. The text on the
 // two sides of an aside joins as one sentence: "interrupts (docs/X.md)."
 // gives "interrupts.".
-site_comment_parts :: proc(site: ^Site, text: string, count: bool, after: ^collections.Dynamic_Array(Site_Document_Target)) -> (marked: string, in_place: [][]Site_Document_Target) {
+site_comment_parts :: proc(site: ^Site, text: string, count: bool, after: ^collections.Array(Site_Document_Target)) -> (marked: string, in_place: [][]Site_Document_Target) {
 	builder := rt.sb_make()
 	places := rt.arr_make([]Site_Document_Target)
 	cursor := 0
@@ -736,7 +735,7 @@ site_comment_is_one_paragraph :: proc(markdown: string) -> bool {
 // of docs/DESIGN.md") is the reference in its place. Each place is counted.
 // In a cell of a table (the form Line), a comment of one paragraph is one
 // line with no <p>.
-site_source_comment :: proc(site: ^Site, b: ^strings.String_Builder, from_page, text: string, form: Site_Comment_Form) {
+site_source_comment :: proc(site: ^Site, b: ^strings.Builder, from_page, text: string, form: Site_Comment_Form) {
 	after := rt.arr_make(Site_Document_Target)
 	marked, in_place := site_comment_parts(site, text, true, &after)
 	marked = rt.str_trim_space(marked)
@@ -785,7 +784,7 @@ site_source_comment_plain :: proc(site: ^Site, text: string) -> string {
 }
 
 // site_comment_cell writes a cell of a table that holds a source comment.
-site_comment_cell :: proc(site: ^Site, b: ^strings.String_Builder, from_page, text: string) {
+site_comment_cell :: proc(site: ^Site, b: ^strings.Builder, from_page, text: string) {
 	rt.sb_write(b, "<td>")
 	site_source_comment(site, b, from_page, text, .Line)
 	rt.sb_write(b, "</td>")
@@ -840,13 +839,13 @@ site_pointer_problem :: proc(site: ^Site, file: string, line: int, doc_path: str
 	targets := site_document_targets(site, doc_path, labels)
 	for target in targets {
 		if !target.resolved {
-			return rt.fmt4("{}, line {}: the pointer to {}, {}, names no heading of it", format.value(file), format.value(line), format.value(doc_path), format.value(rt.str_join(labels, ", ")))
+			return rt.fmt4("{}, line {}: the pointer to {}, {}, names no heading of it", file, line, doc_path, rt.str_join(labels, ", "))
 		}
 	}
 	// The intent folder has files that come and go with the designs: a
 	// pointer to one that is gone must not stay as plain text.
 	if site != nil && len(targets) == 0 && rt.str_has_prefix(doc_path, checks.INTENT_PREFIX) {
-		return rt.fmt3("{}, line {}: the pointer names {}, and the intent folder has no such file", format.value(file), format.value(line), format.value(doc_path))
+		return rt.fmt3("{}, line {}: the pointer names {}, and the intent folder has no such file", file, line, doc_path)
 	}
 	return ""
 }
@@ -969,7 +968,7 @@ SITE_ROOT_DOCUMENTS :: [5]string{"README.md", "CHANGELOG.md", "ROADMAP.md", "AGE
 
 // site_document_names gives the name of each document of the repository: each
 // guide, each working record, and the documents of the root.
-site_document_names :: proc(site: ^Site) -> collections.Hash_Map(string, bool) {
+site_document_names :: proc(site: ^Site) -> collections.Map(string, bool) {
 	names := rt.map_str_make(bool)
 	for entry in site.documents.entries {
 		if entry.state != .Occupied {
@@ -993,7 +992,7 @@ site_document_names :: proc(site: ^Site) -> collections.Hash_Map(string, bool) {
 // capital, then capitals, digits and "_") that is a whole word: a "/" may
 // come before it, a letter, a digit or a period may not. "docs/<NAME>.md" is
 // a document by its form, also when no such file exists.
-site_document_name_in_text :: proc(text: string, names: collections.Hash_Map(string, bool)) -> (name: string, start: int) {
+site_document_name_in_text :: proc(text: string, names: collections.Map(string, bool)) -> (name: string, start: int) {
 	names_map := names
 	is_name_byte :: proc(character: u8) -> bool {
 		return (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '_'
@@ -1037,7 +1036,7 @@ site_document_name_in_text :: proc(text: string, names: collections.Hash_Map(str
 // reference or a link (docs/SITE.md, "The references to documents"). No
 // text is an exception: the name of a file in prose is always one of the
 // two, or code.
-site_document_name_problem :: proc(html: string, names: collections.Hash_Map(string, bool)) -> string {
+site_document_name_problem :: proc(html: string, names: collections.Map(string, bool)) -> string {
 	// The depth inside the elements whose text is not prose.
 	quiet := 0
 	index := 0
@@ -1072,7 +1071,7 @@ site_document_name_problem :: proc(html: string, names: collections.Hash_Map(str
 			if name, start := site_document_name_in_text(run, names); name != "" {
 				context_start := max(start - 40, 0)
 				context_end := min(start + len(name) + 40, len(run))
-				return rt.fmt2("the text \"{}\" names the document {} outside a link and outside code: write a reference or a link", format.value(rt.str_trim_space(run[context_start:context_end])), format.value(name))
+				return rt.fmt2("the text \"{}\" names the document {} outside a link and outside code: write a reference or a link", rt.str_trim_space(run[context_start:context_end]), name)
 			}
 		}
 		index = run_end

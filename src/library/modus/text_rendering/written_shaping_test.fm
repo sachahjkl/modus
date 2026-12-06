@@ -53,12 +53,12 @@ script_fonts_read :: proc(t: ^testing.T, names: []string) -> (fonts: []font_outl
 		return nil, nil
 	}
 	arena := memory.arena_make(slab)
-	sources, found := os.environment_get(&arena, "SCRIPT_FONT_SOURCES")
+	sources, found := os.lookup_env("SCRIPT_FONT_SOURCES", memory.arena_allocator(&arena))
 	testing.expect(t, found && len(sources) > 0, "SCRIPT_FONT_SOURCES is set: run the tests in the development shell or in the check of the flake")
 	if !found {
 		return nil, slab
 	}
-	list := collections.array_make(&arena, font_outlines.Font_Input)
+	list := collections.array_make(font_outlines.Font_Input, 0, memory.arena_allocator(&arena))
 	for name in names {
 		rest := sources
 		for len(rest) > 0 {
@@ -66,14 +66,14 @@ script_fonts_read :: proc(t: ^testing.T, names: []string) -> (fonts: []font_outl
 			rest = has_more ? after : ""
 			if len(item) > len(name) && strings.has_prefix(item, name) && item[len(name)] == '=' {
 				path := item[len(name) + 1:]
-				bytes, read_ok := os.read_entire_file(&arena, path)
-				if testing.expect(t, read_ok, "script font file can be read") {
-					_ = collections.array_append(&list, font_outlines.Font_Input{name, bytes})
+				bytes, read_err := os.read_entire_file(path, memory.arena_allocator(&arena))
+				if testing.expect(t, read_err == .None, "script font file can be read") {
+					_ = collections.append(&list, font_outlines.Font_Input{name, bytes})
 				}
 			}
 		}
 	}
-	return collections.array_slice(&list), slab
+	return collections.to_slice(&list), slab
 }
 
 // script_set_open opens the fonts of the repository, then a script font set
@@ -110,9 +110,9 @@ fallback_glyph :: proc(character: rune) -> u32 {
 }
 
 @(private = "file")
-append_repeat_str :: proc(b: ^strings.String_Builder, s: string, count: int) {
+append_repeat_str :: proc(b: ^strings.Builder, s: string, count: int) {
 	for _ in 0 ..< count {
-		_ = strings.builder_append_string(b, s)
+		_, _ = strings.builder_write_string(b, s)
 	}
 }
 
@@ -160,11 +160,11 @@ a_mark_composes_with_its_letter :: proc(t: ^testing.T) {
 			testing.expect(t, count >= 2 && placed[last - 1].glyph == fallback_glyph(DOTTED_CIRCLE) && placed[last - 1].advance > 0 && placed[last].glyph == fallback_glyph(0x0301), "mark with no base must stand on dotted circle")
 		}
 		arena := memory.arena_make(buf[:])
-		b := strings.builder_make(&arena)
-		_ = strings.builder_reserve(&b, 64)
-		_ = strings.builder_append_string(&b, "e")
+		b := strings.builder_make(0, memory.arena_allocator(&arena))
+		_ = strings.reserve(&b, 64)
+		_, _ = strings.builder_write_string(&b, "e")
 		append_repeat_str(&b, "\u0301", 20)
-		many := strings.builder_to_string(&b)
+		many := strings.to_string(&b)
 		count, _ = shape_text(t, face, many, placed[:])
 		testing.expect_value(t, count, 1 + 15 + 1 + 4)
 		testing.expect_value(t, placed[0].glyph, fallback_glyph('é'))
@@ -293,11 +293,11 @@ arabic_letters_join :: proc(t: ^testing.T) {
 	buf: [64]u8
 	for fmt_str in ([?]string{"\u200E", "\u200B", "\u2060", "\u200E\u200E"}) {
 		arena := memory.arena_make(buf[:])
-		b := strings.builder_make(&arena)
-		_ = strings.builder_append_string(&b, "ب")
-		_ = strings.builder_append_string(&b, fmt_str)
-		_ = strings.builder_append_string(&b, "يت")
-		text := strings.builder_to_string(&b)
+		b := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _ = strings.builder_write_string(&b, "ب")
+		_, _ = strings.builder_write_string(&b, fmt_str)
+		_, _ = strings.builder_write_string(&b, "يت")
+		text := strings.to_string(&b)
 		through, _ := shape_text(t, .Interface, text, placed[:])
 		bases, bases_count := bases_of(placed[:through])
 		testing.expect(t, bases_count == joined_count && bases == joined, "format character must be transparent to Arabic joining")
@@ -368,10 +368,10 @@ a_line_of_mixed_direction :: proc(t: ^testing.T) {
 	// Past the bound: the order of the text.
 	long_buf: [8 * (BIDI_GLYPH_LIMIT + 2)]u8
 	long_arena := memory.arena_make(long_buf[:])
-	long_b := strings.builder_make(&long_arena)
-	_ = strings.builder_reserve(&long_b, 4 * (BIDI_GLYPH_LIMIT + 2))
+	long_b := strings.builder_make(0, memory.arena_allocator(&long_arena))
+	_ = strings.reserve(&long_b, 4 * (BIDI_GLYPH_LIMIT + 2))
 	append_repeat_str(&long_b, "א", BIDI_GLYPH_LIMIT + 1)
-	long := strings.builder_to_string(&long_b)
+	long := strings.to_string(&long_b)
 	many_slab, ok_many := os.memory_allocate((BIDI_GLYPH_LIMIT + 1) * size_of(Placed_Glyph))
 	testing.expect(t, ok_many)
 	if !ok_many {
@@ -603,12 +603,12 @@ the_isolates_of_a_line :: proc(t: ^testing.T) {
 	// the advances.
 	str_buf: [4096]u8
 	str_arena := memory.arena_make(str_buf[:])
-	deep_b := strings.builder_make(&str_arena)
-	_ = strings.builder_reserve(&deep_b, 1024)
+	deep_b := strings.builder_make(0, memory.arena_allocator(&str_arena))
+	_ = strings.reserve(&deep_b, 1024)
 	append_repeat_str(&deep_b, "\u2067", 130)
-	_ = strings.builder_append_string(&deep_b, "אab")
+	_, _ = strings.builder_write_string(&deep_b, "אab")
 	append_repeat_str(&deep_b, "\u2069", 130)
-	deep := strings.builder_to_string(&deep_b)
+	deep := strings.to_string(&deep_b)
 	deep_placed: [300]Placed_Glyph
 	width: i64
 	count, width = shape_text(t, .Interface, deep, deep_placed[:])
@@ -628,14 +628,14 @@ the_isolates_of_a_line :: proc(t: ^testing.T) {
 	// 125 in both: at a level of 126 it would take 127 (I1).
 	for isolates in ([2]int{BIDI_DEPTH_LIMIT, BIDI_DEPTH_LIMIT + 1}) {
 		memory.arena_clear(&str_arena)
-		edge_b := strings.builder_make(&str_arena)
-		_ = strings.builder_reserve(&edge_b, 1024)
+		edge_b := strings.builder_make(0, memory.arena_allocator(&str_arena))
+		_ = strings.reserve(&edge_b, 1024)
 		for index in 0 ..< isolates {
-			_ = strings.builder_append_string(&edge_b, index % 2 == 0 ? "\u2067" : "\u2066")
+			_, _ = strings.builder_write_string(&edge_b, index % 2 == 0 ? "\u2067" : "\u2066")
 		}
-		_ = strings.builder_append_string(&edge_b, "א")
+		_, _ = strings.builder_write_string(&edge_b, "א")
 		append_repeat_str(&edge_b, "\u2069", isolates)
-		text := strings.builder_to_string(&edge_b)
+		text := strings.to_string(&edge_b)
 		edge_count, _ := shape_text(t, .Interface, text, deep_placed[:])
 		levels: [BIDI_GLYPH_LIMIT]u8
 		scratch: [BIDI_GLYPH_LIMIT]u16
@@ -720,12 +720,12 @@ thai_marks_and_sara_am :: proc(t: ^testing.T) {
 	buf: [256]u8
 	for marks in ([2]int{CLUSTER_MARK_LIMIT, CLUSTER_MARK_LIMIT - 1}) {
 		arena := memory.arena_make(buf[:])
-		b := strings.builder_make(&arena)
-		_ = strings.builder_reserve(&b, 128)
-		_ = strings.builder_append_string(&b, "ก")
+		b := strings.builder_make(0, memory.arena_allocator(&arena))
+		_ = strings.reserve(&b, 128)
+		_, _ = strings.builder_write_string(&b, "ก")
 		append_repeat_str(&b, "\u0E48", marks)
-		_ = strings.builder_append_string(&b, "ำ")
-		text := strings.builder_to_string(&b)
+		_, _ = strings.builder_write_string(&b, "ำ")
+		text := strings.to_string(&b)
 		count, _ = shape_text(t, .Interface, text, many[:])
 		last := many[count - 1]
 		if marks == CLUSTER_MARK_LIMIT {

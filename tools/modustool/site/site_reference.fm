@@ -68,10 +68,10 @@ Site_Reference :: struct {
 	grant_roles:      []foundation.Source_Constant,
 	error_kinds:      []foundation.Enumeration_Member,
 	error_units:      []foundation.Enumeration_Member,
-	unit_names:       collections.Hash_Map(string, string),
+	unit_names:       collections.Map(string, string),
 	start_grants:     []foundation.Enumeration_Member, // Grant of src/library/modus/contract/start_grant: what a process receives at its start.
 	root_grants:      []foundation.Enumeration_Member, // Root_Grant of src/library/modus/system: what the root service records and can revoke.
-	root_grant_names: collections.Hash_Map(string, string),
+	root_grant_names: collections.Map(string, string),
 	start_grant_sets: []foundation.Start_Grant_Set_Row, // start_grant_sets of the root service: the whole start grant set of each process.
 	fixed_ranges:     []foundation.Enumeration_Member,
 	console_commands: []foundation.Console_Command_Entry,
@@ -158,7 +158,7 @@ site_right_name :: proc(right: op.Right) -> string {
 // site_about_paragraph writes the comment above a declaration as a quote
 // that names its file, or nothing when the file has none. Its pointers to
 // documents are references (site_source_comment).
-site_about_paragraph :: proc(site: ^Site, b: ^strings.String_Builder, from_page, about, file, declaration: string) {
+site_about_paragraph :: proc(site: ^Site, b: ^strings.Builder, from_page, about, file, declaration: string) {
 	if about == "" {
 		return
 	}
@@ -194,7 +194,7 @@ site_folder_address :: proc(site: ^Site, path: string) -> string {
 site_reference_read :: proc(site: ^Site) -> bool {
 	reference := &site.reference
 	problems := rt.arr_make(string)
-	note :: proc(problems: ^collections.Dynamic_Array(string), problem: string) {
+	note :: proc(problems: ^collections.Array(string), problem: string) {
 		if problem != "" {
 			rt.arr_push(problems, problem)
 		}
@@ -329,7 +329,7 @@ site_grant_set_items :: proc(site: ^Site, from_page: string, members: []string, 
 
 // site_grant_set_write writes a set of grants as a list of values, or
 // "none" for the empty set.
-site_grant_set_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, members: []string, with_icon: bool) {
+site_grant_set_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string, members: []string, with_icon: bool) {
 	if len(members) == 0 {
 		rt.sb_write(b, "none")
 		return
@@ -339,7 +339,7 @@ site_grant_set_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page:
 
 // site_code_link_add records the target of a code span, or marks the name
 // as ambiguous when another table has it too.
-site_code_link_add :: proc(links: ^collections.Hash_Map(string, string), ambiguous: ^collections.Hash_Map(string, bool), ambiguous_keys: ^collections.Dynamic_Array(string), name, target: string) {
+site_code_link_add :: proc(links: ^collections.Map(string, string), ambiguous: ^collections.Map(string, bool), ambiguous_keys: ^collections.Array(string), name, target: string) {
 	if existing, found := rt.map_str_get(links, name); found && existing != target {
 		if !rt.map_str_has(ambiguous, name) {
 			rt.map_str_set(ambiguous, name, true)
@@ -628,7 +628,7 @@ site_console_signature_html :: proc(site: ^Site, command: foundation.Console_Com
 
 // site_name_cell writes the cell of a name that links to its line in the
 // source file.
-site_name_cell :: proc(site: ^Site, b: ^strings.String_Builder, name, file: string, line: int) {
+site_name_cell :: proc(site: ^Site, b: ^strings.Builder, name, file: string, line: int) {
 	rt.sb_write(b, "<td class=\"code name\"><a href=\"")
 	foundation.html_escape(b, site_line_address(site, file, line))
 	rt.sb_write(b, "\"><code>")
@@ -638,7 +638,7 @@ site_name_cell :: proc(site: ^Site, b: ^strings.String_Builder, name, file: stri
 
 // site_text_cell writes a cell of text of a source file: escaped, with no
 // Markdown.
-site_text_cell :: proc(b: ^strings.String_Builder, text: string, class: string = "") {
+site_text_cell :: proc(b: ^strings.Builder, text: string, class: string = "") {
 	if class != "" {
 		rt.sb_write(b, "<td class=\"")
 		rt.sb_write(b, class)
@@ -653,7 +653,7 @@ site_text_cell :: proc(b: ^strings.String_Builder, text: string, class: string =
 // site_start_grant_set_terms_cell writes the other terms of a start grant set as the source
 // writes them, as code, or "none". The code breaks at its spaces, so a
 // long list of services goes on more lines and is never cut.
-site_start_grant_set_terms_cell :: proc(b: ^strings.String_Builder, terms: string) {
+site_start_grant_set_terms_cell :: proc(b: ^strings.Builder, terms: string) {
 	if terms == "" {
 		rt.sb_write(b, "<td>none</td>")
 		return
@@ -667,7 +667,7 @@ site_start_grant_set_terms_cell :: proc(b: ^strings.String_Builder, terms: strin
 // number, the name (a link to its line), and its comment.
 // The names are values of one kind (a status, a grant): the kind is in the
 // head of their column.
-site_enumeration_table :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, members: []foundation.Enumeration_Member, file, id_prefix, name: string, headers: [3]string, name_kind: value_kinds.Value_Kind) {
+site_enumeration_table :: proc(site: ^Site, b: ^strings.Builder, from_page: string, members: []foundation.Enumeration_Member, file, id_prefix, name: string, headers: [3]string, name_kind: value_kinds.Value_Kind) {
 	cols := [3]Site_Column{{headers[0], .Number}, {headers[1], .Name}, {headers[2], .Prose}}
 	vals := [3]value_kinds.Value_Kind{.None, name_kind, .None}
 	enumeration_table := site_table_start(b, name, cols[:], vals[:])
@@ -690,9 +690,9 @@ site_enumeration_table :: proc(site: ^Site, b: ^strings.String_Builder, from_pag
 
 // site_generated_tables_add adds the pages of the tables generated from the
 // code, and their lines in the index of the reference.
-site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Reference_Entry)) {
+site_generated_tables_add :: proc(site: ^Site, entries: ^collections.Array(Site_Reference_Entry)) {
 	reference := &site.reference
-	add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Reference_Entry), path, title, description, what, source: string, count: int, kind: value_kinds.Value_Kind, b: ^strings.String_Builder, sources: []string) {
+	add :: proc(site: ^Site, entries: ^collections.Array(Site_Reference_Entry), path, title, description, what, source: string, count: int, kind: value_kinds.Value_Kind, b: ^strings.Builder, sources: []string) {
 		site_page_add(site, Site_Page{
 			path        = path,
 			title       = title,

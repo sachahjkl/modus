@@ -8,7 +8,6 @@
 #module site
 
 #import "build"
-#import "std:format"
 #import "foundation"
 #import "rt"
 
@@ -59,7 +58,7 @@ site_comment_link_target :: proc(site: ^Site, target: string) -> (link: Site_Com
 				return Site_Comment_Link{kind = .Term, address = rt.str_concat(parts[:]), definition = term.definition}, ""
 			}
 		}
-		return Site_Comment_Link{}, rt.fmt1("no term of the glossary is \"{}\"", format.value(name))
+		return Site_Comment_Link{}, rt.fmt1("no term of the glossary is \"{}\"", name)
 	}
 	if rt.str_has_prefix(target, "docs/") {
 		path, anchor := target, ""
@@ -69,15 +68,15 @@ site_comment_link_target :: proc(site: ^Site, target: string) -> (link: Site_Com
 		page, is_page := rt.map_str_get(&site.documents, path)
 		if !is_page {
 			if site_is_working_record(path) {
-				return Site_Comment_Link{}, rt.fmt1("{} is a working record, not a page of the site", format.value(path))
+				return Site_Comment_Link{}, rt.fmt1("{} is a working record, not a page of the site", path)
 			}
-			return Site_Comment_Link{}, rt.fmt1("{} is not a document of the site", format.value(path))
+			return Site_Comment_Link{}, rt.fmt1("{} is not a document of the site", path)
 		}
 		if anchor == "" {
 			return Site_Comment_Link{kind = .Page, address = page}, ""
 		}
 		if !site_document_has_id(site, path, anchor) {
-			return Site_Comment_Link{}, rt.fmt2("{} has no heading with the id \"{}\"", format.value(path), format.value(anchor))
+			return Site_Comment_Link{}, rt.fmt2("{} has no heading with the id \"{}\"", path, anchor)
 		}
 		if build.glossary_is_file(path) {
 			// A term and a group are on the page of their group.
@@ -118,10 +117,10 @@ site_comment_link_target :: proc(site: ^Site, target: string) -> (link: Site_Com
 		}
 		return Site_Comment_Link{kind = .Declaration, place = place}, ""
 	case .Ambiguous:
-		return Site_Comment_Link{}, rt.fmt1("\"{}\" names several declarations, or is a common word: name its package (package.name) or call it (name())", format.value(target))
+		return Site_Comment_Link{}, rt.fmt1("\"{}\" names several declarations, or is a common word: name its package (package.name) or call it (name())", target)
 	case .Not_Found:
 	}
-	return Site_Comment_Link{}, rt.fmt1("\"{}\" names no kernel operation, error kind, module, export, command of the console or declaration", format.value(target))
+	return Site_Comment_Link{}, rt.fmt1("\"{}\" names no kernel operation, error kind, module, export, command of the console or declaration", target)
 }
 
 // site_document_has_id tells whether the page of a document has an element
@@ -208,7 +207,7 @@ site_comment_link_problems :: proc(site: ^Site, file, content: string) -> []stri
 		targets, starts := build.comment_links(block.text)
 		for target, index in targets {
 			if _, problem := site_comment_link_target(site, target); problem != "" {
-				rt.arr_push(&problems, rt.fmt4("{}, line {}: the link to {} names nothing: {}", format.value(file), format.value(foundation.comment_block_line(block, starts[index])), format.value(target), format.value(problem)))
+				rt.arr_push(&problems, rt.fmt4("{}, line {}: the link to {} names nothing: {}", file, foundation.comment_block_line(block, starts[index]), target, problem))
 			}
 		}
 	}

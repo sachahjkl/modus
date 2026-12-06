@@ -59,45 +59,45 @@ answer_read :: proc(bufs: ^Fetch_Buffers, base_text: string, raw: string, redire
 
 @(private = "file")
 build_content_length_response :: proc(arena: ^memory.Arena, body: string) -> string {
-	b := strings.builder_make(arena)
-	ok := strings.builder_append_string(&b, HTML_HEAD) &&
-		strings.builder_append_string(&b, "Content-Length: ") &&
-		strings.builder_append_int(&b, i64(len(body))) &&
-		strings.builder_append_string(&b, "\r\n\r\n") &&
-		strings.builder_append_string(&b, body)
-	assert(ok)
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, e1 := strings.builder_write_string(&b, HTML_HEAD)
+	_, e2 := strings.builder_write_string(&b, "Content-Length: ")
+	_, e3 := strings.builder_write_i64(&b, i64(len(body)))
+	_, e4 := strings.builder_write_string(&b, "\r\n\r\n")
+	_, e5 := strings.builder_write_string(&b, body)
+	assert(e1 == .None && e2 == .None && e3 == .None && e4 == .None && e5 == .None)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 build_chunked_response :: proc(arena: ^memory.Arena, body: string) -> string {
-	b := strings.builder_make(arena)
-	ok := strings.builder_append_string(&b, HTML_HEAD) &&
-		strings.builder_append_string(&b, "Transfer-Encoding: chunked\r\n\r\n") &&
-		strings.builder_append_hex(&b, u64(len(body))) &&
-		strings.builder_append_string(&b, "\r\n") &&
-		strings.builder_append_string(&b, body) &&
-		strings.builder_append_string(&b, "\r\n0\r\n\r\n")
-	assert(ok)
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, e1 := strings.builder_write_string(&b, HTML_HEAD)
+	_, e2 := strings.builder_write_string(&b, "Transfer-Encoding: chunked\r\n\r\n")
+	_, e3 := strings.builder_write_hex(&b, u64(len(body)))
+	_, e4 := strings.builder_write_string(&b, "\r\n")
+	_, e5 := strings.builder_write_string(&b, body)
+	_, e6 := strings.builder_write_string(&b, "\r\n0\r\n\r\n")
+	assert(e1 == .None && e2 == .None && e3 == .None && e4 == .None && e5 == .None && e6 == .None)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 build_repeated_string :: proc(arena: ^memory.Arena, ch: u8, count: int) -> string {
-	b := strings.builder_make(arena)
-	ok := strings.builder_append_repeated(&b, ch, count)
-	assert(ok)
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, err := strings.builder_write_repeated(&b, ch, count)
+	assert(err == .None)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 fetch_redirect_raw :: proc(arena: ^memory.Arena, location: string) -> string {
-	b := strings.builder_make(arena)
-	ok := strings.builder_append_string(&b, "HTTP/1.1 302 Found\r\nLocation: ") &&
-		strings.builder_append_string(&b, location) &&
-		strings.builder_append_string(&b, "\r\nContent-Length: 0\r\n\r\n")
-	assert(ok)
-	return strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, e1 := strings.builder_write_string(&b, "HTTP/1.1 302 Found\r\nLocation: ")
+	_, e2 := strings.builder_write_string(&b, location)
+	_, e3 := strings.builder_write_string(&b, "\r\nContent-Length: 0\r\n\r\n")
+	assert(e1 == .None && e2 == .None && e3 == .None)
+	return strings.to_string(&b)
 }
 
 // The request: the target with no fragment, the port in Host only when it
@@ -236,19 +236,19 @@ fetch_chunked_edge_cases :: proc(t: ^testing.T) {
 		problem: Fetch_Problem,
 	}
 
-	b_over := strings.builder_make(&arena)
-	_ = strings.builder_append_hex(&b_over, u64(FETCH_TEST_BODY_BYTES + 1))
-	_ = strings.builder_append_string(&b_over, "\r\n")
-	_ = strings.builder_append_repeated(&b_over, 'a', FETCH_TEST_BODY_BYTES + 1)
-	_ = strings.builder_append_string(&b_over, "\r\n0\r\n\r\n")
-	over_cap := strings.builder_to_string(&b_over)
+	b_over := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_hex(&b_over, u64(FETCH_TEST_BODY_BYTES + 1))
+	_, _ = strings.builder_write_string(&b_over, "\r\n")
+	_, _ = strings.builder_write_repeated(&b_over, 'a', FETCH_TEST_BODY_BYTES + 1)
+	_, _ = strings.builder_write_string(&b_over, "\r\n0\r\n\r\n")
+	over_cap := strings.to_string(&b_over)
 
-	b_split := strings.builder_make(&arena)
-	_ = strings.builder_append_hex(&b_split, u64(FETCH_TEST_BODY_BYTES))
-	_ = strings.builder_append_string(&b_split, "\r\n")
-	_ = strings.builder_append_repeated(&b_split, 'a', FETCH_TEST_BODY_BYTES)
-	_ = strings.builder_append_string(&b_split, "\r\n1\r\nb\r\n0\r\n\r\n")
-	split_over_cap := strings.builder_to_string(&b_split)
+	b_split := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_hex(&b_split, u64(FETCH_TEST_BODY_BYTES))
+	_, _ = strings.builder_write_string(&b_split, "\r\n")
+	_, _ = strings.builder_write_repeated(&b_split, 'a', FETCH_TEST_BODY_BYTES)
+	_, _ = strings.builder_write_string(&b_split, "\r\n1\r\nb\r\n0\r\n\r\n")
+	split_over_cap := strings.to_string(&b_split)
 
 	cases := [?]Case {
 		{"", .Response_Incomplete},
@@ -267,20 +267,20 @@ fetch_chunked_edge_cases :: proc(t: ^testing.T) {
 	}
 	for item in cases {
 		mark := memory.arena_mark(&arena)
-		b := strings.builder_make(&arena)
-		_ = strings.builder_append_string(&b, CHUNKED)
-		_ = strings.builder_append_string(&b, item.body)
-		result, body := answer_read(&bufs, "http://h", strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _ = strings.builder_write_string(&b, CHUNKED)
+		_, _ = strings.builder_write_string(&b, item.body)
+		result, body := answer_read(&bufs, "http://h", strings.to_string(&b))
 		memory.arena_reset(&arena, mark)
 		testing.expect(t, result.outcome == .Refused && result.problem == item.problem, "chunked edge case problem mismatch")
 		testing.expect(t, body == "", "refused chunked body gave bytes")
 	}
 	// A NUL byte inside a chunk is data: the HTML parser makes it U+FFFD.
 	mark := memory.arena_mark(&arena)
-	b_nul := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&b_nul, CHUNKED)
-	_ = strings.builder_append_string(&b_nul, "5\r\nhe\x00lo\r\n0\r\n\r\n")
-	result, body := answer_read(&bufs, "http://h", strings.builder_to_string(&b_nul))
+	b_nul := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&b_nul, CHUNKED)
+	_, _ = strings.builder_write_string(&b_nul, "5\r\nhe\x00lo\r\n0\r\n\r\n")
+	result, body := answer_read(&bufs, "http://h", strings.to_string(&b_nul))
 	memory.arena_reset(&arena, mark)
 	testing.expect_value(t, result.outcome, Fetch_Outcome.Document)
 	testing.expect_value(t, body, "he\x00lo")
@@ -289,12 +289,12 @@ fetch_chunked_edge_cases :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.problem, Fetch_Problem.Response_Malformed)
 	// A length past the cap is refused from the head alone, before its body.
 	mark = memory.arena_mark(&arena)
-	b_head := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&b_head, HTML_HEAD)
-	_ = strings.builder_append_string(&b_head, "Content-Length: ")
-	_ = strings.builder_append_int(&b_head, i64(FETCH_TEST_BODY_BYTES + 1))
-	_ = strings.builder_append_string(&b_head, "\r\n\r\n")
-	result, _ = answer_read(&bufs, "http://h", strings.builder_to_string(&b_head))
+	b_head := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&b_head, HTML_HEAD)
+	_, _ = strings.builder_write_string(&b_head, "Content-Length: ")
+	_, _ = strings.builder_write_i64(&b_head, i64(FETCH_TEST_BODY_BYTES + 1))
+	_, _ = strings.builder_write_string(&b_head, "\r\n\r\n")
+	result, _ = answer_read(&bufs, "http://h", strings.to_string(&b_head))
 	memory.arena_reset(&arena, mark)
 	testing.expect_value(t, result.problem, Fetch_Problem.Body_Too_Large)
 	result, _ = answer_read(&bufs, "http://h", HTML_HEAD + "Content-Length: 18446744073709551616\r\n\r\n")
@@ -367,11 +367,11 @@ fetch_redirects :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.outcome, Fetch_Outcome.Redirect)
 	for status in ([?]string{"301", "303", "307", "308"}) {
 		mark := memory.arena_mark(&arena)
-		b := strings.builder_make(&arena)
-		_ = strings.builder_append_string(&b, "HTTP/1.1 ")
-		_ = strings.builder_append_string(&b, status)
-		_ = strings.builder_append_string(&b, " X\r\nLocation: /y\r\nContent-Length: 0\r\n\r\n")
-		result, _ = answer_read(&bufs, "http://a.example", strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _ = strings.builder_write_string(&b, "HTTP/1.1 ")
+		_, _ = strings.builder_write_string(&b, status)
+		_, _ = strings.builder_write_string(&b, " X\r\nLocation: /y\r\nContent-Length: 0\r\n\r\n")
+		result, _ = answer_read(&bufs, "http://a.example", strings.to_string(&b))
 		memory.arena_reset(&arena, mark)
 		testing.expect(t, result.outcome == .Redirect, "redirect status expected")
 	}
@@ -381,10 +381,10 @@ fetch_redirects :: proc(t: ^testing.T) {
 	result, _ = answer_read(&bufs, "http://a.example", fetch_redirect_raw(&arena, "/y"), REDIRECT_LIMIT)
 	testing.expect_value(t, result.problem, Fetch_Problem.Too_Many_Redirects)
 
-	b_long_host := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&b_long_host, "https://")
-	_ = strings.builder_append_repeated(&b_long_host, 'h', HOST_CAPACITY + 1)
-	long_host_redirect := fetch_redirect_raw(&arena, strings.builder_to_string(&b_long_host))
+	b_long_host := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&b_long_host, "https://")
+	_, _ = strings.builder_write_repeated(&b_long_host, 'h', HOST_CAPACITY + 1)
+	long_host_redirect := fetch_redirect_raw(&arena, strings.to_string(&b_long_host))
 
 	Case :: struct {
 		base, raw: string,
@@ -471,16 +471,16 @@ address_fragments :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, Address_Problem.None)
 	testing.expect_value(t, address.fragment_count, 0)
 
-	b_at := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&b_at, "modus://guide#")
-	_ = strings.builder_append_repeated(&b_at, 'f', FRAGMENT_CAPACITY)
-	address, problem = address_parse(strings.builder_to_string(&b_at))
+	b_at := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&b_at, "modus://guide#")
+	_, _ = strings.builder_write_repeated(&b_at, 'f', FRAGMENT_CAPACITY)
+	address, problem = address_parse(strings.to_string(&b_at))
 	testing.expect_value(t, problem, Address_Problem.None)
 
-	b_over := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&b_over, "modus://guide#")
-	_ = strings.builder_append_repeated(&b_over, 'f', FRAGMENT_CAPACITY + 1)
-	address, problem = address_parse(strings.builder_to_string(&b_over))
+	b_over := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&b_over, "modus://guide#")
+	_, _ = strings.builder_write_repeated(&b_over, 'f', FRAGMENT_CAPACITY + 1)
+	address, problem = address_parse(strings.to_string(&b_over))
 	testing.expect_value(t, problem, Address_Problem.Fragment_Too_Long)
 	testing.expect(t, address == {}, "a refused address gives no part")
 	address, problem = address_parse("https://#x")

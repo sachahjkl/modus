@@ -18,30 +18,30 @@ script_font_bytes :: proc(t: ^testing.T, name: string) -> []u8 {
 	env_backing := ([^]u8)(_rt.heap_alloc(512 * 1024))[:512 * 1024]
 	defer _rt.heap_free(raw_data(env_backing))
 	env_arena := memory.arena_make(env_backing)
-	sources, found := os.environment_get(&env_arena, SCRIPT_FONT_SOURCES_VARIABLE)
+	sources, found := os.lookup_env(SCRIPT_FONT_SOURCES_VARIABLE, memory.arena_allocator(&env_arena))
 	testing.expect(t, found && sources != "", "SCRIPT_FONT_SOURCES is set: run the tests in the development shell or in the check of the flake")
 	if !found || sources == "" {
 		return nil
 	}
-	prefix_builder := strings.builder_make(&env_arena)
-	_ = strings.builder_append_string(&prefix_builder, name)
-	_ = strings.builder_append_byte(&prefix_builder, '=')
-	prefix := strings.builder_to_string(&prefix_builder)
-	items, split_ok := strings.split_byte(&env_arena, sources, ';')
-	testing.expect(t, split_ok, "SCRIPT_FONT_SOURCES splits cleanly")
+	prefix_builder := strings.builder_make(0, memory.arena_allocator(&env_arena))
+	_, _ = strings.builder_write_string(&prefix_builder, name)
+	_ = strings.builder_write_byte(&prefix_builder, '=')
+	prefix := strings.to_string(&prefix_builder)
+	items, split_err := strings.split(sources, ";", memory.arena_allocator(&env_arena))
+	testing.expect(t, split_err == .None, "SCRIPT_FONT_SOURCES splits cleanly")
 	for item in items {
 		if strings.has_prefix(item, prefix) {
 			path := item[len(prefix):]
-			size, size_ok := os.file_size(path)
-			testing.expect(t, size_ok && size > 0, "script font file size can be read")
-			if !size_ok || size <= 0 {
+			size, size_err := os.file_size_path(path)
+			testing.expect(t, size_err == .None && size > 0, "script font file size can be read")
+			if size_err != .None || size <= 0 {
 				return nil
 			}
 			file_backing := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
 			file_arena := memory.arena_make(file_backing)
-			bytes, read_ok := os.read_entire_file(&file_arena, path)
-			testing.expect(t, read_ok, "script font file can be read")
-			if !read_ok {
+			bytes, read_err := os.read_entire_file(path, memory.arena_allocator(&file_arena))
+			testing.expect(t, read_err == .None, "script font file can be read")
+			if read_err != .None {
 				_rt.heap_free(raw_data(file_backing))
 				return nil
 			}
@@ -114,9 +114,7 @@ the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
 			glyph_problem := glyph_outline(&font, index, &outline)
 			if glyph_problem != .None {
 				if failed < 4 {
-					line_arena := memory.arena_make(line_buf[:])
-					args := [3]format.Value{format.value(each.name), format.value(index), format.value(int(glyph_problem))}
-					if line, fmt_ok := format.format_arena(&line_arena, "vector_font: {0}: the glyph {1}: {2}\n", args[:]); fmt_ok {
+					if line, fmt_err := format.to_buffer(line_buf[:], "vector_font: {0}: the glyph {1}: {2}\n", each.name, index, int(glyph_problem)); fmt_err == .None {
 						_ = os.write_standard_output(line)
 					}
 				}
@@ -230,10 +228,8 @@ the_time_of_the_outlines_of_cff2 :: proc(t: ^testing.T) {
 			_ = glyph_outline(&font, index, &outline)
 		}
 		elapsed := os.monotonic_nanoseconds() - start
-		line_arena := memory.arena_make(line_buf[:])
 		label := pass == 0 ? "each glyph reading its Private dictionary" : "the Private dictionaries cached"
-		args := [5]format.Value{format.value(GLYPHS), format.value(font.cff.font_dict_count), format.value(label), format.value(elapsed), format.value(elapsed / GLYPHS)}
-		if line, fmt_ok := format.format_arena(&line_arena, "vector_font: the outlines of {0} glyphs of Noto Sans CJK, {1} font dictionaries, {2}: {3} ns, {4} ns a glyph\n", args[:]); fmt_ok {
+		if line, fmt_err := format.to_buffer(line_buf[:], "vector_font: the outlines of {0} glyphs of Noto Sans CJK, {1} font dictionaries, {2}: {3} ns, {4} ns a glyph\n", GLYPHS, font.cff.font_dict_count, label, elapsed, elapsed / GLYPHS); fmt_err == .None {
 			_ = os.write_standard_output(line)
 		}
 	}

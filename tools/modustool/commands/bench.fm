@@ -5,7 +5,6 @@
 #module commands
 
 #import "std:crypto"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
 
@@ -67,38 +66,34 @@ cmd_bench :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	// 5. Binary sizes.
-	tool_sz, tool_ok := os.file_size("build/tool/modustool")
-	kern_sz, kern_ok := os.file_size(WORK_KERNEL_DIR + "/kernel.module")
-	efi_sz, efi_ok := os.file_size(WORK_BOOT_DIR + "/BOOTX64.EFI")
-	img_sz, img_ok := os.file_size("build/boot.image")
+	tool_sz, tool_err := os.file_size_path("build/tool/modustool")
+	kern_sz, kern_err := os.file_size_path(WORK_KERNEL_DIR + "/kernel.module")
+	efi_sz, efi_err := os.file_size_path(WORK_BOOT_DIR + "/BOOTX64.EFI")
+	img_sz, img_err := os.file_size_path("build/boot.image")
+	tool_ok := tool_err == .None
+	kern_ok := kern_err == .None
+	efi_ok := efi_err == .None
+	img_ok := img_err == .None
 
 	out_str("\n=== modustool Wave 4 bench summary ===\n")
 	all_chk := c1 && c2 && c3 && c4 && c5
-	a1 := [2]format.Value{format.value(format_duration_ms(arena, chk_ns)), format.value("PASS" if all_chk else "FAIL")}
-	out_fmt(arena, "  static checks (all 5) : {} ({})\n", a1[:])
-	a2 := [1]format.Value{format.value(format_duration_ms(arena, b3_ns))}
-	out_fmt(arena, "  BLAKE3 (4 MiB)        : {}\n", a2[:])
-	a3 := [3]format.Value{format.value(done), format.value(cpus), format.value(format_duration_ms(arena, pool_ns))}
-	out_fmt(arena, "  thread pool ({} jobs, {} threads): {}\n", a3[:])
+	out_fmt(arena, "  static checks (all 5) : {} ({})\n", format_duration_ms(arena, chk_ns), "PASS" if all_chk else "FAIL")
+	out_fmt(arena, "  BLAKE3 (4 MiB)        : {}\n", format_duration_ms(arena, b3_ns))
+	out_fmt(arena, "  thread pool ({} jobs, {} threads): {}\n", done, cpus, format_duration_ms(arena, pool_ns))
 	if warm_ok {
-		aw := [1]format.Value{format.value(format_duration_ms(arena, warm_ns))}
-		out_fmt(arena, "  warm modules rebuild  : {}\n", aw[:])
+		out_fmt(arena, "  warm modules rebuild  : {}\n", format_duration_ms(arena, warm_ns))
 	}
 	if tool_ok {
-		af := [1]format.Value{format.value(tool_sz)}
-		out_fmt(arena, "  binary modustool      : {} bytes\n", af[:])
+		out_fmt(arena, "  binary modustool      : {} bytes\n", tool_sz)
 	}
 	if kern_ok {
-		ak := [1]format.Value{format.value(kern_sz)}
-		out_fmt(arena, "  binary kernel.module  : {} bytes\n", ak[:])
+		out_fmt(arena, "  binary kernel.module  : {} bytes\n", kern_sz)
 	}
 	if efi_ok {
-		ae := [1]format.Value{format.value(efi_sz)}
-		out_fmt(arena, "  binary BOOTX64.EFI    : {} bytes\n", ae[:])
+		out_fmt(arena, "  binary BOOTX64.EFI    : {} bytes\n", efi_sz)
 	}
 	if img_ok {
-		ai := [1]format.Value{format.value(img_sz)}
-		out_fmt(arena, "  signed build/boot.image: {} bytes\n", ai[:])
+		out_fmt(arena, "  signed build/boot.image: {} bytes\n", img_sz)
 	}
 	return EXIT_OK if all_chk else EXIT_FAILURE
 }

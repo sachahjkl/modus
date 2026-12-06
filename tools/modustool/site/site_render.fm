@@ -47,12 +47,12 @@ Site_Renderer :: struct {
 	site:               ^Site,
 	page:               string, // The site path of the page.
 	source:             string, // The repository path of the Markdown file.
-	builder:            strings.String_Builder,
-	ids:                collections.Hash_Map(string, bool),
-	headings:           collections.Dynamic_Array(Site_Heading),
-	items:              collections.Dynamic_Array(Site_List_Item),
+	builder:            strings.Builder,
+	ids:                collections.Map(string, bool),
+	headings:           collections.Array(Site_Heading),
+	items:              collections.Array(Site_List_Item),
 	section:            string,
-	linked_terms:       collections.Hash_Map(string, bool),
+	linked_terms:       collections.Map(string, bool),
 	glossary:           bool, // A page of a group of the glossary: a term links to its entry with no tooltip.
 	in_heading:         bool,
 	// A source comment, not a document (docs/SITE.md, "The Markdown of a
@@ -110,14 +110,14 @@ site_renderer_make :: proc(site: ^Site, page, source: string) -> Site_Renderer {
 site_unique_id :: proc(renderer: ^Site_Renderer, wanted: string) -> string {
 	id := wanted
 	for number := 2; rt.map_str_has(&renderer.ids, id); number += 1 {
-		id = rt.fmt2("{}-{}", format.value(wanted), format.value(number))
+		id = rt.fmt2("{}-{}", wanted, number)
 	}
 	rt.map_str_set(&renderer.ids, id, true)
 	return id
 }
 
 site_not_rendered :: proc(renderer: ^Site_Renderer, line: int, what: string) {
-	rt.arr_push(&renderer.site.not_rendered, rt.fmt3("{}, line {}: {}", format.value(renderer.source), format.value(line), format.value(what)))
+	rt.arr_push(&renderer.site.not_rendered, rt.fmt3("{}, line {}: {}", renderer.source, line, what))
 }
 
 site_is_table_separator :: proc(line: string) -> bool {
@@ -339,7 +339,7 @@ site_render_fence :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 	// A runnable Lex console block inside a guide page gets an interactive
 	// inline console widget wrapping its highlighted <pre><code> block.
 	if language == "lex" && !renderer.comment && renderer.site != nil {
-		place := rt.fmt2("{}:{}", format.value(site_renderer_place(renderer)), format.value(start + first_line_number))
+		place := rt.fmt2("{}:{}", site_renderer_place(renderer), start + first_line_number)
 		code_html := site_code_lex_block_html(renderer.site, raw_code, place)
 		if rt.str_has_prefix(renderer.page, SITE_GUIDE_FOLDER + "/") {
 			if runnable := site_guide_console_lines(raw_code); len(runnable) > 0 {
@@ -363,10 +363,10 @@ site_render_fence :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 	// language of a block with no mark is not guessed. A fence of a comment
 	// is in a Formula/Odin source, so its block is colored unless it names another language.
 	if language == "lex" && renderer.site != nil {
-		place := rt.fmt2("{}:{}", format.value(site_renderer_place(renderer)), format.value(start + first_line_number))
+		place := rt.fmt2("{}:{}", site_renderer_place(renderer), start + first_line_number)
 		rt.sb_write(b, site_code_lex_block_html(renderer.site, raw_code, place))
 	} else if (site_code_is_source_language(language) || (renderer.comment && language == "")) && renderer.site != nil {
-		place := rt.fmt2("{}:{}", format.value(site_renderer_place(renderer)), format.value(start + first_line_number))
+		place := rt.fmt2("{}:{}", site_renderer_place(renderer), start + first_line_number)
 		rt.sb_write(b, site_code_block_html(renderer.site, raw_code, "", place))
 	} else {
 		foundation.html_escape(b, raw_code)
@@ -446,8 +446,8 @@ site_render_table :: proc(renderer: ^Site_Renderer, lines: []string, start: int,
 // that continue it, and the blocks of code inside it.
 Site_Pending_Item :: struct {
 	marker: build.List_Marker,
-	text:   collections.Dynamic_Array(string),
-	code:   collections.Dynamic_Array(string), // The HTML of each fenced block of the item.
+	text:   collections.Array(string),
+	code:   collections.Array(string), // The HTML of each fenced block of the item.
 	line:   int, // The line of its marker in the file.
 }
 
@@ -790,7 +790,7 @@ site_write_link :: proc(renderer: ^Site_Renderer, label, target: string) {
 		rt.sb_write(b, "</a>")
 		return
 	}
-	site_not_rendered(renderer, 0, rt.fmt1("a link to {}, which is not a file of the repository: its text only", format.value(target)))
+	site_not_rendered(renderer, 0, rt.fmt1("a link to {}, which is not a file of the repository: its text only", target))
 	site_render_inline_plain(renderer, label)
 }
 
@@ -802,12 +802,12 @@ site_write_picture :: proc(renderer: ^Site_Renderer, alt, target: string) {
 	data, read_ok := rt.read_file(resolved)
 	width, height, is_png := foundation.png_size(data)
 	if !read_ok || !is_png {
-		site_not_rendered(renderer, 0, rt.fmt1("a picture {} that is not a PNG file of the repository: its text only", format.value(target)))
+		site_not_rendered(renderer, 0, rt.fmt1("a picture {} that is not a PNG file of the repository: its text only", target))
 		foundation.html_escape(&renderer.builder, alt)
 		return
 	}
 	site_path := foundation.join(resources.SITE_PICTURE_FOLDER, "/", build.file_name_of_path(resolved))
-	if renderer.site.copies.arena == nil {
+	if renderer.site.copies.allocator.procedure == nil {
 		renderer.site.copies = rt.map_str_make(string)
 	}
 	rt.map_str_set(&renderer.site.copies, site_path, resolved)
@@ -855,6 +855,38 @@ site_lower :: proc(character: u8) -> u8 {
 	return character >= 'A' && character <= 'Z' ? character + ('a' - 'A') : character
 }
 
+site_terms_index_ensure :: proc(site: ^Site) {
+	if site.terms_index_data == raw_data(site.terms) && site.terms_index_count == len(site.terms) {
+		return
+	}
+	counts: [256]int
+	total := 0
+	for term in site.terms {
+		if term.second_of_name || len(term.name) == 0 {
+			continue
+		}
+		counts[site_lower(term.name[0])] += 1
+		total += 1
+	}
+	backing := rt.alloc_slice(int, total)
+	cursor := 0
+	for b in 0 ..< 256 {
+		site.terms_by_first_byte[b] = backing[cursor:cursor + counts[b]]
+		cursor += counts[b]
+	}
+	pos: [256]int
+	for term, term_index in site.terms {
+		if term.second_of_name || len(term.name) == 0 {
+			continue
+		}
+		first := site_lower(term.name[0])
+		site.terms_by_first_byte[first][pos[first]] = term_index
+		pos[first] += 1
+	}
+	site.terms_index_data = raw_data(site.terms)
+	site.terms_index_count = len(site.terms)
+}
+
 // site_term_at says if a term of the glossary starts at index of text: the
 // same letters with no regard to case, a whole word, or the word with "s".
 site_term_at :: proc(text: string, index: int, name: string) -> (length: int, found: bool) {
@@ -887,6 +919,7 @@ site_write_with_terms :: proc(renderer: ^Site_Renderer, text: string) {
 		foundation.html_escape(b, text)
 		return
 	}
+	site_terms_index_ensure(renderer.site)
 	written := 0
 	index := 0
 	for index < len(text) {
@@ -894,14 +927,17 @@ site_write_with_terms :: proc(renderer: ^Site_Renderer, text: string) {
 			index += 1
 			continue
 		}
+		bucket := renderer.site.terms_by_first_byte[site_lower(text[index])]
+		if len(bucket) == 0 {
+			index += 1
+			continue
+		}
 		matched := false
 		// The terms are sorted from the longest: "Module metadata" before "Module".
-		for term in renderer.site.terms {
-			if term.second_of_name || rt.map_str_has(&renderer.linked_terms, term.id) {
-				continue
-			}
+		for term_index in bucket {
+			term := renderer.site.terms[term_index]
 			length, found := site_term_at(text, index, term.name)
-			if !found {
+			if !found || rt.map_str_has(&renderer.linked_terms, term.id) {
 				continue
 			}
 			foundation.html_escape(b, text[written:index])

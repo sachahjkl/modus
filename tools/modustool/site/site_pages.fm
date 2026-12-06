@@ -107,7 +107,7 @@ site_column_value_kind :: proc(column_kind: Site_Column_Kind, stated: value_kind
 // of hashes takes the whole width of its box: a hash shows more of its
 // digits in the room that a table of its natural width leaves empty
 // (docs/SITE.md, "The tables").
-site_table_start :: proc(b: ^strings.String_Builder, name: string, columns: []Site_Column, values: []value_kinds.Value_Kind = nil) -> Site_Table {
+site_table_start :: proc(b: ^strings.Builder, name: string, columns: []Site_Column, values: []value_kinds.Value_Kind = nil) -> Site_Table {
 	table := Site_Table {
 		start   = rt.sb_len(b),
 		kinds   = rt.alloc_slice(Site_Column_Kind, len(columns)),
@@ -147,7 +147,7 @@ site_table_start :: proc(b: ^strings.String_Builder, name: string, columns: []Si
 
 // site_table_end ends a table, and gives each cell of its body the class
 // of the kind of its column: the writers of the rows need not repeat it.
-site_table_end :: proc(b: ^strings.String_Builder, table: Site_Table) {
+site_table_end :: proc(b: ^strings.Builder, table: Site_Table) {
 	rt.sb_write(b, "</tbody></table></div>\n")
 	written := rt.sb_str(b)
 	body_start := rt.str_index(written[table.start:], "<tbody>")
@@ -253,7 +253,7 @@ site_is_date :: proc(text: string) -> bool {
 // site_time writes a date and a time of the form "2026-11-12 02:09 UTC" as
 // a time element whose machine form is "2026-11-12T02:09Z"; another text is
 // written as it is.
-site_time :: proc(b: ^strings.String_Builder, text: string) {
+site_time :: proc(b: ^strings.Builder, text: string) {
 	if site_cell_kind(text) != .Date || len(text) < 10 {
 		foundation.html_escape(b, text)
 		return
@@ -270,7 +270,7 @@ site_time :: proc(b: ^strings.String_Builder, text: string) {
 }
 
 // site_cell writes one cell of inline Markdown.
-site_cell :: proc(b: ^strings.String_Builder, text: string, class: string = "") {
+site_cell :: proc(b: ^strings.Builder, text: string, class: string = "") {
 	if class != "" {
 		rt.sb_write(b, "<td class=\"")
 		rt.sb_write(b, class)
@@ -284,7 +284,7 @@ site_cell :: proc(b: ^strings.String_Builder, text: string, class: string = "") 
 
 // site_source_line names the files that a table is read from, as links to
 // the repository at the commit of the build.
-site_source_line :: proc(site: ^Site, b: ^strings.String_Builder, sources: ..string) {
+site_source_line :: proc(site: ^Site, b: ^strings.Builder, sources: ..string) {
 	rt.sb_write(b, "<p class=\"source\">Read from ")
 	for source, index in sources {
 		if index > 0 {
@@ -322,7 +322,7 @@ site_document_description :: proc(content: string) -> string {
 
 // site_readme_documents reads the table of the section "## Documents" of
 // README.md: "| `docs/<name>.md` | <what it holds> |".
-site_readme_documents :: proc(content: string) -> collections.Hash_Map(string, string) {
+site_readme_documents :: proc(content: string) -> collections.Map(string, string) {
 	about := rt.map_str_make(string)
 	section, _ := site_section_lines(foundation.lines_of_text(content), "## Documents")
 	for line in section {
@@ -665,7 +665,7 @@ site_reference_add :: proc(site: ^Site) -> bool {
 // the run of the measure record (its time, its commit, its host), a release
 // of the site that is newer than the record, and the numbers that come
 // from build/.
-site_numbers_run :: proc(site: ^Site, b: ^strings.String_Builder) {
+site_numbers_run :: proc(site: ^Site, b: ^strings.Builder) {
 	from_build := 0
 	for number in site.measured {
 		from_build += number.source == .Build ? 1 : 0
@@ -808,7 +808,7 @@ site_numbers_body :: proc(site: ^Site) -> string {
 }
 
 @(private = "file")
-site_license_ids_of :: proc(rows: []Site_License_Row, used: ^collections.Hash_Map(string, bool)) -> []string {
+site_license_ids_of :: proc(rows: []Site_License_Row, used: ^collections.Map(string, bool)) -> []string {
 	ids := rt.alloc_slice(string, len(rows))
 	for row, index in rows {
 		wanted := foundation.join("license-", foundation.text_slug(row.what))
@@ -832,7 +832,7 @@ site_license_row_ids :: proc(licenses: Site_Licenses) -> (system_ids: []string, 
 }
 
 // site_license_table writes the rows of one table of licenses.
-site_license_table :: proc(site: ^Site, b: ^strings.String_Builder, name: string, rows: []Site_License_Row, ids: []string) {
+site_license_table :: proc(site: ^Site, b: ^strings.Builder, name: string, rows: []Site_License_Row, ids: []string) {
 	cols := [6]Site_Column{{"What", .Prose}, {"Where", .Name}, {"License", .Short}, {"Author or origin", .Prose}, {"Version or pin", .Short}, {"In the boot image", .Short}}
 	vals := [6]value_kinds.Value_Kind{.None, .File, .None, .None, .Version, .None}
 	licenses_table := site_table_start(b, name, cols[:], vals[:])
@@ -870,7 +870,7 @@ site_license_table :: proc(site: ^Site, b: ^strings.String_Builder, name: string
 	site_table_end(b, licenses_table)
 }
 
-site_credits_place_cell :: proc(site: ^Site, b: ^strings.String_Builder, place: string) {
+site_credits_place_cell :: proc(site: ^Site, b: ^strings.Builder, place: string) {
 	if rt.str_index_byte(place, ':') < 0 {
 		rt.sb_write(b, "<td class=\"code name\"><a href=\"")
 		foundation.html_escape(b, site_repository_file(site, place))
@@ -884,7 +884,7 @@ site_credits_place_cell :: proc(site: ^Site, b: ^strings.String_Builder, place: 
 	}
 }
 
-site_credits_link_cell :: proc(b: ^strings.String_Builder, value: string) {
+site_credits_link_cell :: proc(b: ^strings.Builder, value: string) {
 	if rt.str_has_prefix(value, "https://") || rt.str_has_prefix(value, "http://") {
 		rt.sb_write(b, "<td><a href=\"")
 		foundation.html_escape(b, value)
@@ -898,7 +898,7 @@ site_credits_link_cell :: proc(b: ^strings.String_Builder, value: string) {
 
 // site_credits_tables writes the four tables of docs/CREDITS.md onto the
 // "Credits and licences" page.
-site_credits_tables :: proc(site: ^Site, b: ^strings.String_Builder, credits: checks.Credits_Document) {
+site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Credits_Document) {
 	rt.sb_write(b, "<h2 id=\"reused-code\">Reused code</h2>\n")
 	reused_cols := [7]Site_Column{{"Work", .Prose}, {"Place", .Name}, {"Upstream", .Short}, {"Authors", .Prose}, {"License", .Short}, {"License file", .Name}, {"Funding", .Short}}
 	reused_vals := [7]value_kinds.Value_Kind{.None, .File, .None, .None, .None, .File, .None}
@@ -1077,7 +1077,7 @@ site_who_class :: proc(who: string) -> string {
 // the name as the title, in the font of the name of the mark, the tagline
 // (one line: the first sentence of the lead of README.md) and the links to
 // the sections. The rest of the lead is not in the head.
-site_home_head :: proc(site: ^Site, b: ^strings.String_Builder) {
+site_home_head :: proc(site: ^Site, b: ^strings.Builder) {
 	// The still picture of the home, as the table of the uses of the mark
 	// gives it: the smooth variant, at its own size.
 	home_picture, _ := resources.mark_use_picture(resources.SITE_MARK_HOME)
@@ -1160,7 +1160,7 @@ site_home_head :: proc(site: ^Site, b: ^strings.String_Builder) {
 // tagline, as a short section of its own: lower than the head, so that the
 // first screen of a phone holds the mark, the name, the tagline and the
 // links only.
-site_home_explanation :: proc(site: ^Site, b: ^strings.String_Builder) {
+site_home_explanation :: proc(site: ^Site, b: ^strings.Builder) {
 	if site.readme.explanation == "" {
 		return
 	}

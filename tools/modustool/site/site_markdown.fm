@@ -7,7 +7,6 @@
 
 #import "checks"
 #import "std:collections"
-#import "std:format"
 #import "foundation"
 #import "rt"
 
@@ -41,7 +40,7 @@ Site_Readme :: struct {
 	tagline:            string, // The first sentence of the lead: the one line of the head of the home.
 	explanation:        string, // The rest of the lead, or "": a paragraph lower on the home.
 	mark_description:   string, // The alt text of the picture of the mark.
-	captions:           collections.Hash_Map(string, string), // The caption of each picture, by its path.
+	captions:           collections.Map(string, string), // The caption of each picture, by its path.
 	use_paragraph:      string, // The first paragraph of the section "Use".
 	licence_paragraphs: []string, // The paragraphs of the section "Licences".
 }
@@ -96,7 +95,7 @@ site_paragraphs :: proc(lines: []string) -> []string {
 	paragraphs := rt.arr_make(string)
 	current := rt.arr_make(string)
 	in_code := false
-	finish :: proc(paragraphs: ^collections.Dynamic_Array(string), current: ^collections.Dynamic_Array(string)) {
+	finish :: proc(paragraphs: ^collections.Array(string), current: ^collections.Array(string)) {
 		if current.count > 0 {
 			rt.arr_push(paragraphs, rt.str_join(rt.arr_slice(current), " "))
 			rt.arr_clear(current)
@@ -232,7 +231,7 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 			continue // The line of dashes.
 		}
 		if len(cells) != 3 || foundation.decimal_digits_value(cells[0]) != statuses.count + 1 || cells[2] == "" {
-			return Site_Principles{}, rt.fmt3("{}: the row {} of the summary table must be \"| {} | <title> | <status> |\"", format.value(file), format.value(statuses.count + 1), format.value(statuses.count + 1))
+			return Site_Principles{}, rt.fmt3("{}: the row {} of the summary table must be \"| {} | <title> | <status> |\"", file, statuses.count + 1, statuses.count + 1)
 		}
 		rt.arr_push(&statuses, cells[2])
 	}
@@ -258,7 +257,7 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 			continue
 		}
 		if number != properties.count + 1 {
-			return Site_Principles{}, rt.fmt3("{}: the section \"## {}. <title>\" is expected, \"{}\" comes", format.value(file), format.value(properties.count + 1), format.value(line))
+			return Site_Principles{}, rt.fmt3("{}: the section \"## {}. <title>\" is expected, \"{}\" comes", file, properties.count + 1, line)
 		}
 		end := index
 		for end < len(lines) && !rt.str_has_prefix(lines[end], "## ") && !rt.str_has_prefix(lines[end], "# ") {
@@ -275,11 +274,11 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 			title  = rt.str_trim_space(heading[dot + 2:]),
 		}
 		if property.title == "" {
-			return Site_Principles{}, rt.fmt2("{}: the section of the property {} has no title", format.value(file), format.value(number))
+			return Site_Principles{}, rt.fmt2("{}: the section of the property {} has no title", file, number)
 		}
 		sentence, found := site_part_sentence(section[:own_end])
 		if !found || sentence == "" {
-			return Site_Principles{}, rt.fmt2("{}: the section of the property {} has no line \"- **Rule**: <text>\", no \"- **Proposal**: <text>\", no paragraph and no table before its first \"### \" heading", format.value(file), format.value(number))
+			return Site_Principles{}, rt.fmt2("{}: the section of the property {} has no line \"- **Rule**: <text>\", no \"- **Proposal**: <text>\", no paragraph and no table before its first \"### \" heading", file, number)
 		}
 		property.sentence = sentence
 		parts := rt.arr_make(Site_Property_Part)
@@ -292,7 +291,7 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 			part_title := rt.str_trim_space(section[part_start][len("### "):])
 			part_sentence, part_found := site_part_sentence(section[part_start + 1:part_end])
 			if part_title == "" || !part_found || part_sentence == "" {
-				return Site_Principles{}, rt.fmt3("{}: the part \"{}\" of the property {} has no title, or no rule, paragraph or table", format.value(file), format.value(section[part_start]), format.value(number))
+				return Site_Principles{}, rt.fmt3("{}: the part \"{}\" of the property {} has no title, or no rule, paragraph or table", file, section[part_start], number)
 			}
 			rt.arr_push(&parts, Site_Property_Part{title = part_title, sentence = part_sentence})
 			part_start = part_end
@@ -304,7 +303,7 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 		return Site_Principles{}, file + ": no section \"## 1. <title>\""
 	}
 	if properties.count != statuses.count {
-		return Site_Principles{}, rt.fmt3("{}: the summary table has {} rows and the file has {} sections of properties", format.value(file), format.value(statuses.count), format.value(properties.count))
+		return Site_Principles{}, rt.fmt3("{}: the summary table has {} rows and the file has {} sections of properties", file, statuses.count, properties.count)
 	}
 	properties_slice := rt.arr_slice(&properties)
 	statuses_slice := rt.arr_slice(&statuses)
@@ -380,22 +379,22 @@ site_readme_parse :: proc(content: string) -> (readme: Site_Readme, problem: str
 			rest = rest[start + 2:]
 			middle := rt.str_index(rest, "](")
 			if middle < 0 {
-				return Site_Readme{}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no \"](\"", format.value(file), format.value(index + 1))
+				return Site_Readme{}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no \"](\"", file, index + 1)
 			}
 			caption := rest[:middle]
 			rest = rest[middle + 2:]
 			end := rt.str_index_byte(rest, ')')
 			if end <= 0 {
-				return Site_Readme{}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no path or no \")\"", format.value(file), format.value(index + 1))
+				return Site_Readme{}, rt.fmt2("{}, line {}: a picture \"![<caption>](<path>)\" has no path or no \")\"", file, index + 1)
 			}
 			picture_path := rest[:end]
 			rest = rest[end + 1:]
 			if caption == "" {
-				return Site_Readme{}, rt.fmt3("{}, line {}: the picture {} has no caption", format.value(file), format.value(index + 1), format.value(picture_path))
+				return Site_Readme{}, rt.fmt3("{}, line {}: the picture {} has no caption", file, index + 1, picture_path)
 			}
 			// A "]" in a caption is the end of a picture whose "(" is lost.
 			if rt.str_contains(caption, "]") {
-				return Site_Readme{}, rt.fmt3("{}, line {}: the caption of the picture {} has a \"]\"; a picture is \"![<caption>](<path>)\"", format.value(file), format.value(index + 1), format.value(picture_path))
+				return Site_Readme{}, rt.fmt3("{}, line {}: the caption of the picture {} has a \"]\"; a picture is \"![<caption>](<path>)\"", file, index + 1, picture_path)
 			}
 			if !rt.map_str_has(&readme.captions, picture_path) {
 				rt.map_str_set(&readme.captions, picture_path, caption)
@@ -421,7 +420,7 @@ site_readme_parse :: proc(content: string) -> (readme: Site_Readme, problem: str
 // docs/DESIGN.md. The form it relies on: a row
 // "| `resources/logo/<name>.png` | <size> | <what it shows> |" for each file
 // that has a row of its own. It gives "what it shows" by path.
-site_mark_captions :: proc(content: string) -> collections.Hash_Map(string, string) {
+site_mark_captions :: proc(content: string) -> collections.Map(string, string) {
 	captions := rt.map_str_make(string)
 	for line in foundation.lines_of_text(content) {
 		if !rt.str_has_prefix(line, "| `resources/logo/") {
@@ -443,7 +442,7 @@ readme_pictures_check :: proc() -> bool {
 	text := foundation.read_text_file(SITE_README_FILE) or_return
 	readme, problem := site_readme_parse(text)
 	if problem != "" {
-		rt.err_str(rt.fmt1("modustool: test failed: {}\n", format.value(problem)))
+		rt.err_str(rt.fmt1("modustool: test failed: {}\n", problem))
 		return false
 	}
 	for entry in readme.captions.entries {
@@ -451,10 +450,10 @@ readme_pictures_check :: proc() -> bool {
 			continue
 		}
 		if !rt.file_exists(entry.key) {
-			rt.err_str(rt.fmt2("modustool: test failed: {} names the picture {}, which is not a file of the repository\n", format.value(SITE_README_FILE), format.value(entry.key)))
+			rt.err_str(rt.fmt2("modustool: test failed: {} names the picture {}, which is not a file of the repository\n", SITE_README_FILE, entry.key))
 			return false
 		}
 	}
-	foundation.test_passed_print(rt.fmt2("the {} pictures that {} names are files of the repository", format.value(readme.captions.count), format.value(SITE_README_FILE)))
+	foundation.test_passed_print(rt.fmt2("the {} pictures that {} names are files of the repository", readme.captions.count, SITE_README_FILE))
 	return true
 }

@@ -206,41 +206,41 @@ FOLDER_WORDS := [?]string{"src", "library", "support", "contract", "private", "m
 // (`service.export_word`), one third module names (`word_word`), one third
 // file paths (`src/library/modus/line_editor/word_word.odin`).
 @(private = "file")
-realistic_names :: proc(arena: ^memory.Arena, count: int, bytes: ^strings.String_Builder, names: ^collections.Dynamic_Array(string)) {
+realistic_names :: proc(arena: ^memory.Arena, count: int, bytes: ^strings.Builder, names: ^collections.Array(string)) {
 	generator := Generator{0x2545_F491_4F6C_DD1D}
-	strings.builder_clear(bytes)
-	collections.array_clear(names)
-	ends := collections.array_make(arena, int)
+	strings.clear(bytes)
+	collections.clear(names)
+	ends := collections.array_make(int, 0, memory.arena_allocator(arena))
 	for number in 0 ..< count {
 		switch number % 3 {
 		case 0:
-			_ = strings.builder_append_string(bytes, SERVICE_WORDS[generator_below(&generator, len(SERVICE_WORDS))])
-			_ = strings.builder_append_string(bytes, ".")
-			_ = strings.builder_append_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
+			_, _ = strings.builder_write_string(bytes, SERVICE_WORDS[generator_below(&generator, len(SERVICE_WORDS))])
+			_, _ = strings.builder_write_string(bytes, ".")
+			_, _ = strings.builder_write_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
 			if generator_below(&generator, 2) == 0 {
-				_ = strings.builder_append_string(bytes, "_")
-				_ = strings.builder_append_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
+				_, _ = strings.builder_write_string(bytes, "_")
+				_, _ = strings.builder_write_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
 			}
 		case 1:
-			_ = strings.builder_append_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
-			_ = strings.builder_append_string(bytes, "_")
-			_ = strings.builder_append_string(bytes, SERVICE_WORDS[generator_below(&generator, len(SERVICE_WORDS))])
+			_, _ = strings.builder_write_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
+			_, _ = strings.builder_write_string(bytes, "_")
+			_, _ = strings.builder_write_string(bytes, SERVICE_WORDS[generator_below(&generator, len(SERVICE_WORDS))])
 		case 2:
 			for _ in 0 ..< 2 + generator_below(&generator, 4) {
-				_ = strings.builder_append_string(bytes, FOLDER_WORDS[generator_below(&generator, len(FOLDER_WORDS))])
-				_ = strings.builder_append_string(bytes, "/")
+				_, _ = strings.builder_write_string(bytes, FOLDER_WORDS[generator_below(&generator, len(FOLDER_WORDS))])
+				_, _ = strings.builder_write_string(bytes, "/")
 			}
-			_ = strings.builder_append_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
-			_ = strings.builder_append_string(bytes, "_")
-			_ = strings.builder_append_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
-			_ = strings.builder_append_string(bytes, generator_below(&generator, 2) == 0 ? ".odin" : ".md")
+			_, _ = strings.builder_write_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
+			_, _ = strings.builder_write_string(bytes, "_")
+			_, _ = strings.builder_write_string(bytes, EXPORT_WORDS[generator_below(&generator, len(EXPORT_WORDS))])
+			_, _ = strings.builder_write_string(bytes, generator_below(&generator, 2) == 0 ? ".odin" : ".md")
 		}
-		_ = collections.array_append(&ends, bytes.length)
+		_ = collections.append(&ends, bytes.length)
 	}
-	raw := strings.builder_to_bytes(bytes)
+	raw := transmute([]u8)strings.to_string(bytes)
 	start := 0
-	for end in collections.array_slice(&ends) {
-		_ = collections.array_append(names, string(raw[start:end]))
+	for end in collections.to_slice(&ends) {
+		_ = collections.append(names, string(raw[start:end]))
 		start = end
 	}
 }
@@ -262,10 +262,10 @@ fuzzy_match_speed_of_each_form :: proc(t: ^testing.T) {
 	MATCHES_PER_MEASURE :: 300_000
 	for count in ([?]int{100, 10_000, 100_000}) {
 		memory.arena_clear(&arena)
-		bytes := strings.builder_make(&arena)
-		names := collections.array_make(&arena, string)
+		bytes := strings.builder_make(0, memory.arena_allocator(&arena))
+		names := collections.array_make(string, 0, memory.arena_allocator(&arena))
 		realistic_names(&arena, count, &bytes, &names)
-		name_slice := collections.array_slice(&names)
+		name_slice := collections.to_slice(&names)
 		for query in QUERIES {
 			rounds := max(1, MATCHES_PER_MEASURE / count)
 			scalar_matched, vector_matched := 0, 0
@@ -295,17 +295,16 @@ fuzzy_match_speed_of_each_form :: proc(t: ^testing.T) {
 			scalar_rate := per_second(rounds * count, scalar_ns)
 			vector_rate := per_second(rounds * count, vector_ns)
 			line_buf: [512]u8
-			line_arena := memory.arena_make(line_buf[:])
-			args := [?]format.Value{
-				format.value(query),
-				format.value(count),
-				format.value(scalar_matched / rounds),
-				format.value(scalar_rate / 1e6),
-				format.value(vector_rate / 1e6),
-				format.value(vector_rate / scalar_rate),
-			}
-			line, ok := format.format_arena(&line_arena, "line_editor: \"{0}\" over {1} names ({2} match): the scalar form {3:.1f} million names a second, the vector form {4:.1f} million, {5:.1f} times\n", args[:])
-			if ok {
+			if line, err := format.to_buffer(
+				line_buf[:],
+				"line_editor: \"{0}\" over {1} names ({2} match): the scalar form {3:.1f} million names a second, the vector form {4:.1f} million, {5:.1f} times\n",
+				query,
+				count,
+				scalar_matched / rounds,
+				scalar_rate / 1e6,
+				vector_rate / 1e6,
+				vector_rate / scalar_rate,
+			); err == .None {
 				_ = os.write_standard_output(line)
 			}
 		}

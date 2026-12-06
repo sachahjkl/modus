@@ -117,7 +117,7 @@ Site_Type :: struct {
 	source:            string,
 	line:              int,
 	names:             []string, // The keys of the types that the text of a wire form names.
-	uses:              collections.Dynamic_Array(Site_Type_Use),
+	uses:              collections.Array(Site_Type_Use),
 }
 
 // One declaration of a type in a package of SITE_TYPE_PACKAGES, as the
@@ -154,14 +154,14 @@ Site_Parsed_Decl :: struct {
 Site_Type_Package :: struct {
 	name:        string,
 	folder:      string,
-	imports:     collections.Hash_Map(string, string), // import alias -> target folder
-	decls:       collections.Hash_Map(string, Site_Parsed_Decl),
-	const_cache: collections.Hash_Map(string, i64),
+	imports:     collections.Map(string, string), // import alias -> target folder
+	decls:       collections.Map(string, Site_Parsed_Decl),
+	const_cache: collections.Map(string, i64),
 	loaded:      bool,
 }
 
 Site_Type_Env :: struct {
-	packages: collections.Hash_Map(string, ^Site_Type_Package), // folder -> package
+	packages: collections.Map(string, ^Site_Type_Package), // folder -> package
 }
 
 site_type_env_make :: proc() -> Site_Type_Env {
@@ -765,7 +765,7 @@ site_resolve_type_layout :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, t
 // site_resolve_type_key gives the card key in `keys` for a type expression in `pkg`,
 // and its display text (with evaluated array lengths and short named types, as Odin's
 // reflect.write_type wrote for the types page).
-site_resolve_type_display_and_key :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, type_text: string, keys: ^collections.Hash_Map(string, string), depth: int = 0) -> (display: string, key: string) {
+site_resolve_type_display_and_key :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, type_text: string, keys: ^collections.Map(string, string), depth: int = 0) -> (display: string, key: string) {
 	trimmed := rt.str_trim_space(type_text)
 	if trimmed == "" {
 		return "", ""
@@ -823,7 +823,7 @@ site_resolve_type_display_and_key :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_P
 // fields of a struct declaration. When `resolve_display` is true (for the types
 // page), field type texts are normalized and linked via `keys`; when false (for
 // byte layouts), field type texts are kept verbatim from source.
-site_compute_struct_layout :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, source_fields: []rt.Fm_Field, is_packed: bool, keys: ^collections.Hash_Map(string, string), resolve_display: bool, depth: int = 0) -> (fields: []Site_Type_Field, total_size: int, struct_align: int, ok: bool) {
+site_compute_struct_layout :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, source_fields: []rt.Fm_Field, is_packed: bool, keys: ^collections.Map(string, string), resolve_display: bool, depth: int = 0) -> (fields: []Site_Type_Field, total_size: int, struct_align: int, ok: bool) {
 	list := rt.arr_make(Site_Type_Field)
 	offset := 0
 	struct_align = 1
@@ -1179,7 +1179,7 @@ site_type_layout :: proc(fields: []Site_Type_Field, size: int) -> (rows: []Site_
 
 // site_type_from_decl builds a Site_Type from a parsed contract declaration and
 // its compiler-verified size and alignment.
-site_type_from_decl :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, parsed: Site_Parsed_Decl, row: Site_Type_Row, keys: ^collections.Hash_Map(string, string)) -> Site_Type {
+site_type_from_decl :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, parsed: Site_Parsed_Decl, row: Site_Type_Row, keys: ^collections.Map(string, string)) -> Site_Type {
 	type := Site_Type{
 		key               = site_type_row_key(row),
 		id                = site_type_key_id(site_type_row_key(row)),
@@ -1340,7 +1340,7 @@ site_types_problems :: proc(declarations: []Site_Type_Declaration, type_rows: []
 // site_type_keys_make gives the key of each type that has a card: the basic
 // types, then each row of the contract (and the canonical bit_set form of
 // each bit_set alias), so that a field finds the card of its type.
-site_type_keys_make :: proc(env: ^Site_Type_Env, basics: []Site_Basic_Type, type_rows: []Site_Type_Row) -> collections.Hash_Map(string, string) {
+site_type_keys_make :: proc(env: ^Site_Type_Env, basics: []Site_Basic_Type, type_rows: []Site_Type_Row) -> collections.Map(string, string) {
 	keys := rt.map_str_make(string)
 	for basic in basics {
 		rt.map_str_set(&keys, basic.name, foundation.join("basic.", basic.slug))
@@ -1742,7 +1742,7 @@ site_identifiers_of :: proc(text: string) -> []string {
 // (a fact, a prose cell); a reference inside a signature or a cell of a
 // column of types takes the look of its place. A text that names no type of
 // the site is written as text.
-site_type_reference :: proc(site: ^Site, b: ^strings.String_Builder, key, text: string, marked: bool) {
+site_type_reference :: proc(site: ^Site, b: ^strings.Builder, key, text: string, marked: bool) {
 	index, found := site_type_index(site, key)
 	if !found {
 		// A type with no card: its name as a value of the kind Type, with no
@@ -1791,7 +1791,7 @@ site_type_reference_html :: proc(site: ^Site, key, text: string, marked: bool) -
 // site_text_with_type_references writes a text with each identifier that
 // names a type of a package as a reference: the words of the comment of a
 // kernel operation, which are its only form of the parameters.
-site_text_with_type_references :: proc(site: ^Site, b: ^strings.String_Builder, text, package_name: string) {
+site_text_with_type_references :: proc(site: ^Site, b: ^strings.Builder, text, package_name: string) {
 	index := 0
 	for index < len(text) {
 		if !foundation.is_word_byte(text[index]) {
@@ -1912,7 +1912,7 @@ site_type_summary :: proc(site: ^Site, type: Site_Type) -> string {
 // site_type_card_write writes the card of a type that a page shows: its
 // name as a link to the page of the types, its first line, its first
 // fields or members, and the size that follows the target.
-site_type_card_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, type: Site_Type) {
+site_type_card_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string, type: Site_Type) {
 	rt.sb_write(b, "<div class=\"type-card\" id=\"")
 	rt.sb_write(b, SITE_TYPE_CARD_PREFIX)
 	rt.sb_write(b, type.id)
@@ -2025,12 +2025,12 @@ site_type_cards_html :: proc(site: ^Site, from_page, body: string) -> string {
 // site_type_cards_problem gives the fault of the cards of a written page,
 // or "": each popovertarget, each card of a declaration and each
 // aria-describedby names an id of the page, and no two cards have one id.
-site_type_cards_problem :: proc(html: string, page_ids: ^collections.Hash_Map(string, bool)) -> string {
+site_type_cards_problem :: proc(html: string, page_ids: ^collections.Map(string, bool)) -> string {
 	attributes := [3]string{"popovertarget", "data-declaration-card", "aria-describedby"}
 	for attribute in attributes {
 		for value in site_attribute_values(html, foundation.join(attribute, "=\"")) {
 			if !rt.map_str_has(page_ids, value) {
-				return rt.fmt2("the attribute {} names \"{}\", which is not an id of the page", format.value(attribute), format.value(value))
+				return rt.fmt2("the attribute {} names \"{}\", which is not an id of the page", attribute, value)
 			}
 		}
 	}
@@ -2040,7 +2040,7 @@ site_type_cards_problem :: proc(html: string, page_ids: ^collections.Hash_Map(st
 			continue
 		}
 		if rt.map_str_has(&cards, id) {
-			return rt.fmt1("two elements have the id \"{}\"; a page has one card for each type and each declaration", format.value(id))
+			return rt.fmt1("two elements have the id \"{}\"; a page has one card for each type and each declaration", id)
 		}
 		rt.map_str_set(&cards, id, true)
 	}
@@ -2065,7 +2065,7 @@ site_type_hexadecimal :: proc(value: i64, size: int) -> string {
 // site_type_symbol_write writes one type on the page of the types, as a
 // documented symbol: its declaration, its description, its facts, and the
 // table of its fields, members or bits.
-site_type_symbol_write :: proc(site: ^Site, b: ^strings.String_Builder, type: Site_Type) {
+site_type_symbol_write :: proc(site: ^Site, b: ^strings.Builder, type: Site_Type) {
 	page := site_page_file(SITE_TYPES_FOLDER)
 	facts := rt.arr_make(Site_Symbol_Fact)
 	rt.arr_push(&facts, Site_Symbol_Fact{label = "Kind", html = site_text_html(site_type_kind_names[type.kind])})
@@ -2235,7 +2235,7 @@ site_type_symbol_write :: proc(site: ^Site, b: ^strings.String_Builder, type: Si
 
 // site_types_page_add adds the page of the types and its line in the index
 // of the reference.
-site_types_page_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Reference_Entry)) {
+site_types_page_add :: proc(site: ^Site, entries: ^collections.Array(Site_Reference_Entry)) {
 	path := site_page_file(SITE_TYPES_FOLDER)
 	types_slice := rt.arr_slice(&site.types)
 	counts: [Site_Type_Kind]int

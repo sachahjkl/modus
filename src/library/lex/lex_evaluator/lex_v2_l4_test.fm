@@ -271,17 +271,17 @@ in "${m.net.host}:${m.net.port}:${m.dead}:${m.keep}"
 	// merge_deep step-budget protection against deep nesting / exponential blowup.
 	deep_backing: [8192]u8
 	deep_arena := memory.arena_make(deep_backing[:])
-	deep_b := strings.builder_make(&deep_arena)
-	_ = strings.builder_append_string(&deep_b, "let x = ")
+	deep_b := strings.builder_make(0, memory.arena_allocator(&deep_arena))
+	_, _ = strings.builder_write_string(&deep_b, "let x = ")
 	for _ in 0 ..< 70 {
-		_ = strings.builder_append_string(&deep_b, "{ a = ")
+		_, _ = strings.builder_write_string(&deep_b, "{ a = ")
 	}
-	_ = strings.builder_append_string(&deep_b, "1")
+	_, _ = strings.builder_write_string(&deep_b, "1")
 	for _ in 0 ..< 70 {
-		_ = strings.builder_append_string(&deep_b, " }")
+		_, _ = strings.builder_write_string(&deep_b, " }")
 	}
-	_ = strings.builder_append_string(&deep_b, " in merge_deep(x, x)")
-	res = declaration_evaluate(ws, strings.builder_to_string(&deep_b), "", cfg)
+	_, _ = strings.builder_write_string(&deep_b, " in merge_deep(x, x)")
+	res = declaration_evaluate(ws, strings.to_string(&deep_b), "", cfg)
 	testing.expect(t, !res.ok && res.failure_kind == .Depth_Bound_Reached)
 
 	// assert(cond, msg, value): lazy msg when true; Assertion_Failed with msg when false.

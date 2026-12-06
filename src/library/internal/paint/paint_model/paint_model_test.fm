@@ -992,10 +992,9 @@ the_first_free_name_of_a_picture :: proc(t: ^testing.T) {
 	// names that were the bound before.
 	buf: [64]u8
 	for number in 1 ..< PICTURE_NUMBERS_SMALL {
-		args := [1]format.Value{format.value(number)}
-		written, fmt_ok := format.format_slice(buf[:], "picture-{}", args[:])
-		assert(fmt_ok)
-		picture_number_mark(&numbers, transmute(string)written)
+		written, fmt_err := format.to_buffer(buf[:], "picture-{}", number)
+		assert(fmt_err == .None)
+		picture_number_mark(&numbers, written)
 	}
 	picture_number_mark(&numbers, "picture-5000")
 	name, ok = first_free_name(&numbers, &room)
@@ -1034,15 +1033,15 @@ the_names_of_the_pictures :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	object: string
 	object, ok = object_name(&room, long)
-	expected_builder := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&expected_builder, long))
-	assert(strings.builder_append_string(&expected_builder, ".picture"))
-	testing.expect(t, ok && object == strings.builder_to_string(&expected_builder))
+	expected_builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&expected_builder, long); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&expected_builder, ".picture"); assert(_werr == .None) }
+	testing.expect(t, ok && object == strings.to_string(&expected_builder))
 	testing.expect_value(t, len(object), store.ENTRY_NAME_CAPACITY)
-	too_long_builder := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&too_long_builder, long))
-	assert(strings.builder_append_string(&too_long_builder, "a.picture"))
-	too_long := strings.builder_to_string(&too_long_builder)
+	too_long_builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&too_long_builder, long); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&too_long_builder, "a.picture"); assert(_werr == .None) }
+	too_long := strings.to_string(&too_long_builder)
 	for refused in ([]string{"", ".picture", "x.pic", "A.picture", "a b.picture", "picture", too_long}) {
 		_, found := picture_name_of_object(refused)
 		testing.expect(t, !found, "refused object is no picture")
@@ -1474,7 +1473,7 @@ memory_read :: proc(s: ^Memory_Store, old, new: ^Picture, scratch: ^Picture) -> 
 // unfinished.
 @(private = "file")
 memory_keep :: proc(t: ^testing.T, arena: ^memory.Arena, s: ^Memory_Store, state: ^Keep_State, picture, old: ^Picture, scratch: ^Picture, stroke_after_piece := -1, stop_after_commit := -1) -> []Read_Outcome {
-	outcomes := collections.array_make(arena, Read_Outcome)
+	outcomes := collections.array_make(Read_Outcome, 0, memory.arena_allocator(arena))
 	buffer := heap_bytes(FILE_HEADER_BYTES + KEEP_PIECE_BYTES)
 	defer heap_bytes_free(buffer)
 	pixels := ([^]u8)(raw_data(picture.pixels))[:picture.width * picture.height * 4]
@@ -1494,14 +1493,14 @@ memory_keep :: proc(t: ^testing.T, arena: ^memory.Arena, s: ^Memory_Store, state
 		}
 		if piece.commit {
 			memory_commit(s, name)
-			assert(collections.array_append(&outcomes, memory_read(s, old, picture, scratch)))
+			assert(collections.append(&outcomes, memory_read(s, old, picture, scratch)) == .None)
 			if outcomes.count - 1 == stop_after_commit {
-				return collections.array_slice(&outcomes)
+				return collections.to_slice(&outcomes)
 			}
 		}
 		if piece.rename {
 			testing.expect(t, memory_rename(s, "sky.partial", "sky.picture"))
-			assert(collections.array_append(&outcomes, memory_read(s, old, picture, scratch)))
+			assert(collections.append(&outcomes, memory_read(s, old, picture, scratch)) == .None)
 		}
 		keep_piece_written(state, piece)
 		if piece_index == stroke_after_piece {
@@ -1511,7 +1510,7 @@ memory_keep :: proc(t: ^testing.T, arena: ^memory.Arena, s: ^Memory_Store, state
 			changed_rows_add(&state.rows, {5, 0, 10, picture.height}, 1000)
 		}
 	}
-	return collections.array_slice(&outcomes)
+	return collections.to_slice(&outcomes)
 }
 
 // The pictures of the keep tests: a picture of 640 x 480 is 1.2 MB, past

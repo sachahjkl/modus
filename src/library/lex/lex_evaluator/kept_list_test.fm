@@ -93,19 +93,19 @@ keep_into :: proc(t: ^testing.T, kept: ^Kept, evaluation: ^Evaluation, value: Ho
 
 @(private = "file")
 texts_of :: proc(evaluation: ^Evaluation, value: Host_Value) -> []string {
-	texts := collections.array_make(&kl_arena, string)
+	texts := collections.array_make(string, 0, memory.arena_allocator(&kl_arena))
 	vm_val := value.vm_value.kind == .List ? value.vm_value : Value{kind = .List, data = u64(value.integer), meta = value.detail}
 	for item in list_items_of(evaluation, vm_val) {
 		if item.kind == .List {
 			sub := texts_of(evaluation, value_to_host(evaluation, item))
 			for s in sub {
-				_ = collections.array_append(&texts, s)
+				_ = collections.append(&texts, s)
 			}
 		} else {
-			_ = collections.array_append(&texts, value_text(evaluation, item))
+			_ = collections.append(&texts, value_text(evaluation, item))
 		}
 	}
-	return collections.array_slice(&texts)
+	return collections.to_slice(&texts)
 }
 
 // The bounds first: the bytes at the bound and one past, the items at the

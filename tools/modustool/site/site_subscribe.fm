@@ -58,7 +58,7 @@ SITE_SUBSCRIBE_MENU_RULES :: `
 // feed that the page shows, then the link to the releases of the
 // repository. The feed is a file at the root of the site that the command
 // writes; the link is relative to the page.
-site_subscribe_menu_html :: proc(b: ^strings.String_Builder, from_page, feed: string) {
+site_subscribe_menu_html :: proc(b: ^strings.Builder, from_page, feed: string) {
 	rt.sb_write(b, SITE_SUBSCRIBE_MENU_OPEN)
 	rt.sb_write(b, "<a href=\"")
 	rt.sb_write(b, site_relative(from_page, feed))

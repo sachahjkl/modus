@@ -18,16 +18,16 @@ Gsub_Form :: struct {
 }
 
 @(private = "file")
-put_big_endian :: proc(bytes: ^collections.Dynamic_Array(u8), value: int) {
-	_ = collections.array_append(bytes, u8(value >> 8))
-	_ = collections.array_append(bytes, u8(value))
+put_big_endian :: proc(bytes: ^collections.Array(u8), value: int) {
+	_ = collections.append(bytes, u8(value >> 8))
+	_ = collections.append(bytes, u8(value))
 }
 
 // gsub_of writes the table. The places are fixed: the header (10 bytes),
 // the script list at 10, the feature list at 30, the lookup list at 44.
 @(private = "file")
 gsub_of :: proc(arena: ^memory.Arena, form: Gsub_Form) -> []u8 {
-	bytes := collections.array_make(arena, u8)
+	bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	put_big_endian(&bytes, 1) // major version
 	put_big_endian(&bytes, 0) // minor version
 	put_big_endian(&bytes, 10) // the script list
@@ -35,10 +35,10 @@ gsub_of :: proc(arena: ^memory.Arena, form: Gsub_Form) -> []u8 {
 	put_big_endian(&bytes, 44) // the lookup list
 	// Script list at 10: one script, its record, then the script at 18.
 	put_big_endian(&bytes, 1)
-	_ = collections.array_append(&bytes, form.script[0])
-	_ = collections.array_append(&bytes, form.script[1])
-	_ = collections.array_append(&bytes, form.script[2])
-	_ = collections.array_append(&bytes, form.script[3])
+	_ = collections.append(&bytes, form.script[0])
+	_ = collections.append(&bytes, form.script[1])
+	_ = collections.append(&bytes, form.script[2])
+	_ = collections.append(&bytes, form.script[3])
 	put_big_endian(&bytes, 8)
 	put_big_endian(&bytes, 4) // Script at 18: the default language system at 22.
 	put_big_endian(&bytes, 0)
@@ -48,10 +48,10 @@ gsub_of :: proc(arena: ^memory.Arena, form: Gsub_Form) -> []u8 {
 	put_big_endian(&bytes, 0)
 	// Feature list at 30: "zero", the feature at 38.
 	put_big_endian(&bytes, 1)
-	_ = collections.array_append(&bytes, 'z')
-	_ = collections.array_append(&bytes, 'e')
-	_ = collections.array_append(&bytes, 'r')
-	_ = collections.array_append(&bytes, 'o')
+	_ = collections.append(&bytes, 'z')
+	_ = collections.append(&bytes, 'e')
+	_ = collections.append(&bytes, 'r')
+	_ = collections.append(&bytes, 'o')
 	put_big_endian(&bytes, 8)
 	put_big_endian(&bytes, 0) // Feature at 38: no parameters,
 	put_big_endian(&bytes, 1) // one lookup: index 0.
@@ -89,7 +89,7 @@ gsub_of :: proc(arena: ^memory.Arena, form: Gsub_Form) -> []u8 {
 		put_big_endian(&bytes, 299)
 		put_big_endian(&bytes, 0)
 	}
-	return collections.array_slice(&bytes)
+	return collections.to_slice(&bytes)
 }
 
 @(private = "file")

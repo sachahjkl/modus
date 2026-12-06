@@ -83,21 +83,21 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 	good := session_start_body()
 	arena_backing: [1024]u8
 	arena := memory.arena_make(arena_backing[:])
-	starts := collections.array_make(&arena, Session_Start_Body)
+	starts := collections.array_make(Session_Start_Body, 0, memory.arena_allocator(&arena))
 	for version in ([]u32{0, good.format.version - 1, good.format.version + 1, max(u32)}) {
 		start := good
 		start.format.version = version
-		collections.array_append(&starts, start)
+		_ = collections.append(&starts, start)
 	}
 	for place in ([]int{0, 7}) {
 		start := good
 		start.format.magic[place] ~= 0x20
-		collections.array_append(&starts, start)
+		_ = collections.append(&starts, start)
 	}
-	collections.array_append(&starts, Session_Start_Body{})
+	_ = collections.append(&starts, Session_Start_Body{})
 	// The format header of each direction: another version or another
 	// magic is Other_Format, and session_start_reading names both versions.
-	for start in collections.array_slice(&starts) {
+	for start in collections.to_slice(&starts) {
 		checked, refused := viewer_check(.Session_Start, start)
 		testing.expect(t, refused == .Other_Format, "invalid Session_Start not Other_Format")
 		testing.expect_value(t, checked.session_start, start)

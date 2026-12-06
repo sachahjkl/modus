@@ -293,10 +293,10 @@ origin_state_table_full :: proc(t: ^testing.T) {
 
 	hosts: [ORIGIN_STATE_CAPACITY + 1]string
 	for &host, index in hosts {
-		b := strings.builder_make(&arena)
-		_ = strings.builder_append_byte(&b, 'h')
-		_ = strings.builder_append_int(&b, i64(index))
-		host = strings.builder_to_string(&b)
+		b := strings.builder_make(0, memory.arena_allocator(&arena))
+		_ = strings.builder_write_byte(&b, 'h')
+		_, _ = strings.builder_write_i64(&b, i64(index))
+		host = strings.to_string(&b)
 	}
 	origins: [ORIGIN_STATE_CAPACITY + 1]html_css.Document_Origin
 	for host, index in hosts {

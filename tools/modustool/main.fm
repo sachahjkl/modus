@@ -5,7 +5,6 @@
 #collection lex   "../../src/library/lex"
 
 #import "commands"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
 site_pkg :: #import "site"
@@ -109,16 +108,15 @@ main :: proc() -> int {
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 
-	args, args_ok := os.command_line_arguments(&arena)
+	args, args_err := os.command_line_arguments(memory.arena_allocator(&arena))
 	cli_args: []string
-	if args_ok && len(args) > 1 {
+	if args_err == .None && len(args) > 1 {
 		cli_args = args[1:]
 	}
 
 	opts := commands.parse_cli_args(&arena, cli_args)
 	if len(opts.error_message) > 0 {
-		a := [1]format.Value{format.value(opts.error_message)}
-		commands.err_fmt(&arena, "modustool: {}\nRun `modustool help` for usage.\n", a[:])
+		commands.err_fmt(&arena, "modustool: {}\nRun `modustool help` for usage.\n", opts.error_message)
 		return commands.EXIT_USAGE
 	}
 
@@ -129,8 +127,7 @@ main :: proc() -> int {
 	case .Version:
 		rel, rok := commands.read_release_number_source(&arena)
 		if !rok do rel = "unknown"
-		a := [2]format.Value{format.value(commands.MODUSTOOL_VERSION), format.value(rel)}
-		commands.out_fmt(&arena, "modustool {} (modus {})\n", a[:])
+		commands.out_fmt(&arena, "modustool {} (modus {})\n", commands.MODUSTOOL_VERSION, rel)
 		return commands.EXIT_OK
 	case .Check:
 		return commands.cmd_check(&arena, opts)

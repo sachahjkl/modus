@@ -52,19 +52,11 @@ base64url_bytes :: proc(text: string) -> (bytes: []u8, ok: bool) {
 	if rt.str_contains(trimmed, "=") {
 		return nil, false
 	}
-	n, err := encoding.base64url_decoded_len(transmute([]u8)trimmed)
-	if err != .None || n < 0 {
-		return nil, false
-	}
-	if n == 0 {
-		return nil, true
-	}
-	buf := rt.alloc_bytes(n, 1)
-	written, derr := encoding.base64url_decode_string(buf, trimmed)
+	decoded, derr := encoding.base64url_decode(trimmed, false, rt.site_alloc())
 	if derr != .None {
 		return nil, false
 	}
-	return written, true
+	return decoded, true
 }
 
 // release_key_decode reads a 32-byte base64url key text.
@@ -91,13 +83,10 @@ release_public_key_pem :: proc(public_key: [RELEASE_KEY_SIZE]u8) -> string {
 	for i in 0 ..< RELEASE_KEY_SIZE {
 		der[ED25519_PUBLIC_KEY_INFO_PREFIX_SIZE + i] = public_key[i]
 	}
-	enc_len := encoding.base64_encoded_len(len(der), true)
-	buf := rt.alloc_bytes(enc_len, 1)
-	written, err := encoding.base64_encode(buf, der[:])
+	body, err := encoding.base64_encode(der[:], true, rt.site_alloc())
 	if err != .None {
 		return ""
 	}
-	body := transmute(string)written
 	return foundation.join("-----BEGIN PUBLIC KEY-----\n", body, "\n-----END PUBLIC KEY-----\n")
 }
 
@@ -391,7 +380,7 @@ Fact_Catalog_Module :: struct {
 }
 
 Fact_Catalog :: struct {
-	modules: collections.Dynamic_Array(Fact_Catalog_Module),
+	modules: collections.Array(Fact_Catalog_Module),
 }
 
 Fact_Line :: struct {
@@ -452,11 +441,14 @@ fact_catalog_of_build :: proc() -> (catalog: Fact_Catalog, problem: string) {
 	catalog.modules = rt.arr_make(Fact_Catalog_Module)
 	for b in foundation.module_descriptions() {
 		p := foundation.module_path(b.name)
+		prev := rt.scratch_enter()
 		file, readable := rt.read_file(p)
 		if !readable {
+			rt.scratch_leave(prev)
 			continue
 		}
 		hash := crypto.blake3_hash(file)
+		rt.scratch_leave(prev)
 		if problem = fact_catalog_add(&catalog, hash, p, nil); problem != "" {
 			return catalog, problem
 		}
@@ -665,7 +657,7 @@ fact_line_render :: proc(catalog: ^Fact_Catalog, text: string) -> (sentence: str
 	return fact_values_render(file, key, line.values[:most])
 }
 
-fact_lines_render :: proc(catalog: ^Fact_Catalog, text: string, places: ^collections.Dynamic_Array(Fact_Line_Place) = nil) -> (rendered_text: string, fact_lines: int) {
+fact_lines_render :: proc(catalog: ^Fact_Catalog, text: string, places: ^collections.Array(Fact_Line_Place) = nil) -> (rendered_text: string, fact_lines: int) {
 	if !rt.str_contains(text, FACT_LINE_MARK) {
 		return text, 0
 	}
@@ -697,16 +689,27 @@ fact_lines_render :: proc(catalog: ^Fact_Catalog, text: string, places: ^collect
 	return rt.sb_str(&builder), fact_lines
 }
 
+@(private = "file")
+fact_catalog_cached_arena: rawptr
+@(private = "file")
+fact_catalog_cached: Fact_Catalog
+@(private = "file")
+fact_catalog_cached_problem: string
+
 // fact_lines_render_of_build renders log fact lines in text using the built
 // module files in build/modules.
 fact_lines_render_of_build :: proc(text: string) -> (rendered: string, problem: string) {
 	if !rt.str_contains(text, FACT_LINE_MARK) {
 		return text, ""
 	}
-	catalog, cprob := fact_catalog_of_build()
-	if cprob != "" {
-		return text, cprob
+	cur_arena := rawptr(rt.arena_get())
+	if fact_catalog_cached_arena != cur_arena {
+		fact_catalog_cached, fact_catalog_cached_problem = fact_catalog_of_build()
+		fact_catalog_cached_arena = cur_arena
 	}
-	rendered, _ = fact_lines_render(&catalog, text)
+	if fact_catalog_cached_problem != "" {
+		return text, fact_catalog_cached_problem
+	}
+	rendered, _ = fact_lines_render(&fact_catalog_cached, text)
 	return rendered, ""
 }

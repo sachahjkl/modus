@@ -8,7 +8,6 @@
 #module commands
 
 #import "std:collections"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
@@ -165,8 +164,7 @@ release_number_less :: proc "contextless" (a: Release_Number, b: Release_Number)
 }
 
 release_number_text :: proc(arena: ^memory.Arena, num: Release_Number) -> string {
-	args := [3]format.Value{format.value(num.major), format.value(num.minor), format.value(num.patch)}
-	s, ok := format.format_arena(arena, "{}.{}.{}", args[:])
+	s, ok := fmt_arena(arena, "{}.{}.{}", num.major, num.minor, num.patch)
 	if !ok do return "0.0.0"
 	return s
 }
@@ -201,8 +199,7 @@ fragment_name_problem :: proc(arena: ^memory.Arena, file_name: string) -> string
 	subject := file_name[FRAGMENT_TIME_LEN : len(file_name) - 3]
 	if len(subject) == 0 do return "fragment subject is empty"
 	if len(subject) > FRAGMENT_SUBJECT_MAX {
-		args := [2]format.Value{format.value(len(subject)), format.value(FRAGMENT_SUBJECT_MAX)}
-		if msg, ok := format.format_arena(arena, "fragment subject is {} bytes (max {})", args[:]); ok do return msg
+		if msg, ok := fmt_arena(arena, "fragment subject is {} bytes (max {})", len(subject), FRAGMENT_SUBJECT_MAX); ok do return msg
 		return "fragment subject is too long"
 	}
 	for ch in transmute([]u8)subject {
@@ -228,78 +225,71 @@ entry_line_problem :: proc "contextless" (line: string) -> string {
 
 // Validates a single changelog fragment file and returns its parsed record + any problems.
 parse_changelog_fragment :: proc(arena: ^memory.Arena, file_name: string, content: string) -> (frag: Changelog_Fragment, problems: []string) {
-	probs := collections.array_make(arena, string)
+	probs := collections.array_make(string, 0, memory.arena_allocator(arena))
 	frag.file_name = file_name
 	frag.type_index = -1
 
 	if name_err := fragment_name_problem(arena, file_name); len(name_err) > 0 {
-		args := [2]format.Value{format.value(file_name), format.value(name_err)}
-		if msg, ok := format.format_arena(arena, "changelog.d/{}: {}", args[:]); ok {
-			_ = collections.array_append(&probs, msg)
+		if msg, ok := fmt_arena(arena, "changelog.d/{}: {}", file_name, name_err); ok {
+			_ = collections.append(&probs, msg)
 		}
 	}
 
-	lines, split_ok := strings.split_byte(arena, content, '\n')
+	lines, split_ok := split_by_byte(arena, content, '\n')
 	if !split_ok {
-		_ = collections.array_append(&probs, "failed to split fragment lines")
-		return frag, collections.array_slice(&probs)
+		_ = collections.append(&probs, "failed to split fragment lines")
+		return frag, collections.to_slice(&probs)
 	}
 	if len(lines) > 0 && len(lines[len(lines) - 1]) == 0 {
 		lines = lines[:len(lines) - 1]
 	}
 
 	if len(lines) == 0 || !strings.has_prefix(lines[0], "type: ") {
-		args := [1]format.Value{format.value(file_name)}
-		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 1: expected `type: <type>`", args[:]); ok {
-			_ = collections.array_append(&probs, msg)
+		if msg, ok := fmt_arena(arena, "changelog.d/{}, line 1: expected `type: <type>`", file_name); ok {
+			_ = collections.append(&probs, msg)
 		}
-		return frag, collections.array_slice(&probs)
+		return frag, collections.to_slice(&probs)
 	}
 	type_name := lines[0][6:]
 	frag.type_index = change_type_index(type_name)
 	if frag.type_index < 0 {
-		args := [2]format.Value{format.value(file_name), format.value(type_name)}
-		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 1: unknown type `{}`", args[:]); ok {
-			_ = collections.array_append(&probs, msg)
+		if msg, ok := fmt_arena(arena, "changelog.d/{}, line 1: unknown type `{}`", file_name, type_name); ok {
+			_ = collections.append(&probs, msg)
 		}
 	}
 	if len(lines) < 2 || len(lines[1]) != 0 {
-		args := [1]format.Value{format.value(file_name)}
-		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 2: expected empty line after type", args[:]); ok {
-			_ = collections.array_append(&probs, msg)
+		if msg, ok := fmt_arena(arena, "changelog.d/{}, line 2: expected empty line after type", file_name); ok {
+			_ = collections.append(&probs, msg)
 		}
-		return frag, collections.array_slice(&probs)
+		return frag, collections.to_slice(&probs)
 	}
 	body := lines[2:]
 	if len(body) == 0 || len(strings.trim_space(body[0])) == 0 {
-		args := [1]format.Value{format.value(file_name)}
-		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 3: entry text is empty", args[:]); ok {
-			_ = collections.array_append(&probs, msg)
+		if msg, ok := fmt_arena(arena, "changelog.d/{}, line 3: entry text is empty", file_name); ok {
+			_ = collections.append(&probs, msg)
 		}
-		return frag, collections.array_slice(&probs)
+		return frag, collections.to_slice(&probs)
 	}
 
-	joined := strings.builder_make(arena)
+	joined := strings.builder_make(0, memory.arena_allocator(arena))
 	for i in 0 ..< len(body) {
 		line := body[i]
 		if len(line) == 0 {
-			args := [2]format.Value{format.value(file_name), format.value(i + 3)}
-			if msg, ok := format.format_arena(arena, "changelog.d/{}, line {}: empty line inside fragment entry", args[:]); ok {
-				_ = collections.array_append(&probs, msg)
+			if msg, ok := fmt_arena(arena, "changelog.d/{}, line {}: empty line inside fragment entry", file_name, i + 3); ok {
+				_ = collections.append(&probs, msg)
 			}
 			continue
 		}
 		if lp := entry_line_problem(line); len(lp) > 0 {
-			args := [3]format.Value{format.value(file_name), format.value(i + 3), format.value(lp)}
-			if msg, ok := format.format_arena(arena, "changelog.d/{}, line {}: {}", args[:]); ok {
-				_ = collections.array_append(&probs, msg)
+			if msg, ok := fmt_arena(arena, "changelog.d/{}, line {}: {}", file_name, i + 3, lp); ok {
+				_ = collections.append(&probs, msg)
 			}
 		}
-		if joined.length > 0 do _ = strings.builder_append_byte(&joined, ' ')
-		_ = strings.builder_append_string(&joined, strings.trim_space(line))
+		if joined.length > 0 do _ = sb_append_byte(&joined, ' ')
+		_ = sb_append_str(&joined, strings.trim_space(line))
 	}
-	frag.joined = strings.builder_to_string(&joined)
-	return frag, collections.array_slice(&probs)
+	frag.joined = strings.to_string(&joined)
+	return frag, collections.to_slice(&probs)
 }
 
 @(private)
@@ -342,27 +332,26 @@ is_release_link_line :: proc "contextless" (line: string) -> bool {
 
 // Validates the complete structure of `CHANGELOG.md`.
 parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Parse_Result {
-	probs := collections.array_make(arena, string)
-	releases := collections.array_make(arena, Changelog_Release_Info)
-	links := collections.array_make(arena, string)
-	link_lines := collections.array_make(arena, int)
+	probs := collections.array_make(string, 0, memory.arena_allocator(arena))
+	releases := collections.array_make(Changelog_Release_Info, 0, memory.arena_allocator(arena))
+	links := collections.array_make(string, 0, memory.arena_allocator(arena))
+	link_lines := collections.array_make(int, 0, memory.arena_allocator(arena))
 
-	add_at :: proc(arena: ^memory.Arena, probs: ^collections.Dynamic_Array(string), line_no: int, msg: string) {
-		args := [2]format.Value{format.value(line_no), format.value(msg)}
-		if text, ok := format.format_arena(arena, "CHANGELOG.md, line {}: {}", args[:]); ok {
-			_ = collections.array_append(probs, text)
+	add_at :: proc(arena: ^memory.Arena, probs: ^collections.Array(string), line_no: int, msg: string) {
+		if text, ok := fmt_arena(arena, "CHANGELOG.md, line {}: {}", line_no, msg); ok {
+			_ = collections.append(probs, text)
 		}
 	}
 
 	if !strings.has_suffix(content, "\n") || strings.has_suffix(content, "\n\n") {
-		_ = collections.array_append(&probs, "CHANGELOG.md: file must end with a single line feed")
+		_ = collections.append(&probs, "CHANGELOG.md: file must end with a single line feed")
 	}
 
 	trimmed_content := trim_right_bytes(content, "\n")
-	lines, split_ok := strings.split_byte(arena, trimmed_content, '\n')
+	lines, split_ok := split_by_byte(arena, trimmed_content, '\n')
 	if !split_ok || len(lines) == 0 || lines[0] != "# Changelog" {
 		add_at(arena, &probs, 1, "expected title `# Changelog`")
-		return Changelog_Parse_Result{problems = collections.array_slice(&probs)}
+		return Changelog_Parse_Result{problems = collections.to_slice(&probs)}
 	}
 
 	Prev_Kind :: enum u8 { Title, Preamble, Empty, Release_Heading, Type_Heading, Entry, Link }
@@ -371,41 +360,41 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 	type_has_entry := true
 	type_heading_line := 0
 
-	cur_entries := collections.array_make(arena, string)
-	cur_leads := collections.array_make(arena, string)
-	cur_entry_builder := strings.builder_make(arena)
+	cur_entries := collections.array_make(string, 0, memory.arena_allocator(arena))
+	cur_leads := collections.array_make(string, 0, memory.arena_allocator(arena))
+	cur_entry_builder := strings.builder_make(0, memory.arena_allocator(arena))
 	in_entry := false
 
 	flush_entry :: proc(
 		arena: ^memory.Arena,
-		cur_entry_builder: ^strings.String_Builder,
+		cur_entry_builder: ^strings.Builder,
 		in_entry: ^bool,
-		cur_entries: ^collections.Dynamic_Array(string),
-		cur_leads: ^collections.Dynamic_Array(string),
+		cur_entries: ^collections.Array(string),
+		cur_leads: ^collections.Array(string),
 	) {
 		if !in_entry^ do return
-		s, ok := memory.arena_clone_string(arena, strings.builder_to_string(cur_entry_builder))
+		s, ok := memory.arena_clone_string(arena, strings.to_string(cur_entry_builder))
 		if ok {
-			_ = collections.array_append(cur_entries, s)
+			_ = collections.append(cur_entries, s)
 			if lead := changelog_entry_lead(s); len(lead) > 0 {
-				_ = collections.array_append(cur_leads, lead)
+				_ = collections.append(cur_leads, lead)
 			}
 		}
-		strings.builder_clear(cur_entry_builder)
+		strings.clear(cur_entry_builder)
 		in_entry^ = false
 	}
 
 	flush_release :: proc(
 		arena: ^memory.Arena,
-		releases: ^collections.Dynamic_Array(Changelog_Release_Info),
-		cur_entries: ^collections.Dynamic_Array(string),
-		cur_leads: ^collections.Dynamic_Array(string),
-		probs: ^collections.Dynamic_Array(string),
+		releases: ^collections.Array(Changelog_Release_Info),
+		cur_entries: ^collections.Array(string),
+		cur_leads: ^collections.Array(string),
+		probs: ^collections.Array(string),
 	) {
 		if releases.count == 0 do return
 		last := &releases.data[releases.count - 1]
-		es := collections.array_slice(cur_entries)
-		ls := collections.array_slice(cur_leads)
+		es := collections.to_slice(cur_entries)
+		ls := collections.to_slice(cur_leads)
 		if len(es) > 0 {
 			copied, ok := memory.arena_allocate_slice(arena, string, len(es))
 			if ok {
@@ -421,8 +410,8 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 			}
 		}
 		last.entry_count = len(es)
-		collections.array_clear(cur_entries)
-		collections.array_clear(cur_leads)
+		collections.clear(cur_entries)
+		collections.clear(cur_leads)
 		if last.entry_count == 0 {
 			add_at(arena, probs, last.line, "release has no entries")
 		}
@@ -452,14 +441,14 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 			if prev == .Empty {
 				add_at(arena, &probs, line_no, "empty line between release links")
 			}
-			_ = collections.array_append(&links, line)
-			_ = collections.array_append(&link_lines, line_no)
+			_ = collections.append(&links, line)
+			_ = collections.append(&link_lines, line_no)
 			prev = .Link
 			continue
 		}
 		if releases.count > 0 && prev == .Empty && is_release_link_line(line) {
-			_ = collections.array_append(&links, line)
-			_ = collections.array_append(&link_lines, line_no)
+			_ = collections.append(&links, line)
+			_ = collections.append(&link_lines, line_no)
 			prev = .Link
 			continue
 		}
@@ -485,7 +474,7 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 						add_at(arena, &probs, line_no, "release timestamp is newer than release above it")
 					}
 				}
-				_ = collections.array_append(&releases, rel)
+				_ = collections.append(&releases, rel)
 				type_index = -1
 				type_has_entry = true
 				prev = .Release_Heading
@@ -531,7 +520,7 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 			if lp := entry_line_problem(line[2:]); len(lp) > 0 {
 				add_at(arena, &probs, line_no, lp)
 			}
-			_ = strings.builder_append_string(&cur_entry_builder, strings.trim_space(line[2:]))
+			_ = sb_append_str(&cur_entry_builder, strings.trim_space(line[2:]))
 			in_entry = true
 			type_has_entry = true
 			prev = .Entry
@@ -541,8 +530,8 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 			if lp := entry_line_problem(line[2:]); len(lp) > 0 {
 				add_at(arena, &probs, line_no, lp)
 			}
-			if cur_entry_builder.length > 0 do _ = strings.builder_append_byte(&cur_entry_builder, ' ')
-			_ = strings.builder_append_string(&cur_entry_builder, strings.trim_space(line[2:]))
+			if cur_entry_builder.length > 0 do _ = sb_append_byte(&cur_entry_builder, ' ')
+			_ = sb_append_str(&cur_entry_builder, strings.trim_space(line[2:]))
 			continue
 		}
 		add_at(arena, &probs, line_no, "expected `- <text>` entry or two-space continuation line")
@@ -557,9 +546,9 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 	}
 	flush_release(arena, &releases, &cur_entries, &cur_leads, &probs)
 
-	rel_slice := collections.array_slice(&releases)
-	link_slice := collections.array_slice(&links)
-	link_line_slice := collections.array_slice(&link_lines)
+	rel_slice := collections.to_slice(&releases)
+	link_slice := collections.to_slice(&links)
+	link_line_slice := collections.to_slice(&link_lines)
 
 	if len(rel_slice) > 0 && len(rel_slice[0].time_of_day) == 0 && len(rel_slice[0].date) > 0 {
 		add_at(arena, &probs, rel_slice[0].line, "newest release heading must include UTC time `hh:mm`")
@@ -568,8 +557,7 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 	// Verify release links at end of file match every release in order.
 	for i in 0 ..< len(rel_slice) {
 		ver := release_number_text(arena, rel_slice[i].number)
-		largs := [3]format.Value{format.value(ver), format.value(RELEASE_LINK_PREFIX), format.value(ver)}
-		expected, _ := format.format_arena(arena, "[{}]: {}{}", largs[:])
+		expected, _ := fmt_arena(arena, "[{}]: {}{}", ver, RELEASE_LINK_PREFIX, ver)
 		if i >= len(link_slice) {
 			add_at(arena, &probs, rel_slice[i].line, "release is missing its release link at end of CHANGELOG.md")
 		} else if link_slice[i] != expected {
@@ -584,7 +572,7 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 
 	return Changelog_Parse_Result{
 		releases = rel_slice,
-		problems = collections.array_slice(&probs),
+		problems = collections.to_slice(&probs),
 	}
 }
 
@@ -632,8 +620,8 @@ roadmap_date_in_text :: proc(arena: ^memory.Arena, text: string) -> string {
 			if !before && !after do return w
 		}
 	}
-	lower, ok := strings.ascii_lower(arena, text)
-	if !ok do return ""
+	lower, lower_err := strings.to_lower(text, memory.arena_allocator(arena))
+	if lower_err != .None do return ""
 	months := [12]string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
 	for month in months {
 		search := 0
@@ -678,8 +666,8 @@ roadmap_html_in_text :: proc "contextless" (text: string) -> bool {
 }
 
 roadmap_word_in_text :: proc(arena: ^memory.Arena, text: string, word: string) -> bool {
-	lower, ok := strings.ascii_lower(arena, text)
-	if !ok do return false
+	lower, lower_err := strings.to_lower(text, memory.arena_allocator(arena))
+	if lower_err != .None do return false
 	search := 0
 	for search < len(lower) {
 		found := strings.index_string(lower[search:], word)
@@ -753,24 +741,23 @@ roadmap_text_problem :: proc(arena: ^memory.Arena, text: string) -> string {
 // Validates `ROADMAP.md` structure, entries, unique summaries, and optional
 // design link existence (via `check_design_files`).
 parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files: bool) -> Roadmap_Parse_Result {
-	probs := collections.array_make(arena, string)
-	entries := collections.array_make(arena, Roadmap_Entry)
+	probs := collections.array_make(string, 0, memory.arena_allocator(arena))
+	entries := collections.array_make(Roadmap_Entry, 0, memory.arena_allocator(arena))
 
-	add_at :: proc(arena: ^memory.Arena, probs: ^collections.Dynamic_Array(string), line_no: int, msg: string) {
-		args := [2]format.Value{format.value(line_no), format.value(msg)}
-		if text, ok := format.format_arena(arena, "ROADMAP.md, line {}: {}", args[:]); ok {
-			_ = collections.array_append(probs, text)
+	add_at :: proc(arena: ^memory.Arena, probs: ^collections.Array(string), line_no: int, msg: string) {
+		if text, ok := fmt_arena(arena, "ROADMAP.md, line {}: {}", line_no, msg); ok {
+			_ = collections.append(probs, text)
 		}
 	}
 
 	if !strings.has_suffix(content, "\n") || strings.has_suffix(content, "\n\n") {
-		_ = collections.array_append(&probs, "ROADMAP.md: file must end with a single line feed")
+		_ = collections.append(&probs, "ROADMAP.md: file must end with a single line feed")
 	}
 
-	lines, split_ok := strings.split_byte(arena, trim_right_bytes(content, "\n"), '\n')
+	lines, split_ok := split_by_byte(arena, trim_right_bytes(content, "\n"), '\n')
 	if !split_ok || len(lines) == 0 || lines[0] != "# Roadmap" {
 		add_at(arena, &probs, 1, "expected `# Roadmap` on line 1 with no front matter")
-		return Roadmap_Parse_Result{problems = collections.array_slice(&probs)}
+		return Roadmap_Parse_Result{problems = collections.to_slice(&probs)}
 	}
 
 	Prev_Kind :: enum u8 { Title, Preamble, Empty, Heading, Entry }
@@ -778,21 +765,21 @@ parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files:
 	sections_seen := 0
 	cur_section := Roadmap_Section.Now
 	entry_line := 0
-	entry_builder := strings.builder_make(arena)
+	entry_builder := strings.builder_make(0, memory.arena_allocator(arena))
 	has_open_entry := false
 
 	finish_entry :: proc(
 		arena: ^memory.Arena,
-		entries: ^collections.Dynamic_Array(Roadmap_Entry),
-		entry_builder: ^strings.String_Builder,
+		entries: ^collections.Array(Roadmap_Entry),
+		entry_builder: ^strings.Builder,
 		has_open: ^bool,
 		sec: Roadmap_Section,
 		line_no: int,
-		probs: ^collections.Dynamic_Array(string),
+		probs: ^collections.Array(string),
 	) {
 		if !has_open^ do return
-		full_text, _ := memory.arena_clone_string(arena, strings.builder_to_string(entry_builder))
-		strings.builder_clear(entry_builder)
+		full_text, _ := memory.arena_clone_string(arena, strings.to_string(entry_builder))
+		strings.clear(entry_builder)
 		has_open^ = false
 
 		if tp := roadmap_text_problem(arena, full_text); len(tp) > 0 {
@@ -801,13 +788,13 @@ parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files:
 		entry := Roadmap_Entry{section = sec, line = line_no}
 		if !strings.has_prefix(full_text, "**") {
 			add_at(arena, probs, line_no, "entry must start with bold summary `**<summary>.**`")
-			_ = collections.array_append(entries, entry)
+			_ = collections.append(entries, entry)
 			return
 		}
 		bold_end := strings.index_string(full_text[2:], "**")
 		if bold_end < 0 {
 			add_at(arena, probs, line_no, "unclosed bold summary")
-			_ = collections.array_append(entries, entry)
+			_ = collections.append(entries, entry)
 			return
 		}
 		bold := full_text[2 : 2 + bold_end]
@@ -827,7 +814,7 @@ parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files:
 		}
 		if !strings.has_prefix(rest, " ") || len(strings.trim_space(rest)) == 0 {
 			add_at(arena, probs, line_no, "expected one or two sentences after bold summary")
-			_ = collections.array_append(entries, entry)
+			_ = collections.append(entries, entry)
 			return
 		}
 		rest = rest[1:]
@@ -855,7 +842,7 @@ parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files:
 		} else if scount > 2 {
 			add_at(arena, probs, line_no, "entry has more than 2 sentences after summary")
 		}
-		_ = collections.array_append(entries, entry)
+		_ = collections.append(entries, entry)
 	}
 
 	for idx in 1 ..< len(lines) {
@@ -916,15 +903,15 @@ parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files:
 			if strings.has_prefix(line[2:], " ") {
 				add_at(arena, &probs, line_no, "two spaces after `-`")
 			}
-			_ = strings.builder_append_string(&entry_builder, strings.trim_space(line[2:]))
+			_ = sb_append_str(&entry_builder, strings.trim_space(line[2:]))
 			entry_line = line_no
 			has_open_entry = true
 			prev = .Entry
 			continue
 		}
 		if strings.has_prefix(line, "  ") && prev == .Entry && has_open_entry {
-			if entry_builder.length > 0 do _ = strings.builder_append_byte(&entry_builder, ' ')
-			_ = strings.builder_append_string(&entry_builder, strings.trim_space(line[2:]))
+			if entry_builder.length > 0 do _ = sb_append_byte(&entry_builder, ' ')
+			_ = sb_append_str(&entry_builder, strings.trim_space(line[2:]))
 			continue
 		}
 		add_at(arena, &probs, line_no, "expected `- **<summary>.** ...` entry or two-space continuation")
@@ -941,25 +928,25 @@ parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files:
 		add_at(arena, &probs, len(lines), "missing required sections (## Now, ## Next, ## Later)")
 	}
 
-	entry_slice := collections.array_slice(&entries)
-	seen_keys := collections.map_make(arena, string, int, collections.hash_string, collections.equal_string)
+	entry_slice := collections.to_slice(&entries)
+	seen_keys := collections.map_make(string, int, 0, memory.arena_allocator(arena))
 	for e in entry_slice {
 		if len(e.summary) > 0 {
 			slug := text_slug(arena, e.summary)
-			if _, dup := collections.map_get(&seen_keys, slug); dup {
+			if _, dup := collections.get(&seen_keys, slug); dup {
 				add_at(arena, &probs, e.line, "duplicate roadmap summary")
 			} else {
-				_ = collections.map_set(&seen_keys, slug, e.line)
+				_ = collections.set(&seen_keys, slug, e.line)
 			}
 		}
-		if check_design_files && len(e.design) > 0 && !os.path_exists(e.design) {
+		if check_design_files && len(e.design) > 0 && !os.exists(e.design) {
 			add_at(arena, &probs, e.line, "design link target does not exist")
 		}
 	}
 
 	return Roadmap_Parse_Result{
 		entries  = entry_slice,
-		problems = collections.array_slice(&probs),
+		problems = collections.to_slice(&probs),
 	}
 }
 
@@ -1023,16 +1010,16 @@ build_source_path_starts :: proc(arena: ^memory.Arena) -> []string {
 		"src/kernel",
 		"tools",
 	}
-	arr := collections.array_make(arena, string)
-	add_unique :: proc(arena: ^memory.Arena, arr: ^collections.Dynamic_Array(string), name: string) {
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, name)
-		_ = strings.builder_append_byte(&b, '/')
-		s := strings.builder_to_string(&b)
-		for existing in collections.array_slice(arr) {
+	arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	add_unique :: proc(arena: ^memory.Arena, arr: ^collections.Array(string), name: string) {
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, name)
+		_ = sb_append_byte(&b, '/')
+		s := strings.to_string(&b)
+		for existing in collections.to_slice(arr) {
 			if existing == s do return
 		}
-		_ = collections.array_append(arr, s)
+		_ = collections.append(arr, s)
 	}
 	for f in folders {
 		add_unique(arena, &arr, f)
@@ -1041,7 +1028,7 @@ build_source_path_starts :: proc(arena: ^memory.Arena) -> []string {
 			add_unique(arena, &arr, f[slash + 1:])
 		}
 	}
-	return collections.array_slice(&arr)
+	return collections.to_slice(&arr)
 }
 
 // Checks every inline code span in `content` outside fenced code blocks against `exists_fn`.
@@ -1052,7 +1039,7 @@ check_document_source_paths :: proc(
 	starts: []string,
 	exists_fn: proc(p: string) -> bool,
 ) -> (problems: []string, span_count: int) {
-	probs := collections.array_make(arena, string)
+	probs := collections.array_make(string, 0, memory.arena_allocator(arena))
 	fenced := false
 	line_no := 0
 	pos := 0
@@ -1087,49 +1074,43 @@ check_document_source_paths :: proc(
 			span_count += 1
 			if len(ref_path) > 0 && exists_fn(ref_path) do continue
 
-			args := [4]format.Value{
-				format.value(doc_path),
-				format.value(line_no),
-				format.value(span),
-				format.value(ref_path),
-			}
-			if msg, ok := format.format_arena(arena, "{}, line {}: code span `{}` names missing path `{}`", args[:]); ok {
-				_ = collections.array_append(&probs, msg)
+			if msg, ok := fmt_arena(arena, "{}, line {}: code span `{}` names missing path `{}`", doc_path, line_no, span, ref_path); ok {
+				_ = collections.append(&probs, msg)
 			}
 		}
 	}
-	return collections.array_slice(&probs), span_count
+	return collections.to_slice(&probs), span_count
 }
 
 @(private)
-collect_md_files :: proc(arena: ^memory.Arena, dir: string, recursive: bool, out: ^collections.Dynamic_Array(string)) {
-	entries, ok := os.list_directory(arena, dir)
+collect_md_files :: proc(arena: ^memory.Arena, dir: string, recursive: bool, out: ^collections.Array(string)) {
+	entries, ok := list_dir(arena, dir)
 	if !ok do return
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
-		child, join_ok := path.join(arena, dir, entry.name)
+		child, join_ok := join_path(arena, dir, entry.name)
 		if !join_ok do continue
-		if entry.is_directory {
+		if entry.is_dir {
 			if recursive {
 				collect_md_files(arena, child, true, out)
 			}
 		} else if strings.has_suffix(entry.name, ".md") {
-			_ = collections.array_append(out, child)
+			_ = collections.append(out, child)
 		}
 	}
 }
 
 @(private)
 scan_inventory_dir :: proc(arena: ^memory.Arena, dir: string, in_tools: bool, inv: ^Source_Inventory) {
-	entries, ok := os.list_directory(arena, dir)
+	entries, ok := list_dir(arena, dir)
 	if !ok do return
 	has_fm := false
 	has_odin := false
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
-		child, join_ok := path.join(arena, dir, entry.name)
+		child, join_ok := join_path(arena, dir, entry.name)
 		if !join_ok do continue
-		if entry.is_directory {
+		if entry.is_dir {
 			if dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
 			scan_inventory_dir(arena, child, in_tools, inv)
 		} else {
@@ -1166,9 +1147,9 @@ run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
 		return false
 	}
 	parsed := parse_changelog(arena, content)
-	all_probs := collections.array_make(arena, string)
+	all_probs := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for p in parsed.problems {
-		_ = collections.array_append(&all_probs, p)
+		_ = collections.append(&all_probs, p)
 	}
 
 	// Verify RELEASE_NUMBER matches newest release.
@@ -1176,47 +1157,45 @@ run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
 		newest := release_number_text(arena, parsed.releases[0].number)
 		if src_ver, src_ok := read_release_number_source(arena); src_ok {
 			if src_ver != newest {
-				args := [2]format.Value{format.value(src_ver), format.value(newest)}
-				if msg, ok := format.format_arena(arena, "RELEASE_NUMBER `{}` does not match newest CHANGELOG.md release `{}`", args[:]); ok {
-					_ = collections.array_append(&all_probs, msg)
+				if msg, ok := fmt_arena(arena, "RELEASE_NUMBER `{}` does not match newest CHANGELOG.md release `{}`", src_ver, newest); ok {
+					_ = collections.append(&all_probs, msg)
 				}
 			}
 		}
 	}
 
 	// Build set of existing changelog entries to detect duplicates in fragments.
-	existing_entries := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	existing_entries := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
 	for rel in parsed.releases {
 		for e in rel.entries {
-			_ = collections.map_set(&existing_entries, e, true)
+			_ = collections.set(&existing_entries, e, true)
 		}
 	}
 
 	// Validate every fragment in `changelog.d/`.
 	frag_count := 0
-	if os.is_directory(FRAGMENT_FOLDER) {
-		entries, list_ok := os.list_directory(arena, FRAGMENT_FOLDER)
+	if os.is_dir(FRAGMENT_FOLDER) {
+		entries, list_ok := list_dir(arena, FRAGMENT_FOLDER)
 		if list_ok {
 			for entry in entries {
-				if entry.is_directory || entry.name == FRAGMENT_GUIDE || strings.has_prefix(entry.name, ".") {
+				if entry.is_dir || entry.name == FRAGMENT_GUIDE || strings.has_prefix(entry.name, ".") {
 					continue
 				}
 				frag_count += 1
-				fpath, _ := path.join(arena, FRAGMENT_FOLDER, entry.name)
+				fpath, _ := join_path(arena, FRAGMENT_FOLDER, entry.name)
 				fcontent, fok := read_text_file(arena, fpath)
 				if !fok {
-					_ = collections.array_append(&all_probs, "cannot read changelog fragment")
+					_ = collections.append(&all_probs, "cannot read changelog fragment")
 					continue
 				}
 				frag, fprobs := parse_changelog_fragment(arena, entry.name, fcontent)
 				for fp in fprobs {
-					_ = collections.array_append(&all_probs, fp)
+					_ = collections.append(&all_probs, fp)
 				}
 				if len(frag.joined) > 0 {
-					if _, dup := collections.map_get(&existing_entries, frag.joined); dup {
-						args := [1]format.Value{format.value(entry.name)}
-						if msg, ok := format.format_arena(arena, "changelog.d/{}: entry already exists in CHANGELOG.md", args[:]); ok {
-							_ = collections.array_append(&all_probs, msg)
+					if _, dup := collections.get(&existing_entries, frag.joined); dup {
+						if msg, ok := fmt_arena(arena, "changelog.d/{}: entry already exists in CHANGELOG.md", entry.name); ok {
+							_ = collections.append(&all_probs, msg)
 						}
 					}
 				}
@@ -1225,14 +1204,12 @@ run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	probs := collections.array_slice(&all_probs)
+	probs := collections.to_slice(&all_probs)
 	if len(probs) > 0 {
 		for p in probs {
-			args := [1]format.Value{format.value(p)}
-			err_fmt(arena, "  FAIL: {}\n", args[:])
+			err_fmt(arena, "  FAIL: {}\n", p)
 		}
-		fargs := [1]format.Value{format.value(len(probs))}
-		err_fmt(arena, "modustool: check changelog failed ({} problems)\n", fargs[:])
+		err_fmt(arena, "modustool: check changelog failed ({} problems)\n", len(probs))
 		return false
 	}
 
@@ -1240,13 +1217,7 @@ run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
 	if len(parsed.releases) > 0 {
 		newest_str = release_number_text(arena, parsed.releases[0].number)
 	}
-	ok_args := [4]format.Value{
-		format.value(len(parsed.releases)),
-		format.value(newest_str),
-		format.value(frag_count),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] changelog: {} releases (newest {}), {} fragments ({})\n", ok_args[:])
+	out_fmt(arena, "modustool: [PASS] changelog: {} releases (newest {}), {} fragments ({})\n", len(parsed.releases), newest_str, frag_count, format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -1258,30 +1229,30 @@ run_check_roadmap :: proc(arena: ^memory.Arena) -> bool {
 		return false
 	}
 	rm := parse_roadmap(arena, content, true)
-	all_probs := collections.array_make(arena, string)
+	all_probs := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for p in rm.problems {
-		_ = collections.array_append(&all_probs, p)
+		_ = collections.append(&all_probs, p)
 	}
 
 	// Cross-check roadmap summaries against CHANGELOG.md and changelog.d/ leads.
-	lead_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	lead_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
 	if cl_text, cl_ok := read_text_file(arena, CHANGELOG_FILE); cl_ok {
 		cl := parse_changelog(arena, cl_text)
 		for rel in cl.releases {
 			for lead in rel.leads {
-				_ = collections.map_set(&lead_map, text_slug(arena, lead), true)
+				_ = collections.set(&lead_map, text_slug(arena, lead), true)
 			}
 		}
 	}
-	if os.is_directory(FRAGMENT_FOLDER) {
-		if entries, ok := os.list_directory(arena, FRAGMENT_FOLDER); ok {
+	if os.is_dir(FRAGMENT_FOLDER) {
+		if entries, ok := list_dir(arena, FRAGMENT_FOLDER); ok {
 			for entry in entries {
-				if entry.is_directory || entry.name == FRAGMENT_GUIDE || strings.has_prefix(entry.name, ".") do continue
-				fpath, _ := path.join(arena, FRAGMENT_FOLDER, entry.name)
+				if entry.is_dir || entry.name == FRAGMENT_GUIDE || strings.has_prefix(entry.name, ".") do continue
+				fpath, _ := join_path(arena, FRAGMENT_FOLDER, entry.name)
 				if ftext, fok := read_text_file(arena, fpath); fok {
 					frag, _ := parse_changelog_fragment(arena, entry.name, ftext)
 					if lead := changelog_entry_lead(frag.joined); len(lead) > 0 {
-						_ = collections.map_set(&lead_map, text_slug(arena, lead), true)
+						_ = collections.set(&lead_map, text_slug(arena, lead), true)
 					}
 				}
 			}
@@ -1289,23 +1260,20 @@ run_check_roadmap :: proc(arena: ^memory.Arena) -> bool {
 	}
 	for e in rm.entries {
 		if len(e.summary) == 0 do continue
-		if _, matched := collections.map_get(&lead_map, text_slug(arena, e.summary)); matched {
-			args := [2]format.Value{format.value(e.line), format.value(e.summary)}
-			if msg, ok := format.format_arena(arena, "ROADMAP.md, line {}: summary `{}` matches an existing changelog entry", args[:]); ok {
-				_ = collections.array_append(&all_probs, msg)
+		if _, matched := collections.get(&lead_map, text_slug(arena, e.summary)); matched {
+			if msg, ok := fmt_arena(arena, "ROADMAP.md, line {}: summary `{}` matches an existing changelog entry", e.line, e.summary); ok {
+				_ = collections.append(&all_probs, msg)
 			}
 		}
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	probs := collections.array_slice(&all_probs)
+	probs := collections.to_slice(&all_probs)
 	if len(probs) > 0 {
 		for p in probs {
-			args := [1]format.Value{format.value(p)}
-			err_fmt(arena, "  FAIL: {}\n", args[:])
+			err_fmt(arena, "  FAIL: {}\n", p)
 		}
-		fargs := [1]format.Value{format.value(len(probs))}
-		err_fmt(arena, "modustool: check roadmap failed ({} problems)\n", fargs[:])
+		err_fmt(arena, "modustool: check roadmap failed ({} problems)\n", len(probs))
 		return false
 	}
 
@@ -1318,15 +1286,7 @@ run_check_roadmap :: proc(arena: ^memory.Arena) -> bool {
 		case .Maybe: c_maybe += 1
 		}
 	}
-	ok_args := [6]format.Value{
-		format.value(len(rm.entries)),
-		format.value(c_now),
-		format.value(c_next),
-		format.value(c_later),
-		format.value(c_maybe),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] roadmap: {} entries ({} now, {} next, {} later, {} maybe) ({})\n", ok_args[:])
+	out_fmt(arena, "modustool: [PASS] roadmap: {} entries ({} now, {} next, {} later, {} maybe) ({})\n", len(rm.entries), c_now, c_next, c_later, c_maybe, format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -1334,29 +1294,28 @@ run_check_source_paths :: proc(arena: ^memory.Arena) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	starts := build_source_path_starts(arena)
 
-	docs := collections.array_make(arena, string)
+	docs := collections.array_make(string, 0, memory.arena_allocator(arena))
 	collect_md_files(arena, "docs", false, &docs)
 	collect_md_files(arena, "docs/glossary", false, &docs)
-	if is_regular_file("README.md") do _ = collections.array_append(&docs, "README.md")
-	if is_regular_file("AGENTS.md") do _ = collections.array_append(&docs, "AGENTS.md")
+	if is_regular_file("README.md") do _ = collections.append(&docs, "README.md")
+	if is_regular_file("AGENTS.md") do _ = collections.append(&docs, "AGENTS.md")
 	collect_md_files(arena, "src/md", true, &docs)
 
-	all_probs := collections.array_make(arena, string)
+	all_probs := collections.array_make(string, 0, memory.arena_allocator(arena))
 	total_spans := 0
-	doc_slice := collections.array_slice(&docs)
+	doc_slice := collections.to_slice(&docs)
 	for doc in doc_slice {
 		content, ok := read_text_file(arena, doc)
 		if !ok {
-			args := [1]format.Value{format.value(doc)}
-			if msg, fok := format.format_arena(arena, "cannot read {}", args[:]); fok {
-				_ = collections.array_append(&all_probs, msg)
+			if msg, fok := fmt_arena(arena, "cannot read {}", doc); fok {
+				_ = collections.append(&all_probs, msg)
 			}
 			continue
 		}
-		dprobs, dspans := check_document_source_paths(arena, doc, content, starts, os.path_exists)
+		dprobs, dspans := check_document_source_paths(arena, doc, content, starts, os.exists)
 		total_spans += dspans
 		for dp in dprobs {
-			_ = collections.array_append(&all_probs, dp)
+			_ = collections.append(&all_probs, dp)
 		}
 	}
 
@@ -1365,74 +1324,56 @@ run_check_source_paths :: proc(arena: ^memory.Arena) -> bool {
 	scan_inventory_dir(arena, "tools", true, &inv)
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	probs := collections.array_slice(&all_probs)
+	probs := collections.to_slice(&all_probs)
 	if len(probs) > 0 {
 		for p in probs {
-			args := [1]format.Value{format.value(p)}
-			err_fmt(arena, "  FAIL: {}\n", args[:])
+			err_fmt(arena, "  FAIL: {}\n", p)
 		}
-		fargs := [1]format.Value{format.value(len(probs))}
-		err_fmt(arena, "modustool: check source_paths failed ({} problems)\n", fargs[:])
+		err_fmt(arena, "modustool: check source_paths failed ({} problems)\n", len(probs))
 		return false
 	}
 
-	ok_args := [3]format.Value{
-		format.value(total_spans),
-		format.value(len(doc_slice)),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] source_paths: {} spans across {} docs verified ({})\n", ok_args[:])
-	inv_args := [6]format.Value{
-		format.value(inv.src_fm),
-		format.value(inv.src_odin),
-		format.value(inv.src_asm),
-		format.value(inv.src_lex),
-		format.value(inv.tools_fm),
-		format.value(inv.tools_odin),
-	}
-	out_fmt(arena, "modustool: [INFO] inventory: src/ ({} .fm, {} .odin, {} .asm, {} module.lex) | tools/ ({} .fm, {} .odin)\n", inv_args[:])
+	out_fmt(arena, "modustool: [PASS] source_paths: {} spans across {} docs verified ({})\n", total_spans, len(doc_slice), format_duration_ms(arena, elapsed))
+	out_fmt(arena, "modustool: [INFO] inventory: src/ ({} .fm, {} .odin, {} .asm, {} module.lex) | tools/ ({} .fm, {} .odin)\n", inv.src_fm, inv.src_odin, inv.src_asm, inv.src_lex, inv.tools_fm, inv.tools_odin)
 	return true
 }
 
 @(private)
-collect_odin_files_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Dynamic_Array(string)) {
-	entries, ok := os.list_directory(arena, dir)
+collect_odin_files_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(string)) {
+	entries, ok := list_dir(arena, dir)
 	if !ok do return
 	for entry in entries {
 		if entry.name == ".git" || entry.name == "build" || strings.has_prefix(entry.name, ".") do continue
 		child := entry.name
 		if dir != "." {
-			joined, jok := path.join(arena, dir, entry.name)
+			joined, jok := join_path(arena, dir, entry.name)
 			if !jok do continue
 			child = joined
 		}
-		if entry.is_directory {
+		if entry.is_dir {
 			collect_odin_files_walk(arena, child, out)
 		} else if strings.has_suffix(entry.name, ".odin") {
-			_ = collections.array_append(out, child)
+			_ = collections.append(out, child)
 		}
 	}
 }
 
 run_check_zero_odin :: proc(arena: ^memory.Arena) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	found := collections.array_make(arena, string)
+	found := collections.array_make(string, 0, memory.arena_allocator(arena))
 	collect_odin_files_walk(arena, ".", &found)
-	slice := collections.array_slice(&found)
+	slice := collections.to_slice(&found)
 	elapsed := os.monotonic_nanoseconds() - t0
 	if len(slice) > 0 {
 		limit := len(slice)
 		if limit > 20 do limit = 20
 		for i in 0 ..< limit {
-			a := [1]format.Value{format.value(slice[i])}
-			err_fmt(arena, "  FAIL: forbidden .odin file present: {}\n", a[:])
+			err_fmt(arena, "  FAIL: forbidden .odin file present: {}\n", slice[i])
 		}
-		fa := [1]format.Value{format.value(len(slice))}
-		err_fmt(arena, "modustool: [FAIL] zero_odin: found {} .odin files in repository\n", fa[:])
+		err_fmt(arena, "modustool: [FAIL] zero_odin: found {} .odin files in repository\n", len(slice))
 		return false
 	}
-	oa := [1]format.Value{format.value(format_duration_ms(arena, elapsed))}
-	out_fmt(arena, "modustool: [PASS] zero_odin: 0 .odin files in repository ({})\n", oa[:])
+	out_fmt(arena, "modustool: [PASS] zero_odin: 0 .odin files in repository ({})\n", format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -1440,23 +1381,16 @@ run_check_modules_catalog :: proc(arena: ^memory.Arena) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	mods, err := discover_all_modules(arena)
 	if len(err) > 0 {
-		args := [1]format.Value{format.value(err)}
-		err_fmt(arena, "modustool: [FAIL] module catalog: {}\n", args[:])
+		err_fmt(arena, "modustool: [FAIL] module catalog: {}\n", err)
 		return false
 	}
 	_, max_lvl, lerr := compute_module_levels(arena, mods)
 	if len(lerr) > 0 {
-		args := [1]format.Value{format.value(lerr)}
-		err_fmt(arena, "modustool: [FAIL] module dependency levels: {}\n", args[:])
+		err_fmt(arena, "modustool: [FAIL] module dependency levels: {}\n", lerr)
 		return false
 	}
 	elapsed := os.monotonic_nanoseconds() - t0
-	args := [3]format.Value{
-		format.value(len(mods)),
-		format.value(max_lvl + 1),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] module_catalog: {} modules across {} dependency levels ({})\n", args[:])
+	out_fmt(arena, "modustool: [PASS] module_catalog: {} modules across {} dependency levels ({})\n", len(mods), max_lvl + 1, format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -1474,8 +1408,7 @@ cmd_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		ok8 := run_check_sbom(arena)
 		total := os.monotonic_nanoseconds() - t0
 		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 {
-			args := [1]format.Value{format.value(format_duration_ms(arena, total))}
-			out_fmt(arena, "modustool: all static checks passed in {}\n", args[:])
+			out_fmt(arena, "modustool: all static checks passed in {}\n", format_duration_ms(arena, total))
 			return EXIT_OK
 		}
 		return EXIT_FAILURE
@@ -1498,8 +1431,7 @@ cmd_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	case "sbom":
 		return EXIT_OK if run_check_sbom(arena, opts.out_path) else EXIT_FAILURE
 	case:
-		args := [1]format.Value{format.value(target)}
-		err_fmt(arena, "modustool: unknown check `{}` (expected changelog, roadmap, source_paths, catalog, zero_odin, library_imports, facts, sbom, or static)\n", args[:])
+		err_fmt(arena, "modustool: unknown check `{}` (expected changelog, roadmap, source_paths, catalog, zero_odin, library_imports, facts, sbom, or static)\n", target)
 		return EXIT_USAGE
 	}
 }

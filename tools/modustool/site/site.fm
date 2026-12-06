@@ -281,7 +281,7 @@ site_origin_words :: proc(source: Site_Measure_Source, record: Site_Measure_Reco
 // text of a link [text](address) with no link, because the address names a
 // file of the repository that the site does not have. Every other character
 // is escaped.
-site_inline :: proc(builder: ^strings.String_Builder, text: string) {
+site_inline :: proc(builder: ^strings.Builder, text: string) {
 	bold_open := false
 	index := 0
 	for index < len(text) {
@@ -333,7 +333,7 @@ site_inline_text :: proc(text: string) -> string {
 
 // site_plain writes a line of Markdown as escaped plain text, for an
 // attribute: the marks of code and bold go away.
-site_plain :: proc(builder: ^strings.String_Builder, text: string) {
+site_plain :: proc(builder: ^strings.Builder, text: string) {
 	without_code := rt.str_remove_all(text, "`")
 	without_bold := rt.str_remove_all(without_code, "**")
 	foundation.html_escape(builder, without_bold)

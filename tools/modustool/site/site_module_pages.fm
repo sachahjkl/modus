@@ -27,7 +27,7 @@ site_module_by_name :: proc(site: ^Site, name: string) -> (item: Site_Module, fo
 
 // site_module_link writes the name of a module as a link to its page, from
 // a page of the site.
-site_module_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page, name: string) {
+site_module_link :: proc(site: ^Site, b: ^strings.Builder, from_page, name: string) {
 	if item, found := site_module_by_name(site, name); found {
 		site_value_link(b, .Module, site_page_link(site, from_page, item.page), name, false)
 		return
@@ -39,7 +39,7 @@ site_module_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page, nam
 
 // site_module_list writes names of modules as a list of values, each a link
 // to the page of its module; "none" for no name.
-site_module_list :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, names: []string) {
+site_module_list :: proc(site: ^Site, b: ^strings.Builder, from_page: string, names: []string) {
 	if len(names) == 0 {
 		rt.sb_write(b, "none")
 		return
@@ -55,7 +55,7 @@ site_module_list :: proc(site: ^Site, b: ^strings.String_Builder, from_page: str
 
 // site_process_names_cell writes the names of a case of the root service,
 // each a link to the page of its module.
-site_process_names_cell :: proc(site: ^Site, b: ^strings.String_Builder, names: []string) {
+site_process_names_cell :: proc(site: ^Site, b: ^strings.Builder, names: []string) {
 	rt.sb_write(b, "<td>")
 	site_module_list(site, b, site_page_file(SITE_GRANTS_FOLDER), names)
 	rt.sb_write(b, "</td>")
@@ -92,7 +92,7 @@ Site_Floor_Part :: struct {
 	count: bool, // A count of slots, not a size.
 }
 
-site_module_pages_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Reference_Entry)) {
+site_module_pages_add :: proc(site: ^Site, entries: ^collections.Array(Site_Reference_Entry)) {
 	reference := &site.reference
 
 	modules_page := site_page_file(SITE_MODULES_FOLDER)
@@ -390,7 +390,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(S
 // build of the source of another module with settings of its own: "The
 // module kernel built with the setting ...", then the comment above its
 // description in its module.lex, which says why it exists.
-site_module_build_note :: proc(site: ^Site, b: ^strings.String_Builder, item: Site_Module) {
+site_module_build_note :: proc(site: ^Site, b: ^strings.Builder, item: Site_Module) {
 	same_source := ""
 	for other in site.reference.modules {
 		if other.build.name != item.build.name && other.build.source == item.build.source && len(other.build.defines) == 0 {
@@ -460,7 +460,7 @@ site_comment_above_module_description :: proc(text, name: string) -> string {
 // its parameters, its result, how it fails, and its line in the source. The
 // rules that give these facts are those of the build (describe.fm): no
 // fact is typed here.
-site_export_symbol_write :: proc(site: ^Site, b: ^strings.String_Builder, page, module_name: string, description: build.Source_Description, export: build.Export_Description) {
+site_export_symbol_write :: proc(site: ^Site, b: ^strings.Builder, page, module_name: string, description: build.Source_Description, export: build.Export_Description) {
 	facts := rt.arr_make(Site_Symbol_Fact)
 	if export.name == build.ENTRY_NAME {
 		rt.arr_push(&facts, Site_Symbol_Fact{label = "Form", html = site_text_html("The entry of the module: one parameter, an address, fixed by the contract.")})
@@ -506,7 +506,7 @@ SITE_TILE_ROWS :: 5
 SITE_TILE_ROW_WIDTH :: 1088 // A card on a wide page: the page without its padding and the padding of the card.
 SITE_TILE_LEAST :: 48
 
-site_tiles_write :: proc(site: ^Site, b: ^strings.String_Builder, page: string) {
+site_tiles_write :: proc(site: ^Site, b: ^strings.Builder, page: string) {
 	entries := rt.arr_make(Site_Image_Entry)
 	for entry in site.boot_image {
 		if !entry.resource {

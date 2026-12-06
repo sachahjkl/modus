@@ -395,27 +395,29 @@ test_formula_stamp_roundtrip_and_refusals :: proc(t: ^testing.T, arena: ^memory.
 }
 
 test_native_os_032857b_apis :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	cwd, cwd_ok := os.current_working_directory(arena)
-	testing.expect(t, cwd_ok && len(cwd) > 0)
+	cwd, cwd_err := os.working_directory(memory.arena_allocator(arena))
+	testing.expect(t, cwd_err == .None && len(cwd) > 0)
 	testing.expect(t, os.processor_count() >= 1)
 
 	tmp_dir :: "/tmp/modustool_fm_wave2_os_test"
 	_ = commands.remove_all(tmp_dir)
 	nested :: tmp_dir + "/a/b/c"
-	testing.expect(t, os.make_directory_all(nested))
-	testing.expect(t, os.is_directory(nested))
+	testing.expect(t, os.make_directory_all(nested) == .None)
+	testing.expect(t, os.is_dir(nested))
 	testing.expect(t, commands.write_text_file(nested + "/note.txt", "wave2"))
 
-	// Verify `os.run_process_capture_with_options` with working_directory override.
+	// Verify `os.process_run` with working_dir override.
 	env_args := [1]string{"MODUS_FM_WAVE2=ok"}
-	opts := os.Process_Options{working_directory = nested, extra_environment = env_args[:]}
-	ls_args := [1]string{"note.txt"}
-	proc_out, ran := os.run_process_capture_with_options(arena, "ls", ls_args[:], opts)
-	testing.expect(t, ran && proc_out.exit_code == 0)
+	ls_cmd := [2]string{"ls", "note.txt"}
+	proc_out, run_err := os.process_run(
+		os.Process_Desc{working_dir = nested, command = ls_cmd[:], env = env_args[:]},
+		memory.arena_allocator(arena),
+	)
+	testing.expect(t, run_err == .None && proc_out.exit_code == 0)
 	testing.expect(t, len(proc_out.stdout_bytes) >= len("note.txt"))
 
-	testing.expect(t, os.remove_tree(tmp_dir))
-	testing.expect(t, !os.path_exists(tmp_dir))
+	testing.expect(t, os.remove_all(tmp_dir) == .None)
+	testing.expect(t, !os.exists(tmp_dir))
 }
 
 test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Arena) {

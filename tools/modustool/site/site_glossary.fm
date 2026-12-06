@@ -5,7 +5,6 @@
 
 #import "build"
 #import "std:collections"
-#import "std:format"
 #import "std:sort"
 #import "std:strings"
 #import "foundation"
@@ -85,7 +84,7 @@ site_glossary_term_count_words :: proc(count: int) -> string {
 	case 1:
 		return "1 term"
 	}
-	return rt.fmt1("{} terms", format.value(count))
+	return rt.fmt1("{} terms", count)
 }
 
 // site_glossary_write writes the entries of one group: each term an entry
@@ -127,7 +126,7 @@ site_glossary_write :: proc(renderer: ^Site_Renderer, group: build.Glossary_Grou
 // site_glossary_avoided_write writes the words that a term replaces. A word
 // in code marks is code, the rest is text. No word links: these words name
 // what the system does not call its concept.
-site_glossary_avoided_write :: proc(b: ^strings.String_Builder, words: string) {
+site_glossary_avoided_write :: proc(b: ^strings.Builder, words: string) {
 	rest := words
 	for {
 		open := rt.str_index_byte(rest, '`')
@@ -353,11 +352,11 @@ site_glossary_pages_add :: proc(site: ^Site) -> Site_Reference_Entry {
 			rt.sb_write(&b, "</a>\n")
 		}
 		rt.sb_write(&b, "</nav>\n")
-		description := site_description_cut(rt.fmt3("The group {} of the glossary of {}: {}, each with its definition, what it is for, how it differs from the word of other systems, and the words that it replaces.", format.value(group.name), format.value(SITE_SYSTEM_NAME), format.value(site_glossary_term_count_words(len(group.terms)))))
-		site_page_add(site, Site_Page{path = path, title = rt.fmt2("{}: {}", format.value(title), format.value(group.name)), description = description, section = .Reference, crumbs = rt.arr_slice(&group_crumbs), body = rt.sb_str(&b), sources = site_sources(group.file), layout = .Documentation})
+		description := site_description_cut(rt.fmt3("The group {} of the glossary of {}: {}, each with its definition, what it is for, how it differs from the word of other systems, and the words that it replaces.", group.name, SITE_SYSTEM_NAME, site_glossary_term_count_words(len(group.terms))))
+		site_page_add(site, Site_Page{path = path, title = rt.fmt2("{}: {}", title, group.name), description = description, section = .Reference, crumbs = rt.arr_slice(&group_crumbs), body = rt.sb_str(&b), sources = site_sources(group.file), layout = .Documentation})
 	}
 
-	description := site_description_cut(rt.fmt3("The {} terms of {} from A to Z: each term with its group and a link to its entry on the page of one of the {} groups.", format.value(term_count), format.value(SITE_SYSTEM_NAME), format.value(len(glossary.groups))))
+	description := site_description_cut(rt.fmt3("The {} terms of {} from A to Z: each term with its group and a link to its entry on the page of one of the {} groups.", term_count, SITE_SYSTEM_NAME, len(glossary.groups)))
 	site_page_add(site, Site_Page{path = index_page, title = title, description = description, section = .Reference, crumbs = site_crumbs(.Reference), body = site_glossary_index_write(site, index_page), sources = site_sources(build.GLOSSARY_INDEX_FILE), layout = .Documentation, script = SITE_GLOSSARY_SCRIPT})
 	return Site_Reference_Entry{path = index_page, title = title, what = "Each term of the project: its definition, what it is for, and how it works. A term on another page links here.", source = build.GLOSSARY_INDEX_FILE, count = term_count, kind = .Term}
 }
@@ -367,16 +366,16 @@ site_glossary_pages_add :: proc(site: ^Site) -> Site_Reference_Entry {
 // SITE_GLOSSARY_PAGE_BYTE_LIMIT bytes; the index has one row for each term,
 // with the anchor of the term and the page of its group; and the page of
 // the group has the entry at the same anchor.
-site_glossary_problems :: proc(site: ^Site, written: ^collections.Hash_Map(string, string)) -> []string {
+site_glossary_problems :: proc(site: ^Site, written: ^collections.Map(string, string)) -> []string {
 	problems := rt.arr_make(string)
 	for path in site_glossary_page_paths(site.glossary) {
 		html, found := rt.map_str_get(written, path)
 		if !found {
-			rt.arr_push(&problems, rt.fmt1("{}: a page of the glossary that the command does not write", format.value(path)))
+			rt.arr_push(&problems, rt.fmt1("{}: a page of the glossary that the command does not write", path))
 			continue
 		}
 		if len(html) > SITE_GLOSSARY_PAGE_BYTE_LIMIT {
-			rt.arr_push(&problems, rt.fmt3("{}: {} bytes; a page of the glossary has at most {}", format.value(path), format.value(len(html)), format.value(SITE_GLOSSARY_PAGE_BYTE_LIMIT)))
+			rt.arr_push(&problems, rt.fmt3("{}: {} bytes; a page of the glossary has at most {}", path, len(html), SITE_GLOSSARY_PAGE_BYTE_LIMIT))
 		}
 	}
 	index_page := site_page_file(SITE_GLOSSARY_FOLDER)
@@ -386,16 +385,16 @@ site_glossary_problems :: proc(site: ^Site, written: ^collections.Hash_Map(strin
 		group_html, _ := rt.map_str_get(written, group_page)
 		group_link := site_page_link(site, index_page, group_page)
 		for term in group.terms {
-			id_attribute := rt.fmt1(" id=\"{}\"", format.value(term.id))
+			id_attribute := rt.fmt1(" id=\"{}\"", term.id)
 			if count := rt.str_count(index_html, id_attribute); count != 1 {
-				rt.arr_push(&problems, rt.fmt3("{}: {} elements with the id {}; the index has one row for each term", format.value(index_page), format.value(count), format.value(term.id)))
+				rt.arr_push(&problems, rt.fmt3("{}: {} elements with the id {}; the index has one row for each term", index_page, count, term.id))
 			}
-			row := rt.fmt3("<li id=\"{}\"><a href=\"{}#{}\">", format.value(term.id), format.value(group_link), format.value(term.id))
+			row := rt.fmt3("<li id=\"{}\"><a href=\"{}#{}\">", term.id, group_link, term.id)
 			if !rt.str_contains(index_html, row) {
-				rt.arr_push(&problems, rt.fmt4("{}: the row of the term {} does not link to its entry on the page of its group, {}#{}", format.value(index_page), format.value(site_diagram_quote(term.name)), format.value(group_link), format.value(term.id)))
+				rt.arr_push(&problems, rt.fmt4("{}: the row of the term {} does not link to its entry on the page of its group, {}#{}", index_page, site_diagram_quote(term.name), group_link, term.id))
 			}
 			if count := rt.str_count(group_html, id_attribute); count != 1 {
-				rt.arr_push(&problems, rt.fmt4("{}: {} elements with the id {}; the page of the group {} has the entry of each of its terms once", format.value(group_page), format.value(count), format.value(term.id), format.value(site_diagram_quote(group.name))))
+				rt.arr_push(&problems, rt.fmt4("{}: {} elements with the id {}; the page of the group {} has the entry of each of its terms once", group_page, count, term.id, site_diagram_quote(group.name)))
 			}
 		}
 	}

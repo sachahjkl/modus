@@ -34,17 +34,17 @@ committed_pages :: proc(arenas: ^Document_Arenas) -> (pages: u64) {
 
 @(private = "file")
 page_of :: proc(arena: ^memory.Arena, paragraphs: int) -> string {
-	builder := strings.builder_make(arena)
-	strings.builder_reserve(&builder, 64 + paragraphs * 64)
-	strings.builder_append_string(&builder, "<style>p { margin: 2px } .x { color: red }</style>")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&builder, 64 + paragraphs * 64)
+	_, _ = strings.builder_write_string(&builder, "<style>p { margin: 2px } .x { color: red }</style>")
 	for index in 0 ..< paragraphs {
-		strings.builder_append_string(&builder, "<p class=x id=p")
-		strings.builder_append_int(&builder, i64(index))
-		strings.builder_append_string(&builder, ">a paragraph of text ")
-		strings.builder_append_int(&builder, i64(index))
-		strings.builder_append_string(&builder, "</p>")
+		_, _ = strings.builder_write_string(&builder, "<p class=x id=p")
+		_, _ = strings.builder_write_i64(&builder, i64(index))
+		_, _ = strings.builder_write_string(&builder, ">a paragraph of text ")
+		_, _ = strings.builder_write_i64(&builder, i64(index))
+		_, _ = strings.builder_write_string(&builder, "</p>")
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(private = "file")

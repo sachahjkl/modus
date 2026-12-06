@@ -217,33 +217,33 @@ standard_lz4_wire_vectors_and_overlapping_offsets :: proc(t: ^testing.T) {
 			//   sequence 2: 1 final literal '!'
 			arena_backing: [512]u8
 			arena := memory.arena_make(arena_backing[:])
-			stream := collections.array_make(&arena, u8)
+			stream := collections.array_make(u8, 0, memory.arena_allocator(&arena))
 			lit_nib := u8(min(offset, 15))
 			mat_nib := u8(min(extra_len, 15))
-			collections.array_append(&stream, (lit_nib << 4) | mat_nib)
+			_ = collections.append(&stream, (lit_nib << 4) | mat_nib)
 			if offset >= 15 {
 				rem := offset - 15
 				for rem >= 255 {
-					collections.array_append(&stream, u8(255))
+					_ = collections.append(&stream, u8(255))
 					rem -= 255
 				}
-				collections.array_append(&stream, u8(rem))
+				_ = collections.append(&stream, u8(rem))
 			}
 			for i in 0 ..< offset {
-				collections.array_append(&stream, u8('A' + i))
+				_ = collections.append(&stream, u8('A' + i))
 			}
-			collections.array_append(&stream, u8(offset & 0xFF))
-			collections.array_append(&stream, u8((offset >> 8) & 0xFF))
+			_ = collections.append(&stream, u8(offset & 0xFF))
+			_ = collections.append(&stream, u8((offset >> 8) & 0xFF))
 			if extra_len >= 15 {
 				rem := extra_len - 15
 				for rem >= 255 {
-					collections.array_append(&stream, u8(255))
+					_ = collections.append(&stream, u8(255))
 					rem -= 255
 				}
-				collections.array_append(&stream, u8(rem))
+				_ = collections.append(&stream, u8(rem))
 			}
-			collections.array_append(&stream, u8(0x10))
-			collections.array_append(&stream, u8('!'))
+			_ = collections.append(&stream, u8(0x10))
+			_ = collections.append(&stream, u8('!'))
 
 			total_expected := offset + match_len + 1
 			fast_out := alloc_zero_bytes(total_expected)
@@ -251,8 +251,8 @@ standard_lz4_wire_vectors_and_overlapping_offsets :: proc(t: ^testing.T) {
 			defer free_bytes(fast_out)
 			defer free_bytes(ref_out)
 
-			w_f, r_f := decompress_block(collections.array_slice(&stream), fast_out)
-			w_r, r_r := decompress_block_reference(collections.array_slice(&stream), ref_out)
+			w_f, r_f := decompress_block(collections.to_slice(&stream), fast_out)
+			w_r, r_r := decompress_block_reference(collections.to_slice(&stream), ref_out)
 			testing.expect_value(t, r_f, Refusal.None)
 			testing.expect_value(t, r_r, Refusal.None)
 			testing.expect_value(t, w_f, total_expected)

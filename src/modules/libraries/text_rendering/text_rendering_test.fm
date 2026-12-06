@@ -744,7 +744,7 @@ stack_used_by :: #force_no_inline proc(call: ^Stack_Call) -> int {
 // development shell names.
 @(private = "file")
 vector_font_source :: proc(t: ^testing.T, arena: ^memory.Arena, name: string) -> []u8 {
-	sources, found := os.environment_get(arena, "VECTOR_FONT_SOURCES")
+	sources, found := os.lookup_env("VECTOR_FONT_SOURCES", memory.arena_allocator(arena))
 	testing.expect(t, found && len(sources) > 0, "VECTOR_FONT_SOURCES is set: run the tests in the development shell")
 	if !found do return nil
 	rest := sources
@@ -753,8 +753,8 @@ vector_font_source :: proc(t: ^testing.T, arena: ^memory.Arena, name: string) ->
 		rest = has_more ? after : ""
 		if len(item) > len(name) && strings.has_prefix(item, name) && item[len(name)] == '=' {
 			path := item[len(name) + 1:]
-			bytes, read_ok := os.read_entire_file(arena, path)
-			if testing.expect(t, read_ok, "vector font source can be read") {
+			bytes, read_err := os.read_entire_file(path, memory.arena_allocator(arena))
+			if testing.expect(t, read_err == .None, "vector font source can be read") {
 				return bytes
 			}
 		}
@@ -854,7 +854,7 @@ process_test_fonts_open :: proc(t: ^testing.T, fonts: ^Process_Test_Fonts) -> (s
 	if !slab_ok do return false
 	fonts.slab = slab
 	fonts.arena = memory.arena_make(slab)
-	sources, found := os.environment_get(&fonts.arena, "SCRIPT_FONT_SOURCES")
+	sources, found := os.lookup_env("SCRIPT_FONT_SOURCES", memory.arena_allocator(&fonts.arena))
 	testing.expect(t, found && len(sources) > 0, "SCRIPT_FONT_SOURCES is set: run the tests in the development shell or in the check of the flake")
 	if !found do return false
 	script_count := 0
@@ -867,7 +867,7 @@ process_test_fonts_open :: proc(t: ^testing.T, fonts: ^Process_Test_Fonts) -> (s
 			rest = has_more ? after : ""
 			if len(item) > len(name) && strings.has_prefix(item, name) && item[len(name)] == '=' {
 				path := item[len(name) + 1:]
-				if bytes, read_ok := os.read_entire_file(&fonts.arena, path); read_ok {
+				if bytes, read_err := os.read_entire_file(path, memory.arena_allocator(&fonts.arena)); read_err == .None {
 					fonts.inputs[fonts.input_count] = font_outlines.Font_Input{name, bytes}
 					fonts.input_count += 1
 				}

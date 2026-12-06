@@ -122,9 +122,7 @@ coverage_is_the_area :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, worst < 0.0005, "convex polygon coverage error must stay below 0.0005")
 	line_buf: [256]u8
-	line_arena := memory.arena_make(line_buf[:])
-	args := [1]format.Value{format.value(worst)}
-	if line, fmt_ok := format.format_arena(&line_arena, "vector_font: the coverage of a convex polygon differs from its area by at most {0:.6f} of the area\n", args[:]); fmt_ok {
+	if line, fmt_err := format.to_buffer(line_buf[:], "vector_font: the coverage of a convex polygon differs from its area by at most {0:.6f} of the area\n", worst); fmt_err == .None {
 		_ = os.write_standard_output(line)
 	}
 }
@@ -193,9 +191,7 @@ filters_measured :: proc(t: ^testing.T) {
 				peak = max(peak, int(value))
 			}
 		}
-		line_arena := memory.arena_make(line_buf[:])
-		args := [4]format.Value{format.value(int(filter)), format.value(fringe), format.value(spread / 3), format.value(peak)}
-		if line, fmt_ok := format.format_arena(&line_arena, "vector_font: filter {0}: fringe {1} of 255, {2} thirds with ink for a stem of 3 thirds, peak {3}\n", args[:]); fmt_ok {
+		if line, fmt_err := format.to_buffer(line_buf[:], "vector_font: filter {0}: fringe {1} of 255, {2} thirds with ink for a stem of 3 thirds, peak {3}\n", int(filter), fringe, spread / 3, peak); fmt_err == .None {
 			_ = os.write_standard_output(line)
 		}
 	}
@@ -273,9 +269,7 @@ golden_cells_of_a_candidate :: proc(t: ^testing.T) {
 	testing.expect(t, changed[0] == GOLDEN_HASHES[0] && changed[1] != GOLDEN_HASHES[1] && changed[2] == GOLDEN_HASHES[2], "one word of g at scale 2 changes the hash of the scale 2 only")
 	hashes := golden_hashes_of(t, bytes)
 	line_buf: [256]u8
-	line_arena := memory.arena_make(line_buf[:])
-	args := [3]format.Value{format.value(hashes[0]), format.value(hashes[1]), format.value(hashes[2])}
-	if line, fmt_ok := format.format_arena(&line_arena, "vector_font: the cells of jetbrains_mono, the hashes of its scales {0:016x} {1:016x} {2:016x}\n", args[:]); fmt_ok {
+	if line, fmt_err := format.to_buffer(line_buf[:], "vector_font: the cells of jetbrains_mono, the hashes of its scales {0:016x} {1:016x} {2:016x}\n", hashes[0], hashes[1], hashes[2]); fmt_err == .None {
 		_ = os.write_standard_output(line)
 	}
 	testing.expect_value(t, hashes, GOLDEN_HASHES)

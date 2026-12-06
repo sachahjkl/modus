@@ -84,9 +84,8 @@ the_measures_of_a_fill_on_a_photo :: proc(t: ^testing.T) {
 	testing.expect(t, fill_outcome == .Done && outcome == .Kept && undone)
 	pixels := (box.right - box.left) * (box.bottom - box.top)
 	buf: [512]u8
-	args := [6]format.Value{format.value(pixels), format.value(copied), format.value(filled), format.value(fill_mem.peak), format.value(recorded), format.value(undo_time)}
-	if written, ok := format.format_slice(buf[:], "measure: a fill of {} pixels of a photo of 6000 x 4000: copy before {}ns, fill {}ns ({} spans at most), record {}ns, undo {}ns\n", args[:]); ok {
-		_ = os.write_standard_output(transmute(string)written)
+	if written, err := format.to_buffer(buf[:], "measure: a fill of {} pixels of a photo of 6000 x 4000: copy before {}ns, fill {}ns ({} spans at most), record {}ns, undo {}ns\n", pixels, copied, filled, fill_mem.peak, recorded, undo_time); err == .None {
+		_ = os.write_standard_output(written)
 	}
 }
 
@@ -116,9 +115,8 @@ the_measures_of_a_fill_of_a_maze :: proc(t: ^testing.T) {
 	filled := os.monotonic_nanoseconds() - start
 	testing.expect_value(t, outcome, Fill_Outcome.Done)
 	buf: [512]u8
-	args := [3]format.Value{format.value(filled), format.value(fill_mem.peak), format.value(fill_mem.peak * size_of(Fill_Span))}
-	if written, ok := format.format_slice(buf[:], "measure: a fill of a maze of 6000 x 4000: {}ns, {} spans at most ({} bytes)\n", args[:]); ok {
-		_ = os.write_standard_output(transmute(string)written)
+	if written, err := format.to_buffer(buf[:], "measure: a fill of a maze of 6000 x 4000: {}ns, {} spans at most ({} bytes)\n", filled, fill_mem.peak, fill_mem.peak * size_of(Fill_Span)); err == .None {
+		_ = os.write_standard_output(written)
 	}
 }
 
@@ -153,9 +151,8 @@ the_measures_of_a_stroke_start :: proc(t: ^testing.T) {
 	segment_draw(&photo, 3100, 2100, 3101, 2100, 21, 0x00FF00)
 	tiles := os.monotonic_nanoseconds() - start
 	buf: [512]u8
-	args := [3]format.Value{format.value(whole), format.value(tiles), format.value(copy_before.copied)}
-	if written, ok := format.format_slice(buf[:], "measure: the start of a stroke of 21 pixels on a photo of 6000 x 4000: {}ns with the copy of the picture, {}ns with the copy of {} tiles\n", args[:]); ok {
-		_ = os.write_standard_output(transmute(string)written)
+	if written, err := format.to_buffer(buf[:], "measure: the start of a stroke of 21 pixels on a photo of 6000 x 4000: {}ns with the copy of the picture, {}ns with the copy of {} tiles\n", whole, tiles, copy_before.copied); err == .None {
+		_ = os.write_standard_output(written)
 	}
 }
 

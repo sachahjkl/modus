@@ -2,7 +2,6 @@
 // robot prompt section for the Lex guide on `modus.systems`.
 #module site
 
-#import "std:format"
 #import "foundation"
 #import "rt"
 
@@ -20,7 +19,7 @@ site_lex_skill_url :: proc(address: string) -> string {
 
 // site_lex_agent_prompt gives the copyable agent prompt pointing to `SKILL.md`.
 site_lex_agent_prompt :: proc(address: string) -> string {
-	return rt.fmt1("Read {} before writing or editing Lex code or .lex files.", format.value(site_lex_skill_url(address)))
+	return rt.fmt1("Read {} before writing or editing Lex code or .lex files.", site_lex_skill_url(address))
 }
 
 // site_lex_skill_markdown generates the concise, self-contained Lex `SKILL.md`

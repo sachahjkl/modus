@@ -196,18 +196,20 @@ the_dead_keys_of_the_layout_of_france :: proc(t: ^testing.T) {
 		state: Dead_Key_State
 		backing: [128]u8
 		arena := memory.arena_make(backing[:])
-		builder := strings.builder_make(&arena)
+		builder := strings.builder_make(0, memory.arena_allocator(&arena))
 		for key in item.keys {
 			modifier_key := key.code == SCAN_LEFT_SHIFT || key.code == SCAN_RIGHT_ALT
 			accent_alone, character := key_press(&state, .French, key.held, key.code, modifier_key)
 			if accent_alone != 0 {
-				testing.expect(t, strings.builder_append_rune(&builder, u32(accent_alone)), "append accent_alone")
+				_, werr1 := strings.builder_write_rune(&builder, accent_alone)
+				testing.expect(t, werr1 == .None, "append accent_alone")
 			}
 			if character != 0 {
-				testing.expect(t, strings.builder_append_rune(&builder, u32(character)), "append character")
+				_, werr2 := strings.builder_write_rune(&builder, character)
+				testing.expect(t, werr2 == .None, "append character")
 			}
 		}
-		text := strings.builder_to_string(&builder)
+		text := strings.to_string(&builder)
 		testing.expect(t, text == item.expected, "dead key text mismatch")
 		testing.expect(t, state.accent == item.waiting, "waiting accent mismatch")
 		testing.expect_value(t, key_records_needed(&state), item.waiting != .None ? 2 : 1)

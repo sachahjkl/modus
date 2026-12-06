@@ -12,40 +12,40 @@ _rt :: #import "base:runtime"
 // the problem that it expects.
 
 @(private = "file")
-append_bytes :: proc(dst: ^collections.Dynamic_Array(u8), src: []u8) {
+append_bytes :: proc(dst: ^collections.Array(u8), src: []u8) {
 	for b in src {
-		_ = collections.array_append(dst, b)
+		_ = collections.append(dst, b)
 	}
 }
 
 // cff_index_bytes writes an INDEX of the items, with offsets of one byte.
 @(private = "file")
 cff_index_bytes :: proc(arena: ^memory.Arena, items: [][]u8, version: int) -> []u8 {
-	bytes := collections.array_make(arena, u8)
+	bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	count := len(items)
 	if version == 2 {
-		_ = collections.array_append(&bytes, u8(count >> 24))
-		_ = collections.array_append(&bytes, u8(count >> 16))
-		_ = collections.array_append(&bytes, u8(count >> 8))
-		_ = collections.array_append(&bytes, u8(count))
+		_ = collections.append(&bytes, u8(count >> 24))
+		_ = collections.append(&bytes, u8(count >> 16))
+		_ = collections.append(&bytes, u8(count >> 8))
+		_ = collections.append(&bytes, u8(count))
 	} else {
-		_ = collections.array_append(&bytes, u8(count >> 8))
-		_ = collections.array_append(&bytes, u8(count))
+		_ = collections.append(&bytes, u8(count >> 8))
+		_ = collections.append(&bytes, u8(count))
 	}
 	if count == 0 {
-		return collections.array_slice(&bytes)
+		return collections.to_slice(&bytes)
 	}
-	_ = collections.array_append(&bytes, 1)
+	_ = collections.append(&bytes, 1)
 	offset := 1
-	_ = collections.array_append(&bytes, u8(offset))
+	_ = collections.append(&bytes, u8(offset))
 	for item in items {
 		offset += len(item)
-		_ = collections.array_append(&bytes, u8(offset))
+		_ = collections.append(&bytes, u8(offset))
 	}
 	for item in items {
 		append_bytes(&bytes, item)
 	}
-	return collections.array_slice(&bytes)
+	return collections.to_slice(&bytes)
 }
 
 // A font whose CFF table is the bytes given, for a run of a charstring.
@@ -119,14 +119,14 @@ cff_a_charstring_runs_a_bounded_count_of_steps :: proc(t: ^testing.T) {
 	backing := ([^]u8)(_rt.heap_alloc(512 * 1024))[:512 * 1024]
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
-	long := collections.array_make(&arena, u8)
-	_ = collections.array_reserve(&long, (CFF_STEP_LIMIT / 3 + 2) * 3)
+	long := collections.array_make(u8, 0, memory.arena_allocator(&arena))
+	_ = collections.reserve(&long, (CFF_STEP_LIMIT / 3 + 2) * 3)
 	for _ in 0 ..< CFF_STEP_LIMIT / 3 + 2 {
-		_ = collections.array_append(&long, 139)
-		_ = collections.array_append(&long, 139)
-		_ = collections.array_append(&long, 1) // 0 0 hstem
+		_ = collections.append(&long, 139)
+		_ = collections.append(&long, 139)
+		_ = collections.append(&long, 1) // 0 0 hstem
 	}
-	long_slice := collections.array_slice(&long)
+	long_slice := collections.to_slice(&long)
 	testing.expect_value(t, cff_test_run(&font, long_slice), Font_Problem.Composite_Too_Deep)
 	short := long_slice[:3 * 100]
 	testing.expect_value(t, cff_test_run(&font, short), Font_Problem.None)
@@ -207,12 +207,12 @@ cff_fd_select_past_the_font_dictionaries :: proc(t: ^testing.T) {
 // variation data.
 @(private = "file")
 cff2_table :: proc(arena: ^memory.Arena, dictionaries, variation_data: int) -> []u8 {
-	offset_operand :: proc(bytes: ^collections.Dynamic_Array(u8), value: int) {
-		_ = collections.array_append(bytes, 29)
-		_ = collections.array_append(bytes, u8(value >> 24))
-		_ = collections.array_append(bytes, u8(value >> 16))
-		_ = collections.array_append(bytes, u8(value >> 8))
-		_ = collections.array_append(bytes, u8(value))
+	offset_operand :: proc(bytes: ^collections.Array(u8), value: int) {
+		_ = collections.append(bytes, 29)
+		_ = collections.append(bytes, u8(value >> 24))
+		_ = collections.append(bytes, u8(value >> 16))
+		_ = collections.append(bytes, u8(value >> 8))
+		_ = collections.append(bytes, u8(value))
 	}
 	top_length := 5 + 1 + 5 + 2 + 5 + 1
 	header := 5
@@ -223,18 +223,18 @@ cff2_table :: proc(arena: ^memory.Arena, dictionaries, variation_data: int) -> [
 	cs_items := [1][]u8{one_cs[:]}
 	char_strings := cff_index_bytes(arena, cs_items[:], 2)
 	fd_array_at := char_strings_at + len(char_strings)
-	fd_array := collections.array_make(arena, u8)
-	_ = collections.array_append(&fd_array, u8(dictionaries >> 24))
-	_ = collections.array_append(&fd_array, u8(dictionaries >> 16))
-	_ = collections.array_append(&fd_array, u8(dictionaries >> 8))
-	_ = collections.array_append(&fd_array, u8(dictionaries))
-	_ = collections.array_append(&fd_array, 1)
+	fd_array := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	_ = collections.append(&fd_array, u8(dictionaries >> 24))
+	_ = collections.append(&fd_array, u8(dictionaries >> 16))
+	_ = collections.append(&fd_array, u8(dictionaries >> 8))
+	_ = collections.append(&fd_array, u8(dictionaries))
+	_ = collections.append(&fd_array, 1)
 	for _ in 0 ..= dictionaries {
-		_ = collections.array_append(&fd_array, 1)
+		_ = collections.append(&fd_array, 1)
 	}
-	fd_array_slice := collections.array_slice(&fd_array)
+	fd_array_slice := collections.to_slice(&fd_array)
 	store_at := fd_array_at + len(fd_array_slice)
-	store := collections.array_make(arena, u8)
+	store := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	// The length, then the item variation store: format 1, the offset of
 	// the region list, the count of item variation data and their offsets.
 	data_at := 2 + 8 + 4 * variation_data
@@ -242,29 +242,29 @@ cff2_table :: proc(arena: ^memory.Arena, dictionaries, variation_data: int) -> [
 	append_bytes(&store, store_head[:])
 	for _ in 0 ..< variation_data {
 		offset := data_at - 2
-		_ = collections.array_append(&store, u8(offset >> 24))
-		_ = collections.array_append(&store, u8(offset >> 16))
-		_ = collections.array_append(&store, u8(offset >> 8))
-		_ = collections.array_append(&store, u8(offset))
+		_ = collections.append(&store, u8(offset >> 24))
+		_ = collections.append(&store, u8(offset >> 16))
+		_ = collections.append(&store, u8(offset >> 8))
+		_ = collections.append(&store, u8(offset))
 	}
 	store_tail := [8]u8{0, 0, 0, 0, 0, 1, 0, 0}
 	append_bytes(&store, store_tail[:])
-	store_slice := collections.array_slice(&store)
-	bytes := collections.array_make(arena, u8)
+	store_slice := collections.to_slice(&store)
+	bytes := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	bytes_head := [5]u8{2, 0, u8(header), u8(top_length >> 8), u8(top_length)}
 	append_bytes(&bytes, bytes_head[:])
 	offset_operand(&bytes, char_strings_at)
-	_ = collections.array_append(&bytes, 17)
+	_ = collections.append(&bytes, 17)
 	offset_operand(&bytes, fd_array_at)
-	_ = collections.array_append(&bytes, 12)
-	_ = collections.array_append(&bytes, 36)
+	_ = collections.append(&bytes, 12)
+	_ = collections.append(&bytes, 36)
 	offset_operand(&bytes, store_at)
-	_ = collections.array_append(&bytes, 24)
+	_ = collections.append(&bytes, 24)
 	append_bytes(&bytes, global)
 	append_bytes(&bytes, char_strings)
 	append_bytes(&bytes, fd_array_slice)
 	append_bytes(&bytes, store_slice)
-	return collections.array_slice(&bytes)
+	return collections.to_slice(&bytes)
 }
 
 // The bounds of the open of a table CFF2: 64 font dictionaries and 64 item

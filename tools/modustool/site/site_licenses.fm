@@ -8,7 +8,6 @@
 #import "build"
 #import "checks"
 #import "std:collections"
-#import "std:format"
 #import "foundation"
 info :: #import "modus:contract/boot_info"
 #import "modus:contract/format_header"
@@ -75,8 +74,8 @@ Site_Flake_Fetcher :: struct {
 Site_Flake :: struct {
 	build_tools:      []string,
 	unfree_allowed:   string,
-	fetchers:         collections.Hash_Map(string, Site_Flake_Fetcher),
-	font_sources:     collections.Hash_Map(string, Site_Flake_Source),
+	fetchers:         collections.Map(string, Site_Flake_Fetcher),
+	font_sources:     collections.Map(string, Site_Flake_Source),
 	firmware_package: string,
 	spleen_package:   string,
 }
@@ -466,7 +465,7 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		}
 	}
 	crypto := Site_License_Row {
-		what          = rt.fmt1("Cryptography taken from Odin's core:crypto ({} files)", format.value(taken)),
+		what          = rt.fmt1("Cryptography taken from Odin's core:crypto ({} files)", taken),
 		place         = foundation.CRYPTOGRAPHY_FOLDER,
 		license       = rt.str_contains(odin_license_text, "(zlib)") ? "Zlib" : SITE_NOT_RECORDED,
 		author        = checks.line_after(odin_license_text, "Copyright "),
@@ -522,7 +521,7 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 			license        = site_spdx(credit.license),
 			author         = credit.author,
 			author_address = credit.address,
-			version        = rt.fmt4("a crop of {} x {} pixels of the source, reduced to {} x {}", format.value(resources.HALL_OF_FAME_SOURCE_WIDTH), format.value(resources.HALL_OF_FAME_SOURCE_HEIGHT), format.value(resources.HALL_OF_FAME_PORTRAIT_WIDTH), format.value(resources.HALL_OF_FAME_PORTRAIT_HEIGHT)),
+			version        = rt.fmt4("a crop of {} x {} pixels of the source, reduced to {} x {}", resources.HALL_OF_FAME_SOURCE_WIDTH, resources.HALL_OF_FAME_SOURCE_HEIGHT, resources.HALL_OF_FAME_PORTRAIT_WIDTH, resources.HALL_OF_FAME_PORTRAIT_HEIGHT),
 			in_boot_image  = in_image(boot_image, "hall_of_fame"),
 		})
 	}

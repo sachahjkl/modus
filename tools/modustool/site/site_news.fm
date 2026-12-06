@@ -6,7 +6,6 @@
 
 #import "build"
 #import "checks"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "resources"
@@ -117,7 +116,7 @@ site_news_lead :: proc(entry: checks.News_Entry) -> string {
 
 // site_news_meta writes the line under the title of an entry: its kind, its
 // date, its release and its guide.
-site_news_meta :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, entry: checks.News_Entry, with_links: bool) {
+site_news_meta :: proc(site: ^Site, b: ^strings.Builder, from_page: string, entry: checks.News_Entry, with_links: bool) {
 	rt.sb_write(b, "<p class=\"news-meta\"><span class=\"news-kind\">")
 	rt.sb_write(b, checks.news_kind_names[entry.kind])
 	rt.sb_write(b, "</span> <time datetime=\"")
@@ -159,7 +158,7 @@ site_news_meta :: proc(site: ^Site, b: ^strings.String_Builder, from_page: strin
 }
 
 // site_news_picture writes the picture of an entry, as a link to its file.
-site_news_picture :: proc(b: ^strings.String_Builder, from_page: string, item: Site_News, class: string) {
+site_news_picture :: proc(b: ^strings.Builder, from_page: string, item: Site_News, class: string) {
 	if item.picture == "" {
 		return
 	}
@@ -191,7 +190,7 @@ site_film_size_text :: proc(bytes: int) -> string {
 // width and the height of the film keep its room on the page before any
 // byte of it came. The picture inside the element is for a browser with no
 // video element, and the caption links to the file for each reader.
-site_news_film :: proc(b: ^strings.String_Builder, from_page: string, item: Site_News) {
+site_news_film :: proc(b: ^strings.Builder, from_page: string, item: Site_News) {
 	if item.film == "" {
 		return
 	}
@@ -232,7 +231,7 @@ site_news_film :: proc(b: ^strings.String_Builder, from_page: string, item: Site
 // the first page would each ask for a part of their file. So the card
 // shows the picture, with a mark that says in a word that the entry has a
 // film, and the picture links to the entry, where the film is.
-site_news_film_card_picture :: proc(b: ^strings.String_Builder, from_page: string, item: Site_News, entry_link: string) {
+site_news_film_card_picture :: proc(b: ^strings.Builder, from_page: string, item: Site_News, entry_link: string) {
 	rt.sb_write(b, "<figure class=\"news-card-picture\"><a class=\"film-link\" href=\"")
 	rt.sb_write(b, entry_link)
 	rt.sb_write(b, "\"><img src=\"")
@@ -318,13 +317,13 @@ site_news_add :: proc(site: ^Site) {
 		rt.sb_write(&b, "</code></a>.</p>\n</article>\n")
 	}
 	newest := site.news[0].entry
-	description := rt.fmt3("What a reader can now see or use in {}, newest first: {} dated reports, the newest on {}.", format.value(SITE_SYSTEM_NAME), format.value(len(site.news)), format.value(newest.date))
+	description := rt.fmt3("What a reader can now see or use in {}, newest first: {} dated reports, the newest on {}.", SITE_SYSTEM_NAME, len(site.news), newest.date)
 	site_page_add(site, Site_Page{path = path, title = "News", description = site_description_cut(description), section = .News, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = rt.arr_slice(&sources)})
 }
 
 // site_news_home writes the newest entries on the home: the door to the
 // page of the news.
-site_news_home :: proc(site: ^Site, b: ^strings.String_Builder) {
+site_news_home :: proc(site: ^Site, b: ^strings.Builder) {
 	if len(site.news) == 0 {
 		return
 	}
@@ -365,7 +364,7 @@ site_news_home :: proc(site: ^Site, b: ^strings.String_Builder) {
 
 // site_news_of_release writes, under a release on the page of the
 // releases, the entries that name it.
-site_news_of_release :: proc(site: ^Site, b: ^strings.String_Builder, from_page, release_number: string) {
+site_news_of_release :: proc(site: ^Site, b: ^strings.Builder, from_page, release_number: string) {
 	count := 0
 	for item in site.news {
 		if item.entry.release != release_number {
@@ -414,7 +413,7 @@ site_feed_page_address :: proc(site: ^Site, target: string) -> string {
 }
 
 // site_xml_escape writes a text for XML: the five characters of markup.
-site_xml_escape :: proc(b: ^strings.String_Builder, text: string) {
+site_xml_escape :: proc(b: ^strings.Builder, text: string) {
 	foundation.html_escape(b, text)
 }
 

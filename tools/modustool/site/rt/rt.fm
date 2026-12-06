@@ -16,10 +16,15 @@ encoding :: #import "std:encoding/base"
 #import "std:path"
 #import "std:sort"
 #import "std:strings"
+#import "std:text/strconv"
 #import "std:text/utf8"
 
 // Global working arena bound for the duration of a site generation or check.
 site_arena: ^memory.Arena
+
+site_alloc :: proc() -> Allocator {
+	return memory.arena_allocator(site_arena)
+}
 
 arena_set :: proc(arena: ^memory.Arena) -> ^memory.Arena {
 	prev := site_arena
@@ -85,169 +90,159 @@ clone_slice :: proc(src: []$T) -> []T {
 // Dynamic array and hash map helpers
 // ============================================================================
 
-arr_make :: proc($T: typeid) -> collections.Dynamic_Array(T) {
-	return collections.array_make(site_arena, T)
+arr_make :: proc($T: typeid) -> collections.Array(T) {
+	return collections.array_make(T, 0, site_alloc())
 }
 
-arr_push :: proc(a: ^collections.Dynamic_Array($T), value: T) {
-	_ = collections.array_append(a, value)
+arr_push :: proc(a: ^collections.Array($T), value: T) {
+	_ = collections.append(a, value)
 }
 
-arr_push_slice :: proc(a: ^collections.Dynamic_Array($T), values: []T) {
-	for v in values {
-		_ = collections.array_append(a, v)
-	}
+arr_push_slice :: proc(a: ^collections.Array($T), values: []T) {
+	_ = collections.append_slice(a, values)
 }
 
-arr_slice :: proc(a: ^collections.Dynamic_Array($T)) -> []T {
-	return collections.array_slice(a)
+arr_slice :: proc(a: ^collections.Array($T)) -> []T {
+	return collections.to_slice(a)
 }
 
-arr_clear :: proc(a: ^collections.Dynamic_Array($T)) {
-	collections.array_clear(a)
+arr_clear :: proc(a: ^collections.Array($T)) {
+	collections.clear(a)
 }
 
-map_str_make :: proc($V: typeid) -> collections.Hash_Map(string, V) {
-	return collections.map_make(site_arena, string, V, collections.hash_string, collections.equal_string)
+map_str_make :: proc($V: typeid) -> collections.Map(string, V) {
+	return collections.map_make(string, V, 0, site_alloc())
 }
 
-map_str_set :: proc(m: ^collections.Hash_Map(string, $V), key: string, value: V) {
-	_ = collections.map_set(m, key, value)
+map_str_set :: proc(m: ^collections.Map(string, $V), key: string, value: V) {
+	_ = collections.set(m, key, value)
 }
 
-map_str_get :: proc(m: ^collections.Hash_Map(string, $V), key: string) -> (value: V, found: bool) {
-	return collections.map_get(m, key)
+map_str_get :: proc(m: ^collections.Map(string, $V), key: string) -> (value: V, found: bool) {
+	return collections.get(m, key)
 }
 
-map_str_has :: proc(m: ^collections.Hash_Map(string, $V), key: string) -> bool {
-	_, found := collections.map_get(m, key)
-	return found
+map_str_has :: proc(m: ^collections.Map(string, $V), key: string) -> bool {
+	return collections.has(m, key)
 }
 
-map_str_remove :: proc(m: ^collections.Hash_Map(string, $V), key: string) {
-	_ = collections.map_remove(m, key)
+map_str_remove :: proc(m: ^collections.Map(string, $V), key: string) {
+	_ = collections.remove(m, key)
 }
 
-map_int_make :: proc($V: typeid) -> collections.Hash_Map(int, V) {
-	return collections.map_make(site_arena, int, V, collections.hash_int, collections.equal_int)
+map_int_make :: proc($V: typeid) -> collections.Map(int, V) {
+	return collections.map_make(int, V, 0, site_alloc())
 }
 
-map_int_set :: proc(m: ^collections.Hash_Map(int, $V), key: int, value: V) {
-	_ = collections.map_set(m, key, value)
+map_int_set :: proc(m: ^collections.Map(int, $V), key: int, value: V) {
+	_ = collections.set(m, key, value)
 }
 
-map_int_get :: proc(m: ^collections.Hash_Map(int, $V), key: int) -> (value: V, found: bool) {
-	return collections.map_get(m, key)
+map_int_get :: proc(m: ^collections.Map(int, $V), key: int) -> (value: V, found: bool) {
+	return collections.get(m, key)
 }
 
-map_int_has :: proc(m: ^collections.Hash_Map(int, $V), key: int) -> bool {
-	_, found := collections.map_get(m, key)
-	return found
+map_int_has :: proc(m: ^collections.Map(int, $V), key: int) -> bool {
+	return collections.has(m, key)
 }
 
 // ============================================================================
-// String_Builder helpers
+// String Builder helpers
 // ============================================================================
 
-sb_make :: proc() -> strings.String_Builder {
-	return strings.builder_make(site_arena)
+sb_make :: proc() -> strings.Builder {
+	return strings.builder_make(0, site_alloc())
 }
 
-sb_make_cap :: proc(cap: int) -> strings.String_Builder {
-	b := strings.builder_make(site_arena)
-	if cap > 0 {
-		_ = strings.builder_reserve(&b, cap)
-	}
-	return b
+sb_make_cap :: proc(cap: int) -> strings.Builder {
+	return strings.builder_make(cap, site_alloc())
 }
 
-sb_str :: proc(b: ^strings.String_Builder) -> string {
-	return strings.builder_to_string(b)
+sb_str :: proc(b: ^strings.Builder) -> string {
+	return strings.to_string(b)
 }
 
-sb_bytes :: proc(b: ^strings.String_Builder) -> []u8 {
-	return strings.builder_to_bytes(b)
+sb_bytes :: proc(b: ^strings.Builder) -> []u8 {
+	return transmute([]u8)strings.to_string(b)
 }
 
-sb_len :: proc(b: ^strings.String_Builder) -> int {
-	return len(strings.builder_to_bytes(b))
+sb_len :: proc(b: ^strings.Builder) -> int {
+	return strings.builder_len(b)
 }
 
-sb_clear :: proc(b: ^strings.String_Builder) {
-	strings.builder_clear(b)
+sb_clear :: proc(b: ^strings.Builder) {
+	strings.clear(b)
 }
 
-sb_write :: proc(b: ^strings.String_Builder, text: string) {
-	_ = strings.builder_append_string(b, text)
+sb_write :: proc(b: ^strings.Builder, text: string) {
+	_, _ = strings.builder_write_string(b, text)
 }
 
-sb_write_byte :: proc(b: ^strings.String_Builder, ch: u8) {
-	_ = strings.builder_append_byte(b, ch)
+sb_write_byte :: proc(b: ^strings.Builder, ch: u8) {
+	_ = strings.builder_write_byte(b, ch)
 }
 
-sb_write_bytes :: proc(b: ^strings.String_Builder, data: []u8) {
-	_ = strings.builder_append_bytes(b, data)
+sb_write_bytes :: proc(b: ^strings.Builder, data: []u8) {
+	_, _ = strings.builder_write_bytes(b, data)
 }
 
-sb_write_rune :: proc(b: ^strings.String_Builder, r: u32) {
-	_ = strings.builder_append_rune(b, r)
+sb_write_rune :: proc(b: ^strings.Builder, r: u32) {
+	_, _ = strings.builder_write_rune(b, rune(r))
 }
 
-sb_write_int :: proc(b: ^strings.String_Builder, v: int) {
-	_ = strings.builder_append_int(b, i64(v))
+sb_write_int :: proc(b: ^strings.Builder, v: int) {
+	_, _ = strings.builder_write_i64(b, i64(v))
 }
 
-sb_write_i64 :: proc(b: ^strings.String_Builder, v: i64) {
-	_ = strings.builder_append_int(b, v)
+sb_write_i64 :: proc(b: ^strings.Builder, v: i64) {
+	_, _ = strings.builder_write_i64(b, v)
 }
 
-sb_write_u64 :: proc(b: ^strings.String_Builder, v: u64) {
-	_ = strings.builder_append_uint(b, v)
+sb_write_u64 :: proc(b: ^strings.Builder, v: u64) {
+	_, _ = strings.builder_write_u64(b, v)
 }
 
-sb_write_hex :: proc(b: ^strings.String_Builder, v: u64, upper: bool = false, min_digits: int = 1) {
-	_ = strings.builder_append_hex(b, v, upper, min_digits)
+sb_write_hex :: proc(b: ^strings.Builder, v: u64, upper: bool = false, min_digits: int = 1) {
+	_, _ = strings.builder_write_hex(b, v, min_digits, upper)
 }
 
-sb_write_f64 :: proc(b: ^strings.String_Builder, v: f64, precision: int = 2) {
-	_ = format.format_float_fixed_builder(b, v, precision)
-}
-
-sb_write_f64_general :: proc(b: ^strings.String_Builder, v: f64, precision: int = -1) {
-	_ = format.format_float_general_builder(b, v, precision)
-}
-
-// printf-style formatting using `formula:format` (`{}` placeholders).
-sb_fmt :: proc(b: ^strings.String_Builder, template: string, args: []format.Value) {
-	if text, ok := format.format_arena(site_arena, template, args); ok {
-		sb_write(b, text)
+sb_write_f64 :: proc(b: ^strings.Builder, v: f64, precision: int = 2) {
+	buf: [512]u8
+	if s, ok := strconv.format_f64(buf[:], v, .Fixed, precision); ok {
+		sb_write(b, s)
 	}
 }
 
-fmt_str :: proc(template: string, args: []format.Value) -> string {
-	text, ok := format.format_arena(site_arena, template, args)
-	if !ok do return ""
-	return text
+sb_write_f64_general :: proc(b: ^strings.Builder, v: f64, precision: int = -1) {
+	buf: [512]u8
+	if s, ok := strconv.format_f64(buf[:], v, .General, precision); ok {
+		sb_write(b, s)
+	}
 }
 
-fmt1 :: proc(template: string, a: format.Value) -> string {
-	arr := [1]format.Value{a}
-	return fmt_str(template, arr[:])
+// printf-style formatting using `std:format` (`{}` placeholders).
+sb_fmt :: proc(b: ^strings.Builder, template: string, args: ..any) {
+	_, _ = format.write_builder(b, template, ..args)
 }
 
-fmt2 :: proc(template: string, a, b: format.Value) -> string {
-	arr := [2]format.Value{a, b}
-	return fmt_str(template, arr[:])
+fmt_str :: proc(template: string, args: ..any) -> string {
+	return format.to_string(template, ..args, allocator = site_alloc())
 }
 
-fmt3 :: proc(template: string, a, b, c: format.Value) -> string {
-	arr := [3]format.Value{a, b, c}
-	return fmt_str(template, arr[:])
+fmt1 :: proc(template: string, a: any) -> string {
+	return format.to_string(template, a, allocator = site_alloc())
 }
 
-fmt4 :: proc(template: string, a, b, c, d: format.Value) -> string {
-	arr := [4]format.Value{a, b, c, d}
-	return fmt_str(template, arr[:])
+fmt2 :: proc(template: string, a, b: any) -> string {
+	return format.to_string(template, a, b, allocator = site_alloc())
+}
+
+fmt3 :: proc(template: string, a, b, c: any) -> string {
+	return format.to_string(template, a, b, c, allocator = site_alloc())
+}
+
+fmt4 :: proc(template: string, a, b, c, d: any) -> string {
+	return format.to_string(template, a, b, c, d, allocator = site_alloc())
 }
 
 fmt_int :: proc(v: int) -> string {
@@ -287,7 +282,7 @@ fmt_f64_general :: proc(v: f64, precision: int = -1) -> string {
 }
 
 // Formats a zero-padded decimal integer (e.g. width=2 -> "05", width=4 -> "2026").
-sb_write_int_pad :: proc(b: ^strings.String_Builder, v: int, width: int) {
+sb_write_int_pad :: proc(b: ^strings.Builder, v: int, width: int) {
 	if v < 0 {
 		sb_write_byte(b, '-')
 		sb_write_uint_pad(b, u64(-i64(v)), width)
@@ -296,7 +291,7 @@ sb_write_int_pad :: proc(b: ^strings.String_Builder, v: int, width: int) {
 	}
 }
 
-sb_write_uint_pad :: proc(b: ^strings.String_Builder, v: u64, width: int) {
+sb_write_uint_pad :: proc(b: ^strings.Builder, v: u64, width: int) {
 	tmp := sb_make()
 	sb_write_u64(&tmp, v)
 	s := sb_str(&tmp)
@@ -500,14 +495,14 @@ str_trim :: proc(s, cutset: string) -> string {
 }
 
 str_to_lower :: proc(s: string) -> string {
-	out, ok := strings.ascii_lower(site_arena, s)
-	if !ok do return s
+	out, err := strings.to_lower(s, site_alloc())
+	if err != .None do return s
 	return out
 }
 
 str_to_upper :: proc(s: string) -> string {
-	out, ok := strings.ascii_upper(site_arena, s)
-	if !ok do return s
+	out, err := strings.to_upper(s, site_alloc())
+	if err != .None do return s
 	return out
 }
 
@@ -571,8 +566,9 @@ str_split :: proc(s, sep: string) -> []string {
 }
 
 str_split_byte :: proc(s: string, sep: u8) -> []string {
-	parts, ok := strings.split_byte(site_arena, s, sep)
-	if !ok do return nil
+	sep_buf := [1]u8{sep}
+	parts, err := strings.split(s, transmute(string)(sep_buf[:]), site_alloc())
+	if err != .None do return nil
 	return parts
 }
 
@@ -626,20 +622,19 @@ str_sort :: proc(items: []string) {
 }
 
 parse_int :: proc(s: string) -> (int, bool) {
-	v, ok := strings.parse_int(s)
-	return int(v), ok
+	return strconv.parse_int(s, 10)
 }
 
 parse_i64 :: proc(s: string) -> (i64, bool) {
-	return strings.parse_int(s)
+	return strconv.parse_i64(s, 10)
 }
 
 parse_u64 :: proc(s: string) -> (u64, bool) {
-	return strings.parse_uint(s)
+	return strconv.parse_u64(s, 10)
 }
 
 parse_hex :: proc(s: string) -> (u64, bool) {
-	return strings.parse_hex(s)
+	return strconv.parse_u64(s, 16)
 }
 
 parse_f64 :: proc(s: string) -> (f64, bool) {
@@ -653,20 +648,21 @@ parse_f64 :: proc(s: string) -> (f64, bool) {
 // ============================================================================
 
 file_exists :: proc(p: string) -> bool {
-	return os.path_exists(p)
+	return os.exists(p)
 }
 
 is_dir :: proc(p: string) -> bool {
-	return os.is_directory(p)
+	return os.is_dir(p)
 }
 
 read_file :: proc(p: string) -> ([]u8, bool) {
-	return os.read_entire_file(site_arena, p)
+	bytes, err := os.read_entire_file(p, site_alloc())
+	return bytes, err == .None
 }
 
 read_text :: proc(p: string) -> (string, bool) {
-	bytes, ok := os.read_entire_file(site_arena, p)
-	if !ok do return "", false
+	bytes, err := os.read_entire_file(p, site_alloc())
+	if err != .None do return "", false
 	return transmute(string)bytes, true
 }
 
@@ -675,7 +671,7 @@ write_file :: proc(p: string, data: []u8) -> bool {
 	if len(parent_dir) > 0 && parent_dir != "." {
 		_ = os.make_directory_all(parent_dir)
 	}
-	return os.write_entire_file(p, data)
+	return os.write_entire_file(p, data) == .None
 }
 
 write_text :: proc(p: string, text: string) -> bool {
@@ -683,19 +679,20 @@ write_text :: proc(p: string, text: string) -> bool {
 }
 
 make_dir_all :: proc(p: string) -> bool {
-	return os.make_directory_all(p)
+	return os.make_directory_all(p) == .None
 }
 
 remove_tree :: proc(p: string) -> bool {
-	return os.remove_tree(p)
+	return os.remove_all(p) == .None
 }
 
 remove_file :: proc(p: string) -> bool {
-	return os.remove_file(p)
+	return os.remove(p) == .None
 }
 
-list_dir :: proc(p: string) -> ([]os.Directory_Entry, bool) {
-	return os.list_directory(site_arena, p)
+list_dir :: proc(p: string) -> ([]os.File_Info, bool) {
+	entries, err := os.read_directory(p, site_alloc())
+	return entries, err == .None
 }
 
 copy_file :: proc(src, dst: string) -> bool {
@@ -703,11 +700,14 @@ copy_file :: proc(src, dst: string) -> bool {
 	if len(parent_dir) > 0 && parent_dir != "." {
 		_ = os.make_directory_all(parent_dir)
 	}
-	return os.copy_file(site_arena, src, dst)
+	_ = os.remove(dst)
+	if os.copy_file(src, dst) != .None do return false
+	return os.chmod(dst, os.Permissions_Default_File) == .None
 }
 
 file_size :: proc(p: string) -> (i64, bool) {
-	return os.file_size(p)
+	sz, err := os.file_size_path(p)
+	return sz, err == .None
 }
 
 // Returns file modification time in Unix nanoseconds, or (0, false) if stat fails.
@@ -799,8 +799,14 @@ utc_iso_string :: proc(ns: i64) -> string {
 }
 
 run_capture :: proc(executable: string, args: []string) -> (stdout_text: string, exit_code: int, ok: bool) {
-	res, ran := os.run_process_capture(site_arena, executable, args)
-	if !ran do return "", -1, false
+	cmd := alloc_slice(string, 1 + len(args))
+	if len(cmd) != 1 + len(args) do return "", -1, false
+	cmd[0] = executable
+	for i in 0 ..< len(args) {
+		cmd[i + 1] = args[i]
+	}
+	res, err := os.process_run(os.Process_Desc{command = cmd}, site_alloc())
+	if err != .None do return "", -1, false
 	return transmute(string)res.stdout_bytes, res.exit_code, true
 }
 
@@ -834,22 +840,15 @@ png_dimensions :: proc(data: []u8) -> (width, height: int, ok: bool) {
 }
 
 base64url_encode :: proc(data: []u8) -> string {
-	n := encoding.base64url_encoded_len(len(data), false)
-	if n <= 0 do return ""
-	buf := alloc_bytes(n, 1)
-	written, err := encoding.base64url_encode(buf, data, false)
+	encoded, err := encoding.base64url_encode(data, false, site_alloc())
 	if err != .None do return ""
-	return transmute(string)written
+	return encoded
 }
 
 base64_decode :: proc(text: string) -> ([]u8, bool) {
-	n, err := encoding.base64_decoded_len(transmute([]u8)text)
-	if err != .None || n < 0 do return nil, false
-	if n == 0 do return nil, true
-	buf := alloc_bytes(n, 1)
-	written, derr := encoding.base64_decode_string(buf, text)
-	if derr != .None do return nil, false
-	return written, true
+	decoded, err := encoding.base64_decode(text, true, site_alloc())
+	if err != .None do return nil, false
+	return decoded, true
 }
 
 blake3_hex :: proc(data: []u8) -> string {
@@ -877,6 +876,6 @@ utf8_decode :: proc(s: string) -> (r: u32, width: int) {
 }
 
 json_parse :: proc(source: string) -> (tape: json.Tape, ok: bool) {
-	t, err := json.tape_parse(site_arena, source)
+	t, err := json.tape_parse(source, json.Parse_Options{}, site_alloc())
 	return t, err.kind == .None
 }

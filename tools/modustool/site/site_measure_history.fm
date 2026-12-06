@@ -3,7 +3,6 @@
 #module site
 
 #import "checks"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "modus:contract/value_kinds"
@@ -12,7 +11,7 @@
 // site_measure_history_write writes the section of the page of the measured
 // numbers that draws each measure over the releases. It draws a chart only
 // for a measure with a number in two releases or more.
-site_measure_history_write :: proc(site: ^Site, b: ^strings.String_Builder) {
+site_measure_history_write :: proc(site: ^Site, b: ^strings.Builder) {
 	history := site.measure_history
 	rt.sb_write(b, "<h2 id=\"history\">Each measure over the releases</h2>\n")
 	if len(history) == 0 {
@@ -93,7 +92,7 @@ site_measure_history_write :: proc(site: ^Site, b: ^strings.String_Builder) {
 		rt.sb_write(b, ". ")
 		rt.sb_write(b, faster)
 		rt.sb_write(b, "</p>\n")
-		rt.sb_write(b, checks.measure_history_chart_svg(points, rt.fmt2("{}, over {} releases", format.value(series.title), format.value(len(points)))))
+		rt.sb_write(b, checks.measure_history_chart_svg(points, rt.fmt2("{}, over {} releases", series.title, len(points))))
 		rt.sb_write(b, "<p class=\"measure-history-releases\"><span>")
 		foundation.html_escape(b, points[0].release)
 		rt.sb_write(b, "</span><span>")

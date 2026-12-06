@@ -62,7 +62,7 @@ site_publisher_key_files_write :: proc(site: ^Site) -> bool {
 // site_download_write writes the download section: the three files of the
 // newest release with their links on the releases of the repository, the
 // release signing key, and the command that verifies them.
-site_download_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+site_download_write :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
 	rt.sb_write(b, "<section class=\"card accent-boot download\" aria-labelledby=\"download\">\n<h2 id=\"download\">Download</h2>\n")
 	// With no key, no file exists: one line, and no steps for files that do
 	// not exist.
@@ -117,7 +117,7 @@ site_download_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: 
 
 // site_download_guide_line writes the line that names the guide of the
 // install: the steps with OpenSSL and sha256sum, the USB key, the firmware.
-site_download_guide_line :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+site_download_guide_line :: proc(site: ^Site, b: ^strings.Builder, from_page: string) {
 	rt.sb_write(b, "<p>The steps with no tool, the USB key and the setting of the firmware: ")
 	if !site_home_guide_link(site, b, from_page, SITE_INSTALL_GUIDE, SITE_INSTALL_VERIFY_HEADING) {
 		rt.sb_write(b, "<code>")

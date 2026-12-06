@@ -215,7 +215,7 @@ enumeration_read :: proc(content, file, enumeration: string) -> (members: []Enum
 }
 
 // names_table_read reads a table of texts of an enumeration.
-names_table_read :: proc(content, file, table: string) -> (names: collections.Hash_Map(string, string), problem: string) {
+names_table_read :: proc(content, file, table: string) -> (names: collections.Map(string, string), problem: string) {
 	lines := lines_of_text(content)
 	start := join(table, " := [")
 	sparse_start := join(table, " := #sparse [")

@@ -33,27 +33,27 @@ lp_arena_ensure :: proc() -> ^memory.Arena {
 @(private = "file")
 lp_repeat :: proc(part: string, count: int) -> string {
 	arena := lp_arena_ensure()
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, len(part) * max(count, 0))
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&b, len(part) * max(count, 0))
 	for _ in 0 ..< count {
-		_ = strings.builder_append_string(&b, part)
+		_, _ = strings.builder_write_string(&b, part)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 lp_concat :: proc(parts: []string) -> string {
 	arena := lp_arena_ensure()
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	total := 0
 	for p in parts {
 		total += len(p)
 	}
-	_ = strings.builder_reserve(&b, total)
+	_ = strings.reserve(&b, total)
 	for p in parts {
-		_ = strings.builder_append_string(&b, p)
+		_, _ = strings.builder_write_string(&b, p)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
@@ -220,188 +220,188 @@ make_decl_storage :: proc(node_cap: int, arena: ^memory.Arena) -> Tree_Storage {
 @(private = "file")
 tree_form :: proc(tree: ^Syntax_Tree, index: Node_Index) -> string {
 	arena := lp_arena_ensure()
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	node_form_write(&builder, tree, index)
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
-children_write :: proc(builder: ^strings.String_Builder, tree: ^Syntax_Tree, children: []Node_Index, separator: string) {
+children_write :: proc(builder: ^strings.Builder, tree: ^Syntax_Tree, children: []Node_Index, separator: string) {
 	for child, i in children {
 		if i > 0 {
-			_ = strings.builder_append_string(builder, separator)
+			_, _ = strings.builder_write_string(builder, separator)
 		}
 		node_form_write(builder, tree, child)
 	}
 }
 
 @(private = "file")
-node_form_write :: proc(builder: ^strings.String_Builder, tree: ^Syntax_Tree, index: Node_Index) {
+node_form_write :: proc(builder: ^strings.Builder, tree: ^Syntax_Tree, index: Node_Index) {
 	node := node_at(tree, index)
 	if node == nil {
-		_ = strings.builder_append_string(builder, "?")
+		_, _ = strings.builder_write_string(builder, "?")
 		return
 	}
 	switch node.kind {
 	case .Integer, .Text, .Member, .Parameter, .Hash, .Boolean, .Placeholder, .Match_Pat_Wild, .Match_Pat_Bind:
-		_ = strings.builder_append_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
 	case .Record_Comp:
-		_ = strings.builder_append_string(builder, "comp{")
+		_, _ = strings.builder_write_string(builder, "comp{")
 		children_write(builder, tree, node_children(tree, index), "; ")
-		_ = strings.builder_append_string(builder, "}")
+		_, _ = strings.builder_write_string(builder, "}")
 	case .Match:
-		_ = strings.builder_append_string(builder, "match(")
+		_, _ = strings.builder_write_string(builder, "match(")
 		children_write(builder, tree, node_children(tree, index), "; ")
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Match_Arm:
-		_ = strings.builder_append_string(builder, "arm(")
+		_, _ = strings.builder_write_string(builder, "arm(")
 		children_write(builder, tree, node_children(tree, index), "; ")
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Match_Pat_Field:
-		_ = strings.builder_append_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
 		if sub := node_child(tree, index); sub != NO_NODE {
-			_ = strings.builder_append_string(builder, " = ")
+			_, _ = strings.builder_write_string(builder, " = ")
 			node_form_write(builder, tree, sub)
 		}
 	case .Logical_Not:
-		_ = strings.builder_append_string(builder, "!(")
+		_, _ = strings.builder_write_string(builder, "!(")
 		node_form_write(builder, tree, node_child(tree, index))
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Text_Interp:
-		_ = strings.builder_append_string(builder, "interp(")
+		_, _ = strings.builder_write_string(builder, "interp(")
 		children_write(builder, tree, node_children(tree, index), "; ")
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Pattern_Record:
-		_ = strings.builder_append_string(builder, "pat{")
+		_, _ = strings.builder_write_string(builder, "pat{")
 		children_write(builder, tree, node_children(tree, index), ", ")
 		if (node.sub & PAT_FLAG_REST) != 0 {
-			_ = strings.builder_append_string(builder, ", ...")
+			_, _ = strings.builder_write_string(builder, ", ...")
 		}
-		_ = strings.builder_append_string(builder, "}")
+		_, _ = strings.builder_write_string(builder, "}")
 	case .Pattern_Field:
-		_ = strings.builder_append_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
 		if def := node_child(tree, index); def != NO_NODE {
-			_ = strings.builder_append_string(builder, " = ")
+			_, _ = strings.builder_write_string(builder, " = ")
 			node_form_write(builder, tree, def)
 		}
 	case .If:
-		_ = strings.builder_append_string(builder, "if(")
+		_, _ = strings.builder_write_string(builder, "if(")
 		children_write(builder, tree, node_children(tree, index), "; ")
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Field_Select:
 		node_form_write(builder, tree, node_child(tree, index))
-		_ = strings.builder_append_string(builder, ".")
-		_ = strings.builder_append_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, ".")
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
 	case .Name:
 		if node_binding(tree, index) != NO_NODE {
-			_ = strings.builder_append_string(builder, "@")
+			_, _ = strings.builder_write_string(builder, "@")
 		}
-		_ = strings.builder_append_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
 	case .Function:
-		_ = strings.builder_append_string(builder, "fn(")
+		_, _ = strings.builder_write_string(builder, "fn(")
 		_, arrow_end := node_function_offsets(tree, index)
 		arrow_start := u32(max(arrow_end - 2, 0))
 		first := true
 		for child in node_children(tree, index) {
 			child_node := node_at(tree, child)
 			if child_node != nil && child_node.span_off > arrow_start {
-				_ = strings.builder_append_string(builder, " => ")
+				_, _ = strings.builder_write_string(builder, " => ")
 			} else if !first {
-				_ = strings.builder_append_string(builder, ", ")
+				_, _ = strings.builder_write_string(builder, ", ")
 			}
 			first = false
 			node_form_write(builder, tree, child)
 		}
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .List_Literal:
-		_ = strings.builder_append_string(builder, "[")
+		_, _ = strings.builder_write_string(builder, "[")
 		children_write(builder, tree, node_children(tree, index), ", ")
-		_ = strings.builder_append_string(builder, "]")
+		_, _ = strings.builder_write_string(builder, "]")
 	case .Record_Literal:
-		_ = strings.builder_append_string(builder, "#{")
+		_, _ = strings.builder_write_string(builder, "#{")
 		children_write(builder, tree, node_children(tree, index), ", ")
-		_ = strings.builder_append_string(builder, "}")
+		_, _ = strings.builder_write_string(builder, "}")
 	case .Literal_Field, .Named_Argument, .Let_Binding:
-		_ = strings.builder_append_string(builder, node_text(tree, index))
-		_ = strings.builder_append_string(builder, " = ")
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, " = ")
 		node_form_write(builder, tree, node_child(tree, index))
 	case .Let:
-		_ = strings.builder_append_string(builder, "let(")
+		_, _ = strings.builder_write_string(builder, "let(")
 		children_write(builder, tree, node_children(tree, index), "; ")
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Call:
 		if node_binding(tree, index) != NO_NODE {
-			_ = strings.builder_append_string(builder, "@")
+			_, _ = strings.builder_write_string(builder, "@")
 		}
-		_ = strings.builder_append_string(builder, node_text(tree, index))
-		_ = strings.builder_append_string(builder, "(")
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, "(")
 		children_write(builder, tree, node_children(tree, index), ", ")
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Negate:
-		_ = strings.builder_append_string(builder, "(-")
+		_, _ = strings.builder_write_string(builder, "(-")
 		node_form_write(builder, tree, node_child(tree, index))
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Binary:
 		left, right := node_binary_children(tree, index)
-		_ = strings.builder_append_string(builder, "(")
+		_, _ = strings.builder_write_string(builder, "(")
 		node_form_write(builder, tree, left)
-		_ = strings.builder_append_string(builder, " ")
-		_ = strings.builder_append_string(builder, OPERATOR_TEXTS[node_operator(tree, index)])
-		_ = strings.builder_append_string(builder, " ")
+		_, _ = strings.builder_write_string(builder, " ")
+		_, _ = strings.builder_write_string(builder, OPERATOR_TEXTS[node_operator(tree, index)])
+		_, _ = strings.builder_write_string(builder, " ")
 		node_form_write(builder, tree, right)
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Pipe:
 		left, right := node_binary_children(tree, index)
-		_ = strings.builder_append_string(builder, "(")
+		_, _ = strings.builder_write_string(builder, "(")
 		node_form_write(builder, tree, left)
-		_ = strings.builder_append_string(builder, " |> ")
+		_, _ = strings.builder_write_string(builder, " |> ")
 		node_form_write(builder, tree, right)
-		_ = strings.builder_append_string(builder, ")")
+		_, _ = strings.builder_write_string(builder, ")")
 	case .Condition:
 		cond := node_condition(tree, index)
 		if cond == nil {
-			_ = strings.builder_append_string(builder, "[?]")
+			_, _ = strings.builder_write_string(builder, "[?]")
 			return
 		}
 		if cond.refusal != .None {
-			_ = strings.builder_append_string(builder, "[!")
-			_ = strings.builder_append_string(builder, lp_condition_refusal_name(cond.refusal))
-			_ = strings.builder_append_string(builder, "]")
+			_, _ = strings.builder_write_string(builder, "[!")
+			_, _ = strings.builder_write_string(builder, lp_condition_refusal_name(cond.refusal))
+			_, _ = strings.builder_write_string(builder, "]")
 			return
 		}
-		_ = strings.builder_append_string(builder, "[")
-		_ = strings.builder_append_string(builder, cond.head.field)
-		_ = strings.builder_append_string(builder, " ")
-		_ = strings.builder_append_string(builder, console_condition.COMPARISON_TEXTS[cond.head.comparison])
-		_ = strings.builder_append_string(builder, " ")
+		_, _ = strings.builder_write_string(builder, "[")
+		_, _ = strings.builder_write_string(builder, cond.head.field)
+		_, _ = strings.builder_write_string(builder, " ")
+		_, _ = strings.builder_write_string(builder, console_condition.COMPARISON_TEXTS[cond.head.comparison])
+		_, _ = strings.builder_write_string(builder, " ")
 		node_form_write(builder, tree, node_child(tree, index))
-		_ = strings.builder_append_string(builder, "]")
+		_, _ = strings.builder_write_string(builder, "]")
 	case .Fact_Name:
 		if node_refusal(tree, index) == .Fact_Name_Missing {
-			_ = strings.builder_append_string(builder, "<!>")
+			_, _ = strings.builder_write_string(builder, "<!>")
 			return
 		}
-		_ = strings.builder_append_string(builder, "<")
-		_ = strings.builder_append_string(builder, node_text(tree, index))
-		_ = strings.builder_append_string(builder, ">")
+		_, _ = strings.builder_write_string(builder, "<")
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, ">")
 	case .Field_Names:
 		if node_refusal(tree, index) == .Field_Name_Missing {
-			_ = strings.builder_append_string(builder, "{")
-			_ = strings.builder_append_string(builder, node_text(tree, index))
-			_ = strings.builder_append_string(builder, "!}")
+			_, _ = strings.builder_write_string(builder, "{")
+			_, _ = strings.builder_write_string(builder, node_text(tree, index))
+			_, _ = strings.builder_write_string(builder, "!}")
 			return
 		}
-		_ = strings.builder_append_string(builder, "{")
-		_ = strings.builder_append_string(builder, node_text(tree, index))
-		_ = strings.builder_append_string(builder, "}")
+		_, _ = strings.builder_write_string(builder, "{")
+		_, _ = strings.builder_write_string(builder, node_text(tree, index))
+		_, _ = strings.builder_write_string(builder, "}")
 	case .Refused:
-		_ = strings.builder_append_string(builder, "!")
-		_ = strings.builder_append_string(builder, lp_refusal_name(node_refusal(tree, index)))
+		_, _ = strings.builder_write_string(builder, "!")
+		_, _ = strings.builder_write_string(builder, lp_refusal_name(node_refusal(tree, index)))
 		before := node_child(tree, index)
 		if before != NO_NODE {
-			_ = strings.builder_append_string(builder, "(")
+			_, _ = strings.builder_write_string(builder, "(")
 			node_form_write(builder, tree, before)
-			_ = strings.builder_append_string(builder, ")")
+			_, _ = strings.builder_write_string(builder, ")")
 		}
 	}
 }
@@ -974,20 +974,20 @@ parse_literal_edges :: proc(t: ^testing.T) {
 	tree = parse_of("{ }")
 	testing.expect_value(t, tree_form(tree, tree.root), "#{}")
 
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "{")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "{")
 	most := min((TEXT_BYTES_MOST - 2) / 6, 26 * 26)
 	for field in 0 ..< most {
 		if field > 0 {
-			_ = strings.builder_append_string(&builder, ",")
+			_, _ = strings.builder_write_string(&builder, ",")
 		}
-		_ = strings.builder_append_byte(&builder, 'x')
-		_ = strings.builder_append_byte(&builder, u8('a' + field / 26))
-		_ = strings.builder_append_byte(&builder, u8('a' + field % 26))
-		_ = strings.builder_append_string(&builder, "=1")
+		_ = strings.builder_write_byte(&builder, 'x')
+		_ = strings.builder_write_byte(&builder, u8('a' + field / 26))
+		_ = strings.builder_write_byte(&builder, u8('a' + field % 26))
+		_, _ = strings.builder_write_string(&builder, "=1")
 	}
-	_ = strings.builder_append_string(&builder, "}")
-	widest := strings.builder_to_string(&builder)
+	_, _ = strings.builder_write_string(&builder, "}")
+	widest := strings.to_string(&builder)
 	testing.expect(t, len(widest) <= TEXT_BYTES_MOST)
 	tree = parse_of(widest)
 	testing.expect_value(t, tree.refusal.refusal, Refusal.None)
@@ -1005,16 +1005,15 @@ parse_literal_edges :: proc(t: ^testing.T) {
 
 	// Duplicate detection past DUP_HASH_THRESHOLD (16) using String_Interner.
 	storage := make_decl_storage(512, arena)
-	db := strings.builder_make(arena)
-	_ = strings.builder_reserve(&db, 1024)
-	_ = strings.builder_append_string(&db, "{\n")
+	db := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&db, 1024)
+	_, _ = strings.builder_write_string(&db, "{\n")
 	for i in 0 ..< 40 {
-		args := [2]format.Value{format.value(i), format.value(i)}
-		_ = format.write_template(&db, "  f_{:02} = {},\n", args[:])
+		_, _ = format.write(&db, "  f_{:02} = {},\n", i, i)
 	}
-	_ = strings.builder_append_string(&db, "  f_05 = 999,\n}\n")
+	_, _ = strings.builder_write_string(&db, "  f_05 = 999,\n}\n")
 	dup_tree, _ := memory.arena_allocate(arena, Syntax_Tree)
-	parse_declaration(strings.builder_to_string(&db), storage, dup_tree)
+	parse_declaration(strings.to_string(&db), storage, dup_tree)
 	testing.expect_value(t, dup_tree.refusal.refusal, Refusal.Literal_Field_Twice)
 }
 
@@ -1256,17 +1255,17 @@ parse_function_edges :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, depth, levels)
 
-	builder := strings.builder_make(arena)
-	_ = strings.builder_append_string(&builder, "[")
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "[")
 	items := (TEXT_BYTES_MOST - 2 + 1) / 2
 	for item in 0 ..< items {
 		if item > 0 {
-			_ = strings.builder_append_string(&builder, ",")
+			_, _ = strings.builder_write_string(&builder, ",")
 		}
-		_ = strings.builder_append_string(&builder, "1")
+		_, _ = strings.builder_write_string(&builder, "1")
 	}
-	_ = strings.builder_append_string(&builder, "]")
-	widest := strings.builder_to_string(&builder)
+	_, _ = strings.builder_write_string(&builder, "]")
+	widest := strings.to_string(&builder)
 	testing.expect(t, len(widest) <= TEXT_BYTES_MOST)
 	tree = parse_of(widest)
 	testing.expect_value(t, tree.refusal.refusal, Refusal.None)
@@ -1542,29 +1541,27 @@ lex_v3_grammar_parse_and_refusals :: proc(t: ^testing.T) {
 
 	// Match arm duplicate-binding detection works past 64 bindings both without
 	// parser.dup (console tree-scan tier) and with parser.dup (declaration hash tier).
-	ok_arm_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&ok_arm_b, "match x { { ")
+	ok_arm_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&ok_arm_b, "match x { { ")
 	for i in 0 ..< 70 {
 		if i > 0 {
-			_ = strings.builder_append_string(&ok_arm_b, ", ")
+			_, _ = strings.builder_write_string(&ok_arm_b, ", ")
 		}
-		args := [2]format.Value{format.value(i), format.value(i)}
-		_ = format.write_template(&ok_arm_b, "f{} = v{}", args[:])
+		_, _ = format.write(&ok_arm_b, "f{} = v{}", i, i)
 	}
-	_ = strings.builder_append_string(&ok_arm_b, " } => v69 }")
-	ok_arm := strings.builder_to_string(&ok_arm_b)
+	_, _ = strings.builder_write_string(&ok_arm_b, " } => v69 }")
+	ok_arm := strings.to_string(&ok_arm_b)
 
-	dup_arm_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&dup_arm_b, "match x { { ")
+	dup_arm_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&dup_arm_b, "match x { { ")
 	for i in 0 ..< 70 {
 		if i > 0 {
-			_ = strings.builder_append_string(&dup_arm_b, ", ")
+			_, _ = strings.builder_write_string(&dup_arm_b, ", ")
 		}
-		args := [2]format.Value{format.value(i), format.value(i)}
-		_ = format.write_template(&dup_arm_b, "f{} = v{}", args[:])
+		_, _ = format.write(&dup_arm_b, "f{} = v{}", i, i)
 	}
-	_ = strings.builder_append_string(&dup_arm_b, ", f70 = v68 } => v68 }")
-	dup_arm := strings.builder_to_string(&dup_arm_b)
+	_, _ = strings.builder_write_string(&dup_arm_b, ", f70 = v68 } => v68 }")
+	dup_arm := strings.to_string(&dup_arm_b)
 
 	// Console storage (no dup hash table -> promotes past 16 to exact tree scan).
 	parse_console(ok_arm, {}, bufs, tree)

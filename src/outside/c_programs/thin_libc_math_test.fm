@@ -134,16 +134,16 @@ uniform :: proc(generator: ^Generator, low: f64, high: f64) -> f64 {
 // The inputs of one function: the edges, random bits, and the ranges where
 // its algorithm changes its path.
 elementary_inputs :: proc(arena: ^memory.Arena, operation: Math_Operation, generator: ^Generator) -> [][2]f64 {
-	inputs := collections.array_make(arena, [2]f64)
+	inputs := collections.array_make([2]f64, 0, memory.arena_allocator(arena))
 	edges := double_edges(arena)
 	for left in edges {
 		for right_index in 0 ..< 6 {
 			right := edges[(int(left % 97) + right_index * 13) % len(edges)]
-			_ = collections.array_append(&inputs, [2]f64{transmute(f64)left, transmute(f64)right})
+			_ = collections.append(&inputs, [2]f64{transmute(f64)left, transmute(f64)right})
 		}
 	}
 	for _ in 0 ..< 2000 {
-		_ = collections.array_append(&inputs, [2]f64{transmute(f64)next_word(generator), transmute(f64)next_word(generator)})
+		_ = collections.append(&inputs, [2]f64{transmute(f64)next_word(generator), transmute(f64)next_word(generator)})
 	}
 	for _ in 0 ..< 4000 {
 		pair: [2]f64
@@ -192,9 +192,9 @@ elementary_inputs :: proc(arena: ^memory.Arena, operation: Math_Operation, gener
 			pair = [2]f64{uniform(generator, -10, 10), uniform(generator, -10, 10)}
 		case .Floor, .Ceil, .Trunc, .Fabs, .Fmod, .Sqrt, .Ldexp, .Frexp_Fraction, .Frexp_Exponent:
 		}
-		_ = collections.array_append(&inputs, pair)
+		_ = collections.append(&inputs, pair)
 	}
-	return collections.array_slice(&inputs)
+	return collections.to_slice(&inputs)
 }
 
 @(test)
@@ -216,14 +216,14 @@ thin_libc_elementary_functions_match_the_host_within_their_bound :: proc(t: ^tes
 		failures := 0
 		inputs := elementary_inputs(&arena, function.operation, &generator)
 
-		req := strings.builder_make(&arena)
+		req := strings.builder_make(0, memory.arena_allocator(&arena))
 		for pair in inputs {
 			le_append_u8(&req, ORACLE_OP_MATH)
 			le_append_u32(&req, u32(function.operation))
 			le_append_u64(&req, transmute(u64)pair[0])
 			le_append_u64(&req, transmute(u64)pair[1])
 		}
-		resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+		resp, o_ok := host_oracle_run(&arena, transmute([]u8)strings.to_string(&req))
 		if !expect_msg(t, o_ok, "host oracle failed for elementary function") {
 			memory.arena_reset(&arena, mark)
 			return
@@ -248,24 +248,24 @@ thin_libc_elementary_functions_match_the_host_within_their_bound :: proc(t: ^tes
 			if !passed {
 				failures += 1
 				if failures <= 5 {
-					mb := strings.builder_make(&arena)
-					_ = strings.builder_append_string(&mb, function.name)
-					_ = strings.builder_append_string(&mb, " past bound: ulp=")
-					_ = strings.builder_append_int(&mb, i64(distance))
-					_ = expect_msg(t, false, strings.builder_to_string(&mb))
+					mb := strings.builder_make(0, memory.arena_allocator(&arena))
+					_, _ = strings.builder_write_string(&mb, function.name)
+					_, _ = strings.builder_write_string(&mb, " past bound: ulp=")
+					_, _ = strings.builder_write_i64(&mb, i64(distance))
+					_ = expect_msg(t, false, strings.to_string(&mb))
 				}
 			}
 		}
 		_ = expect_val(t, failures, 0)
-		lb := strings.builder_make(&arena)
-		_ = strings.builder_append_string(&lb, "thin libc ")
-		_ = strings.builder_append_string(&lb, function.name)
-		_ = strings.builder_append_string(&lb, ": ")
-		_ = strings.builder_append_int(&lb, i64(len(inputs)))
-		_ = strings.builder_append_string(&lb, " inputs, largest error ")
-		_ = strings.builder_append_int(&lb, i64(largest))
-		_ = strings.builder_append_string(&lb, " units in the last place")
-		print_line(strings.builder_to_string(&lb))
+		lb := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _ = strings.builder_write_string(&lb, "thin libc ")
+		_, _ = strings.builder_write_string(&lb, function.name)
+		_, _ = strings.builder_write_string(&lb, ": ")
+		_, _ = strings.builder_write_i64(&lb, i64(len(inputs)))
+		_, _ = strings.builder_write_string(&lb, " inputs, largest error ")
+		_, _ = strings.builder_write_i64(&lb, i64(largest))
+		_, _ = strings.builder_write_string(&lb, " units in the last place")
+		print_line(strings.to_string(&lb))
 		memory.arena_reset(&arena, mark)
 	}
 }
@@ -320,7 +320,7 @@ thin_libc_pow_follows_annex_f_and_gives_exact_powers :: proc(t: ^testing.T) {
 		1023, 1024, -1074, -1075, 1e300, -1e300,
 	}
 
-	req := strings.builder_make(&arena)
+	req := strings.builder_make(0, memory.arena_allocator(&arena))
 	for x in bases {
 		for y in exponents {
 			le_append_u8(&req, ORACLE_OP_MATH)
@@ -329,7 +329,7 @@ thin_libc_pow_follows_annex_f_and_gives_exact_powers :: proc(t: ^testing.T) {
 			le_append_u64(&req, transmute(u64)y)
 		}
 	}
-	resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+	resp, o_ok := host_oracle_run(&arena, transmute([]u8)strings.to_string(&req))
 	if !expect_msg(t, o_ok, "host oracle failed for pow Annex F") do return
 	_ = expect_val(t, len(resp), len(bases) * len(exponents) * 8)
 

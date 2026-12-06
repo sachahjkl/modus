@@ -19,20 +19,20 @@ a_home_is_read_at_its_border :: proc(t: ^testing.T) {
 	testing.expect_value(t, empty, Home_Problem.Too_Short)
 	// HOME_BYTES_MOST bytes: "http://h/" and a path of 64 bytes is the
 	// longest path; a long query fills the rest.
-	b := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&b, "http://h/")
-	_ = strings.builder_append_repeated(&b, 'p', 63)
-	_ = strings.builder_append_byte(&b, '?')
-	_ = strings.builder_append_repeated(&b, 'q', HOME_BYTES_MOST - 9 - 63 - 1)
-	at_bound := strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&b, "http://h/")
+	_, _ = strings.builder_write_repeated(&b, 'p', 63)
+	_ = strings.builder_write_byte(&b, '?')
+	_, _ = strings.builder_write_repeated(&b, 'q', HOME_BYTES_MOST - 9 - 63 - 1)
+	at_bound := strings.to_string(&b)
 	testing.expect_value(t, len(at_bound), HOME_BYTES_MOST)
 	canonical, bound_problem, _ := home_problem_of(at_bound, room[:])
 	testing.expect(t, bound_problem == .None && canonical == at_bound)
 
-	b_past := strings.builder_make(&arena)
-	_ = strings.builder_append_string(&b_past, at_bound)
-	_ = strings.builder_append_byte(&b_past, 'q')
-	past := strings.builder_to_string(&b_past)
+	b_past := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&b_past, at_bound)
+	_ = strings.builder_write_byte(&b_past, 'q')
+	past := strings.to_string(&b_past)
 	_, past_problem, _ := home_problem_of(past, room[:])
 	testing.expect_value(t, past_problem, Home_Problem.Too_Long)
 
@@ -75,9 +75,9 @@ the_home_is_read_by_its_layer :: proc(t: ^testing.T) {
 	home, layer := home_of_record({}, {}, room[:])
 	testing.expect(t, home == HOME_DEFAULT && layer == .Contract_Default)
 
-	b_long := strings.builder_make(&arena)
-	_ = strings.builder_append_repeated(&b_long, 'a', HOME_BYTES_MOST + 1)
-	too_long := strings.builder_to_string(&b_long)
+	b_long := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_repeated(&b_long, 'a', HOME_BYTES_MOST + 1)
+	too_long := strings.to_string(&b_long)
 
 	for text in ([?]string{"", "ftp://x", too_long}) {
 		bad := settings_record_of(&arena, text)

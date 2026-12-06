@@ -334,17 +334,16 @@ let r = { for { k, v, keep } in items if keep: k = v * scale } in
 	testing.expect(t, lres.ok && value_integer(lres.value) == 7, "comp lazy failed")
 
 	// Large comprehension (> 16 fields) builds a Slice_Hash_Index on the resulting shape.
-	lb := strings.builder_make(arena)
-	_ = strings.builder_append_string(&lb, "let r = { for k in [")
+	lb := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&lb, "let r = { for k in [")
 	for i in 0 ..< 24 {
 		if i > 0 {
-			_ = strings.builder_append_string(&lb, ", ")
+			_, _ = strings.builder_write_string(&lb, ", ")
 		}
-		args := [1]format.Value{format.value(i)}
-		_ = format.write_template(&lb, "\"f{:02}\"", args[:])
+		_, _ = format.write(&lb, "\"f{:02}\"", i)
 	}
-	_ = strings.builder_append_string(&lb, "]: k = len(k) } in r.f23")
-	large_src := strings.builder_to_string(&lb)
+	_, _ = strings.builder_write_string(&lb, "]: k = len(k) } in r.f23")
+	large_src := strings.to_string(&lb)
 	prof: Evaluation_Profile
 	lws, large_res := v3_decl_eval(large_src, "", {profile = &prof})
 	testing.expect(t, large_res.ok && value_integer(large_res.value) == 3, "large comp failed")
@@ -577,18 +576,17 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 
 	// Adversarial quadratic substring searches are charged against EVALUATION_BUDGET_STEPS
 	// (would only cost ~126 steps if uncharged, but exceeds budget = 10_000 when charged).
-	hb := strings.builder_make(arena)
-	_ = strings.builder_append_repeated(&hb, 'a', 2000)
-	hay := strings.builder_to_string(&hb)
-	nb := strings.builder_make(arena)
-	_ = strings.builder_append_repeated(&nb, 'a', 1000)
-	_ = strings.builder_append_byte(&nb, 'b')
-	ndl := strings.builder_to_string(&nb)
+	hb := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_repeated(&hb, 'a', 2000)
+	hay := strings.to_string(&hb)
+	nb := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_repeated(&nb, 'a', 1000)
+	_ = strings.builder_write_byte(&nb, 'b')
+	ndl := strings.to_string(&nb)
 
-	args2 := [2]format.Value{format.value(hay), format.value(ndl)}
-	c_contains, _ := format.format_arena(arena, `contains("{}", "{}")`, args2[:])
-	c_split, _ := format.format_arena(arena, `split("{}", "{}")`, args2[:])
-	c_replace, _ := format.format_arena(arena, `replace_text("{}", "{}", "x")`, args2[:])
+	c_contains := format.to_string(`contains("{}", "{}")`, hay, ndl, allocator = memory.arena_allocator(arena))
+	c_split := format.to_string(`split("{}", "{}")`, hay, ndl, allocator = memory.arena_allocator(arena))
+	c_replace := format.to_string(`replace_text("{}", "{}", "x")`, hay, ndl, allocator = memory.arena_allocator(arena))
 	for call_expr in ([?]string{c_contains, c_split, c_replace}) {
 		bres := declaration_evaluate(ws, call_expr, "", {budget = 10_000})
 		testing.expect(t, !bres.ok && bres.failure_kind == .Step_Bound_Reached, "expected Step_Bound_Reached for quadratic search")

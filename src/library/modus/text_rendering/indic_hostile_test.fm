@@ -41,14 +41,14 @@ syllables_cover :: proc(t: ^testing.T, text: []u8) -> (count: int) {
 
 @(private = "file")
 build_repeated :: proc(arena: ^memory.Arena, prefix: string, unit: string, count: int, suffix: string = "") -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, len(prefix) + len(unit) * count + len(suffix))
-	_ = strings.builder_append_string(&b, prefix)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = strings.reserve(&b, len(prefix) + len(unit) * count + len(suffix))
+	_, _ = strings.builder_write_string(&b, prefix)
 	for _ in 0 ..< count {
-		_ = strings.builder_append_string(&b, unit)
+		_, _ = strings.builder_write_string(&b, unit)
 	}
-	_ = strings.builder_append_string(&b, suffix)
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, suffix)
+	return strings.to_string(&b)
 }
 
 // The bounds of a syllable: (क्) seven times and क with ि is 16
@@ -102,20 +102,20 @@ hostile_text_of_the_scripts_of_india :: proc(t: ^testing.T) {
 	}
 	defer test_slab_free(work_slab)
 	arena := memory.arena_make(work_slab)
-	mixed_b := strings.builder_make(&arena)
-	_ = strings.builder_reserve(&mixed_b, 40_000)
+	mixed_b := strings.builder_make(0, memory.arena_allocator(&arena))
+	_ = strings.reserve(&mixed_b, 40_000)
 	for index in 0 ..< 10_000 {
 		character := rune(0x0915 + 0x80 * rune(index % 8))
 		bytes: [4]u8
 		length := text_encoding.character_encode(character, bytes[:])
-		_ = strings.builder_append_bytes(&mixed_b, bytes[:length])
+		_, _ = strings.builder_write_bytes(&mixed_b, bytes[:length])
 	}
 	texts := [?]string{
 		build_repeated(&arena, "क", "्", 10_000),
 		build_repeated(&arena, "क", "ं", 10_000),
 		build_repeated(&arena, "क्", "‍", 10_000),
 		build_repeated(&arena, "త", "్ర", 5_000),
-		strings.builder_to_string(&mixed_b),
+		strings.to_string(&mixed_b),
 	}
 	placed, ok_placed := memory.arena_allocate_slice(&arena, Placed_Glyph, 1 << 17)
 	testing.expect(t, ok_placed)

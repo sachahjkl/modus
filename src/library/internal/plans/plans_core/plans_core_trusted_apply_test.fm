@@ -253,11 +253,11 @@ test_plans_apply_request_refuses_each_bad_input_and_asks_nothing :: proc(t: ^tes
 	long_text_buf: [pr.PLAN_VALUE_TEXT_BYTES]u8
 	memory.bytes_fill(long_text_buf[:], 'a')
 	long_text := transmute(string)long_text_buf[:]
-	line_builder := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&line_builder, "value o.f0 = \""))
-	assert(strings.builder_append_string(&line_builder, long_text))
-	assert(strings.builder_append_string(&line_builder, "\""))
-	testing.expect_value(t, pr.plan_display_item_lines(strings.builder_to_string(&line_builder)), 6)
+	line_builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&line_builder, "value o.f0 = \""); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&line_builder, long_text); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&line_builder, "\""); assert(_werr == .None) }
+	testing.expect_value(t, pr.plan_display_item_lines(strings.to_string(&line_builder)), 6)
 	fields := [4]string{"f0", "f1", "f2", "f3"}
 	edge_entry := test_plan(0, 4)
 	for field, index in fields {

@@ -25,12 +25,12 @@ parser_scratch_reset :: proc() {
 
 @(private = "file")
 repeat_into_arena :: proc(arena: ^memory.Arena, piece: string, count: int) -> string {
-	builder := strings.builder_make(arena)
-	assert(strings.builder_reserve(&builder, len(piece) * count))
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	assert(strings.reserve(&builder, len(piece) * count) == .None)
 	for _ in 0 ..< count {
-		assert(strings.builder_append_string(&builder, piece))
+		{ _, _werr := strings.builder_write_string(&builder, piece); assert(_werr == .None) }
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
@@ -122,28 +122,28 @@ child_tags :: proc(tree: ^Dom_Tree, node: u32) -> string {
 	if len(parser_scratch_arena.buffer) == 0 {
 		parser_scratch_reset()
 	}
-	builder := strings.builder_make(&parser_scratch_arena)
+	builder := strings.builder_make(0, memory.arena_allocator(&parser_scratch_arena))
 	child := tree.nodes[node].first_child
 	for child != NO_NODE {
 		if builder.length > 0 {
-			assert(strings.builder_append_byte(&builder, ' '))
+			assert(strings.builder_write_byte(&builder, ' ') == .None)
 		}
 		switch tree.nodes[child].kind {
 		case .Element:
 			name := TAG_DESCRIPTIONS[tree.nodes[child].tag].name
-			assert(strings.builder_append_string(&builder, name != "" ? name : "?"))
+			{ _, _werr := strings.builder_write_string(&builder, name != "" ? name : "?"); assert(_werr == .None) }
 		case .Text:
-			assert(strings.builder_append_byte(&builder, '#'))
+			assert(strings.builder_write_byte(&builder, '#') == .None)
 		case .Comment:
-			assert(strings.builder_append_string(&builder, "!"))
+			{ _, _werr := strings.builder_write_string(&builder, "!"); assert(_werr == .None) }
 		case .Doctype:
-			assert(strings.builder_append_string(&builder, "doctype"))
+			{ _, _werr := strings.builder_write_string(&builder, "doctype"); assert(_werr == .None) }
 		case .Document:
-			assert(strings.builder_append_string(&builder, "document"))
+			{ _, _werr := strings.builder_write_string(&builder, "document"); assert(_werr == .None) }
 		}
 		child = tree.nodes[child].next_sibling
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
@@ -293,15 +293,15 @@ deep_nesting_2000_divs_is_bounded :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	defer _ = os.memory_free(backing)
 	arena := memory.arena_make(backing)
-	builder := strings.builder_make(&arena)
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
 	for _ in 0 ..< 2000 {
-		assert(strings.builder_append_string(&builder, "<div>"))
+		{ _, _werr := strings.builder_write_string(&builder, "<div>"); assert(_werr == .None) }
 	}
-	assert(strings.builder_append_string(&builder, "leaf"))
+	{ _, _werr := strings.builder_write_string(&builder, "leaf"); assert(_werr == .None) }
 	for _ in 0 ..< 2000 {
-		assert(strings.builder_append_string(&builder, "</div>"))
+		{ _, _werr := strings.builder_write_string(&builder, "</div>"); assert(_werr == .None) }
 	}
-	parse_text(tree, strings.builder_to_string(&builder))
+	parse_text(tree, strings.to_string(&builder))
 	testing.expect(t, tree.truncated, "a page past the depth says that it is cut")
 	testing.expect(t, tree.max_depth_reached <= MAX_DOM_DEPTH, "depth bounded")
 	testing.expect(t, int(tree.node_count) <= len(tree.nodes), "nodes bounded")
@@ -453,11 +453,11 @@ character_references_after_the_whatwg :: proc(t: ^testing.T) {
 	}
 	for item in cases {
 		memory.arena_clear(&parser_scratch_arena)
-		b := strings.builder_make(&parser_scratch_arena)
-		assert(strings.builder_append_string(&b, "<p>"))
-		assert(strings.builder_append_string(&b, item.source))
-		assert(strings.builder_append_string(&b, "</p>"))
-		parse_text(tree, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(&parser_scratch_arena))
+		{ _, _werr := strings.builder_write_string(&b, "<p>"); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&b, item.source); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&b, "</p>"); assert(_werr == .None) }
+		parse_text(tree, strings.to_string(&b))
 		testing.expect(t, first_text(tree, first_element(tree, .P)) == item.decoded, "character reference decoded mismatch")
 	}
 	parse_text(tree, "<a href=\"?a=1&copy=2&amp;b=&lt;\" title='&copy x'>t</a>")
@@ -558,14 +558,14 @@ attributes_after_the_whatwg :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(lang), "en/")
 	testing.expect(t, dom_node_has_class(tree, div, transmute([]u8)string("y")), "class y")
 	// The attributes past the capacity of a tag are dropped and counted as a cut.
-	many := strings.builder_make(&parser_scratch_arena)
-	assert(strings.builder_append_string(&many, "<p"))
+	many := strings.builder_make(0, memory.arena_allocator(&parser_scratch_arena))
+	{ _, _werr := strings.builder_write_string(&many, "<p"); assert(_werr == .None) }
 	for index in 0 ..< TOKEN_ATTRIBUTE_CAPACITY + 1 {
-		assert(strings.builder_append_string(&many, " a"))
-		assert(strings.builder_append_int(&many, i64(index)))
+		{ _, _werr := strings.builder_write_string(&many, " a"); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_i64(&many, i64(index)); assert(_werr == .None) }
 	}
-	assert(strings.builder_append_string(&many, ">x"))
-	parse_text(tree, strings.builder_to_string(&many))
+	{ _, _werr := strings.builder_write_string(&many, ">x"); assert(_werr == .None) }
+	parse_text(tree, strings.to_string(&many))
 	testing.expect_value(t, tree.nodes[first_element(tree, .P)].attr_count, u32(TOKEN_ATTRIBUTE_CAPACITY))
 	testing.expect(t, tree.truncated, "dropped attributes mark the tree as cut")
 }

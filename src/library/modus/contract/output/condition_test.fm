@@ -36,25 +36,25 @@ cond_arena_reset :: proc() {
 }
 
 @(private = "file")
-condition_name_add :: proc(table: ^strings.String_Builder, text: string) -> (offset, count: u32) {
+condition_name_add :: proc(table: ^strings.Builder, text: string) -> (offset, count: u32) {
 	offset = u32(table.length)
-	assert(strings.builder_append_string(table, text))
+	{ _, _werr := strings.builder_write_string(table, text); assert(_werr == .None) }
 	return offset, u32(len(text))
 }
 
 @(private = "file")
-condition_field_make :: proc(table: ^strings.String_Builder, field_name: string, offset: u32, type: module.Type, detail: u32, unsigned: bool, kind: value_kinds.Field_Kind = .Plain, which: value_kinds.Contract_Enum = .None) -> module.Field {
+condition_field_make :: proc(table: ^strings.Builder, field_name: string, offset: u32, type: module.Type, detail: u32, unsigned: bool, kind: value_kinds.Field_Kind = .Plain, which: value_kinds.Contract_Enum = .None) -> module.Field {
 	name_offset, name_count := condition_name_add(table, field_name)
 	return module.Field{name_offset = name_offset, name_count = name_count, offset = offset, type = u8(type), detail = detail, unsigned = unsigned, kind = u8(kind), contract_enum = u8(which)}
 }
 
 @(private = "file")
-condition_table_add :: proc(file: ^strings.String_Builder, directory: ^[module.TABLE_COUNT]module.Table_Entry, kind: module.Table_Kind, data: []u8, count, record_size: u32) {
+condition_table_add :: proc(file: ^strings.Builder, directory: ^[module.TABLE_COUNT]module.Table_Entry, kind: module.Table_Kind, data: []u8, count, record_size: u32) {
 	for file.length % 8 != 0 {
-		assert(strings.builder_append_byte(file, 0))
+		assert(strings.builder_write_byte(file, 0) == .None)
 	}
 	directory[kind] = {offset = u64(file.length), count = count, record_size = record_size}
-	assert(strings.builder_append_bytes(file, data))
+	{ _, _werr := strings.builder_write_bytes(file, data); assert(_werr == .None) }
 }
 
 @(private = "file")
@@ -62,8 +62,8 @@ condition_file :: proc(serial_kind: value_kinds.Field_Kind = .Plain, delta_kind:
 	if len(cond_arena.buffer) == 0 || memory.arena_remaining(&cond_arena) < 4096 {
 		cond_arena_reset()
 	}
-	strings_table := strings.builder_make(&cond_arena)
-	assert(strings.builder_append_byte(&strings_table, 0))
+	strings_table := strings.builder_make(0, memory.arena_allocator(&cond_arena))
+	assert(strings.builder_write_byte(&strings_table, 0) == .None)
 	fields: [PROBE_FIELDS + 1]module.Field
 	fields[1] = condition_field_make(&strings_table, "serial", 0, .Integer, 8, true, serial_kind)
 	fields[2] = condition_field_make(&strings_table, "delta", 8, .Integer, 4, false, delta_kind)
@@ -75,14 +75,14 @@ condition_file :: proc(serial_kind: value_kinds.Field_Kind = .Plain, delta_kind:
 	record_offset, record_count := condition_name_add(&strings_table, "Probe")
 	records := [2]module.Record{{}, {name_offset = record_offset, name_count = record_count, size = PROBE_SIZE, first_field = 1, field_count = PROBE_FIELDS}}
 
-	bytes := strings.builder_make(&cond_arena)
+	bytes := strings.builder_make(0, memory.arena_allocator(&cond_arena))
 	head_size := size_of(module.Header) + module.TABLE_COUNT * size_of(module.Table_Entry)
-	assert(strings.builder_append_repeated(&bytes, 0, head_size))
+	{ _, _werr := strings.builder_write_repeated(&bytes, 0, head_size); assert(_werr == .None) }
 	directory: [module.TABLE_COUNT]module.Table_Entry
 	condition_table_add(&bytes, &directory, .Records, ([^]u8)(&records[0])[:size_of(records)], 2, size_of(module.Record))
 	condition_table_add(&bytes, &directory, .Fields, ([^]u8)(&fields[0])[:size_of(fields)], u32(len(fields)), size_of(module.Field))
-	condition_table_add(&bytes, &directory, .Strings, strings.builder_to_bytes(&strings_table), u32(strings_table.length), 1)
-	raw := strings.builder_to_bytes(&bytes)
+	condition_table_add(&bytes, &directory, .Strings, transmute([]u8)strings.to_string(&strings_table), u32(strings_table.length), 1)
+	raw := transmute([]u8)strings.to_string(&bytes)
 	(^module.Header)(&raw[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&raw[size_of(module.Header)])^ = directory
 	described, ok := module.record_type(raw, 1)

@@ -244,13 +244,7 @@ hash_cost_of_short_keys :: proc(t: ^testing.T) {
 			}
 		}
 		backing: [256]u8
-		arena := memory.arena_make(backing[:])
-		args := [3]format.Value{
-			format.value(length),
-			format.value(f64(least) / f64(BATCH)),
-			format.value(sum),
-		}
-		if line, ok := format.format_arena(&arena, "fast_hash: one hash of {0} bytes on the host: {1:.2f} ns (sum {2:x})\n", args[:]); ok {
+		if line, err := format.to_buffer(backing[:], "fast_hash: one hash of {0} bytes on the host: {1:.2f} ns (sum {2:x})\n", length, f64(least) / f64(BATCH), sum); err == .None {
 			_ = os.write_standard_output(line)
 		}
 	}

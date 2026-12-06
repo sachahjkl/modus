@@ -36,11 +36,7 @@ refused :: proc(outcome: call_outcome.Call_Outcome, value: i64) -> bool {
 
 @(private = "file")
 bytes_of :: proc(arena: ^memory.Arena, text: string) -> []u8 {
-	n, len_err := encoding.hex_decoded_len(len(text))
-	assert(len_err == .None)
-	buf, alloc_ok := memory.arena_allocate_bytes(arena, n)
-	assert(alloc_ok)
-	out, err := encoding.hex_decode(buf, text)
+	out, err := encoding.hex_decode(text, memory.arena_allocator(arena))
 	assert(err == .None)
 	return out
 }

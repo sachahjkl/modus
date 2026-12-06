@@ -57,9 +57,9 @@ ADDRESS_SHORT_FIELD :: Field{offset = 0, type = u8(Type.Integer), unsigned = tru
 TIME_OF_DAY_FIELD :: Field{offset = 0, type = u8(Type.Integer), unsigned = true, kind = u8(value_kinds.Field_Kind.Time_Of_Day)}
 
 @(private = "file")
-append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 	for b in bytes {
-		_ = collections.array_append(buf, b)
+		_ = collections.append(buf, b)
 	}
 }
 
@@ -67,9 +67,9 @@ append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
 // each new kind, the record "Nothing" with no field, and a fact of each.
 @(private = "file")
 kinds_file :: proc(arena: ^memory.Arena) -> []u8 {
-	strings_table := collections.array_make(arena, u8)
-	_ = collections.array_append(&strings_table, 0)
-	put :: proc(table: ^collections.Dynamic_Array(u8), text: string) -> (offset, count: u32) {
+	strings_table := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	_ = collections.append(&strings_table, 0)
+	put :: proc(table: ^collections.Array(u8), text: string) -> (offset, count: u32) {
 		offset = u32(table.count)
 		append_bytes(table, transmute([]u8)text)
 		return offset, u32(len(text))
@@ -80,7 +80,7 @@ kinds_file :: proc(arena: ^memory.Arena) -> []u8 {
 	// A record of no field names no first field: field reads none.
 	records[2].name_offset, records[2].name_count = put(&strings_table, "Nothing")
 	fields: [8]Field
-	named :: proc(table: ^collections.Dynamic_Array(u8), name: string, item: Field) -> Field {
+	named :: proc(table: ^collections.Array(u8), name: string, item: Field) -> Field {
 		result := item
 		result.name_offset, result.name_count = put(table, name)
 		return result
@@ -99,24 +99,24 @@ kinds_file :: proc(arena: ^memory.Arena) -> []u8 {
 	facts[2] = {key = NOTHING_KEY, record = 2, package_offset = package_offset, package_count = package_count}
 	facts[2].template_offset, facts[2].template_count = put(&strings_table, NOTHING_TEMPLATE)
 
-	file := collections.array_make(arena, u8)
+	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	for _ in 0 ..< size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
-		_ = collections.array_append(&file, 0)
+		_ = collections.append(&file, 0)
 	}
 	directory: [TABLE_COUNT]Table_Entry
-	add :: proc(file: ^collections.Dynamic_Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
+	add :: proc(file: ^collections.Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
 		for file.count % 8 != 0 {
-			_ = collections.array_append(file, 0)
+			_ = collections.append(file, 0)
 		}
 		directory[kind] = {offset = u64(file.count), count = count, record_size = record_size}
 		append_bytes(file, bytes)
 	}
-	st_slice := collections.array_slice(&strings_table)
+	st_slice := collections.to_slice(&strings_table)
 	add(&file, &directory, .Records, ([^]u8)(&records)[:size_of(records)], len(records), size_of(Record))
 	add(&file, &directory, .Fields, ([^]u8)(&fields)[:size_of(fields)], len(fields), size_of(Field))
 	add(&file, &directory, .Strings, st_slice, u32(len(st_slice)), 1)
 	add(&file, &directory, .Facts, ([^]u8)(&facts)[:size_of(facts)], len(facts), size_of(Fact))
-	out := collections.array_slice(&file)
+	out := collections.to_slice(&file)
 	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	(^[TABLE_COUNT]Table_Entry)(&out[size_of(Header)])^ = directory
 	return out

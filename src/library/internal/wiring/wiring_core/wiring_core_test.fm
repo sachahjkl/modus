@@ -106,64 +106,64 @@ Test_Stream_Spec :: struct {
 // the given record descriptions, record outputs, and record inputs.
 @(private = "file")
 build_test_module :: proc(arena: ^memory.Arena, records_spec: []Test_Record_Spec, outputs_spec: []Test_Stream_Spec, inputs_spec: []Test_Stream_Spec, paired_output: string = "") -> []u8 {
-	strings_buf := collections.array_make(arena, u8)
-	assert(collections.array_append(&strings_buf, u8(0)))
-	add_str :: proc(buf: ^collections.Dynamic_Array(u8), s: string) -> (u32, u32) {
+	strings_buf := collections.array_make(u8, 0, memory.arena_allocator(arena))
+	assert(collections.append(&strings_buf, u8(0)) == .None)
+	add_str :: proc(buf: ^collections.Array(u8), s: string) -> (u32, u32) {
 		off := u32(buf.count)
 		for i in 0 ..< len(s) {
-			assert(collections.array_append(buf, s[i]))
+			assert(collections.append(buf, s[i]) == .None)
 		}
 		return off, u32(len(s))
 	}
 
-	records := collections.array_make(arena, module.Record)
-	assert(collections.array_append(&records, module.Record{}))
-	fields := collections.array_make(arena, module.Field)
-	assert(collections.array_append(&fields, module.Field{}))
+	records := collections.array_make(module.Record, 0, memory.arena_allocator(arena))
+	assert(collections.append(&records, module.Record{}) == .None)
+	fields := collections.array_make(module.Field, 0, memory.arena_allocator(arena))
+	assert(collections.append(&fields, module.Field{}) == .None)
 
 	for spec in records_spec {
 		name_off, name_cnt := add_str(&strings_buf, spec.name)
 		f_off, f_cnt := add_str(&strings_buf, spec.field_name)
 		first_field := u32(fields.count)
-		assert(collections.array_append(&fields, module.Field{
+		assert(collections.append(&fields, module.Field{
 			name_offset = f_off,
 			name_count  = f_cnt,
 			offset      = 0,
 			type        = u8(module.Type.Integer),
 			detail      = spec.field_size,
 			unsigned    = spec.unsigned,
-		}))
-		assert(collections.array_append(&records, module.Record{
+		}) == .None)
+		assert(collections.append(&records, module.Record{
 			name_offset = name_off,
 			name_count  = name_cnt,
 			size        = spec.field_size,
 			first_field = first_field,
 			field_count = 1,
-		}))
+		}) == .None)
 	}
 
-	outputs := collections.array_make(arena, module.Record_Output)
-	assert(collections.array_append(&outputs, module.Record_Output{}))
+	outputs := collections.array_make(module.Record_Output, 0, memory.arena_allocator(arena))
+	assert(collections.append(&outputs, module.Record_Output{}) == .None)
 	for spec in outputs_spec {
 		n_off, n_cnt := add_str(&strings_buf, spec.name)
-		assert(collections.array_append(&outputs, module.Record_Output{
+		assert(collections.append(&outputs, module.Record_Output{
 			name_offset = n_off,
 			name_count  = n_cnt,
 			record      = spec.record_index,
 			pairing     = u8(spec.name == paired_output ? module.Record_Output_Pairing.Paired : module.Record_Output_Pairing.Unpaired),
-		}))
+		}) == .None)
 	}
 
-	inputs := collections.array_make(arena, module.Record_Input)
-	assert(collections.array_append(&inputs, module.Record_Input{}))
+	inputs := collections.array_make(module.Record_Input, 0, memory.arena_allocator(arena))
+	assert(collections.append(&inputs, module.Record_Input{}) == .None)
 	for spec in inputs_spec {
 		n_off, n_cnt := add_str(&strings_buf, spec.name)
-		assert(collections.array_append(&inputs, module.Record_Input{
+		assert(collections.append(&inputs, module.Record_Input{
 			name_offset = n_off,
 			name_count  = n_cnt,
 			record      = spec.record_index,
 			wirings     = u8(spec.wirings),
-		}))
+		}) == .None)
 	}
 
 	dir_end := size_of(module.Header) + module.TABLE_COUNT * size_of(module.Table_Entry)

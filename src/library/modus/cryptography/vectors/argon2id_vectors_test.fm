@@ -11,11 +11,9 @@ encoding :: #import "std:encoding/base"
 
 @(private = "file")
 hex_of_bytes :: proc(arena: ^memory.Arena, data: []byte) -> string {
-	buf, ok := memory.arena_allocate_bytes(arena, encoding.hex_encoded_len(len(data)))
-	assert(ok)
-	out, err := encoding.hex_encode(buf, data)
+	out, err := encoding.hex_encode(data, false, memory.arena_allocator(arena))
 	assert(err == .None)
-	return transmute(string)out
+	return out
 }
 
 // RFC 7693, appendix A: BLAKE2b-512 of "abc".

@@ -48,7 +48,7 @@ site_svg_data_address :: proc(svg: string) -> string {
 	return rt.sb_str(&b)
 }
 
-site_variable :: proc(builder: ^strings.String_Builder, name: string, color: graphics.Color) {
+site_variable :: proc(builder: ^strings.Builder, name: string, color: graphics.Color) {
 	rt.sb_write(builder, "  --")
 	rt.sb_write(builder, name)
 	rt.sb_write(builder, ": ")
@@ -99,7 +99,7 @@ site_light_colors :: proc() -> Site_Colors {
 // site_colors_write writes the variables of one form: the surfaces, the
 // text, and for each accent its color, the color of a title in it, and the
 // border of a card in it (28 % of the accent at the top, 14 % at the bottom).
-site_colors_write :: proc(builder: ^strings.String_Builder, colors: Site_Colors) {
+site_colors_write :: proc(builder: ^strings.Builder, colors: Site_Colors) {
 	rt.sb_write(builder, ":root {\n")
 	site_variable(builder, "background", colors.background)
 	site_variable(builder, "card-top", colors.card_top)
@@ -849,7 +849,7 @@ SITE_SCROLL_THUMB_LEAST :: graphics.SCROLL_BAR_GRIP_THUMB_LEAST + 1
 // site_scroll_gradient writes one variable whose value is a gradient
 // across a scroll bar, with a stop at each percent: "to right" for a
 // vertical bar, "to bottom" for a horizontal one.
-site_scroll_gradient :: proc(builder: ^strings.String_Builder, name: string, vertical: bool, colors: []graphics.Color, percents: []int) {
+site_scroll_gradient :: proc(builder: ^strings.Builder, name: string, vertical: bool, colors: []graphics.Color, percents: []int) {
 	rt.sb_write(builder, "  --")
 	rt.sb_write(builder, name)
 	rt.sb_write(builder, vertical ? "-vertical: linear-gradient(to right" : "-horizontal: linear-gradient(to bottom")
@@ -864,7 +864,7 @@ site_scroll_gradient :: proc(builder: ^strings.String_Builder, name: string, ver
 }
 
 // site_scroll_size writes one variable whose value is a count of pixels.
-site_scroll_size :: proc(builder: ^strings.String_Builder, name: string, size_in_pixels: int) {
+site_scroll_size :: proc(builder: ^strings.Builder, name: string, size_in_pixels: int) {
 	rt.sb_write(builder, "  --")
 	rt.sb_write(builder, name)
 	rt.sb_write(builder, ": ")
@@ -1033,7 +1033,7 @@ site_scroll_grip_svg :: proc(vertical: bool, color: graphics.Color) -> string {
 }
 
 @(private = "file")
-site_scroll_address_write :: proc(target: ^strings.String_Builder, variable_name, svg: string) {
+site_scroll_address_write :: proc(target: ^strings.Builder, variable_name, svg: string) {
 	rt.sb_write(target, "  --")
 	rt.sb_write(target, variable_name)
 	rt.sb_write(target, ": url(\"")
@@ -1046,7 +1046,7 @@ site_scroll_address_write :: proc(target: ^strings.String_Builder, variable_name
 // the flat colors, the inner line of the thumb, each gradient in both
 // directions, then each triangle and each grip as a data address, at rest
 // and with the pointer over it.
-site_scroll_variables :: proc(builder: ^strings.String_Builder, light: bool) {
+site_scroll_variables :: proc(builder: ^strings.Builder, light: bool) {
 	colors := site_scroll_colors(light)
 	rt.sb_write(builder, ":root {\n")
 	site_scroll_size(builder, "scroll-thickness", graphics.SCROLL_BAR_THICKNESS)
@@ -1096,7 +1096,7 @@ site_polish_colors :: proc(light: bool) -> (selection, selection_text, placehold
 }
 
 // site_polish_variables writes the variables of the polish of one form.
-site_polish_variables :: proc(builder: ^strings.String_Builder, light: bool) {
+site_polish_variables :: proc(builder: ^strings.Builder, light: bool) {
 	selection, selection_text, placeholder := site_polish_colors(light)
 	rt.sb_write(builder, ":root {\n")
 	site_variable(builder, "selection", selection)

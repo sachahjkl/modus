@@ -7,7 +7,6 @@
 // desktop does.
 #module site
 
-#import "std:format"
 #import "std:strings"
 #import "rt"
 
@@ -75,7 +74,7 @@ SITE_PROJECT_MENU_RULES :: `
 // site_project_menu_rules gives the rules of the menu, with the width of its
 // panel.
 site_project_menu_rules :: proc() -> string {
-	return rt.str_replace_all(SITE_PROJECT_MENU_RULES, "%dpx", rt.fmt1("{}px", format.value(SITE_PROJECT_MENU_PANEL_WIDTH)))
+	return rt.str_replace_all(SITE_PROJECT_MENU_RULES, "%dpx", rt.fmt1("{}px", SITE_PROJECT_MENU_PANEL_WIDTH))
 }
 
 // site_section_is_bar_button tells whether a section is a button of the bar.
@@ -103,7 +102,7 @@ site_section_in_project_menu :: proc(section: Site_Section) -> bool {
 
 // site_bar_link writes the link of one section of the bar; the section
 // that holds the page is marked.
-site_bar_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, section, current_section: Site_Section) {
+site_bar_link :: proc(site: ^Site, b: ^strings.Builder, from_page: string, section, current_section: Site_Section) {
 	current: string = section == current_section ? " aria-current=\"page\"" : ""
 	rt.sb_write(b, "<a href=\"")
 	rt.sb_write(b, site_page_link(site, from_page, site_section_page(section)))

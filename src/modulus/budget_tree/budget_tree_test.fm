@@ -568,27 +568,27 @@ the_kernel_changes_budget_pages_at_this_package_alone :: proc(t: ^testing.T) {
 	arena := memory.arena_make(slab)
 
 	folder :: "src/modulus"
-	if !os.is_directory(folder) {
+	if !os.is_dir(folder) {
 		testing.expect(t, false, "src/modulus directory is missing")
 		return
 	}
-	entries, list_ok := os.list_directory(&arena, folder)
-	testing.expect(t, list_ok, "src/modulus directory is readable")
-	if !list_ok do return
+	entries, list_err := os.read_directory(folder, memory.arena_allocator(&arena))
+	testing.expect(t, list_err == .None, "src/modulus directory is readable")
+	if list_err != .None do return
 
 	fm_checked := 0
 	for entry in entries {
-		if entry.is_directory || !strings.has_suffix(entry.name, ".fm") {
+		if entry.is_dir || !strings.has_suffix(entry.name, ".fm") {
 			continue
 		}
 		mark := memory.arena_mark(&arena)
-		full_path := strings.builder_make(&arena)
-		_ = strings.builder_append_string(&full_path, folder)
-		_ = strings.builder_append_byte(&full_path, '/')
-		_ = strings.builder_append_string(&full_path, entry.name)
-		bytes, read_ok := os.read_entire_file(&arena, strings.builder_to_string(&full_path))
-		testing.expect(t, read_ok, "kernel source file is readable")
-		if read_ok {
+		full_path := strings.builder_make(0, memory.arena_allocator(&arena))
+		_, _ = strings.builder_write_string(&full_path, folder)
+		_ = strings.builder_write_byte(&full_path, '/')
+		_, _ = strings.builder_write_string(&full_path, entry.name)
+		bytes, read_err := os.read_entire_file(strings.to_string(&full_path), memory.arena_allocator(&arena))
+		testing.expect(t, read_err == .None, "kernel source file is readable")
+		if read_err == .None {
 			fm_checked += 1
 			hits := count_budget_page_assignments(transmute(string)bytes)
 			testing.expect_value(t, hits, 0)

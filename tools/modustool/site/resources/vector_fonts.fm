@@ -1,7 +1,6 @@
 #module resources
 
 #import "std:collections"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:sort"
@@ -86,7 +85,7 @@ Subset_Request :: struct {
 
 run_vector_fonts :: proc(args: []string) -> int {
 	_ = args
-	sources, _ := os.environment_get(rt.site_arena, VECTOR_FONT_SOURCES_VARIABLE)
+	sources, _ := os.lookup_env(VECTOR_FONT_SOURCES_VARIABLE, rt.site_alloc())
 	if sources == "" {
 		rt.err_str("modustool: " + VECTOR_FONT_SOURCES_VARIABLE + " is not set. Use the development shell: nix develop\n")
 		return foundation.EXIT_FAILURE
@@ -118,7 +117,7 @@ run_vector_fonts :: proc(args: []string) -> int {
 			}
 		}
 		if p == "" {
-			rt.err_str(rt.fmt2("modustool: {} has no {}\n", format.value(VECTOR_FONT_SOURCES_VARIABLE), format.value(candidate.name)))
+			rt.err_str(rt.fmt2("modustool: {} has no {}\n", VECTOR_FONT_SOURCES_VARIABLE, candidate.name))
 			return foundation.EXIT_FAILURE
 		}
 		source, read := foundation.read_file(p)
@@ -127,7 +126,7 @@ run_vector_fonts :: proc(args: []string) -> int {
 		}
 		subset, report, ok := font_subset(source, candidate, request.proportional)
 		if !ok {
-			rt.err_str(rt.fmt2("modustool: {}: {}\n", format.value(p), format.value(report.problem)))
+			rt.err_str(rt.fmt2("modustool: {}: {}\n", p, report.problem))
 			return foundation.EXIT_FAILURE
 		}
 		output := foundation.join(VECTOR_FONT_FOLDER, "/", candidate.name, ".ttf")
@@ -172,13 +171,13 @@ run_vector_fonts :: proc(args: []string) -> int {
 			rt.out_str(rt.sb_str(&eq_line))
 		}
 		if candidate.zero_form == .Slashed && report.zero_glyph == 0 {
-			rt.out_str(rt.fmt1("modustool: {} has no single substitution of the feature zero for '0': its subset keeps the zero of the font\n", format.value(candidate.name)))
+			rt.out_str(rt.fmt1("modustool: {} has no single substitution of the feature zero for '0': its subset keeps the zero of the font\n", candidate.name))
 		}
 	}
 	if !candidates_picture_write() {
 		return foundation.EXIT_FAILURE
 	}
-	rt.out_str(rt.fmt2("modustool: the subsets are in {}, the picture of the choice is {}\n", format.value(VECTOR_FONT_FOLDER), format.value(CANDIDATES_PICTURE)))
+	rt.out_str(rt.fmt2("modustool: the subsets are in {}, the picture of the choice is {}\n", VECTOR_FONT_FOLDER, CANDIDATES_PICTURE))
 	return 0
 }
 
@@ -190,7 +189,7 @@ Subset_Report :: struct {
 	zero:         string, // For the table of the command: "slashed (glyph n)" or "of the font".
 	measures:     vector_font.Font_Measures,
 	license_text: string,
-	equivalents:  collections.Dynamic_Array(Equivalent_Glyph), // The characters that the font lacks and that take the glyph of their equivalent.
+	equivalents:  collections.Array(Equivalent_Glyph), // The characters that the font lacks and that take the glyph of their equivalent.
 }
 
 // The glyphs of a subset: .notdef, then the characters of a glyph cache in
@@ -286,7 +285,7 @@ font_subset :: proc(source: []u8, candidate: Vector_Font_Candidate, proportional
 		}
 		pair_table, pair_problem := vector_font.pair_table_open(&font)
 		if pair_problem != .None {
-			report.problem = rt.fmt1("the table kern: {}", format.value(vector_font.font_problem_names[pair_problem]))
+			report.problem = rt.fmt1("the table kern: {}", vector_font.font_problem_names[pair_problem])
 			return nil, report, false
 		}
 		kern, report.pairs = kern_table_write(&font, &pair_table, past_cache_characters_of(candidate.name))
@@ -328,9 +327,9 @@ font_subset :: proc(source: []u8, candidate: Vector_Font_Candidate, proportional
 				if substitution_problem == .None {
 					glyph = substitute
 					report.zero_glyph = substitute
-					report.zero = rt.fmt1("slashed (glyph {})", format.value(substitute))
+					report.zero = rt.fmt1("slashed (glyph {})", substitute)
 				} else if substitution_problem != .No_Feature {
-					report.problem = rt.fmt1("the table GSUB: {}", format.value(vector_font.font_problem_names[substitution_problem]))
+					report.problem = rt.fmt1("the table GSUB: {}", vector_font.font_problem_names[substitution_problem])
 					return nil, report, false
 				}
 			}
@@ -339,7 +338,7 @@ font_subset :: proc(source: []u8, candidate: Vector_Font_Candidate, proportional
 			report.composites += 1
 		}
 		if problem = vector_font.glyph_outline(&font, glyph, &outline); problem != .None {
-			report.problem = rt.fmt2("the glyph {}: {}", format.value(glyph), format.value(vector_font.font_problem_names[problem]))
+			report.problem = rt.fmt2("the glyph {}: {}", glyph, vector_font.font_problem_names[problem])
 			return nil, report, false
 		}
 		offsets[index] = u32(glyphs.count)
@@ -532,7 +531,7 @@ is_composite :: proc(font: ^vector_font.Font_File, glyph: int) -> bool {
 // simple_glyph_write appends a simple glyph: each coordinate as a 16-bit
 // difference, no instruction. It pads to 4 bytes and gives the box.
 @(private = "file")
-simple_glyph_write :: proc(out: ^collections.Dynamic_Array(u8), outline: ^vector_font.Outline) -> (box: [4]i32) {
+simple_glyph_write :: proc(out: ^collections.Array(u8), outline: ^vector_font.Outline) -> (box: [4]i32) {
 	box = {max(i32), max(i32), min(i32), min(i32)}
 	for point in outline.points[:outline.point_count] {
 		box = {min(box[0], point.x), min(box[1], point.y), max(box[2], point.x), max(box[3], point.y)}
@@ -793,12 +792,12 @@ put_u32 :: proc(data: []u8, at: int, value: u32) {
 	put_u16(data, at + 2, u16(value))
 }
 
-append_u16 :: proc(out: ^collections.Dynamic_Array(u8), value: u16) {
+append_u16 :: proc(out: ^collections.Array(u8), value: u16) {
 	rt.arr_push(out, u8(value >> 8))
 	rt.arr_push(out, u8(value))
 }
 
-append_u32 :: proc(out: ^collections.Dynamic_Array(u8), value: u32) {
+append_u32 :: proc(out: ^collections.Array(u8), value: u32) {
 	append_u16(out, u16(value >> 16))
 	append_u16(out, u16(value))
 }
@@ -819,7 +818,7 @@ font_outlines_write :: proc() -> (resource: Resource_File, ok: bool) {
 	fonts: [5]font_outlines.Font_Input
 	for name, index in names {
 		if len(name) == 0 || len(name) >= font_outlines.NAME_SIZE {
-			rt.err_str(rt.fmt3("modustool: the font {} has a name of {} bytes; the font outlines hold names of 1 to {} bytes\n", format.value(name), format.value(len(name)), format.value(font_outlines.NAME_SIZE - 1)))
+			rt.err_str(rt.fmt3("modustool: the font {} has a name of {} bytes; the font outlines hold names of 1 to {} bytes\n", name, len(name), font_outlines.NAME_SIZE - 1))
 			return {}, false
 		}
 		bytes := foundation.read_file(foundation.join(VECTOR_FONT_FOLDER, "/", name, ".ttf")) or_return
@@ -834,7 +833,7 @@ font_outlines_write :: proc() -> (resource: Resource_File, ok: bool) {
 	room_buf := rt.alloc_slice(font_outlines.Record_Room, 1)
 	room := &room_buf[0]
 	if _, problem := font_outlines.validate(out, room[:]); problem.kind != .None {
-		rt.err_str(rt.fmt1("modustool: the font outlines are refused: {}\n", format.value(font_outlines.problem_sentences[problem.kind])))
+		rt.err_str(rt.fmt1("modustool: the font outlines are refused: {}\n", font_outlines.problem_sentences[problem.kind]))
 		return {}, false
 	}
 	if !rt.write_file(FONT_OUTLINES_OUTPUT, out) {

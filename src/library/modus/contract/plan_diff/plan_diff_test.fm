@@ -80,10 +80,8 @@ plan_diff_capacity_overflow_no_mutation :: proc(t: ^testing.T) {
 	full: Plan_Grant_Set
 	name_buf: [32]u8
 	for i in 0 ..< PLAN_GRANT_CAPACITY {
-		args := [1]format.Value{format.value(i)}
-		written, fmt_ok := format.format_slice(name_buf[:], "app_{:03d}", args[:])
-		testing.expect(t, fmt_ok)
-		name := string(written)
+		name, fmt_err := format.to_buffer(name_buf[:], "app_{:03d}", i)
+		testing.expect(t, fmt_err == .None)
 		e, ref := plan_grant_entry_make(.Store_Share, name, "data", {.Read})
 		testing.expect_value(t, ref, Plan_Diff_Refusal.None)
 		testing.expect_value(t, plan_grant_set_add(&full, e), Plan_Diff_Refusal.None)

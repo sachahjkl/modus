@@ -20,10 +20,10 @@ net :: #import "std:net/address"
 // run: run_modustool_fm_all() == 0
 
 test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	mod_map := collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
-	_ = collections.map_set(&mod_map, "storage", "src/modules/system/storage")
-	_ = collections.map_set(&mod_map, "calendar", "src/modules/libraries/calendar")
-	_ = collections.map_set(&mod_map, "notes", "src/modules/applications/notes")
+	mod_map := collections.map_make(string, string, 0, memory.arena_allocator(arena))
+	_ = collections.set(&mod_map, "storage", "src/modules/system/storage")
+	_ = collections.set(&mod_map, "calendar", "src/modules/libraries/calendar")
+	_ = collections.set(&mod_map, "notes", "src/modules/applications/notes")
 
 	// Kernel: allows base:, modus:contract/*, modulus:*; refuses modus:system, std:os, ..
 	kf := commands.Library_Source_Form{kind = .Kernel}
@@ -103,7 +103,7 @@ test_fact_templates_and_contracts :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, len(e4) > 0)
 
 	// Full source check: detects missing field and duplicate fact type name.
-	seen := collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
+	seen := collections.map_make(string, string, 0, memory.arena_allocator(arena))
 	good_src := `#module demo
 @(log_fact = "demo: ok, count {count}")
 Ready :: struct {
@@ -194,7 +194,7 @@ test_sbom_helpers_and_cyclonedx :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, j1, j2)
 	testing.expect(t, strings.contains(j1, "\"bomFormat\":\"CycloneDX\""))
 	testing.expect(t, strings.contains(j1, "\"serialNumber\":\"urn:uuid:"))
-	_, perr := json.tape_parse(arena, j1)
+	_, perr := json.tape_parse(j1, json.Parse_Options{}, memory.arena_allocator(arena))
 	testing.expect_value(t, perr.kind, .None)
 }
 
@@ -232,14 +232,14 @@ test_sdk_debug_object_v2 :: proc(t: ^testing.T, arena: ^memory.Arena) {
 test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Unique temp directory per run so parallel debug/release `formula test` passes never collide.
 	tmp_base := "/tmp"
-	if td, tok := os.environment_get(arena, "TMPDIR"); tok && len(td) > 0 {
+	if td, tok := os.lookup_env("TMPDIR", memory.arena_allocator(arena)); tok && len(td) > 0 {
 		tmp_base = td
 	}
-	dir_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&dir_b, tmp_base)
-	_ = strings.builder_append_string(&dir_b, "/modustool_fm_cache_")
-	_ = strings.builder_append_hex(&dir_b, u64(os.monotonic_nanoseconds()), false, 16)
-	tmp_dir := strings.builder_to_string(&dir_b)
+	dir_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&dir_b, tmp_base)
+	_, _ = strings.builder_write_string(&dir_b, "/modustool_fm_cache_")
+	_, _ = strings.builder_write_hex(&dir_b, u64(os.monotonic_nanoseconds()), 16, false)
+	tmp_dir := strings.to_string(&dir_b)
 	_ = commands.remove_all(tmp_dir)
 	defer _ = commands.remove_all(tmp_dir)
 
@@ -307,9 +307,9 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, memory.bytes_equal(g1.body, payload))
 
 	// 7. On-disk corruption detection: flip 1 byte on disk -> server refuses with 500!
-	disk_obj, _ := path.join(arena, server.objects_dir, key_hex)
+	disk_obj := path.join(server.objects_dir, key_hex, allocator = memory.arena_allocator(arena))
 	corrupt := transmute([]u8)string("XODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
-	testing.expect(t, os.write_entire_file(disk_obj, corrupt))
+	testing.expect(t, os.write_entire_file(disk_obj, corrupt) == .None)
 	g_corrupt := commands.cache_client_get(arena, server.bound_address, key_hex)
 	testing.expect(t, g_corrupt.ok)
 	testing.expect_value(t, g_corrupt.status, http.Status.Internal_Server_Error)

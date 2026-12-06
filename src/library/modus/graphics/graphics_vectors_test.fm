@@ -55,15 +55,17 @@ GUARD_PIXELS :: 16
 print_measure_line :: proc(arena: ^memory.Arena, name: string, best_scalar, best_simd, total_pixels, total_mib: f64) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	args := [6]format.Value{
-		format.value(name),
-		format.value(best_scalar * 1e9 / total_pixels),
-		format.value(total_mib / best_scalar),
-		format.value(best_simd * 1e9 / total_pixels),
-		format.value(total_mib / best_simd),
-		format.value(best_scalar / best_simd),
-	}
-	if text, ok := format.format_arena(arena, "graphics: measure: {0} (1920 px): scalar {1:.2f} ns/px ({2:.0f} MiB/s), sse2 {3:.2f} ns/px ({4:.0f} MiB/s), speedup {5:.2f}x\n", args[:]); ok {
+	text := format.to_string(
+		"graphics: measure: {0} (1920 px): scalar {1:.2f} ns/px ({2:.0f} MiB/s), sse2 {3:.2f} ns/px ({4:.0f} MiB/s), speedup {5:.2f}x\n",
+		name,
+		best_scalar * 1e9 / total_pixels,
+		total_mib / best_scalar,
+		best_simd * 1e9 / total_pixels,
+		total_mib / best_simd,
+		best_scalar / best_simd,
+		allocator = memory.arena_allocator(arena),
+	)
+	if len(text) > 0 {
 		_ = os.write_standard_output(text)
 	}
 }

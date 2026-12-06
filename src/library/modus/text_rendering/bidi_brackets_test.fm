@@ -23,9 +23,9 @@ levels_of :: proc(t: ^testing.T, text: string) -> (levels: [64]u8) {
 }
 
 @(private = "file")
-append_repeat :: proc(b: ^strings.String_Builder, s: string, count: int) {
+append_repeat :: proc(b: ^strings.Builder, s: string, count: int) {
 	for _ in 0 ..< count {
-		_ = strings.builder_append_string(b, s)
+		_, _ = strings.builder_write_string(b, s)
 	}
 }
 
@@ -113,14 +113,14 @@ the_bounds_of_the_bracket_pairs :: proc(t: ^testing.T) {
 	str_arena := memory.arena_make(str_buf[:])
 	for depth in ([2]int{BIDI_BRACKET_STACK_LIMIT, BIDI_BRACKET_STACK_LIMIT + 1}) {
 		memory.arena_clear(&str_arena)
-		b := strings.builder_make(&str_arena)
-		_ = strings.builder_reserve(&b, 1024)
-		_ = strings.builder_append_string(&b, "x א")
+		b := strings.builder_make(0, memory.arena_allocator(&str_arena))
+		_ = strings.reserve(&b, 1024)
+		_, _ = strings.builder_write_string(&b, "x א")
 		append_repeat(&b, "(", depth)
-		_ = strings.builder_append_string(&b, "ב")
+		_, _ = strings.builder_write_string(&b, "ב")
 		append_repeat(&b, ")", depth)
-		_ = strings.builder_append_string(&b, "a")
-		text := strings.builder_to_string(&b)
+		_, _ = strings.builder_write_string(&b, "a")
+		text := strings.to_string(&b)
 		levels, count, _ := levels_at(t, text, placed[:])
 		// The last closing bracket is the glyph before a.
 		closing := levels[count - 2]
@@ -129,12 +129,12 @@ the_bounds_of_the_bracket_pairs :: proc(t: ^testing.T) {
 	}
 	for pairs in ([3]int{63, 64, (BIDI_GLYPH_LIMIT - 4) / 3}) {
 		memory.arena_clear(&str_arena)
-		b := strings.builder_make(&str_arena)
-		_ = strings.builder_reserve(&b, 1024)
-		_ = strings.builder_append_string(&b, "x א")
+		b := strings.builder_make(0, memory.arena_allocator(&str_arena))
+		_ = strings.reserve(&b, 1024)
+		_, _ = strings.builder_write_string(&b, "x א")
 		append_repeat(&b, "(ב)", pairs)
-		_ = strings.builder_append_string(&b, "a")
-		text := strings.builder_to_string(&b)
+		_, _ = strings.builder_write_string(&b, "a")
+		text := strings.to_string(&b)
 		levels, count, rtl := levels_at(t, text, placed[:])
 		testing.expect(t, count <= BIDI_GLYPH_LIMIT && rtl && levels[count - 2] == 1, "sequential bracket pairs mismatch")
 	}
@@ -143,10 +143,10 @@ the_bounds_of_the_bracket_pairs :: proc(t: ^testing.T) {
 	brackets_buf: [BIDI_GLYPH_LIMIT]Placed_Glyph
 	for pairs in ([2]int{BIDI_BRACKET_PAIR_LIMIT - 1, BIDI_BRACKET_PAIR_LIMIT}) {
 		memory.arena_clear(&str_arena)
-		b := strings.builder_make(&str_arena)
-		_ = strings.builder_reserve(&b, 1024)
+		b := strings.builder_make(0, memory.arena_allocator(&str_arena))
+		_ = strings.reserve(&b, 1024)
 		append_repeat(&b, "()", pairs)
-		text := strings.builder_to_string(&b)
+		text := strings.to_string(&b)
 		count := 2 * pairs
 		classes := classes_buf[:count]
 		sequence := sequence_buf[:count]

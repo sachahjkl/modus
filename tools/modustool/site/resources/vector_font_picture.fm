@@ -1,6 +1,5 @@
 #module resources
 
-#import "std:format"
 #import "modus:graphics"
 #import "modus:text_rendering"
 foundation :: #import "../foundation"
@@ -151,7 +150,7 @@ picture_font_use :: proc(font: Picture_Font) -> bool {
 	}
 	outline := text_rendering.outline_of(&picture_outline)
 	if problem := text_rendering.font_file_open(&picture_set, .Paper_Mono, font.bytes, &outline); problem != .None {
-		rt.err_str(rt.fmt1("modustool: the font {} of the picture is refused\n", format.value(font.label)))
+		rt.err_str(rt.fmt1("modustool: the font {} of the picture is refused\n", font.label))
 		return false
 	}
 	return true

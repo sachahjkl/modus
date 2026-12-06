@@ -46,22 +46,22 @@ repeat_byte :: proc(arena: ^memory.Arena, ch: u8, count: int) -> string {
 
 @(private = "file")
 format_prefix_int :: proc(arena: ^memory.Arena, prefix: string, value: int) -> string {
-	builder := strings.builder_make(arena)
-	assert(strings.builder_append_string(&builder, prefix))
-	assert(strings.builder_append_int(&builder, i64(value)))
-	return strings.builder_to_string(&builder)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	{ _, _werr := strings.builder_write_string(&builder, prefix); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_i64(&builder, i64(value)); assert(_werr == .None) }
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
 join_lines :: proc(arena: ^memory.Arena, parts: []string, sep: string) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	for part, index in parts {
 		if index > 0 {
-			assert(strings.builder_append_string(&builder, sep))
+			{ _, _werr := strings.builder_write_string(&builder, sep); assert(_werr == .None) }
 		}
-		assert(strings.builder_append_string(&builder, part))
+		{ _, _werr := strings.builder_write_string(&builder, part); assert(_werr == .None) }
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(private = "file")

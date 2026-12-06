@@ -212,16 +212,18 @@ in
 	scratch := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
 	defer _rt.heap_free(raw_data(scratch))
 	arena := memory.arena_make(scratch)
-	b := strings.builder_make(&arena)
-	testing.expect(t, strings.builder_append_string(&b, "let x = 1 in ["))
+	b := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, werr := strings.builder_write_string(&b, "let x = 1 in ["); testing.expect(t, werr == .None) }
 	for i in 0 ..< LEX_ANALYZE_DEFINITIONS_LIMIT + 2 {
 		if i > 0 {
-			testing.expect(t, strings.builder_append_string(&b, ", "))
+			_, werr := strings.builder_write_string(&b, ", ")
+			testing.expect(t, werr == .None)
 		}
-		testing.expect(t, strings.builder_append_string(&b, "x"))
+		_, werr := strings.builder_write_string(&b, "x")
+		testing.expect(t, werr == .None)
 	}
-	testing.expect(t, strings.builder_append_string(&b, "]"))
-	_, overflow_ref := lex_analyze_into_snapshot(ws, strings.builder_to_string(&b), 14, out)
+	{ _, werr := strings.builder_write_string(&b, "]"); testing.expect(t, werr == .None) }
+	_, overflow_ref := lex_analyze_into_snapshot(ws, strings.to_string(&b), 14, out)
 	testing.expect_value(t, overflow_ref, Analysis_Refusal.Capacity_Exceeded)
 }
 

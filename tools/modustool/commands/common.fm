@@ -13,6 +13,7 @@
 #import "std:path"
 #import "std:strings"
 #import "std:sync"
+#import "std:text/strconv"
 #import "std:threads"
 
 MODUSTOOL_VERSION :: "0.4.1"
@@ -106,20 +107,23 @@ err_str :: proc(text: string) {
 	_ = os.write_standard_error(text)
 }
 
-out_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+out_fmt :: proc(arena: ^memory.Arena, template: string, args: ..any) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	if text, ok := format.format_arena(arena, template, args); ok {
-		out_str(text)
-	}
+	text := format.to_string(template, ..args, allocator = memory.arena_allocator(arena))
+	out_str(text)
 }
 
-err_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+err_fmt :: proc(arena: ^memory.Arena, template: string, args: ..any) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	if text, ok := format.format_arena(arena, template, args); ok {
-		err_str(text)
-	}
+	text := format.to_string(template, ..args, allocator = memory.arena_allocator(arena))
+	err_str(text)
+}
+
+fmt_arena :: proc(arena: ^memory.Arena, template: string, args: ..any) -> (text: string, ok: bool) {
+	result := format.to_string(template, ..args, allocator = memory.arena_allocator(arena))
+	return result, len(result) > 0 || len(template) == 0
 }
 
 // Formats a duration in nanoseconds as milliseconds with 1 decimal place (e.g. "12.4 ms").
@@ -129,9 +133,8 @@ format_duration_ms :: proc(arena: ^memory.Arena, elapsed_ns: i64) -> string {
 	tenths := (ns + 50_000) / 100_000
 	whole := tenths / 10
 	frac := tenths % 10
-	args := [2]format.Value{format.value(whole), format.value(frac)}
-	text, ok := format.format_arena(arena, "{}.{} ms", args[:])
-	if !ok do return "0.0 ms"
+	text := format.to_string("{}.{} ms", whole, frac, allocator = memory.arena_allocator(arena))
+	if len(text) == 0 do return "0.0 ms"
 	return text
 }
 
@@ -163,7 +166,7 @@ blake3_short_hex :: proc(arena: ^memory.Arena, data: []u8) -> string {
 // Creates a symbolic link at `link_path` pointing to `target` via Linux `SYS_SYMLINK`.
 make_symlink :: proc(target: string, link_path: string) -> bool {
 	if len(target) == 0 || len(link_path) == 0 || len(target) >= 1024 || len(link_path) >= 1024 do return false
-	_ = os.remove_file(link_path)
+	_ = os.remove(link_path)
 	c_target: [1024]u8
 	c_link: [1024]u8
 	for i in 0 ..< len(target) do c_target[i] = target[i]
@@ -183,27 +186,116 @@ chmod_exec :: proc(file_path: string) -> bool {
 }
 
 // Recursively removes a directory tree or single file if it exists, delegating
-// to native `os.remove_tree`.
+// to native `os.remove_all`.
 remove_all :: proc(target: string) -> bool {
-	if len(target) == 0 || !os.path_exists(target) do return true
-	return os.remove_tree(target)
+	if len(target) == 0 || !os.exists(target) do return true
+	return os.remove_all(target) == .None
 }
 
 // Reads a file into arena as a UTF-8 string.
 read_text_file :: proc(arena: ^memory.Arena, file_path: string) -> (text: string, ok: bool) {
-	bytes, read_ok := os.read_entire_file(arena, file_path)
-	if !read_ok do return "", false
+	bytes, err := os.read_entire_file(file_path, memory.arena_allocator(arena))
+	if err != .None do return "", false
 	return transmute(string)bytes, true
+}
+
+// Reads a file into arena as raw bytes.
+read_file_bytes :: proc(arena: ^memory.Arena, file_path: string) -> (bytes: []u8, ok: bool) {
+	data, err := os.read_entire_file(file_path, memory.arena_allocator(arena))
+	return data, err == .None
 }
 
 // Writes a UTF-8 string to a file.
 write_text_file :: proc(file_path: string, text: string) -> bool {
-	return os.write_entire_file(file_path, transmute([]u8)text)
+	return os.write_entire_file(file_path, transmute([]u8)text) == .None
 }
 
 // Checks whether a path is a regular file (exists and is not a directory).
 is_regular_file :: proc(file_path: string) -> bool {
-	return os.path_exists(file_path) && !os.is_directory(file_path)
+	return os.exists(file_path) && !os.is_dir(file_path)
+}
+
+// Copies `src` to `dst` with writable permissions (0644), removing any
+// read-only destination first so copies from read-only Nix store paths work.
+copy_file_writable :: proc(src: string, dst: string) -> bool {
+	_ = os.remove(dst)
+	if os.copy_file(src, dst) != .None do return false
+	return os.chmod(dst, os.Permissions_Default_File) == .None
+}
+
+// Arena-backed wrappers for v0.8.0 stdlib calls used across commands.
+join_path :: proc(arena: ^memory.Arena, left: string, right: string) -> (joined: string, ok: bool) {
+	result := path.join(left, right, allocator = memory.arena_allocator(arena))
+	if len(result) == 0 && (len(left) > 0 || len(right) > 0) do return "", false
+	return result, true
+}
+
+split_by_byte :: proc(arena: ^memory.Arena, text: string, sep: u8) -> (parts: []string, ok: bool) {
+	sep_buf := [1]u8{sep}
+	items, err := strings.split(text, transmute(string)(sep_buf[:]), memory.arena_allocator(arena))
+	return items, err == .None
+}
+
+list_dir :: proc(arena: ^memory.Arena, dir_path: string) -> (entries: []os.File_Info, ok: bool) {
+	items, err := os.read_directory(dir_path, memory.arena_allocator(arena))
+	return items, err == .None
+}
+
+run_capture :: proc(
+	arena: ^memory.Arena,
+	executable: string,
+	args: []string,
+	working_dir: string = "",
+	env: []string = nil,
+) -> (result: os.Process_Output, ok: bool) {
+	cmd, cmd_ok := memory.arena_allocate_slice(arena, string, 1 + len(args))
+	if !cmd_ok do return os.Process_Output{}, false
+	cmd[0] = executable
+	for i in 0 ..< len(args) {
+		cmd[i + 1] = args[i]
+	}
+	out, err := os.process_run(
+		os.Process_Desc{working_dir = working_dir, command = cmd, env = env},
+		memory.arena_allocator(arena),
+	)
+	return out, err == .None
+}
+
+run_process_inherit :: proc(
+	arena: ^memory.Arena,
+	executable: string,
+	args: []string,
+	working_dir: string = "",
+	env: []string = nil,
+) -> (exit_code: int, ok: bool) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	cmd, cmd_ok := memory.arena_allocate_slice(arena, string, 1 + len(args))
+	if !cmd_ok do return -1, false
+	cmd[0] = executable
+	for i in 0 ..< len(args) {
+		cmd[i + 1] = args[i]
+	}
+	handle, start_err := os.process_start(os.Process_Desc{working_dir = working_dir, command = cmd, env = env})
+	if start_err != .None do return -1, false
+	state, wait_err := os.process_wait(&handle)
+	_ = os.process_close(&handle)
+	if wait_err != .None do return -1, false
+	return state.exit_code, true
+}
+
+sb_append_str :: proc(b: ^strings.Builder, text: string) -> bool {
+	_, err := strings.builder_write_string(b, text)
+	return err == .None
+}
+
+sb_append_byte :: proc(b: ^strings.Builder, ch: u8) -> bool {
+	return strings.builder_write_byte(b, ch) == .None
+}
+
+sb_append_bytes :: proc(b: ^strings.Builder, data: []u8) -> bool {
+	_, err := strings.builder_write_bytes(b, data)
+	return err == .None
 }
 
 // ============================================================================
@@ -275,49 +367,49 @@ trim_left_bytes :: proc "contextless" (text: string, cutset: string) -> string {
 }
 
 // Appends a Formula/C double-quoted string literal with byte-accurate escapes.
-append_quoted_literal :: proc(builder: ^strings.String_Builder, text: string) -> bool {
-	if !strings.builder_append_byte(builder, '"') do return false
+append_quoted_literal :: proc(builder: ^strings.Builder, text: string) -> bool {
+	if !sb_append_byte(builder, '"') do return false
 	bytes := transmute([]u8)text
 	for ch in bytes {
 		switch ch {
 		case '\\':
-			if !strings.builder_append_string(builder, "\\\\") do return false
+			if !sb_append_str(builder, "\\\\") do return false
 		case '"':
-			if !strings.builder_append_string(builder, "\\\"") do return false
+			if !sb_append_str(builder, "\\\"") do return false
 		case '\n':
-			if !strings.builder_append_string(builder, "\\n") do return false
+			if !sb_append_str(builder, "\\n") do return false
 		case '\r':
-			if !strings.builder_append_string(builder, "\\r") do return false
+			if !sb_append_str(builder, "\\r") do return false
 		case '\t':
-			if !strings.builder_append_string(builder, "\\t") do return false
+			if !sb_append_str(builder, "\\t") do return false
 		case:
 			if ch >= 0x20 && ch <= 0x7E {
-				if !strings.builder_append_byte(builder, ch) do return false
+				if !sb_append_byte(builder, ch) do return false
 			} else {
-				if !strings.builder_append_string(builder, "\\x") do return false
-				if !strings.builder_append_hex(builder, u64(ch), false, 2) do return false
+				if !sb_append_str(builder, "\\x") do return false
+				if _, hex_err := strings.builder_write_hex(builder, u64(ch), 2, false); hex_err != .None do return false
 			}
 		}
 	}
-	return strings.builder_append_byte(builder, '"')
+	return sb_append_byte(builder, '"')
 }
 
 // Computes the lowercase ASCII slug used to compare roadmap/changelog summaries.
 text_slug :: proc(arena: ^memory.Arena, text: string) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	in_sep := true
 	bytes := transmute([]u8)text
 	for ch in bytes {
 		lower := strings.ascii_lower_byte(ch)
 		if (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') {
-			_ = strings.builder_append_byte(&builder, lower)
+			_ = sb_append_byte(&builder, lower)
 			in_sep = false
 		} else if !in_sep {
-			_ = strings.builder_append_byte(&builder, '-')
+			_ = sb_append_byte(&builder, '-')
 			in_sep = true
 		}
 	}
-	s := strings.builder_to_string(&builder)
+	s := strings.to_string(&builder)
 	return trim_right_bytes(s, "-")
 }
 
@@ -327,11 +419,11 @@ text_slug :: proc(arena: ^memory.Arena, text: string) -> string {
 
 find_on_path :: proc(arena: ^memory.Arena, path_env: string, name: string) -> string {
 	if len(path_env) == 0 || len(name) == 0 do return ""
-	dirs, ok := strings.split_byte(arena, path_env, ':')
+	dirs, ok := split_by_byte(arena, path_env, ':')
 	if !ok do return ""
 	for dir in dirs {
 		if len(dir) == 0 do continue
-		candidate, join_ok := path.join(arena, dir, name)
+		candidate, join_ok := join_path(arena, dir, name)
 		if !join_ok do continue
 		if is_regular_file(candidate) {
 			return candidate
@@ -342,29 +434,30 @@ find_on_path :: proc(arena: ^memory.Arena, path_env: string, name: string) -> st
 
 discover_toolchain :: proc(arena: ^memory.Arena) -> Toolchain {
 	tc: Toolchain
-	path_env, _ := os.environment_get(arena, "PATH")
+	alloc := memory.arena_allocator(arena)
+	path_env, _ := os.lookup_env("PATH", alloc)
 
-	if bin, ok := os.environment_get(arena, "FORMULA_BIN"); ok && is_regular_file(bin) {
+	if bin, ok := os.lookup_env("FORMULA_BIN", alloc); ok && is_regular_file(bin) {
 		tc.formula_bin = bin
 	} else {
 		tc.formula_bin = find_on_path(arena, path_env, "formula")
 	}
 
-	if lib, ok := os.environment_get(arena, "FORMULA_LIBRARY"); ok && os.is_directory(lib) {
+	if lib, ok := os.lookup_env("FORMULA_LIBRARY", alloc); ok && os.is_dir(lib) {
 		tc.formula_library = lib
 	} else if len(tc.formula_bin) > 0 {
 		bin_dir := path.parent(tc.formula_bin)
 		parent_dir := path.parent(bin_dir)
-		probe, join_ok := path.join(arena, parent_dir, "share/formula/library")
-		if join_ok && os.is_directory(probe) {
+		probe, join_ok := join_path(arena, parent_dir, "share/formula/library")
+		if join_ok && os.is_dir(probe) {
 			tc.formula_library = probe
 		}
 	}
 
-	if src, ok := os.environment_get(arena, "FORMULA_SOURCE"); ok && os.is_directory(src) {
+	if src, ok := os.lookup_env("FORMULA_SOURCE", alloc); ok && os.is_dir(src) {
 		tc.formula_source = src
 	}
-	if lex_env, ok := os.environment_get(arena, "LEX_BIN"); ok && is_regular_file(lex_env) {
+	if lex_env, ok := os.lookup_env("LEX_BIN", alloc); ok && is_regular_file(lex_env) {
 		tc.lex_bin = lex_env
 	} else {
 		tc.lex_bin = find_on_path(arena, path_env, "lex")
@@ -377,9 +470,9 @@ discover_toolchain :: proc(arena: ^memory.Arena) -> Toolchain {
 	tc.lld_bin = find_on_path(arena, path_env, "ld.lld")
 	tc.objdump_bin = find_on_path(arena, path_env, "llvm-objdump")
 	tc.qemu_bin = find_on_path(arena, path_env, "qemu-system-x86_64")
-	tc.ovmf_code, _ = os.environment_get(arena, "OVMF_CODE")
-	tc.ovmf_vars, _ = os.environment_get(arena, "OVMF_VARS")
-	tc.stage0_posix_source, _ = os.environment_get(arena, "STAGE0_POSIX_SOURCE")
+	tc.ovmf_code, _ = os.lookup_env("OVMF_CODE", alloc)
+	tc.ovmf_vars, _ = os.lookup_env("OVMF_VARS", alloc)
+	tc.stage0_posix_source, _ = os.lookup_env("STAGE0_POSIX_SOURCE", alloc)
 	return tc
 }
 
@@ -440,8 +533,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 	case "machine":
 		opts.command = .Machine
 	case:
-		msg_args := [1]format.Value{format.value(cmd)}
-		if msg, ok := format.format_arena(arena, "unknown command `{}`", msg_args[:]); ok {
+		msg := format.to_string("unknown command `{}`", cmd, allocator = memory.arena_allocator(arena))
+		if len(msg) > 0 {
 			opts.error_message = msg
 		} else {
 			opts.error_message = "unknown command"
@@ -449,7 +542,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		return opts
 	}
 
-	pos := collections.array_make(arena, string)
+	pos := collections.array_make(string, 0, memory.arena_allocator(arena))
 	i := 1
 	for i < len(args) {
 		arg := args[i]
@@ -507,7 +600,7 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		} else if strings.has_prefix(arg, "--dir=") {
 			opts.cache_dir = arg[len("--dir="):]
 		} else if strings.has_prefix(arg, "--max-requests=") {
-			parsed, ok := strings.parse_int(arg[len("--max-requests="):])
+			parsed, ok := strconv.parse_i64(arg[len("--max-requests="):], 10)
 			if !ok || parsed <= 0 {
 				opts.error_message = "`--max-requests=` expects a positive integer"
 				return opts
@@ -519,14 +612,14 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 				return opts
 			}
 			i += 1
-			parsed, ok := strings.parse_int(args[i])
+			parsed, ok := strconv.parse_i64(args[i], 10)
 			if !ok || parsed <= 0 {
 				opts.error_message = "`--jobs` expects a positive integer"
 				return opts
 			}
 			opts.jobs = int(parsed)
 		} else if strings.has_prefix(arg, "--jobs=") {
-			parsed, ok := strings.parse_int(arg[len("--jobs="):])
+			parsed, ok := strconv.parse_i64(arg[len("--jobs="):], 10)
 			if !ok || parsed <= 0 {
 				opts.error_message = "`--jobs=` expects a positive integer"
 				return opts
@@ -553,15 +646,15 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		} else if strings.has_prefix(arg, "--address=") {
 			opts.site_address = arg[len("--address="):]
 		} else if strings.has_prefix(arg, "--timeout=") {
-			parsed, ok := strings.parse_int(arg[len("--timeout="):])
+			parsed, ok := strconv.parse_i64(arg[len("--timeout="):], 10)
 			if !ok || parsed <= 0 {
 				opts.error_message = "`--timeout=` expects a positive integer (seconds)"
 				return opts
 			}
 			opts.timeout_seconds = int(parsed)
 		} else if strings.has_prefix(arg, "-") {
-			msg_args := [1]format.Value{format.value(arg)}
-			if msg, ok := format.format_arena(arena, "unknown option `{}`", msg_args[:]); ok {
+			msg := format.to_string("unknown option `{}`", arg, allocator = memory.arena_allocator(arena))
+			if len(msg) > 0 {
 				opts.error_message = msg
 			} else {
 				opts.error_message = "unknown option"
@@ -571,11 +664,11 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			if len(opts.subcommand) == 0 {
 				opts.subcommand = arg
 			}
-			_ = collections.array_append(&pos, arg)
+			_ = collections.append(&pos, arg)
 		}
 		i += 1
 	}
-	opts.positional = collections.array_slice(&pos)
+	opts.positional = collections.to_slice(&pos)
 	return opts
 }
 

@@ -264,18 +264,18 @@ bundle_scales_past_former_64_entry_cap :: proc(t: ^testing.T) {
 	for i in 0 ..< N {
 		// Reverse order so heapsort exercises every comparison path.
 		idx := N - 1 - i
-		args := [1]format.Value{format.value(idx)}
-		path, path_ok := format.format_arena(&arena, "pkg/mod_{0:04}.lex", args[:])
-		testing.expect(t, path_ok)
-		content, content_ok := format.format_arena(&arena, "{{ id = {0} }}", args[:])
-		testing.expect(t, content_ok)
+		alloc := memory.arena_allocator(&arena)
+		path := format.to_string("pkg/mod_{0:04}.lex", idx, allocator = alloc)
+		testing.expect(t, len(path) > 0)
+		content := format.to_string("{{ id = {0} }}", idx, allocator = alloc)
+		testing.expect(t, len(content) > 0)
 		entries[i] = {
 			kind    = .File_Path,
 			path    = path,
 			content = content,
 		}
-		blob, blob_ok := format.format_arena(&arena, "{{ h = {0} }}", args[:])
-		testing.expect(t, blob_ok)
+		blob := format.to_string("{{ h = {0} }}", idx, allocator = alloc)
+		testing.expect(t, len(blob) > 0)
 		entries[N + i] = {
 			kind    = .Blob,
 			hash    = blake3.hash(transmute([]u8)blob),
@@ -289,13 +289,13 @@ bundle_scales_past_former_64_entry_cap :: proc(t: ^testing.T) {
 	testing.expect_value(t, bundle_validate(buf[:written]), Bundle_Refusal.None)
 	for i in 0 ..< N {
 		mark := memory.arena_mark(&arena)
-		args := [1]format.Value{format.value(i)}
-		path, _ := format.format_arena(&arena, "pkg/mod_{0:04}.lex", args[:])
-		want, _ := format.format_arena(&arena, "{{ id = {0} }}", args[:])
+		alloc := memory.arena_allocator(&arena)
+		path := format.to_string("pkg/mod_{0:04}.lex", i, allocator = alloc)
+		want := format.to_string("{{ id = {0} }}", i, allocator = alloc)
 		got, ok := bundle_lookup_path(buf[:written], path)
 		testing.expect(t, ok && got == want, "path lookup mismatch")
 
-		want_h, _ := format.format_arena(&arena, "{{ h = {0} }}", args[:])
+		want_h := format.to_string("{{ h = {0} }}", i, allocator = alloc)
 		h := blake3.hash(transmute([]u8)want_h)
 		got_h, ok_h := bundle_lookup_object(buf[:written], .Blob, h)
 		testing.expect(t, ok_h && string(got_h) == want_h, "hash lookup mismatch")

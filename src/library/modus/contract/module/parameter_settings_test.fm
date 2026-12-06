@@ -8,9 +8,9 @@ _rt :: #import "base:runtime"
 #import "std:testing"
 
 @(private = "file")
-append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 	for b in bytes {
-		_ = collections.array_append(buf, b)
+		_ = collections.append(buf, b)
 	}
 }
 
@@ -19,37 +19,37 @@ append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
 // table Parameter_Settings.
 @(private = "file")
 settings_file_of :: proc(arena: ^memory.Arena, functions: []Function, rows: []Parameter_Setting) -> []u8 {
-	function_records := collections.array_make(arena, Function)
-	export_records := collections.array_make(arena, Export)
-	setting_records := collections.array_make(arena, Parameter_Setting)
-	_ = collections.array_append(&function_records, Function{})
-	_ = collections.array_append(&export_records, Export{})
-	_ = collections.array_append(&setting_records, Parameter_Setting{})
+	function_records := collections.array_make(Function, 0, memory.arena_allocator(arena))
+	export_records := collections.array_make(Export, 0, memory.arena_allocator(arena))
+	setting_records := collections.array_make(Parameter_Setting, 0, memory.arena_allocator(arena))
+	_ = collections.append(&function_records, Function{})
+	_ = collections.append(&export_records, Export{})
+	_ = collections.append(&setting_records, Parameter_Setting{})
 	for item, index in functions {
-		_ = collections.array_append(&function_records, item)
-		_ = collections.array_append(&export_records, Export{function = u32(index + 1)})
+		_ = collections.append(&function_records, item)
+		_ = collections.append(&export_records, Export{function = u32(index + 1)})
 	}
 	for row in rows {
-		_ = collections.array_append(&setting_records, row)
+		_ = collections.append(&setting_records, row)
 	}
 	offset := size_of(Header) + TABLE_COUNT * size_of(Table_Entry)
-	file := collections.array_make(arena, u8)
+	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	for _ in 0 ..< offset {
-		_ = collections.array_append(&file, 0)
+		_ = collections.append(&file, 0)
 	}
-	place :: proc(file: ^collections.Dynamic_Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
+	place :: proc(file: ^collections.Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
 		entry := Table_Entry{offset = u64(file.count), count = u32(count), record_size = u32(record_size)}
 		append_bytes(file, bytes)
-		slice := collections.array_slice(file)
+		slice := collections.to_slice(file)
 		(^Table_Entry)(&slice[size_of(Header) + int(kind) * size_of(Table_Entry)])^ = entry
 	}
-	ex_slice := collections.array_slice(&export_records)
-	fn_slice := collections.array_slice(&function_records)
-	st_slice := collections.array_slice(&setting_records)
+	ex_slice := collections.to_slice(&export_records)
+	fn_slice := collections.to_slice(&function_records)
+	st_slice := collections.to_slice(&setting_records)
 	place(&file, .Exports, ([^]u8)(raw_data(ex_slice))[:len(ex_slice) * size_of(Export)], len(ex_slice), size_of(Export))
 	place(&file, .Functions, ([^]u8)(raw_data(fn_slice))[:len(fn_slice) * size_of(Function)], len(fn_slice), size_of(Function))
 	place(&file, .Parameter_Settings, ([^]u8)(raw_data(st_slice))[:len(st_slice) * size_of(Parameter_Setting)], len(st_slice), size_of(Parameter_Setting))
-	out := collections.array_slice(&file)
+	out := collections.to_slice(&file)
 	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	return out
 }

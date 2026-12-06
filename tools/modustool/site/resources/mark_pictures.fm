@@ -8,7 +8,6 @@
 #module resources
 
 #import "std:collections"
-#import "std:format"
 #import "modus:mark"
 foundation :: #import "../foundation"
 rt :: #import "../rt"
@@ -44,10 +43,10 @@ mark_picture_refusal :: proc(picture: Mark_Picture) -> string {
 		return "the picture names no mark"
 	}
 	if !mark.cell_size_is_accepted(picture.mark_cell) {
-		return rt.fmt2("a cell of the mark is a whole count of pixels from 1 to {}, not {}", format.value(mark.CELL_SIZE_LIMIT), format.value(picture.mark_cell))
+		return rt.fmt2("a cell of the mark is a whole count of pixels from 1 to {}, not {}", mark.CELL_SIZE_LIMIT, picture.mark_cell)
 	}
 	if !mark.variant_is_drawn(picture.variant, picture.mark_cell) {
-		return rt.fmt2("the smooth variant needs at least {} pixels for a cell: with {}, a cell is one color, and that picture is the cells variant; ask for the cells variant", format.value(mark.SMOOTH_CELL_SIZE_LEAST), format.value(picture.mark_cell))
+		return rt.fmt2("the smooth variant needs at least {} pixels for a cell: with {}, a cell is one color, and that picture is the cells variant; ask for the cells variant", mark.SMOOTH_CELL_SIZE_LEAST, picture.mark_cell)
 	}
 	if picture.name_cell < 0 || picture.gap < 0 || (picture.name_cell > 0 && !mark.cell_size_is_accepted(picture.name_cell)) {
 		return "the cell of the name and the gap under the heron are whole counts of pixels, 0 or more"
@@ -60,11 +59,11 @@ mark_picture_refusal :: proc(picture: Mark_Picture) -> string {
 	}
 	drawing_width, drawing_height := mark_picture_drawing_size(picture)
 	if picture.width > 0 && (picture.width < drawing_width || picture.height < drawing_height) {
-		return rt.fmt4("the picture is {} by {} pixels and its drawing is {} by {}: the drawing does not fit", format.value(picture.width), format.value(picture.height), format.value(drawing_width), format.value(drawing_height))
+		return rt.fmt4("the picture is {} by {} pixels and its drawing is {} by {}: the drawing does not fit", picture.width, picture.height, drawing_width, drawing_height)
 	}
 	width, height := mark_picture_size(picture)
 	if width > MARK_PICTURE_SIDE_MOST || height > MARK_PICTURE_SIDE_MOST {
-		return rt.fmt3("the picture is {} by {} pixels: a side is at most {}", format.value(width), format.value(height), format.value(MARK_PICTURE_SIDE_MOST))
+		return rt.fmt3("the picture is {} by {} pixels: a side is at most {}", width, height, MARK_PICTURE_SIDE_MOST)
 	}
 	return ""
 }
@@ -175,7 +174,7 @@ mark_pixels_png_quick :: proc(name: string, width, height, channels: int, pixels
 // standard error.
 mark_picture_png :: proc(picture: Mark_Picture) -> (file: []u8, ok: bool) {
 	if refusal := mark_picture_refusal(picture); refusal != "" {
-		rt.err_str(rt.fmt2("modustool: the picture {} of the mark is refused: {}\n", format.value(picture.file_name), format.value(refusal)))
+		rt.err_str(rt.fmt2("modustool: the picture {} of the mark is refused: {}\n", picture.file_name, refusal))
 		return nil, false
 	}
 	still := mark.still_cells(picture.drawn_mark)
@@ -186,7 +185,7 @@ mark_picture_png :: proc(picture: Mark_Picture) -> (file: []u8, ok: bool) {
 // PNG file.
 mark_frame_png :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells) -> (file: []u8, ok: bool) {
 	if refusal := mark_picture_refusal(picture); refusal != "" {
-		rt.err_str(rt.fmt2("modustool: the picture {} of the mark is refused: {}\n", format.value(picture.file_name), format.value(refusal)))
+		rt.err_str(rt.fmt2("modustool: the picture {} of the mark is refused: {}\n", picture.file_name, refusal))
 		return nil, false
 	}
 	width, height := mark_picture_size(picture)
@@ -341,7 +340,7 @@ mark_use_entries :: proc(file_name: string) -> (entries: []Mark_Picture, kind: M
 mark_use_file :: proc(file_name: string) -> (file: []u8, ok: bool) {
 	entries, kind := mark_use_entries(file_name)
 	if len(entries) == 0 {
-		rt.err_str(rt.fmt1("modustool: {} is not a file of the table of the uses of the mark\n", format.value(file_name)))
+		rt.err_str(rt.fmt1("modustool: {} is not a file of the table of the uses of the mark\n", file_name))
 		return nil, false
 	}
 	still := mark.still_cells(entries[0].drawn_mark)
@@ -363,7 +362,7 @@ mark_use_file :: proc(file_name: string) -> (file: []u8, ok: bool) {
 			return transmute([]u8)mark_picture_svg(entries[0], &still, true), true
 		}
 	}
-	rt.err_str(rt.fmt2("modustool: the file {} of the mark is refused: {}\n", format.value(file_name), format.value(refusal)))
+	rt.err_str(rt.fmt2("modustool: the file {} of the mark is refused: {}\n", file_name, refusal))
 	return nil, false
 }
 
@@ -380,7 +379,7 @@ mark_use_site_path :: proc(use: Mark_Use) -> string {
 // tile map, by its path in the site: the pictures, the icons, the icon
 // file and the vector icon. The tile maps go with the script that plays
 // them (site_mark_animation), which asks for them.
-mark_site_files :: proc() -> (files: collections.Hash_Map(string, []u8), ok: bool) {
+mark_site_files :: proc() -> (files: collections.Map(string, []u8), ok: bool) {
 	files = rt.map_str_make([]u8)
 	for use in mark_uses {
 		if use.place == .Repository || use.place == .Build_Folder || use.kind == .Tile_Map || use.kind == .Tile_Map_Of_Frames {
@@ -473,10 +472,10 @@ mark_request_refusal :: proc(request: Mark_Request) -> string {
 		format_fits = req_format == .JSON
 	}
 	if !format_fits {
-		return rt.fmt1("the format {} does not hold what is asked: the still mark and a frame are a PNG file, an icon file (ico) or a vector file (svg); an animation is an animated PNG file (apng); a tile map is a PNG file; a table is JSON", format.value(mark_format_names[req_format]))
+		return rt.fmt1("the format {} does not hold what is asked: the still mark and a frame are a PNG file, an icon file (ico) or a vector file (svg); an animation is an animated PNG file (apng); a tile map is a PNG file; a table is JSON", mark_format_names[req_format])
 	}
 	if request.what != .Still && request.picture.drawn_mark != .Modus_Heron {
-		return rt.fmt1("the animations, the frames and the tile maps are of the heron of modus: the mark {} is still; ask for the still mark", format.value(mark.mark_names[request.picture.drawn_mark]))
+		return rt.fmt1("the animations, the frames and the tile maps are of the heron of modus: the mark {} is still; ask for the still mark", mark.mark_names[request.picture.drawn_mark])
 	}
 	if len(request.entries) > 0 && req_format != .ICO {
 		return "only an icon file has more entries than one picture: ask for the format ico"
@@ -494,7 +493,7 @@ mark_request_refusal :: proc(request: Mark_Request) -> string {
 			return "a frame is a frame of an animation: name the animation"
 		}
 		if request.frame < 0 || request.frame > mark.animation_frame_count(request.animation) {
-			return rt.fmt3("the animation {} has the frames 1 to {}, and 0 is the still heron: not {}", format.value(mark.animation_names[request.animation]), format.value(mark.animation_frame_count(request.animation)), format.value(request.frame))
+			return rt.fmt3("the animation {} has the frames 1 to {}, and 0 is the still heron: not {}", mark.animation_names[request.animation], mark.animation_frame_count(request.animation), request.frame)
 		}
 	case .Animation:
 		if !request.has_animation {
@@ -516,10 +515,10 @@ mark_request_refusal :: proc(request: Mark_Request) -> string {
 			widest_tile = MARK_FORM_BOX_COLUMNS * picture.mark_cell
 		}
 		if request.width_most != 0 && request.width_most < widest_tile {
-			return rt.fmt1("the widest tile map is {} pixels, and one tile is wider", format.value(request.width_most))
+			return rt.fmt1("the widest tile map is {} pixels, and one tile is wider", request.width_most)
 		}
 		if request.width_most < 0 || request.width_most > MARK_PICTURE_SIDE_MOST {
-			return rt.fmt1("the width of a tile map is at most {} pixels", format.value(MARK_PICTURE_SIDE_MOST))
+			return rt.fmt1("the width of a tile map is at most {} pixels", MARK_PICTURE_SIDE_MOST)
 		}
 	}
 	// The format last: what is asked is then known to have sense.

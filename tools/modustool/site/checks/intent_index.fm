@@ -31,7 +31,7 @@ Intent_Link :: struct {
 }
 
 // intent_files_under adds each Markdown file of a folder and of its folders.
-intent_files_under :: proc(folder, inside: string, files: ^collections.Dynamic_Array(Intent_File)) -> bool {
+intent_files_under :: proc(folder, inside: string, files: ^collections.Array(Intent_File)) -> bool {
 	entries, listed := rt.list_dir(folder)
 	if !listed {
 		return false
@@ -42,7 +42,7 @@ intent_files_under :: proc(folder, inside: string, files: ^collections.Dynamic_A
 		if inside != "" {
 			relative = foundation.join(inside, "/", entry.name)
 		}
-		if entry.is_directory {
+		if entry.is_dir {
 			if !intent_files_under(p, relative, files) {
 				return false
 			}

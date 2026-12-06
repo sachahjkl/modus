@@ -223,7 +223,7 @@ roadmap_summary_key :: proc(summary: string) -> string {
 }
 
 // roadmap_entry_parse reads the text of one entry, on one line.
-roadmap_entry_parse :: proc(text: string, section: Roadmap_Section, line: int, problems: ^collections.Dynamic_Array(string)) -> (entry: Roadmap_Entry) {
+roadmap_entry_parse :: proc(text: string, section: Roadmap_Section, line: int, problems: ^collections.Array(string)) -> (entry: Roadmap_Entry) {
 	entry.section = section
 	entry.line = line
 	form :: "the form of an entry is \"- **<summary>.** <one or two sentences>\""
@@ -313,7 +313,7 @@ roadmap_metadata_line :: proc(line: string) -> bool {
 }
 
 // roadmap_entry_finish ends the entry whose lines are gathered, if one is open.
-roadmap_entry_finish :: proc(entries: ^collections.Dynamic_Array(Roadmap_Entry), entry_lines: ^collections.Dynamic_Array(string), section: Roadmap_Section, entry_line: int, problems: ^collections.Dynamic_Array(string)) {
+roadmap_entry_finish :: proc(entries: ^collections.Array(Roadmap_Entry), entry_lines: ^collections.Array(string), section: Roadmap_Section, entry_line: int, problems: ^collections.Array(string)) {
 	slice_lines := rt.arr_slice(entry_lines)
 	if len(slice_lines) == 0 {
 		return
@@ -327,7 +327,7 @@ roadmap_entry_finish :: proc(entries: ^collections.Dynamic_Array(Roadmap_Entry),
 }
 
 @(private = "file")
-roadmap_at :: proc(problems: ^collections.Dynamic_Array(string), line: int, sentence: string) {
+roadmap_at :: proc(problems: ^collections.Array(string), line: int, sentence: string) {
 	rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": ", sentence))
 }
 
@@ -462,7 +462,7 @@ roadmap_parse :: proc(content: string) -> (roadmap: Roadmap, problems: []string)
 
 // roadmap_design_problems checks the design link of each entry: it names a
 // file that exists.
-roadmap_design_problems :: proc(roadmap: Roadmap, file_exists: proc(p: string) -> bool, problems: ^collections.Dynamic_Array(string)) {
+roadmap_design_problems :: proc(roadmap: Roadmap, file_exists: proc(p: string) -> bool, problems: ^collections.Array(string)) {
 	for entry in roadmap.entries {
 		if entry.design != "" && !file_exists(entry.design) {
 			rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(entry.line), ": the design link names ", entry.design, ", which is not a file of the repository"))
@@ -485,7 +485,7 @@ changelog_entry_lead :: proc(text: string) -> string {
 
 // roadmap_changelog_problems refuses an entry whose summary is the bold
 // summary of an entry of the changelog, in a fragment or in a release.
-roadmap_changelog_problems :: proc(roadmap: Roadmap, changelog: Changelog, fragments: []Fragment, problems: ^collections.Dynamic_Array(string)) {
+roadmap_changelog_problems :: proc(roadmap: Roadmap, changelog: Changelog, fragments: []Fragment, problems: ^collections.Array(string)) {
 	places := rt.map_str_make(string)
 	for index := len(changelog.releases) - 1; index >= 0; index -= 1 {
 		changelog_release := changelog.releases[index]
@@ -516,7 +516,7 @@ roadmap_file_exists :: proc(p: string) -> bool {
 }
 
 // roadmap_read reads ROADMAP.md, and checks its form and its design links.
-roadmap_read :: proc(problems: ^collections.Dynamic_Array(string)) -> (roadmap: Roadmap, ok: bool) {
+roadmap_read :: proc(problems: ^collections.Array(string)) -> (roadmap: Roadmap, ok: bool) {
 	content, read_ok := rt.read_text(ROADMAP_FILE)
 	if !read_ok {
 		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ": cannot read"))

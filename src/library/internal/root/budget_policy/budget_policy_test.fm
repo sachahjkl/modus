@@ -17,12 +17,12 @@ every_system_module_is_classified_and_disjoint :: proc(t: ^testing.T) {
 	backing: [64 * 1024]u8
 	arena := memory.arena_make(backing[:])
 	// Every directory in src/modules/system/ must appear in STRICT or ELASTIC.
-	entries, ok := os.list_directory(&arena, "src/modules/system")
-	if !testing.expect(t, ok, "src/modules/system is readable") {
+	entries, list_err := os.read_directory("src/modules/system", memory.arena_allocator(&arena))
+	if !testing.expect(t, list_err == .None, "src/modules/system is readable") {
 		return
 	}
 	for entry in entries {
-		if !entry.is_directory {
+		if !entry.is_dir {
 			continue
 		}
 		testing.expect(t, is_system_module(entry.name), "system module is not classified in budget_policy")
@@ -30,12 +30,12 @@ every_system_module_is_classified_and_disjoint :: proc(t: ^testing.T) {
 	// Applications and demonstrations must classify as App.
 	for folder in ([2]string{"src/modules/applications", "src/modules/demonstrations"}) {
 		memory.arena_clear(&arena)
-		app_entries, app_ok := os.list_directory(&arena, folder)
-		if !testing.expect(t, app_ok, "non-system modules folder is readable") {
+		app_entries, app_err := os.read_directory(folder, memory.arena_allocator(&arena))
+		if !testing.expect(t, app_err == .None, "non-system modules folder is readable") {
 			continue
 		}
 		for entry in app_entries {
-			if !entry.is_directory {
+			if !entry.is_dir {
 				continue
 			}
 			testing.expect(t, profile_of(entry.name) == .App, "non-system module classified as system")

@@ -267,9 +267,10 @@ each_locale_problem_has_its_own_words :: proc(t: ^testing.T) {
 	// The bound that the words name is the bound that tag_read keeps.
 	backing: [64]u8
 	arena := memory.arena_make(backing[:])
-	builder := strings.builder_make(&arena)
-	testing.expect(t, strings.builder_append_int(&builder, i64(LOCALE_TEXT_CAPACITY)))
-	testing.expect(t, strings.contains(locale_problem_text(.Too_Long), strings.builder_to_string(&builder)), "the words of Too_Long name LOCALE_TEXT_CAPACITY")
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, werr := strings.builder_write_i64(&builder, i64(LOCALE_TEXT_CAPACITY))
+	testing.expect(t, werr == .None)
+	testing.expect(t, strings.contains(locale_problem_text(.Too_Long), strings.to_string(&builder)), "the words of Too_Long name LOCALE_TEXT_CAPACITY")
 	// A byte that names no member gives its own words, never the words of a
 	// member.
 	unknown := transmute(Locale_Problem)(u8(max(Locale_Problem)) + 1)

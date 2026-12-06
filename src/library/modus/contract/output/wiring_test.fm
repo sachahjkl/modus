@@ -356,19 +356,19 @@ typed_file_backing: [512 * 1024]u8
 typed_file_arena: memory.Arena
 
 @(private = "file")
-typed_name_add :: proc(table: ^strings.String_Builder, text: string) -> (offset, count: u32) {
+typed_name_add :: proc(table: ^strings.Builder, text: string) -> (offset, count: u32) {
 	offset = u32(table.length)
-	assert(strings.builder_append_string(table, text))
+	{ _, _werr := strings.builder_write_string(table, text); assert(_werr == .None) }
 	return offset, u32(len(text))
 }
 
 @(private = "file")
-typed_table_add :: proc(file: ^strings.String_Builder, directory: ^[module.TABLE_COUNT]module.Table_Entry, kind: module.Table_Kind, data: []u8, count, record_size: u32) {
+typed_table_add :: proc(file: ^strings.Builder, directory: ^[module.TABLE_COUNT]module.Table_Entry, kind: module.Table_Kind, data: []u8, count, record_size: u32) {
 	for file.length % 8 != 0 {
-		assert(strings.builder_append_byte(file, 0))
+		assert(strings.builder_write_byte(file, 0) == .None)
 	}
 	directory[kind] = {offset = u64(file.length), count = count, record_size = record_size}
-	assert(strings.builder_append_bytes(file, data))
+	{ _, _werr := strings.builder_write_bytes(file, data); assert(_werr == .None) }
 }
 
 // typed_file gives a module file with one record, at the index 1, whose
@@ -377,8 +377,8 @@ typed_file :: proc(name: string, fields: []Test_Field) -> []u8 {
 	if len(typed_file_arena.buffer) == 0 || memory.arena_remaining(&typed_file_arena) < 4096 {
 		typed_file_arena = memory.arena_make(typed_file_backing[:])
 	}
-	strings_bytes := strings.builder_make(&typed_file_arena)
-	assert(strings.builder_append_byte(&strings_bytes, 0))
+	strings_bytes := strings.builder_make(0, memory.arena_allocator(&typed_file_arena))
+	assert(strings.builder_write_byte(&strings_bytes, 0) == .None)
 	records: [2]module.Record
 	records[1].name_offset, records[1].name_count = typed_name_add(&strings_bytes, name)
 	described, alloc_ok := memory.arena_allocate_slice(&typed_file_arena, module.Field, len(fields) + 1)
@@ -392,14 +392,14 @@ typed_file :: proc(name: string, fields: []Test_Field) -> []u8 {
 	}
 	records[1].size, records[1].first_field, records[1].field_count = offset, 1, u32(len(fields))
 
-	bytes := strings.builder_make(&typed_file_arena)
+	bytes := strings.builder_make(0, memory.arena_allocator(&typed_file_arena))
 	head_size := size_of(module.Header) + module.TABLE_COUNT * size_of(module.Table_Entry)
-	assert(strings.builder_append_repeated(&bytes, 0, head_size))
+	{ _, _werr := strings.builder_write_repeated(&bytes, 0, head_size); assert(_werr == .None) }
 	directory: [module.TABLE_COUNT]module.Table_Entry
 	typed_table_add(&bytes, &directory, .Records, ([^]u8)(&records)[:size_of(records)], len(records), size_of(module.Record))
 	typed_table_add(&bytes, &directory, .Fields, ([^]u8)(raw_data(described))[:len(described) * size_of(module.Field)], u32(len(described)), size_of(module.Field))
-	typed_table_add(&bytes, &directory, .Strings, strings.builder_to_bytes(&strings_bytes), u32(strings_bytes.length), 1)
-	raw := strings.builder_to_bytes(&bytes)
+	typed_table_add(&bytes, &directory, .Strings, transmute([]u8)strings.to_string(&strings_bytes), u32(strings_bytes.length), 1)
+	raw := transmute([]u8)strings.to_string(&bytes)
 	(^module.Header)(&raw[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&raw[size_of(module.Header)])^ = directory
 	return raw

@@ -416,12 +416,12 @@ entry_joined :: proc(lines: []string) -> string {
 }
 
 @(private = "file")
-changelog_at :: proc(problems: ^collections.Dynamic_Array(string), line: int, sentence: string) {
+changelog_at :: proc(problems: ^collections.Array(string), line: int, sentence: string) {
 	rt.arr_push(problems, foundation.join(CHANGELOG_FILE, ", line ", rt.fmt_int(line), ": ", sentence))
 }
 
 @(private = "file")
-changelog_finish_entry :: proc(entries: ^collections.Dynamic_Array(Changelog_Entry), entry_lines: ^collections.Dynamic_Array(string), type_index, entry_line: int) {
+changelog_finish_entry :: proc(entries: ^collections.Array(Changelog_Entry), entry_lines: ^collections.Array(string), type_index, entry_line: int) {
 	slice_lines := rt.arr_slice(entry_lines)
 	if len(slice_lines) > 0 {
 		rt.arr_push(entries, Changelog_Entry{type_index = type_index, lines = rt.clone_slice(slice_lines), line = entry_line})
@@ -430,7 +430,7 @@ changelog_finish_entry :: proc(entries: ^collections.Dynamic_Array(Changelog_Ent
 }
 
 @(private = "file")
-changelog_finish_release :: proc(releases: ^collections.Dynamic_Array(Changelog_Release), entries: ^collections.Dynamic_Array(Changelog_Entry), problems: ^collections.Dynamic_Array(string)) {
+changelog_finish_release :: proc(releases: ^collections.Array(Changelog_Release), entries: ^collections.Array(Changelog_Entry), problems: ^collections.Array(string)) {
 	rel_slice := rt.arr_slice(releases)
 	if len(rel_slice) == 0 {
 		return
@@ -620,7 +620,7 @@ changelog_parse :: proc(content: string) -> (changelog: Changelog, problems: []s
 
 // release_link_problems checks the release links: one for each release, in
 // the order of the releases, each with the address of its release tag.
-release_link_problems :: proc(changelog: Changelog, problems: ^collections.Dynamic_Array(string)) {
+release_link_problems :: proc(changelog: Changelog, problems: ^collections.Array(string)) {
 	for changelog_release, index in changelog.releases {
 		expected := release_link_text(changelog_release.number)
 		if index >= len(changelog.links) {
@@ -791,7 +791,7 @@ changelog_with_all_release_links :: proc(content: string) -> string {
 
 // released_fragment_problems checks the fragments against CHANGELOG.md: no fragment
 // whose text is already an entry of a release.
-released_fragment_problems :: proc(changelog: Changelog, fragments: []Fragment, problems: ^collections.Dynamic_Array(string)) {
+released_fragment_problems :: proc(changelog: Changelog, fragments: []Fragment, problems: ^collections.Array(string)) {
 	released := rt.map_str_make(string)
 	for released_release in changelog.releases {
 		for entry in released_release.entries {
@@ -806,7 +806,7 @@ released_fragment_problems :: proc(changelog: Changelog, fragments: []Fragment, 
 }
 
 // fragments_read reads each fragment of a folder, in the order of the names.
-fragments_read :: proc(folder: string, problems: ^collections.Dynamic_Array(string)) -> []Fragment {
+fragments_read :: proc(folder: string, problems: ^collections.Array(string)) -> []Fragment {
 	fragments := rt.arr_make(Fragment)
 	entries, listed := rt.list_dir(folder)
 	if !listed {
@@ -817,7 +817,7 @@ fragments_read :: proc(folder: string, problems: ^collections.Dynamic_Array(stri
 	dir_map := rt.map_str_make(bool)
 	for entry in entries {
 		rt.arr_push(&names, entry.name)
-		rt.map_str_set(&dir_map, entry.name, entry.is_directory)
+		rt.map_str_set(&dir_map, entry.name, entry.is_dir)
 	}
 	name_slice := rt.arr_slice(&names)
 	rt.str_sort(name_slice)
@@ -842,7 +842,7 @@ fragments_read :: proc(folder: string, problems: ^collections.Dynamic_Array(stri
 	return rt.arr_slice(&fragments)
 }
 
-changelog_read :: proc(problems: ^collections.Dynamic_Array(string)) -> (changelog: Changelog, ok: bool) {
+changelog_read :: proc(problems: ^collections.Array(string)) -> (changelog: Changelog, ok: bool) {
 	content, read_ok := rt.read_text(CHANGELOG_FILE)
 	if !read_ok {
 		rt.arr_push(problems, foundation.join(CHANGELOG_FILE, ": cannot read"))

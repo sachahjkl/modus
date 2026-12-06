@@ -15,8 +15,8 @@ mod :: #import "modus:contract/module"
 // repository.
 @(private = "file")
 stage_test_seed :: proc(t: ^testing.T, arena: ^memory.Arena) -> (file: []u8, ok: bool) {
-	text, read_ok := os.read_entire_file(arena, "src/bootstrap/hex0/hex0.hex0")
-	if !testing.expect(t, read_ok, "the text of the seed is missing") {
+	text, read_err := os.read_entire_file("src/bootstrap/hex0/hex0.hex0", memory.arena_allocator(arena))
+	if !testing.expect(t, read_err == .None, "the text of the seed is missing") {
 		return nil, false
 	}
 	bytes, alloc_ok := memory.arena_allocate_bytes(arena, len(text), 8)

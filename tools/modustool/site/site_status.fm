@@ -9,7 +9,6 @@
 #module site
 
 #import "checks"
-#import "std:format"
 #import "std:strings"
 #import "foundation"
 #import "modus:contract/value_kinds"
@@ -67,7 +66,7 @@ site_demonstrations_read :: proc(content: string) -> (rows: []Site_Demonstration
 				continue // The head of the table and its line of dashes.
 			}
 			if len(cells) != 6 {
-				return nil, nil, rt.fmt2("{}, line {}: a row of the table has 6 cells: number, property, state, what the test shows, pictures, what no test shows", format.value(SITE_DEMONSTRATIONS_FILE), format.value(index + 1))
+				return nil, nil, rt.fmt2("{}, line {}: a row of the table has 6 cells: number, property, state, what the test shows, pictures, what no test shows", SITE_DEMONSTRATIONS_FILE, index + 1)
 			}
 			pictures := rt.arr_make(string)
 			for part in rt.str_split(cells[4], ",") {
@@ -273,7 +272,7 @@ site_status_add :: proc(site: ^Site) -> bool {
 	rt.sb_write(&b, "<h2 id=\"planned\">What is planned</h2>\n")
 	site_roadmap_link_line(site, &b, path)
 
-	description := rt.fmt2("The state of each of the {} properties of {}: what it promises, what the machine test shows of it, and what is not done.", format.value(len(properties)), format.value(SITE_SYSTEM_NAME))
+	description := rt.fmt2("The state of each of the {} properties of {}: what it promises, what the machine test shows of it, and what is not done.", len(properties), SITE_SYSTEM_NAME)
 	site_page_add(site, Site_Page{path = path, title = "Status", description = site_description_cut(description), section = .Status, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.PROPERTIES_FILE, SITE_DEMONSTRATIONS_FILE), layout = .Documentation})
 	return true
 }

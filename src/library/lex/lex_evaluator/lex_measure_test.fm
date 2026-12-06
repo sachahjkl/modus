@@ -65,112 +65,94 @@ measure_workspace_make :: proc(arena: ^memory.Arena, scale: uint = 3) -> (ws: ^D
 // M1: 1 file (~180 KiB) with a 4,096-field record literal + 4,096-element list.
 @(private = "file")
 generate_m1_source :: proc(arena: ^memory.Arena) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 256 * 1024)
-	_ = strings.builder_append_string(&b, "{\n  rec = {\n")
+	b := strings.builder_make(256 * 1024, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "{\n  rec = {\n")
 	for i in 0 ..< 4096 {
-		args := [2]format.Value{format.value(i), format.value(i * 3 + 1)}
-		_ = format.write_template(&b, "    f_{:04} = {},\n", args[:])
+		_, _ = format.write(&b, "    f_{:04} = {},\n", i, i * 3 + 1)
 	}
-	_ = strings.builder_append_string(&b, "  },\n  items = [\n")
+	_, _ = strings.builder_write_string(&b, "  },\n  items = [\n")
 	for i in 0 ..< 4096 {
-		args := [1]format.Value{format.value(i)}
-		_ = format.write_template(&b, "    {},\n", args[:])
+		_, _ = format.write(&b, "    {},\n", i)
 	}
-	_ = strings.builder_append_string(&b, "  ],\n}\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "  ],\n}\n")
+	return strings.to_string(&b)
 }
 
 // M2: 1,024-field base record + 64 `with` overlays (4 overrides each, strictly
 // override-only) + 1,024 / 4,096 field lookups.
 @(private = "file")
 generate_m2_source :: proc(base_fields: int, overlays: int, lookups: int, arena: ^memory.Arena) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 128 * 1024)
-	_ = strings.builder_append_string(&b, "let base = {\n")
+	b := strings.builder_make(128 * 1024, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let base = {\n")
 	for i in 0 ..< base_fields {
-		args := [2]format.Value{format.value(i), format.value(i + 1)}
-		_ = format.write_template(&b, "  k_{:04} = {},\n", args[:])
+		_, _ = format.write(&b, "  k_{:04} = {},\n", i, i + 1)
 	}
-	_ = strings.builder_append_string(&b, "},\n")
+	_, _ = strings.builder_write_string(&b, "},\n")
 	for ov in 0 ..< overlays {
 		if ov == 0 {
-			args := [1]format.Value{format.value(ov)}
-			_ = format.write_template(&b, "  ov_{:02} = base with {{ ", args[:])
+			_, _ = format.write(&b, "  ov_{:02} = base with {{ ", ov)
 		} else {
-			args := [2]format.Value{format.value(ov), format.value(ov - 1)}
-			_ = format.write_template(&b, "  ov_{:02} = ov_{:02} with {{ ", args[:])
+			_, _ = format.write(&b, "  ov_{:02} = ov_{:02} with {{ ", ov, ov - 1)
 		}
 		for j in 0 ..< 4 {
 			idx := (ov * 17 + j * 131) % base_fields
-			args := [2]format.Value{format.value(idx), format.value(ov * 1000 + j)}
-			_ = format.write_template(&b, "k_{:04} = {}", args[:])
+			_, _ = format.write(&b, "k_{:04} = {}", idx, ov * 1000 + j)
 			if j < 3 {
-				_ = strings.builder_append_string(&b, ", ")
+				_, _ = strings.builder_write_string(&b, ", ")
 			}
 		}
-		_ = strings.builder_append_string(&b, " },\n")
+		_, _ = strings.builder_write_string(&b, " },\n")
 	}
-	last_args := [1]format.Value{format.value(overlays - 1)}
-	_ = format.write_template(&b, "  final_rec = ov_{:02}\nin\n  ", last_args[:])
+	_, _ = format.write(&b, "  final_rec = ov_{:02}\nin\n  ", overlays - 1)
 	// Sum `lookups` lookups (mix of overridden and base-only keys).
 	for i in 0 ..< lookups {
 		idx := (i * 29) % base_fields
 		if i > 0 {
-			_ = strings.builder_append_string(&b, " + ")
+			_, _ = strings.builder_write_string(&b, " + ")
 		}
-		args := [1]format.Value{format.value(idx)}
-		_ = format.write_template(&b, "final_rec.k_{:04}", args[:])
+		_, _ = format.write(&b, "final_rec.k_{:04}", idx)
 	}
-	_ = strings.builder_append_string(&b, "\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "\n")
+	return strings.to_string(&b)
 }
 
 // M3: list of N records piped through filter |> map.
 @(private = "file")
 generate_m3_source :: proc(count: int, arena: ^memory.Arena) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 128 * 1024)
-	_ = strings.builder_append_string(&b, "let items = [\n")
+	b := strings.builder_make(128 * 1024, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let items = [\n")
 	for i in 0 ..< count {
-		args := [2]format.Value{format.value(i), format.value((i * 37) % 100)}
-		_ = format.write_template(&b, "  {{ id = {}, score = {} }},\n", args[:])
+		_, _ = format.write(&b, "  {{ id = {}, score = {} }},\n", i, (i * 37) % 100)
 	}
-	_ = strings.builder_append_string(&b, "] in items |> filter((r) => r.score >= 50) |> map((r) => r.id + r.score)\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "] in items |> filter((r) => r.score >= 50) |> map((r) => r.id + r.score)\n")
+	return strings.to_string(&b)
 }
 
 // M4a: tail-recursive accumulator of N calls.
 @(private = "file")
 generate_m4a_source :: proc(n: int, arena: ^memory.Arena) -> string {
-	args := [1]format.Value{format.value(n)}
-	text, _ := format.format_arena(arena, "let sum = (n, acc) => if n = 0 then acc else sum(n - 1, acc + n) in sum({}, 0)", args[:])
-	return text
+	return format.to_string("let sum = (n, acc) => if n = 0 then acc else sum(n - 1, acc + n) in sum({}, 0)", n, allocator = memory.arena_allocator(arena))
 }
 
 // M4b: non-tail recursion of depth N.
 @(private = "file")
 generate_m4b_source :: proc(depth: int, arena: ^memory.Arena) -> string {
-	args := [1]format.Value{format.value(depth)}
-	text, _ := format.format_arena(arena, "let walk = (d) => if d = 0 then 1 else 1 + walk(d - 1) in walk({})", args[:])
-	return text
+	return format.to_string("let walk = (d) => if d = 0 then 1 else 1 + walk(d - 1) in walk({})", depth, allocator = memory.arena_allocator(arena))
 }
 
 // M5: string concatenation + equality checks (N items).
 @(private = "file")
 generate_m5_source :: proc(count: int, arena: ^memory.Arena) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_reserve(&b, 64 * 1024)
-	_ = strings.builder_append_string(&b, "let mk = (name, ver) => \"pkg-\" + name + \"-\" + ver,\n  items = [")
+	b := strings.builder_make(64 * 1024, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "let mk = (name, ver) => \"pkg-\" + name + \"-\" + ver,\n  items = [")
 	for i in 0 ..< count {
 		if i > 0 {
-			_ = strings.builder_append_string(&b, ", ")
+			_, _ = strings.builder_write_string(&b, ", ")
 		}
-		args := [4]format.Value{format.value(i), format.value(i % 10), format.value(i), format.value(i % 10)}
-		_ = format.write_template(&b, "if mk(\"mod{}\", \"1.{}\") = \"pkg-mod{}-1.{}\" then 1 else 0", args[:])
+		_, _ = format.write(&b, "if mk(\"mod{}\", \"1.{}\") = \"pkg-mod{}-1.{}\" then 1 else 0", i, i % 10, i, i % 10)
 	}
-	_ = strings.builder_append_string(&b, "] in items\n")
-	return strings.builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "] in items\n")
+	return strings.to_string(&b)
 }
 
 // Multi-file .lex DAG (N files total: catalog.lex, lib files, app files).
@@ -200,53 +182,42 @@ generate_w1_graph :: proc(total_files: int, arena: ^memory.Arena) -> (root_sourc
 
 	// lib_00.lex .. lib_{lib_count-1}.lex
 	for i in 0 ..< lib_count {
-		nargs := [1]format.Value{format.value(i)}
-		names[i], _ = format.format_arena(arena, "lib_{:02}.lex", nargs[:])
-		b := strings.builder_make(arena)
-		_ = strings.builder_reserve(&b, 2048)
+		names[i] = format.to_string("lib_{:02}.lex", i, allocator = memory.arena_allocator(arena))
+		b := strings.builder_make(2048, memory.arena_allocator(arena))
 		if i == 0 {
-			_ = strings.builder_append_string(&b, "{\n  base_ver = 100,\n  scale = (x) => x * 2 + 1,\n")
+			_, _ = strings.builder_write_string(&b, "{\n  base_ver = 100,\n  scale = (x) => x * 2 + 1,\n")
 		} else {
-			largs := [3]format.Value{format.value(i - 1), format.value(i), format.value(i)}
-			_ = format.write_template(&b, "let prev = import(\"lib_{:02}.lex\") in {{\n  base_ver = prev.base_ver + {},\n  scale = (x) => prev.scale(x) + {},\n", largs[:])
+			_, _ = format.write(&b, "let prev = import(\"lib_{:02}.lex\") in {{\n  base_ver = prev.base_ver + {},\n  scale = (x) => prev.scale(x) + {},\n", i - 1, i, i)
 		}
 		for f in 0 ..< 16 {
-			fargs := [5]format.Value{format.value(f), format.value(i * 100 + f), format.value(f * 3 + 1), format.value(i), format.value(f)}
-			_ = format.write_template(&b, "  cfg_{:02} = {{ id = {}, weight = {}, name = \"lib_{:02}_{:02}\" }},\n", fargs[:])
+			_, _ = format.write(&b, "  cfg_{:02} = {{ id = {}, weight = {}, name = \"lib_{:02}_{:02}\" }},\n", f, i * 100 + f, f * 3 + 1, i, f)
 		}
-		_ = strings.builder_append_string(&b, "}\n")
-		sources[i] = strings.builder_to_string(&b)
+		_, _ = strings.builder_write_string(&b, "}\n")
+		sources[i] = strings.to_string(&b)
 	}
 
 	// app_000.lex .. app_{app_count-1}.lex
 	for i in 0 ..< app_count {
 		idx := lib_count + i
-		nargs := [1]format.Value{format.value(i)}
-		names[idx], _ = format.format_arena(arena, "app_{:03}.lex", nargs[:])
+		names[idx] = format.to_string("app_{:03}.lex", i, allocator = memory.arena_allocator(arena))
 		lib_idx := i % min(10, lib_count)
-		b := strings.builder_make(arena)
-		_ = strings.builder_reserve(&b, 2048)
-		a1 := [2]format.Value{format.value(lib_idx), format.value(i % 16)}
-		_ = format.write_template(&b, "let lib = import(\"lib_{:02}.lex\"), base = lib.cfg_{:02} in {{\n", a1[:])
-		a2 := [2]format.Value{format.value(i), format.value(i + 1)}
-		_ = format.write_template(&b, "  id = {},\n  score = lib.scale({}) + base.weight,\n", a2[:])
-		a3 := [1]format.Value{format.value((i * 7) % 97)}
-		_ = format.write_template(&b, "  meta = base with {{ weight = {} }},\n", a3[:])
-		_ = strings.builder_append_string(&b, "}\n")
-		sources[idx] = strings.builder_to_string(&b)
+		b := strings.builder_make(2048, memory.arena_allocator(arena))
+		_, _ = format.write(&b, "let lib = import(\"lib_{:02}.lex\"), base = lib.cfg_{:02} in {{\n", lib_idx, i % 16)
+		_, _ = format.write(&b, "  id = {},\n  score = lib.scale({}) + base.weight,\n", i, i + 1)
+		_, _ = format.write(&b, "  meta = base with {{ weight = {} }},\n", (i * 7) % 97)
+		_, _ = strings.builder_write_string(&b, "}\n")
+		sources[idx] = strings.to_string(&b)
 	}
 
 	// Root catalog.lex exposing outputs.app_000 .. outputs.app_{app_count-1}
-	rb := strings.builder_make(arena)
-	_ = strings.builder_reserve(&rb, 32 * 1024)
-	_ = strings.builder_append_string(&rb, "{\n  outputs = {\n")
+	rb := strings.builder_make(32 * 1024, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&rb, "{\n  outputs = {\n")
 	for i in 0 ..< app_count {
-		rargs := [2]format.Value{format.value(i), format.value(i)}
-		_ = format.write_template(&rb, "    app_{} = import(\"app_{:03}.lex\").score,\n", rargs[:])
+		_, _ = format.write(&rb, "    app_{} = import(\"app_{:03}.lex\").score,\n", i, i)
 	}
-	_ = strings.builder_append_string(&rb, "  },\n}\n")
+	_, _ = strings.builder_write_string(&rb, "  },\n}\n")
 
-	return strings.builder_to_string(&rb), Measure_File_Map{names = names, sources = sources}
+	return strings.to_string(&rb), Measure_File_Map{names = names, sources = sources}
 }
 
 // Ten thousand console lines.

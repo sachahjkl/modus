@@ -366,7 +366,7 @@ elf_to_v9_kernel_module :: proc(arena: ^memory.Arena, elf: []u8) -> (out_module:
 		}
 	}
 
-	segs := collections.array_make(arena, Elf_Segment_Buf)
+	segs := collections.array_make(Elf_Segment_Buf, 0, memory.arena_allocator(arena))
 	memory_size: u64 = 0
 	for i in u64(0) ..< e_phnum {
 		p := int(e_phoff + i * e_phentsize)
@@ -398,14 +398,14 @@ elf_to_v9_kernel_module :: proc(arena: ^memory.Arena, elf: []u8) -> (out_module:
 		if (flags & SEG_FLAG_WRITE) != 0 && (flags & SEG_FLAG_EXECUTE) != 0 {
 			return nil, "segment is both writable and executable"
 		}
-		_ = collections.array_append(&segs, Elf_Segment_Buf{
+		_ = collections.append(&segs, Elf_Segment_Buf{
 			memory_offset = start,
 			memory_size   = end - start,
 			flags         = flags,
 			data          = buf,
 		})
 	}
-	seg_slice := collections.array_slice(&segs)
+	seg_slice := collections.to_slice(&segs)
 
 	// Copy allocated PROGBITS sections (skipping .eh_frame) and locate DYNSYM.
 	has_dynsym := false
@@ -472,7 +472,7 @@ elf_to_v9_kernel_module :: proc(arena: ^memory.Arena, elf: []u8) -> (out_module:
 	}
 
 	// Process RELA relocations into rebases.
-	rebases_arr := collections.array_make(arena, u64)
+	rebases_arr := collections.array_make(u64, 0, memory.arena_allocator(arena))
 	for i in u64(0) ..< e_shnum {
 		s := int(e_shoff + i * e_shentsize)
 		sh_type := read_u32_le(elf, s + 4)
@@ -516,10 +516,10 @@ elf_to_v9_kernel_module :: proc(arena: ^memory.Arena, elf: []u8) -> (out_module:
 				}
 			}
 			if !patched do return nil, "rebase target not in writable segment"
-			_ = collections.array_append(&rebases_arr, r_offset)
+			_ = collections.append(&rebases_arr, r_offset)
 		}
 	}
-	rebases := collections.array_slice(&rebases_arr)
+	rebases := collections.to_slice(&rebases_arr)
 	sort.sort_slice(rebases, u64_less)
 
 	// Drop Write and Read_Only_After_Load from RELRO segments with zero rebases.
@@ -802,8 +802,8 @@ instruction_uses_vector_registers :: proc "contextless" (instruction: string) ->
 // against Modus's kernel zero-vector-register invariant.
 vector_check_listing :: proc(arena: ^memory.Arena, listing: string, min_instructions: int = VECTOR_CHECK_LEAST_INSTRUCTIONS) -> Vector_Check_Result {
 	res: Vector_Check_Result
-	refused := collections.array_make(arena, Vector_Finding)
-	problems := collections.array_make(arena, string)
+	refused := collections.array_make(Vector_Finding, 0, memory.arena_allocator(arena))
+	problems := collections.array_make(string, 0, memory.arena_allocator(arena))
 
 	procedure := ""
 	inside := -1
@@ -830,13 +830,8 @@ vector_check_listing :: proc(arena: ^memory.Arena, listing: string, min_instruct
 				if inside >= 0 && next != inside {
 					expected_end := allowed_vector_proc_end(inside)
 					if name != expected_end {
-						fargs := [3]format.Value{
-							format.value(allowed_vector_proc_name(inside)),
-							format.value(name),
-							format.value(expected_end),
-						}
-						if msg, ok := format.format_arena(arena, "allowed procedure {} is followed by {}, not {}", fargs[:]); ok {
-							_ = collections.array_append(&problems, msg)
+						if msg, ok := fmt_arena(arena, "allowed procedure {} is followed by {}, not {}", allowed_vector_proc_name(inside), name, expected_end); ok {
+							_ = collections.append(&problems, msg)
 						}
 					}
 				}
@@ -858,7 +853,7 @@ vector_check_listing :: proc(arena: ^memory.Arena, listing: string, min_instruct
 		res.instructions += 1
 		if instruction_is_virtualization(instruction) {
 			if procedure != GUEST_ENTRY_PROCEDURE && !strings.has_prefix(procedure, "guest_enter.") {
-				_ = collections.array_append(&refused, Vector_Finding{procedure = procedure, instruction = instruction})
+				_ = collections.append(&refused, Vector_Finding{procedure = procedure, instruction = instruction})
 			}
 			continue
 		}
@@ -866,38 +861,34 @@ vector_check_listing :: proc(arena: ^memory.Arena, listing: string, min_instruct
 		if inside >= 0 {
 			res.vector_instructions[inside] += 1
 		} else {
-			_ = collections.array_append(&refused, Vector_Finding{procedure = procedure, instruction = instruction})
+			_ = collections.append(&refused, Vector_Finding{procedure = procedure, instruction = instruction})
 		}
 	}
 
 	if inside >= 0 {
-		fargs := [1]format.Value{format.value(allowed_vector_proc_name(inside))}
-		if msg, ok := format.format_arena(arena, "listing ends inside allowed procedure {} before its end label", fargs[:]); ok {
-			_ = collections.array_append(&problems, msg)
+		if msg, ok := fmt_arena(arena, "listing ends inside allowed procedure {} before its end label", allowed_vector_proc_name(inside)); ok {
+			_ = collections.append(&problems, msg)
 		}
 	}
 	if res.instructions < min_instructions {
-		fargs := [2]format.Value{format.value(res.instructions), format.value(min_instructions)}
-		if msg, ok := format.format_arena(arena, "listing has {} instructions; expected at least {}", fargs[:]); ok {
-			_ = collections.array_append(&problems, msg)
+		if msg, ok := fmt_arena(arena, "listing has {} instructions; expected at least {}", res.instructions, min_instructions); ok {
+			_ = collections.append(&problems, msg)
 		}
 	}
 	for idx in 0 ..< KERNEL_VECTOR_PROCEDURE_COUNT {
 		pname := allowed_vector_proc_name(idx)
 		if !res.seen[idx] {
-			fargs := [1]format.Value{format.value(pname)}
-			if msg, ok := format.format_arena(arena, "allowed procedure {} missing from kernel disassembly", fargs[:]); ok {
-				_ = collections.array_append(&problems, msg)
+			if msg, ok := fmt_arena(arena, "allowed procedure {} missing from kernel disassembly", pname); ok {
+				_ = collections.append(&problems, msg)
 			}
 		} else if res.vector_instructions[idx] == 0 {
-			fargs := [1]format.Value{format.value(pname)}
-			if msg, ok := format.format_arena(arena, "allowed procedure {} has zero detected vector instructions", fargs[:]); ok {
-				_ = collections.array_append(&problems, msg)
+			if msg, ok := fmt_arena(arena, "allowed procedure {} has zero detected vector instructions", pname); ok {
+				_ = collections.append(&problems, msg)
 			}
 		}
 	}
 
-	res.refused = collections.array_slice(&refused)
-	res.problems = collections.array_slice(&problems)
+	res.refused = collections.to_slice(&refused)
+	res.problems = collections.to_slice(&problems)
 	return res
 }

@@ -15,20 +15,20 @@ read_text :: proc(text: string) -> (Request, bool) {
 
 @(private = "file")
 repeat_text :: proc(arena: ^memory.Arena, piece: string, count: int) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	for _ in 0 ..< count {
-		strings.builder_append_string(&builder, piece)
+		_, _ = strings.builder_write_string(&builder, piece)
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(private = "file")
 concat_text :: proc(arena: ^memory.Arena, parts: []string) -> string {
-	builder := strings.builder_make(arena)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
 	for part in parts {
-		strings.builder_append_string(&builder, part)
+		_, _ = strings.builder_write_string(&builder, part)
 	}
-	return strings.builder_to_string(&builder)
+	return strings.to_string(&builder)
 }
 
 @(test)

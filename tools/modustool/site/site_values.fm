@@ -122,7 +122,7 @@ site_value_color :: proc(kind: value_kinds.Value_Kind, light: bool) -> graphics.
 // font, in the accent of the kind, with a thin rule at its left. With its
 // icon only where the column head or the label does not say the kind: the
 // icon is decoration, and the text says the value.
-site_value :: proc(b: ^strings.String_Builder, kind: value_kinds.Value_Kind, text: string, with_icon: bool) {
+site_value :: proc(b: ^strings.Builder, kind: value_kinds.Value_Kind, text: string, with_icon: bool) {
 	icon_class: string = with_icon ? " value-icon" : ""
 	rt.sb_write(b, "<code class=\"value value-")
 	rt.sb_write(b, value_kinds.VALUE_KIND_NAMES[kind])
@@ -149,7 +149,7 @@ site_value_html_with_icon :: proc(kind: value_kinds.Value_Kind, text: string) ->
 }
 
 // site_value_link writes a value that is a link: the link holds the value.
-site_value_link :: proc(b: ^strings.String_Builder, kind: value_kinds.Value_Kind, address, text: string, with_icon: bool) {
+site_value_link :: proc(b: ^strings.Builder, kind: value_kinds.Value_Kind, address, text: string, with_icon: bool) {
 	rt.sb_write(b, "<a href=\"")
 	foundation.html_escape(b, address)
 	rt.sb_write(b, "\">")
@@ -161,7 +161,7 @@ site_value_link :: proc(b: ^strings.String_Builder, kind: value_kinds.Value_Kind
 // of one value. A name never breaks inside; the list breaks between its
 // names, so a cell of many names takes several lines and no comma starts a
 // line (docs/SITE.md, "The tables"). A screen reader reads the count.
-site_value_list :: proc(b: ^strings.String_Builder, items: []string) {
+site_value_list :: proc(b: ^strings.Builder, items: []string) {
 	rt.sb_write(b, "<ul class=\"value-list\">")
 	for item in items {
 		rt.sb_write(b, "<li>")
@@ -269,7 +269,7 @@ site_value_rules :: proc(light: bool) -> string {
 
 // site_value_legend writes the table of the kinds: the icon, the kind and
 // what it holds. It is generated from the same table as the style sheet.
-site_value_legend :: proc(b: ^strings.String_Builder) {
+site_value_legend :: proc(b: ^strings.Builder) {
 	rt.sb_write(b, "<h2 id=\"kinds-of-values\">The kinds of values</h2>\n<p>A value is in the monospace font and in the color of its kind. The icon of a kind is in the head of a column of that kind, before the label of a fact, or before a value whose kind its column does not say.</p>\n")
 	cols := [3]Site_Column{{"Icon", .Short}, {"Kind", .Name}, {"What it holds", .Prose}}
 	legend := site_table_start(b, "The kinds of values", cols[:])

@@ -64,7 +64,7 @@ test_site_link_verifier :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	probe_dir :: "/tmp/modustool_fm_site_link_probe"
 	_ = commands.remove_all(probe_dir)
 	defer _ = commands.remove_all(probe_dir)
-	testing.expect(t, os.make_directory_all(probe_dir + "/docs"))
+	testing.expect(t, os.make_directory_all(probe_dir + "/docs") == .None)
 	testing.expect(t, commands.write_text_file(probe_dir + "/index.html", "<a href=\"docs/index.html\">docs</a><link rel=\"stylesheet\" href=\"style.css\">"))
 	testing.expect(t, commands.write_text_file(probe_dir + "/style.css", "body{}"))
 	testing.expect(t, commands.write_text_file(probe_dir + "/docs/index.html", "<a href=\"../index.html\">home</a>"))
@@ -108,8 +108,8 @@ test_real_site_output_fidelity :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	}
 	for req in required_non_empty {
 		testing.expect(t, commands.is_regular_file(req))
-		sz, sok := os.file_size(req)
-		testing.expect(t, sok && sz > 0)
+		sz, serr := os.file_size_path(req)
+		testing.expect(t, serr == .None && sz > 0)
 	}
 
 	css, cok := commands.read_text_file(arena, out_dir + "/style.css")

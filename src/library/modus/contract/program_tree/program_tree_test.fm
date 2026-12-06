@@ -248,27 +248,27 @@ program_tree_lookup_asset_walks_nested_trees_and_refuses_bad_paths_or_tamper :: 
 	}
 
 	// Path exceeding ASSET_PATH_MAX_DEPTH (33 segments) refused.
-	deep_builder := strings.builder_make(&arena)
+	deep_builder := strings.builder_make(0, memory.arena_allocator(&arena))
 	for i in 0 ..< ASSET_PATH_MAX_DEPTH + 1 {
 		if i > 0 {
-			strings.builder_append_byte(&deep_builder, '/')
+			_ = strings.builder_write_byte(&deep_builder, '/')
 		}
-		strings.builder_append_byte(&deep_builder, 'a')
+		_ = strings.builder_write_byte(&deep_builder, 'a')
 	}
-	_, _, deep_ref := program_tree_lookup_asset(assets_bytes, strings.builder_to_string(&deep_builder), test_read_subtree, scratch[:], &store)
+	_, _, deep_ref := program_tree_lookup_asset(assets_bytes, strings.to_string(&deep_builder), test_read_subtree, scratch[:], &store)
 	testing.expect_value(t, deep_ref, Program_Tree_Refusal.Invalid_Asset_Path)
 
 	// Path exceeding ASSET_PATH_MAX_BYTES refused.
-	long_builder := strings.builder_make(&arena)
+	long_builder := strings.builder_make(0, memory.arena_allocator(&arena))
 	for i in 0 ..< 5 {
 		if i > 0 {
-			strings.builder_append_byte(&long_builder, '/')
+			_ = strings.builder_write_byte(&long_builder, '/')
 		}
 		for _ in 0 ..< 210 {
-			strings.builder_append_byte(&long_builder, 'x')
+			_ = strings.builder_write_byte(&long_builder, 'x')
 		}
 	}
-	_, _, long_ref := program_tree_lookup_asset(assets_bytes, strings.builder_to_string(&long_builder), test_read_subtree, scratch[:], &store)
+	_, _, long_ref := program_tree_lookup_asset(assets_bytes, strings.to_string(&long_builder), test_read_subtree, scratch[:], &store)
 	testing.expect_value(t, long_ref, Program_Tree_Refusal.Invalid_Asset_Path)
 
 	// Top-level object lookup succeeds without needing callback.

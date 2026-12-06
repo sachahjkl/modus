@@ -12,7 +12,6 @@
 #import "std:collections"
 #import "std:crypto"
 encoding :: #import "std:encoding/base"
-#import "std:format"
 #import "std:encoding/json"
 #import "std:memory"
 #import "std:os"
@@ -85,7 +84,7 @@ internal_owner_and_part :: proc "contextless" (after_internal: string) -> (owner
 	return owner, part, true
 }
 
-library_source_kind_of :: proc(file_path: string, mod_source_map: ^collections.Hash_Map(string, string)) -> Library_Source_Kind {
+library_source_kind_of :: proc(file_path: string, mod_source_map: ^collections.Map(string, string)) -> Library_Source_Kind {
 	if strings.has_prefix(file_path, "src/modulus/") do return .Kernel
 	if strings.has_prefix(file_path, "src/library/modus/contract/") do return .Contract
 	if strings.has_prefix(file_path, "src/library/modus/") do return .Public_Sdk
@@ -98,7 +97,7 @@ library_source_kind_of :: proc(file_path: string, mod_source_map: ^collections.H
 	if strings.has_prefix(file_path, "src/library/internal/") && mod_source_map != nil {
 		owner, _, ok := internal_owner_and_part(file_path[len("src/library/internal/"):])
 		if ok {
-			if src_dir, found := collections.map_get(mod_source_map, owner); found {
+			if src_dir, found := collections.get(mod_source_map, owner); found {
 				if strings.has_prefix(src_dir, "src/modules/applications/") do return .Application
 				if strings.has_prefix(src_dir, "src/modules/demonstrations/") || strings.has_prefix(src_dir, "src/modules/libraries/") {
 					return .Public_Module
@@ -132,28 +131,28 @@ lex_allows_modus_import :: proc "contextless" (imp: string) -> bool {
 
 // Normalizes a slash-separated path by resolving `.` and `..` segments.
 normalize_rel_path :: proc(arena: ^memory.Arena, raw_path: string) -> string {
-	parts, ok := strings.split_byte(arena, raw_path, '/')
+	parts, ok := split_by_byte(arena, raw_path, '/')
 	if !ok do return raw_path
-	stack := collections.array_make(arena, string)
+	stack := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for p in parts {
 		if len(p) == 0 || p == "." do continue
 		if p == ".." {
 			if stack.count > 0 && stack.data[stack.count - 1] != ".." {
 				stack.count -= 1
 			} else {
-				_ = collections.array_append(&stack, "..")
+				_ = collections.append(&stack, "..")
 			}
 		} else {
-			_ = collections.array_append(&stack, p)
+			_ = collections.append(&stack, p)
 		}
 	}
-	b := strings.builder_make(arena)
-	slice := collections.array_slice(&stack)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	slice := collections.to_slice(&stack)
 	for seg, idx in slice {
-		if idx > 0 do _ = strings.builder_append_byte(&b, '/')
-		_ = strings.builder_append_string(&b, seg)
+		if idx > 0 do _ = sb_append_byte(&b, '/')
+		_ = sb_append_str(&b, seg)
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 library_relative_landing :: proc(arena: ^memory.Arena, file_path: string, imp: string) -> (landing: string, is_relative: bool) {
@@ -164,13 +163,13 @@ library_relative_landing :: proc(arena: ^memory.Arena, file_path: string, imp: s
 	if slash := strings.last_index_byte(file_path, '/'); slash >= 0 {
 		folder = file_path[:slash]
 	}
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	if len(folder) > 0 {
-		_ = strings.builder_append_string(&b, folder)
-		_ = strings.builder_append_byte(&b, '/')
+		_ = sb_append_str(&b, folder)
+		_ = sb_append_byte(&b, '/')
 	}
-	_ = strings.builder_append_string(&b, imp)
-	return normalize_rel_path(arena, strings.builder_to_string(&b)), true
+	_ = sb_append_str(&b, imp)
+	return normalize_rel_path(arena, strings.to_string(&b)), true
 }
 
 library_relative_reaches_kernel :: proc(arena: ^memory.Arena, file_path: string, imp: string, form: Library_Source_Form) -> bool {
@@ -184,14 +183,14 @@ library_relative_reaches_other_module :: proc(arena: ^memory.Arena, file_path: s
 	if !rel do return false
 	if landing != "src/modules" && !strings.has_prefix(landing, "src/modules/") do return false
 	// Module root is `src/modules/<group>/<module>` (4 segments).
-	parts, ok := strings.split_byte(arena, landing, '/')
+	parts, ok := split_by_byte(arena, landing, '/')
 	if !ok || len(parts) < 4 do return true
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, parts[0]); _ = strings.builder_append_byte(&b, '/')
-	_ = strings.builder_append_string(&b, parts[1]); _ = strings.builder_append_byte(&b, '/')
-	_ = strings.builder_append_string(&b, parts[2]); _ = strings.builder_append_byte(&b, '/')
-	_ = strings.builder_append_string(&b, parts[3]); _ = strings.builder_append_byte(&b, '/')
-	mod_prefix := strings.builder_to_string(&b)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, parts[0]); _ = sb_append_byte(&b, '/')
+	_ = sb_append_str(&b, parts[1]); _ = sb_append_byte(&b, '/')
+	_ = sb_append_str(&b, parts[2]); _ = sb_append_byte(&b, '/')
+	_ = sb_append_str(&b, parts[3]); _ = sb_append_byte(&b, '/')
+	mod_prefix := strings.to_string(&b)
 	return !strings.has_prefix(file_path, mod_prefix)
 }
 
@@ -256,7 +255,7 @@ library_private_import_allowed :: proc(
 	file_path: string,
 	imp: string,
 	form: Library_Source_Form,
-	mod_source_map: ^collections.Hash_Map(string, string),
+	mod_source_map: ^collections.Map(string, string),
 ) -> bool {
 	if !strings.has_prefix(imp, "internal:") do return true
 	owner, _, ok := internal_owner_and_part(imp[len("internal:"):])
@@ -266,22 +265,22 @@ library_private_import_allowed :: proc(
 	if owner == "boot_program" {
 		owner_src = "src/boot"
 	} else if mod_source_map != nil {
-		if found_src, exists := collections.map_get(mod_source_map, owner); exists {
+		if found_src, exists := collections.get(mod_source_map, owner); exists {
 			owner_src = found_src
 		}
 	}
 	if len(owner_src) == 0 do return false
 
-	own_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&own_b, owner_src)
-	_ = strings.builder_append_byte(&own_b, '/')
-	if strings.has_prefix(file_path, strings.builder_to_string(&own_b)) do return true
+	own_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&own_b, owner_src)
+	_ = sb_append_byte(&own_b, '/')
+	if strings.has_prefix(file_path, strings.to_string(&own_b)) do return true
 
-	int_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&int_b, "src/library/internal/")
-	_ = strings.builder_append_string(&int_b, owner)
-	_ = strings.builder_append_byte(&int_b, '/')
-	if strings.has_prefix(file_path, strings.builder_to_string(&int_b)) do return true
+	int_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&int_b, "src/library/internal/")
+	_ = sb_append_str(&int_b, owner)
+	_ = sb_append_byte(&int_b, '/')
+	if strings.has_prefix(file_path, strings.to_string(&int_b)) do return true
 
 	return form.is_test && strings.has_prefix(owner_src, "src/modules/libraries/")
 }
@@ -289,7 +288,7 @@ library_private_import_allowed :: proc(
 // Extracts top-level `import [alias] "<path>"` statements from Formula source
 // while ignoring comments and string literals.
 extract_fm_imports :: proc(arena: ^memory.Arena, source: string) -> []Extracted_Import {
-	out := collections.array_make(arena, Extracted_Import)
+	out := collections.array_make(Extracted_Import, 0, memory.arena_allocator(arena))
 	bytes := transmute([]u8)source
 	n := len(bytes)
 	pos := 0
@@ -400,7 +399,7 @@ extract_fm_imports :: proc(arena: ^memory.Arena, source: string) -> []Extracted_
 				}
 				if cur < n && bytes[cur] == quote {
 					imp_path := source[start:cur]
-					_ = collections.array_append(&out, Extracted_Import{path = imp_path, line = imp_line})
+					_ = collections.append(&out, Extracted_Import{path = imp_path, line = imp_line})
 					pos = cur + 1
 					continue
 				}
@@ -408,7 +407,7 @@ extract_fm_imports :: proc(arena: ^memory.Arena, source: string) -> []Extracted_
 		}
 		pos += 1
 	}
-	return collections.array_slice(&out)
+	return collections.to_slice(&out)
 }
 
 check_library_imports_of_source :: proc(
@@ -416,14 +415,14 @@ check_library_imports_of_source :: proc(
 	file_path: string,
 	source: string,
 	form: Library_Source_Form,
-	mod_source_map: ^collections.Hash_Map(string, string),
+	mod_source_map: ^collections.Map(string, string),
 ) -> (breaches: []Library_Import_Breach, import_count: int) {
-	list := collections.array_make(arena, Library_Import_Breach)
+	list := collections.array_make(Library_Import_Breach, 0, memory.arena_allocator(arena))
 	imports := extract_fm_imports(arena, source)
 	import_count = len(imports)
 	for imp in imports {
 		if !library_import_is_allowed(imp.path, form) || library_relative_reaches_kernel(arena, file_path, imp.path, form) {
-			_ = collections.array_append(&list, Library_Import_Breach{
+			_ = collections.append(&list, Library_Import_Breach{
 				file   = file_path,
 				line   = imp.line,
 				target = imp.path,
@@ -432,7 +431,7 @@ check_library_imports_of_source :: proc(
 			continue
 		}
 		if library_relative_reaches_other_module(arena, file_path, imp.path) {
-			_ = collections.array_append(&list, Library_Import_Breach{
+			_ = collections.append(&list, Library_Import_Breach{
 				file   = file_path,
 				line   = imp.line,
 				target = imp.path,
@@ -441,7 +440,7 @@ check_library_imports_of_source :: proc(
 			continue
 		}
 		if !library_private_import_allowed(arena, file_path, imp.path, form, mod_source_map) {
-			_ = collections.array_append(&list, Library_Import_Breach{
+			_ = collections.append(&list, Library_Import_Breach{
 				file   = file_path,
 				line   = imp.line,
 				target = imp.path,
@@ -449,23 +448,23 @@ check_library_imports_of_source :: proc(
 			})
 		}
 	}
-	return collections.array_slice(&list), import_count
+	return collections.to_slice(&list), import_count
 }
 
 @(private = "file")
-collect_fm_files_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Dynamic_Array(string)) {
-	if !os.is_directory(dir) do return
-	entries, ok := os.list_directory(arena, dir)
+collect_fm_files_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(string)) {
+	if !os.is_dir(dir) do return
+	entries, ok := list_dir(arena, dir)
 	if !ok do return
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
-		full, jok := path.join(arena, dir, e.name)
+		full, jok := join_path(arena, dir, e.name)
 		if !jok do continue
-		if e.is_directory {
+		if e.is_dir {
 			if dir == "src" && (e.name == "md" || e.name == "outside") do continue
 			collect_fm_files_walk(arena, full, out)
 		} else if strings.has_suffix(e.name, ".fm") {
-			_ = collections.array_append(out, full)
+			_ = collections.append(out, full)
 		}
 	}
 }
@@ -474,59 +473,58 @@ run_check_library_imports :: proc(arena: ^memory.Arena) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	mods, derr := discover_all_modules(arena)
 	if len(derr) > 0 {
-		a := [1]format.Value{format.value(derr)}
-		err_fmt(arena, "modustool: [FAIL] library_imports: module discovery failed: {}\n", a[:])
+		err_fmt(arena, "modustool: [FAIL] library_imports: module discovery failed: {}\n", derr)
 		return false
 	}
-	mod_source_map := collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
+	mod_source_map := collections.map_make(string, string, 0, memory.arena_allocator(arena))
 	for m in mods {
 		if m.form != "Kernel" {
-			_ = collections.map_set(&mod_source_map, m.name, m.source)
+			_ = collections.set(&mod_source_map, m.name, m.source)
 		}
 	}
 
 	// Read cryptography copy manifest so exempt files keep their rules (map `.odin` -> `.fm`).
-	copied_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	copied_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
 	if manifest_txt, mok := read_text_file(arena, "src/library/modus/cryptography/origin.manifest"); mok {
-		if lines, lok := strings.split_byte(arena, manifest_txt, '\n'); lok {
+		if lines, lok := split_by_byte(arena, manifest_txt, '\n'); lok {
 			for line in lines {
 				trimmed := strings.trim_space(line)
 				if len(trimmed) == 0 || strings.has_prefix(trimmed, "#") do continue
 				sp := strings.index_byte(trimmed, ' ')
 				rel := trimmed[:sp] if sp > 0 else trimmed
-				_ = collections.map_set(&copied_map, rel, true)
+				_ = collections.set(&copied_map, rel, true)
 				if strings.has_suffix(rel, ".odin") {
-					b := strings.builder_make(arena)
-					_ = strings.builder_append_string(&b, rel[:len(rel) - 5])
-					_ = strings.builder_append_string(&b, ".fm")
-					_ = collections.map_set(&copied_map, strings.builder_to_string(&b), true)
+					b := strings.builder_make(0, memory.arena_allocator(arena))
+					_ = sb_append_str(&b, rel[:len(rel) - 5])
+					_ = sb_append_str(&b, ".fm")
+					_ = collections.set(&copied_map, strings.to_string(&b), true)
 				}
 			}
 		}
 	}
 
-	src_files := collections.array_make(arena, string)
+	src_files := collections.array_make(string, 0, memory.arena_allocator(arena))
 	src_roots := [6]string{"src/modulus", "src/boot", "src/library", "src/modules", "src/runtime", "src/guest"}
 	for root in src_roots {
 		collect_fm_files_walk(arena, root, &src_files)
 	}
-	tool_files := collections.array_make(arena, string)
+	tool_files := collections.array_make(string, 0, memory.arena_allocator(arena))
 	collect_fm_files_walk(arena, "tools", &tool_files)
 
-	breaches := collections.array_make(arena, Library_Import_Breach)
+	breaches := collections.array_make(Library_Import_Breach, 0, memory.arena_allocator(arena))
 	total_imports := 0
 	src_count := 0
 	test_count := 0
 
-	for f in collections.array_slice(&src_files) {
+	for f in collections.to_slice(&src_files) {
 		mark := memory.arena_mark(arena)
 		src, rok := read_text_file(arena, f)
 		if !rok {
 			memory.arena_reset(arena, mark)
-			_ = collections.array_append(&breaches, Library_Import_Breach{file = f, line = 0, reason = "cannot read source file"})
+			_ = collections.append(&breaches, Library_Import_Breach{file = f, line = 0, reason = "cannot read source file"})
 			continue
 		}
-		_, is_copy := collections.map_get(&copied_map, f)
+		_, is_copy := collections.get(&copied_map, f)
 		is_t := library_source_is_test(f)
 		is_kp := strings.has_prefix(f, "src/modulus/") && strings.contains(f[len("src/modulus/"):], "/")
 		form := Library_Source_Form{
@@ -543,7 +541,7 @@ run_check_library_imports :: proc(arena: ^memory.Arena) -> bool {
 		if len(fbreaches) > 0 {
 			for br in fbreaches {
 				// Leave arena allocated when breaches occur (rare failure path).
-				_ = collections.array_append(&breaches, br)
+				_ = collections.append(&breaches, br)
 			}
 		} else {
 			memory.arena_reset(arena, mark)
@@ -551,7 +549,7 @@ run_check_library_imports :: proc(arena: ^memory.Arena) -> bool {
 	}
 
 	// Verify no file under `tools/` relatively imports into `src/modules/<group>/<mod>`.
-	tool_slice := collections.array_slice(&tool_files)
+	tool_slice := collections.to_slice(&tool_files)
 	for tf in tool_slice {
 		mark := memory.arena_mark(arena)
 		src, rok := read_text_file(arena, tf)
@@ -564,7 +562,7 @@ run_check_library_imports :: proc(arena: ^memory.Arena) -> bool {
 		for imp in imps {
 			if library_relative_reaches_other_module(arena, tf, imp.path) {
 				had_breach = true
-				_ = collections.array_append(&breaches, Library_Import_Breach{
+				_ = collections.append(&breaches, Library_Import_Breach{
 					file   = tf,
 					line   = imp.line,
 					target = imp.path,
@@ -576,28 +574,19 @@ run_check_library_imports :: proc(arena: ^memory.Arena) -> bool {
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	bslice := collections.array_slice(&breaches)
+	bslice := collections.to_slice(&breaches)
 	if len(bslice) > 0 {
 		limit := len(bslice)
 		if limit > 30 do limit = 30
 		for i in 0 ..< limit {
 			br := bslice[i]
-			a := [4]format.Value{format.value(br.file), format.value(br.line), format.value(br.target), format.value(br.reason)}
-			err_fmt(arena, "  FAIL: {}:{}: import `{}` refused: {}\n", a[:])
+			err_fmt(arena, "  FAIL: {}:{}: import `{}` refused: {}\n", br.file, br.line, br.target, br.reason)
 		}
-		fa := [1]format.Value{format.value(len(bslice))}
-		err_fmt(arena, "modustool: [FAIL] library_imports: {} import boundary violations\n", fa[:])
+		err_fmt(arena, "modustool: [FAIL] library_imports: {} import boundary violations\n", len(bslice))
 		return false
 	}
 
-	oa := [5]format.Value{
-		format.value(total_imports),
-		format.value(src_count),
-		format.value(test_count),
-		format.value(len(tool_slice)),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] library_imports: {} imports across {} sources, {} tests, {} tool files verified ({})\n", oa[:])
+	out_fmt(arena, "modustool: [PASS] library_imports: {} imports across {} sources, {} tests, {} tool files verified ({})\n", total_imports, src_count, test_count, len(tool_slice), format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -615,7 +604,7 @@ Fact_Check_Problem :: struct {
 // `{placeholder}` field names.
 validate_fact_template :: proc(arena: ^memory.Arena, tmpl: string) -> (placeholders: []string, err: string) {
 	if len(tmpl) == 0 do return nil, "empty log_fact template"
-	out := collections.array_make(arena, string)
+	out := collections.array_make(string, 0, memory.arena_allocator(arena))
 	bytes := transmute([]u8)tmpl
 	i := 0
 	for i < len(bytes) {
@@ -645,7 +634,7 @@ validate_fact_template :: proc(arena: ^memory.Arena, tmpl: string) -> (placehold
 					return nil, "invalid identifier character in fact template placeholder"
 				}
 			}
-			_ = collections.array_append(&out, field_name)
+			_ = collections.append(&out, field_name)
 			i = end + 1
 			continue
 		}
@@ -658,7 +647,7 @@ validate_fact_template :: proc(arena: ^memory.Arena, tmpl: string) -> (placehold
 		}
 		i += 1
 	}
-	return collections.array_slice(&out), ""
+	return collections.to_slice(&out), ""
 }
 
 // Checks every `@(log_fact = "...")` declaration in `source` for template
@@ -667,10 +656,10 @@ check_facts_in_source :: proc(
 	arena: ^memory.Arena,
 	file_path: string,
 	source: string,
-	seen_types: ^collections.Hash_Map(string, string),
+	seen_types: ^collections.Map(string, string),
 ) -> (problems: []Fact_Check_Problem, fact_count: int) {
-	probs := collections.array_make(arena, Fact_Check_Problem)
-	lines, ok := strings.split_byte(arena, source, '\n')
+	probs := collections.array_make(Fact_Check_Problem, 0, memory.arena_allocator(arena))
+	lines, ok := split_by_byte(arena, source, '\n')
 	if !ok do return nil, 0
 
 	i := 0
@@ -680,13 +669,13 @@ check_facts_in_source :: proc(
 			fact_line := i + 1
 			eq := strings.index_byte(trimmed, '=')
 			if eq < 0 {
-				_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "@(log_fact) missing `= \"template\"`"})
+				_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "@(log_fact) missing `= \"template\"`"})
 				i += 1
 				continue
 			}
 			after_eq := strings.trim_space(trimmed[eq + 1:])
 			if len(after_eq) < 2 || after_eq[0] != '"' {
-				_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "@(log_fact) template must be a quoted string literal"})
+				_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "@(log_fact) template must be a quoted string literal"})
 				i += 1
 				continue
 			}
@@ -701,14 +690,14 @@ check_facts_in_source :: proc(
 				qend += 1
 			}
 			if qend >= len(after_eq) {
-				_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "unterminated string literal in @(log_fact)"})
+				_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "unterminated string literal in @(log_fact)"})
 				i += 1
 				continue
 			}
 			tmpl := after_eq[1:qend]
 			placeholders, terr := validate_fact_template(arena, tmpl)
 			if len(terr) > 0 {
-				_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = terr})
+				_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = terr})
 				i += 1
 				continue
 			}
@@ -725,34 +714,33 @@ check_facts_in_source :: proc(
 				break
 			}
 			if j >= len(lines) {
-				_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "@(log_fact) has no following type declaration"})
+				_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = "@(log_fact) has no following type declaration"})
 				i += 1
 				continue
 			}
 			decl_line := strings.trim_space(lines[j])
 			dc := strings.index_string(decl_line, "::")
 			if dc <= 0 {
-				_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = j + 1, message = "@(log_fact) must precede a `Type :: struct` or `Type :: distinct` declaration"})
+				_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = j + 1, message = "@(log_fact) must precede a `Type :: struct` or `Type :: distinct` declaration"})
 				i = j + 1
 				continue
 			}
 			type_name := strings.trim_space(decl_line[:dc])
 			rhs := strings.trim_space(decl_line[dc + 2:])
 			if seen_types != nil && len(type_name) > 0 {
-				if prev_file, dup := collections.map_get(seen_types, type_name); dup {
-					a := [2]format.Value{format.value(type_name), format.value(prev_file)}
-					if msg, mok := format.format_arena(arena, "duplicate fact type `{}` (already declared in {})", a[:]); mok {
-						_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = j + 1, message = msg})
+				if prev_file, dup := collections.get(seen_types, type_name); dup {
+					if msg, mok := fmt_arena(arena, "duplicate fact type `{}` (already declared in {})", type_name, prev_file); mok {
+						_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = j + 1, message = msg})
 					}
 				} else {
 					cl_name, _ := memory.arena_clone_string(arena, type_name)
-					_ = collections.map_set(seen_types, cl_name, file_path)
+					_ = collections.set(seen_types, cl_name, file_path)
 				}
 			}
 
 			// If inline `struct { ... }`, verify every template placeholder names a field.
 			if strings.has_prefix(rhs, "struct") && strings.contains(rhs, "{") {
-				fields := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+				fields := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
 				brace_line := j
 				if !strings.contains(rhs, "}") {
 					// Multi-line struct body.
@@ -766,10 +754,10 @@ check_facts_in_source :: proc(
 							if col := strings.index_byte(fl, ':'); col > 0 {
 								// May be `a, b: Type`
 								lhs := fl[:col]
-								if fnames, fok := strings.split_byte(arena, lhs, ','); fok {
+								if fnames, fok := split_by_byte(arena, lhs, ','); fok {
 									for fn in fnames {
 										tfn := strings.trim_space(fn)
-										if len(tfn) > 0 do _ = collections.map_set(&fields, tfn, true)
+										if len(tfn) > 0 do _ = collections.set(&fields, tfn, true)
 									}
 								}
 							}
@@ -783,21 +771,20 @@ check_facts_in_source :: proc(
 					cb := strings.last_index_byte(rhs, '}')
 					if ob >= 0 && cb > ob + 1 {
 						inner := strings.trim_space(rhs[ob + 1 : cb])
-						if segs, sok := strings.split_byte(arena, inner, ','); sok {
+						if segs, sok := split_by_byte(arena, inner, ','); sok {
 							for seg in segs {
 								tseg := strings.trim_space(seg)
 								if col := strings.index_byte(tseg, ':'); col > 0 {
-									_ = collections.map_set(&fields, strings.trim_space(tseg[:col]), true)
+									_ = collections.set(&fields, strings.trim_space(tseg[:col]), true)
 								}
 							}
 						}
 					}
 				}
 				for ph in placeholders {
-					if _, exists := collections.map_get(&fields, ph); !exists {
-						a := [2]format.Value{format.value(ph), format.value(type_name)}
-						if msg, mok := format.format_arena(arena, "fact placeholder `{{{}}}` is not a field of `{}`", a[:]); mok {
-							_ = collections.array_append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = msg})
+					if _, exists := collections.get(&fields, ph); !exists {
+						if msg, mok := fmt_arena(arena, "fact placeholder `{{{}}}` is not a field of `{}`", ph, type_name); mok {
+							_ = collections.append(&probs, Fact_Check_Problem{file = file_path, line = fact_line, message = msg})
 						}
 					}
 				}
@@ -809,41 +796,41 @@ check_facts_in_source :: proc(
 		}
 		i += 1
 	}
-	return collections.array_slice(&probs), fact_count
+	return collections.to_slice(&probs), fact_count
 }
 
 @(private = "file")
-find_legacy_module_txt_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Dynamic_Array(string)) {
-	if !os.is_directory(dir) do return
-	entries, ok := os.list_directory(arena, dir)
+find_legacy_module_txt_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(string)) {
+	if !os.is_dir(dir) do return
+	entries, ok := list_dir(arena, dir)
 	if !ok do return
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
-		full, jok := path.join(arena, dir, e.name)
+		full, jok := join_path(arena, dir, e.name)
 		if !jok do continue
-		if e.is_directory {
+		if e.is_dir {
 			find_legacy_module_txt_walk(arena, full, out)
 		} else if e.name == "module.txt" {
-			_ = collections.array_append(out, full)
+			_ = collections.append(out, full)
 		}
 	}
 }
 
 run_check_facts :: proc(arena: ^memory.Arena) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	fm_files := collections.array_make(arena, string)
+	fm_files := collections.array_make(string, 0, memory.arena_allocator(arena))
 	roots := [4]string{"src/modules", "src/modulus", "src/boot", "src/library"}
 	for r in roots {
 		collect_fm_files_walk(arena, r, &fm_files)
 	}
 
-	all_probs := collections.array_make(arena, Fact_Check_Problem)
+	all_probs := collections.array_make(Fact_Check_Problem, 0, memory.arena_allocator(arena))
 	total_facts := 0
 	files_with_facts := 0
 
 	// Track per-directory duplicate fact types.
-	dir_seen := collections.map_make(arena, string, ^collections.Hash_Map(string, string), collections.hash_string, collections.equal_string)
-	for f in collections.array_slice(&fm_files) {
+	dir_seen := collections.map_make(string, ^collections.Map(string, string), 0, memory.arena_allocator(arena))
+	for f in collections.to_slice(&fm_files) {
 		if library_source_is_test(f) do continue
 		mark := memory.arena_mark(arena)
 		src, rok := read_text_file(arena, f)
@@ -857,68 +844,60 @@ run_check_facts :: proc(arena: ^memory.Arena) -> bool {
 		}
 		files_with_facts += 1
 		dir := path.parent(f)
-		seen_ptr, has_seen := collections.map_get(&dir_seen, dir)
+		seen_ptr, has_seen := collections.get(&dir_seen, dir)
 		if !has_seen {
-			bytes, aok := memory.arena_allocate_bytes(arena, size_of(collections.Hash_Map(string, string)), align_of(collections.Hash_Map(string, string)))
+			bytes, aok := memory.arena_allocate_bytes(arena, size_of(collections.Map(string, string)), align_of(collections.Map(string, string)))
 			if aok {
-				seen_ptr = (^collections.Hash_Map(string, string))(raw_data(bytes))
-				seen_ptr^ = collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
+				seen_ptr = (^collections.Map(string, string))(raw_data(bytes))
+				seen_ptr^ = collections.map_make(string, string, 0, memory.arena_allocator(arena))
 				cl_dir, _ := memory.arena_clone_string(arena, dir)
-				_ = collections.map_set(&dir_seen, cl_dir, seen_ptr)
+				_ = collections.set(&dir_seen, cl_dir, seen_ptr)
 			}
 		}
 		fprobs, fcount := check_facts_in_source(arena, f, src, seen_ptr)
 		total_facts += fcount
 		for fp in fprobs {
-			_ = collections.array_append(&all_probs, fp)
+			_ = collections.append(&all_probs, fp)
 		}
 	}
 
 	// Module contract invariant: no legacy `module.txt` files under `src/modules/`.
-	legacy := collections.array_make(arena, string)
+	legacy := collections.array_make(string, 0, memory.arena_allocator(arena))
 	find_legacy_module_txt_walk(arena, "src/modules", &legacy)
-	for lf in collections.array_slice(&legacy) {
-		_ = collections.array_append(&all_probs, Fact_Check_Problem{file = lf, line = 1, message = "legacy module.txt is forbidden; use module.lex"})
+	for lf in collections.to_slice(&legacy) {
+		_ = collections.append(&all_probs, Fact_Check_Problem{file = lf, line = 1, message = "legacy module.txt is forbidden; use module.lex"})
 	}
 
 	// Module contract invariant: non-empty `about` and valid `form` on every module.lex.
 	mods, derr := discover_all_modules(arena)
 	if len(derr) > 0 {
-		_ = collections.array_append(&all_probs, Fact_Check_Problem{file = "src/modules", line = 1, message = derr})
+		_ = collections.append(&all_probs, Fact_Check_Problem{file = "src/modules", line = 1, message = derr})
 	} else {
 		for m in mods {
-			mlex, _ := path.join(arena, m.source, "module.lex")
+			mlex, _ := join_path(arena, m.source, "module.lex")
 			if len(strings.trim_space(m.about)) == 0 {
-				_ = collections.array_append(&all_probs, Fact_Check_Problem{file = mlex, line = 1, message = "module description has empty `about`"})
+				_ = collections.append(&all_probs, Fact_Check_Problem{file = mlex, line = 1, message = "module description has empty `about`"})
 			}
 			if m.form != "Process" && m.form != "Callable" && m.form != "Library" && m.form != "Kernel" {
-				_ = collections.array_append(&all_probs, Fact_Check_Problem{file = mlex, line = 1, message = "module description has unknown `form`"})
+				_ = collections.append(&all_probs, Fact_Check_Problem{file = mlex, line = 1, message = "module description has unknown `form`"})
 			}
 		}
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	pslice := collections.array_slice(&all_probs)
+	pslice := collections.to_slice(&all_probs)
 	if len(pslice) > 0 {
 		limit := len(pslice)
 		if limit > 30 do limit = 30
 		for i in 0 ..< limit {
 			p := pslice[i]
-			a := [3]format.Value{format.value(p.file), format.value(p.line), format.value(p.message)}
-			err_fmt(arena, "  FAIL: {}:{}: {}\n", a[:])
+			err_fmt(arena, "  FAIL: {}:{}: {}\n", p.file, p.line, p.message)
 		}
-		fa := [1]format.Value{format.value(len(pslice))}
-		err_fmt(arena, "modustool: [FAIL] facts: {} fact/contract problems found\n", fa[:])
+		err_fmt(arena, "modustool: [FAIL] facts: {} fact/contract problems found\n", len(pslice))
 		return false
 	}
 
-	oa := [4]format.Value{
-		format.value(total_facts),
-		format.value(files_with_facts),
-		format.value(len(mods)),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] facts: {} @(log_fact) templates across {} files + {} module contracts verified ({})\n", oa[:])
+	out_fmt(arena, "modustool: [PASS] facts: {} @(log_fact) templates across {} files + {} module contracts verified ({})\n", total_facts, files_with_facts, len(mods), format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -998,11 +977,9 @@ is_lower_hex_64 :: proc "contextless" (text: string) -> bool {
 
 @(private = "file")
 bytes_to_hex_arena :: proc(arena: ^memory.Arena, data: []u8) -> (hex: string, ok: bool) {
-	buf, aok := memory.arena_allocate_bytes(arena, len(data) * 2, 1)
-	if !aok do return "", false
-	written, err := encoding.hex_encode(buf, data)
+	encoded, err := encoding.hex_encode(data, false, memory.arena_allocator(arena))
 	if err != .None do return "", false
-	return transmute(string)written, true
+	return encoded, true
 }
 
 // Decodes a Nix SRI `sha256-<base64>` hash into 64 lowercase hexadecimal chars.
@@ -1010,7 +987,7 @@ sri_sha256_to_hex :: proc(arena: ^memory.Arena, sri: string) -> (hex: string, ok
 	if !strings.has_prefix(sri, "sha256-") do return "", false
 	b64 := sri[len("sha256-"):]
 	raw: [48]u8
-	decoded, err := encoding.base64_decode(raw[:], b64)
+	decoded, err := encoding.base64_decode_into(raw[:], b64)
 	if err != .None || len(decoded) != 32 do return "", false
 	return bytes_to_hex_arena(arena, decoded)
 }
@@ -1018,44 +995,34 @@ sri_sha256_to_hex :: proc(arena: ^memory.Arena, sri: string) -> (hex: string, ok
 // Percent-encodes non-unreserved RFC 3986 bytes for Package URL (purl) fields.
 purl_encode :: proc(arena: ^memory.Arena, text: string) -> string {
 	digits := "0123456789ABCDEF"
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	for ch in transmute([]u8)text {
 		unreserved := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
 			(ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~'
 		if unreserved {
-			_ = strings.builder_append_byte(&b, ch)
+			_ = sb_append_byte(&b, ch)
 		} else {
-			_ = strings.builder_append_byte(&b, '%')
-			_ = strings.builder_append_byte(&b, digits[ch >> 4])
-			_ = strings.builder_append_byte(&b, digits[ch & 0x0F])
+			_ = sb_append_byte(&b, '%')
+			_ = sb_append_byte(&b, digits[ch >> 4])
+			_ = sb_append_byte(&b, digits[ch & 0x0F])
 		}
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 purl_of_github :: proc(arena: ^memory.Arena, owner: string, repo: string, rev: string) -> string {
-	lo_owner, _ := strings.ascii_lower(arena, owner)
-	lo_repo, _ := strings.ascii_lower(arena, repo)
+	lo_owner, _ := strings.to_lower(owner, memory.arena_allocator(arena))
+	lo_repo, _ := strings.to_lower(repo, memory.arena_allocator(arena))
 	clean_rev := strings.trim_prefix(rev, "refs/tags/")
-	args := [3]format.Value{
-		format.value(purl_encode(arena, lo_owner)),
-		format.value(purl_encode(arena, lo_repo)),
-		format.value(purl_encode(arena, clean_rev)),
-	}
-	out, ok := format.format_arena(arena, "pkg:github/{}/{}@{}", args[:])
+	out, ok := fmt_arena(arena, "pkg:github/{}/{}@{}", purl_encode(arena, lo_owner), purl_encode(arena, lo_repo), purl_encode(arena, clean_rev))
 	if !ok do return ""
 	return out
 }
 
 @(private = "file")
 purl_of_download :: proc(arena: ^memory.Arena, name: string, version: string, url: string) -> string {
-	args := [3]format.Value{
-		format.value(purl_encode(arena, name)),
-		format.value(purl_encode(arena, version)),
-		format.value(purl_encode(arena, url)),
-	}
-	out, ok := format.format_arena(arena, "pkg:generic/{}@{}?download_url={}", args[:])
+	out, ok := fmt_arena(arena, "pkg:generic/{}@{}?download_url={}", purl_encode(arena, name), purl_encode(arena, version), purl_encode(arena, url))
 	if !ok do return ""
 	return out
 }
@@ -1064,7 +1031,7 @@ purl_of_download :: proc(arena: ^memory.Arena, name: string, version: string, ur
 is_valid_spdx_expression :: proc(arena: ^memory.Arena, expr: string) -> bool {
 	trimmed := strings.trim_space(expr)
 	if len(trimmed) == 0 do return false
-	words, ok := strings.split_byte(arena, trimmed, ' ')
+	words, ok := split_by_byte(arena, trimmed, ' ')
 	if !ok || len(words) % 2 == 0 do return false
 	for w, idx in words {
 		if idx % 2 == 1 {
@@ -1093,7 +1060,7 @@ split_table_cells :: proc(arena: ^memory.Arena, line: string) -> []string {
 	t := strings.trim_space(line)
 	if strings.has_prefix(t, "|") do t = t[1:]
 	if strings.has_suffix(t, "|") do t = t[:len(t) - 1]
-	raw, ok := strings.split_byte(arena, t, '|')
+	raw, ok := split_by_byte(arena, t, '|')
 	if !ok do return nil
 	out, aok := memory.arena_allocate_slice(arena, string, len(raw))
 	if !aok do return nil
@@ -1105,15 +1072,15 @@ split_table_cells :: proc(arena: ^memory.Arena, line: string) -> []string {
 
 // Parses `docs/CREDITS.md` tables (`Reused code`, `Build inputs`, `Reimplemented algorithms`).
 parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
-	reused := collections.array_make(arena, Credits_Reuse_Row)
-	inputs := collections.array_make(arena, Credits_Build_Input_Row)
-	algos := collections.array_make(arena, Credits_Algorithm_Row)
-	probs := collections.array_make(arena, string)
+	reused := collections.array_make(Credits_Reuse_Row, 0, memory.arena_allocator(arena))
+	inputs := collections.array_make(Credits_Build_Input_Row, 0, memory.arena_allocator(arena))
+	algos := collections.array_make(Credits_Algorithm_Row, 0, memory.arena_allocator(arena))
+	probs := collections.array_make(string, 0, memory.arena_allocator(arena))
 
-	lines, ok := strings.split_byte(arena, content, '\n')
+	lines, ok := split_by_byte(arena, content, '\n')
 	if !ok {
-		_ = collections.array_append(&probs, "docs/CREDITS.md: failed splitting lines")
-		return Credits_Doc{problems = collections.array_slice(&probs)}
+		_ = collections.append(&probs, "docs/CREDITS.md: failed splitting lines")
+		return Credits_Doc{problems = collections.to_slice(&probs)}
 	}
 
 	Section :: enum u8 { None = 0, Reused, Build_Inputs, Algorithms, Inspirations }
@@ -1153,28 +1120,25 @@ parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
 		switch sec {
 		case .Reused:
 			if len(cells) != 7 {
-				a := [1]format.Value{format.value(line_no)}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: Reused code row does not have 7 columns", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: Reused code row does not have 7 columns", line_no); mok {
+					_ = collections.append(&probs, msg)
 				}
 				continue
 			}
 			place, pok := extract_code_span(cells[1])
 			lic_file, lok := extract_code_span(cells[5])
 			if !pok {
-				a := [1]format.Value{format.value(line_no)}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: Reused code Place cell must be a backticked path", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: Reused code Place cell must be a backticked path", line_no); mok {
+					_ = collections.append(&probs, msg)
 				}
 				continue
 			}
 			if !is_valid_spdx_expression(arena, cells[4]) {
-				a := [2]format.Value{format.value(line_no), format.value(cells[4])}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: invalid SPDX license `{}`", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: invalid SPDX license `{}`", line_no, cells[4]); mok {
+					_ = collections.append(&probs, msg)
 				}
 			}
-			_ = collections.array_append(&reused, Credits_Reuse_Row{
+			_ = collections.append(&reused, Credits_Reuse_Row{
 				line         = line_no,
 				work         = cells[0],
 				place        = place,
@@ -1185,27 +1149,24 @@ parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
 			})
 		case .Build_Inputs:
 			if len(cells) != 4 {
-				a := [1]format.Value{format.value(line_no)}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: Build inputs row does not have 4 columns", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: Build inputs row does not have 4 columns", line_no); mok {
+					_ = collections.append(&probs, msg)
 				}
 				continue
 			}
 			inp, iok := extract_code_span(cells[0])
 			if !iok {
-				a := [1]format.Value{format.value(line_no)}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: Build inputs name must be a backticked span", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: Build inputs name must be a backticked span", line_no); mok {
+					_ = collections.append(&probs, msg)
 				}
 				continue
 			}
 			if !is_valid_spdx_expression(arena, cells[2]) {
-				a := [2]format.Value{format.value(line_no), format.value(cells[2])}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: invalid SPDX license `{}`", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: invalid SPDX license `{}`", line_no, cells[2]); mok {
+					_ = collections.append(&probs, msg)
 				}
 			}
-			_ = collections.array_append(&inputs, Credits_Build_Input_Row{
+			_ = collections.append(&inputs, Credits_Build_Input_Row{
 				line     = line_no,
 				input    = inp,
 				upstream = cells[1],
@@ -1214,7 +1175,7 @@ parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
 		case .Algorithms:
 			if len(cells) == 6 {
 				if place, pok := extract_code_span(cells[4]); pok {
-					_ = collections.array_append(&algos, Credits_Algorithm_Row{line = line_no, name = cells[0], place = place})
+					_ = collections.append(&algos, Credits_Algorithm_Row{line = line_no, name = cells[0], place = place})
 				}
 			}
 		case .Inspirations, .None:
@@ -1222,34 +1183,34 @@ parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
 	}
 
 	return Credits_Doc{
-		reused       = collections.array_slice(&reused),
-		build_inputs = collections.array_slice(&inputs),
-		algorithms   = collections.array_slice(&algos),
-		problems     = collections.array_slice(&probs),
+		reused       = collections.to_slice(&reused),
+		build_inputs = collections.to_slice(&inputs),
+		algorithms   = collections.to_slice(&algos),
+		problems     = collections.to_slice(&probs),
 	}
 }
 
 @(private = "file")
-collect_rel_files_sorted :: proc(arena: ^memory.Arena, base: string, rel: string, out: ^collections.Dynamic_Array(string)) -> bool {
+collect_rel_files_sorted :: proc(arena: ^memory.Arena, base: string, rel: string, out: ^collections.Array(string)) -> bool {
 	dir := base
 	if len(rel) > 0 {
-		joined, jok := path.join(arena, base, rel)
+		joined, jok := join_path(arena, base, rel)
 		if !jok do return false
 		dir = joined
 	}
-	entries, ok := os.list_directory(arena, dir)
+	entries, ok := list_dir(arena, dir)
 	if !ok do return false
 	for e in entries {
 		child := e.name
 		if len(rel) > 0 {
-			joined, jok := path.join(arena, rel, e.name)
+			joined, jok := join_path(arena, rel, e.name)
 			if !jok do return false
 			child = joined
 		}
-		if e.is_directory {
+		if e.is_dir {
 			if !collect_rel_files_sorted(arena, base, child, out) do return false
 		} else {
-			_ = collections.array_append(out, child)
+			_ = collections.append(out, child)
 		}
 	}
 	return true
@@ -1257,27 +1218,26 @@ collect_rel_files_sorted :: proc(arena: ^memory.Arena, base: string, rel: string
 
 // Computes SHA-256 and BLAKE3 hex hashes for a repository file or directory listing.
 place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: string, b3_hex: string, coverage: string, err: string) {
-	if !os.path_exists(place) do return "", "", "", "path does not exist"
-	if os.is_directory(place) {
-		files := collections.array_make(arena, string)
+	if !os.exists(place) do return "", "", "", "path does not exist"
+	if os.is_dir(place) {
+		files := collections.array_make(string, 0, memory.arena_allocator(arena))
 		if !collect_rel_files_sorted(arena, place, "", &files) {
 			return "", "", "", "cannot list directory"
 		}
-		fslice := collections.array_slice(&files)
+		fslice := collections.to_slice(&files)
 		sort_strings(fslice)
 		sha_state := crypto.sha256_init()
 		b3_state := crypto.blake3_init()
 		for rel in fslice {
-			full, _ := path.join(arena, place, rel)
+			full, _ := join_path(arena, place, rel)
 			mark := memory.arena_mark(arena)
-			data, rok := os.read_entire_file(arena, full)
+			data, rok := read_file_bytes(arena, full)
 			if !rok {
 				memory.arena_reset(arena, mark)
 				return "", "", "", "cannot read file inside directory"
 			}
 			// Canonical listing frame: `<rel>\0<decimal-len>\0<bytes>`.
-			size_args := [1]format.Value{format.value(len(data))}
-			size_str, _ := format.format_arena(arena, "{}", size_args[:])
+			size_str, _ := fmt_arena(arena, "{}", len(data))
 			zero := [1]u8{0}
 			crypto.sha256_update(&sha_state, transmute([]u8)rel)
 			crypto.sha256_update(&sha_state, zero[:])
@@ -1300,7 +1260,7 @@ place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: s
 		return sh, bh, "listing", ""
 	}
 	mark := memory.arena_mark(arena)
-	data, rok := os.read_entire_file(arena, place)
+	data, rok := read_file_bytes(arena, place)
 	if !rok {
 		memory.arena_reset(arena, mark)
 		return "", "", "", "cannot read file"
@@ -1325,20 +1285,20 @@ json_obj_str :: proc(tape: ^json.Tape, obj: json.Value_Index, key: string) -> (v
 parse_flake_lock_components :: proc(
 	arena: ^memory.Arena,
 	lock_text: string,
-	comps: ^collections.Dynamic_Array(Sbom_Component),
-	probs: ^collections.Dynamic_Array(string),
+	comps: ^collections.Array(Sbom_Component),
+	probs: ^collections.Array(string),
 ) -> []string {
-	root_refs := collections.array_make(arena, string)
-	tape, perr := json.tape_parse(arena, lock_text)
+	root_refs := collections.array_make(string, 0, memory.arena_allocator(arena))
+	tape, perr := json.tape_parse(lock_text, json.Parse_Options{}, memory.arena_allocator(arena))
 	if perr.kind != .None {
-		_ = collections.array_append(probs, "flake.lock: invalid JSON")
+		_ = collections.append(probs, "flake.lock: invalid JSON")
 		return nil
 	}
 	root_idx := json.tape_root(&tape)
 	root_name, has_root := json_obj_str(&tape, root_idx, "root")
 	nodes_idx, has_nodes := json.tape_object_get(&tape, root_idx, "nodes")
 	if !has_root || !has_nodes || json.tape_kind(&tape, nodes_idx) != .Object {
-		_ = collections.array_append(probs, "flake.lock: missing `root` or `nodes` object")
+		_ = collections.append(probs, "flake.lock: missing `root` or `nodes` object")
 		return nil
 	}
 
@@ -1347,7 +1307,7 @@ parse_flake_lock_components :: proc(
 		if k != root_name && json.tape_kind(&tape, v) == .Object {
 			locked, has_locked := json.tape_object_get(&tape, v, "locked")
 			if !has_locked || json.tape_kind(&tape, locked) != .Object {
-				_ = collections.array_append(probs, "flake.lock: node missing `locked` object")
+				_ = collections.append(probs, "flake.lock: node missing `locked` object")
 				k, v, ok = json.tape_object_next(&tape, nodes_idx, v)
 				continue
 			}
@@ -1356,14 +1316,14 @@ parse_flake_lock_components :: proc(
 			nar, has_nar := json_obj_str(&tape, locked, "narHash")
 			sha, sha_ok := sri_sha256_to_hex(arena, nar)
 			if !has_rev || !has_nar || !sha_ok {
-				_ = collections.array_append(probs, "flake.lock: locked node missing rev or valid sha256 narHash")
+				_ = collections.append(probs, "flake.lock: locked node missing rev or valid sha256 narHash")
 				k, v, ok = json.tape_object_next(&tape, nodes_idx, v)
 				continue
 			}
-			ref_b := strings.builder_make(arena)
-			_ = strings.builder_append_string(&ref_b, "flake:")
-			_ = strings.builder_append_string(&ref_b, k)
-			ref := strings.builder_to_string(&ref_b)
+			ref_b := strings.builder_make(0, memory.arena_allocator(arena))
+			_ = sb_append_str(&ref_b, "flake:")
+			_ = sb_append_str(&ref_b, k)
+			ref := strings.to_string(&ref_b)
 
 			purl := ""
 			addr := ""
@@ -1371,18 +1331,18 @@ parse_flake_lock_components :: proc(
 				owner, _ := json_obj_str(&tape, locked, "owner")
 				repo, _ := json_obj_str(&tape, locked, "repo")
 				purl = purl_of_github(arena, owner, repo, rev)
-				ab := strings.builder_make(arena)
-				_ = strings.builder_append_string(&ab, "https://github.com/")
-				_ = strings.builder_append_string(&ab, owner)
-				_ = strings.builder_append_byte(&ab, '/')
-				_ = strings.builder_append_string(&ab, repo)
-				addr = strings.builder_to_string(&ab)
+				ab := strings.builder_make(0, memory.arena_allocator(arena))
+				_ = sb_append_str(&ab, "https://github.com/")
+				_ = sb_append_str(&ab, owner)
+				_ = sb_append_byte(&ab, '/')
+				_ = sb_append_str(&ab, repo)
+				addr = strings.to_string(&ab)
 			} else if tname == "tarball" {
 				addr, _ = json_obj_str(&tape, locked, "url")
 				purl = purl_of_download(arena, k, rev, addr)
 			}
 
-			_ = collections.array_append(comps, Sbom_Component{
+			_ = collections.append(comps, Sbom_Component{
 				reference = ref,
 				comp_type = "library",
 				name      = k,
@@ -1393,28 +1353,28 @@ parse_flake_lock_components :: proc(
 				sha256_of = "nix_output",
 				needs_row = true,
 			})
-			_ = collections.array_append(&root_refs, ref)
+			_ = collections.append(&root_refs, ref)
 		}
 		k, v, ok = json.tape_object_next(&tape, nodes_idx, v)
 	}
-	return collections.array_slice(&root_refs)
+	return collections.to_slice(&root_refs)
 }
 
 @(private = "file")
 parse_flake_components_json :: proc(
 	arena: ^memory.Arena,
 	json_text: string,
-	comps: ^collections.Dynamic_Array(Sbom_Component),
-	probs: ^collections.Dynamic_Array(string),
+	comps: ^collections.Array(Sbom_Component),
+	probs: ^collections.Array(string),
 ) {
-	tape, perr := json.tape_parse(arena, json_text)
+	tape, perr := json.tape_parse(json_text, json.Parse_Options{}, memory.arena_allocator(arena))
 	if perr.kind != .None {
-		_ = collections.array_append(probs, "MODUS_SBOM_COMPONENTS: invalid JSON")
+		_ = collections.append(probs, "MODUS_SBOM_COMPONENTS: invalid JSON")
 		return
 	}
 	arr := json.tape_root(&tape)
 	if json.tape_kind(&tape, arr) != .Array {
-		_ = collections.array_append(probs, "MODUS_SBOM_COMPONENTS: expected top-level JSON array")
+		_ = collections.append(probs, "MODUS_SBOM_COMPONENTS: expected top-level JSON array")
 		return
 	}
 	elem, ok := json.tape_array_first(&tape, arr)
@@ -1430,9 +1390,8 @@ parse_flake_components_json :: proc(
 			sha_of, _ := json_obj_str(&tape, elem, "sha256_of")
 
 			if !has_name || len(name) == 0 || !is_lower_hex_64(sha) || len(ver) == 0 || len(addr) == 0 {
-				a := [1]format.Value{format.value(name)}
-				if msg, mok := format.format_arena(arena, "MODUS_SBOM_COMPONENTS: component `{}` has missing name/version/address/sha256", a[:]); mok {
-					_ = collections.array_append(probs, msg)
+				if msg, mok := fmt_arena(arena, "MODUS_SBOM_COMPONENTS: component `{}` has missing name/version/address/sha256", name); mok {
+					_ = collections.append(probs, msg)
 				}
 				elem, ok = json.tape_array_next(&tape, arr, elem)
 				continue
@@ -1448,13 +1407,13 @@ parse_flake_components_json :: proc(
 				purl = purl_of_download(arena, name, ver, addr)
 			}
 
-			ref_b := strings.builder_make(arena)
-			_ = strings.builder_append_string(&ref_b, origin)
-			_ = strings.builder_append_byte(&ref_b, ':')
-			_ = strings.builder_append_string(&ref_b, name)
+			ref_b := strings.builder_make(0, memory.arena_allocator(arena))
+			_ = sb_append_str(&ref_b, origin)
+			_ = sb_append_byte(&ref_b, ':')
+			_ = sb_append_str(&ref_b, name)
 
-			_ = collections.array_append(comps, Sbom_Component{
-				reference = strings.builder_to_string(&ref_b),
+			_ = collections.append(comps, Sbom_Component{
+				reference = strings.to_string(&ref_b),
 				comp_type = ctype if len(ctype) > 0 else "library",
 				name      = name,
 				version   = ver,
@@ -1474,10 +1433,10 @@ parse_flake_components_json :: proc(
 parse_pins_json_components :: proc(
 	arena: ^memory.Arena,
 	pins_json: string,
-	comps: ^collections.Dynamic_Array(Sbom_Component),
-	probs: ^collections.Dynamic_Array(string),
+	comps: ^collections.Array(Sbom_Component),
+	probs: ^collections.Array(string),
 ) {
-	tape, perr := json.tape_parse(arena, pins_json)
+	tape, perr := json.tape_parse(pins_json, json.Parse_Options{}, memory.arena_allocator(arena))
 	if perr.kind != .None do return
 	root_idx := json.tape_root(&tape)
 	if json.tape_kind(&tape, root_idx) != .Object do return
@@ -1495,9 +1454,8 @@ parse_pins_json_components :: proc(
 				}
 			}
 			if !sha_ok || len(addr) == 0 || len(commit) == 0 || !is_lower_hex_64(b3) {
-				a := [1]format.Value{format.value(k)}
-				if msg, mok := format.format_arena(arena, "pins.lex: pin `{}` has missing address/commit/hash", a[:]); mok {
-					_ = collections.array_append(probs, msg)
+				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` has missing address/commit/hash", k); mok {
+					_ = collections.append(probs, msg)
 				}
 			} else {
 				purl := purl_of_download(arena, k, commit, addr)
@@ -1507,11 +1465,11 @@ parse_pins_json_components :: proc(
 						purl = purl_of_github(arena, rest[:sl], rest[sl + 1:], commit)
 					}
 				}
-				ref_b := strings.builder_make(arena)
-				_ = strings.builder_append_string(&ref_b, "pin:")
-				_ = strings.builder_append_string(&ref_b, k)
-				_ = collections.array_append(comps, Sbom_Component{
-					reference = strings.builder_to_string(&ref_b),
+				ref_b := strings.builder_make(0, memory.arena_allocator(arena))
+				_ = sb_append_str(&ref_b, "pin:")
+				_ = sb_append_str(&ref_b, k)
+				_ = collections.append(comps, Sbom_Component{
+					reference = strings.to_string(&ref_b),
 					comp_type = "library",
 					name      = k,
 					version   = commit,
@@ -1545,9 +1503,9 @@ sort_sbom_components :: proc(comps: []Sbom_Component) {
 // Collects all SBOM components from the repository and environment records,
 // verifying hashes, licenses, CREDITS.md table alignment, and uniqueness.
 sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
-	probs := collections.array_make(arena, string)
-	comps := collections.array_make(arena, Sbom_Component)
-	root_refs := collections.array_make(arena, string)
+	probs := collections.array_make(string, 0, memory.arena_allocator(arena))
+	comps := collections.array_make(Sbom_Component, 0, memory.arena_allocator(arena))
+	root_refs := collections.array_make(string, 0, memory.arena_allocator(arena))
 
 	rel_ver, rok := read_release_number_source(arena)
 	if !rok do rel_ver = "0.0.0"
@@ -1558,60 +1516,57 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 		if strings.has_prefix(strings.trim_space(lic_txt), "MIT License") {
 			modus_lic = "MIT"
 		} else {
-			_ = collections.array_append(&probs, "LICENSE: unrecognized license header")
+			_ = collections.append(&probs, "LICENSE: unrecognized license header")
 		}
 	} else {
-		_ = collections.array_append(&probs, "LICENSE: cannot read file")
+		_ = collections.append(&probs, "LICENSE: cannot read file")
 	}
 
 	// 2. flake.lock
 	if lock_txt, lok := read_text_file(arena, FLAKE_LOCK_FILE); lok {
 		refs := parse_flake_lock_components(arena, lock_txt, &comps, &probs)
-		for r in refs do _ = collections.array_append(&root_refs, r)
+		for r in refs do _ = collections.append(&root_refs, r)
 	} else {
-		_ = collections.array_append(&probs, "flake.lock: cannot read file")
+		_ = collections.append(&probs, "flake.lock: cannot read file")
 	}
 
 	list_first := comps.count
 
 	// 3. MODUS_SBOM_COMPONENTS (from flake.nix devShell / check)
-	sbom_env, has_env := os.environment_get(arena, SBOM_COMPONENTS_ENV)
+	sbom_env, has_env := os.lookup_env(SBOM_COMPONENTS_ENV, memory.arena_allocator(arena))
 	if !has_env || len(sbom_env) == 0 {
-		_ = collections.array_append(&probs, "MODUS_SBOM_COMPONENTS is not set (run inside `nix develop`)")
+		_ = collections.append(&probs, "MODUS_SBOM_COMPONENTS is not set (run inside `nix develop`)")
 	} else if fc_txt, fc_ok := read_text_file(arena, sbom_env); fc_ok {
 		parse_flake_components_json(arena, fc_txt, &comps, &probs)
 	} else {
-		_ = collections.array_append(&probs, "MODUS_SBOM_COMPONENTS points to an unreadable file")
+		_ = collections.append(&probs, "MODUS_SBOM_COMPONENTS points to an unreadable file")
 	}
 
 	// 4. docs/CREDITS.md (Reused code + Build inputs + Reimplemented algorithms)
 	credits: Credits_Doc
 	if cred_txt, cok := read_text_file(arena, CREDITS_FILE); cok {
 		credits = parse_credits_md(arena, cred_txt)
-		for cp in credits.problems do _ = collections.array_append(&probs, cp)
+		for cp in credits.problems do _ = collections.append(&probs, cp)
 		for row in credits.reused {
 			if strings.contains(row.place, ":") do continue // compiler runtime like `base:runtime`
 			sh, bh, cov, herr := place_hashes_of_repo(arena, row.place)
 			if len(herr) > 0 {
-				a := [2]format.Value{format.value(row.place), format.value(herr)}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md: Reused code place `{}` failed hash: {}", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md: Reused code place `{}` failed hash: {}", row.place, herr); mok {
+					_ = collections.append(&probs, msg)
 				}
 				continue
 			}
-			if len(row.license_file) > 0 && !os.path_exists(row.license_file) {
-				a := [1]format.Value{format.value(row.license_file)}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md: license file `{}` does not exist", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+			if len(row.license_file) > 0 && !os.exists(row.license_file) {
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md: license file `{}` does not exist", row.license_file); mok {
+					_ = collections.append(&probs, msg)
 				}
 			}
-			ref_b := strings.builder_make(arena)
-			_ = strings.builder_append_string(&ref_b, "copy:")
-			_ = strings.builder_append_string(&ref_b, row.place)
-			p_args := [2]format.Value{format.value(purl_encode(arena, text_slug(arena, row.upstream))), format.value(sh)}
-			purl, _ := format.format_arena(arena, "pkg:generic/{}?checksum=sha256:{}", p_args[:])
-			_ = collections.array_append(&comps, Sbom_Component{
-				reference   = strings.builder_to_string(&ref_b),
+			ref_b := strings.builder_make(0, memory.arena_allocator(arena))
+			_ = sb_append_str(&ref_b, "copy:")
+			_ = sb_append_str(&ref_b, row.place)
+			purl, _ := fmt_arena(arena, "pkg:generic/{}?checksum=sha256:{}", purl_encode(arena, text_slug(arena, row.upstream)), sh)
+			_ = collections.append(&comps, Sbom_Component{
+				reference   = strings.to_string(&ref_b),
 				comp_type   = "library" if cov == "listing" else "file",
 				name        = row.place,
 				description = row.work,
@@ -1624,15 +1579,14 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 			})
 		}
 		for algo in credits.algorithms {
-			if !os.path_exists(algo.place) {
-				a := [2]format.Value{format.value(algo.line), format.value(algo.place)}
-				if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: Reimplemented algorithm place `{}` does not exist", a[:]); mok {
-					_ = collections.array_append(&probs, msg)
+			if !os.exists(algo.place) {
+				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: Reimplemented algorithm place `{}` does not exist", algo.line, algo.place); mok {
+					_ = collections.append(&probs, msg)
 				}
 			}
 		}
 	} else {
-		_ = collections.array_append(&probs, "docs/CREDITS.md: cannot read file")
+		_ = collections.append(&probs, "docs/CREDITS.md: cannot read file")
 	}
 
 	// 5. pins.lex (via `lex eval pins.lex --json`, or fallback parser if `lex` absent)
@@ -1640,11 +1594,11 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 		tc := discover_toolchain(arena)
 		if len(tc.lex_bin) > 0 {
 			largs := [3]string{"eval", PINS_FILE, "--json"}
-			lres, lran := os.run_process_capture(arena, tc.lex_bin, largs[:])
+			lres, lran := run_capture(arena, tc.lex_bin, largs[:])
 			if lran && lres.exit_code == 0 {
 				parse_pins_json_components(arena, transmute(string)lres.stdout_bytes, &comps, &probs)
 			} else {
-				_ = collections.array_append(&probs, "pins.lex: `lex eval pins.lex --json` failed")
+				_ = collections.append(&probs, "pins.lex: `lex eval pins.lex --json` failed")
 			}
 		} else if ptxt, pok := read_text_file(arena, PINS_FILE); pok {
 			// Lightweight fallback parser for `pins.lex` when `lex` is not on PATH.
@@ -1670,7 +1624,7 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 					b3 = ptxt[bi + 7 : bi + 7 + 64]
 				}
 				if sha_ok && len(addr) > 0 && len(commit) > 0 && is_lower_hex_64(b3) {
-					_ = collections.array_append(&comps, Sbom_Component{
+					_ = collections.append(&comps, Sbom_Component{
 						reference = "pin:lexpkgs",
 						comp_type = "library",
 						name      = "lexpkgs",
@@ -1688,9 +1642,9 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 		}
 	}
 
-	cslice := collections.array_slice(&comps)
+	cslice := collections.to_slice(&comps)
 	for i in list_first ..< len(cslice) {
-		_ = collections.array_append(&root_refs, cslice[i].reference)
+		_ = collections.append(&root_refs, cslice[i].reference)
 	}
 
 	// 6. Match every component lacking its own license against `docs/CREDITS.md` Build inputs (1-to-1).
@@ -1702,9 +1656,8 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 			}
 		}
 		if len(cslice[i].license) == 0 {
-			a := [1]format.Value{format.value(cslice[i].name)}
-			if msg, mok := format.format_arena(arena, "SBOM component `{}` has no license and no row in docs/CREDITS.md Build inputs", a[:]); mok {
-				_ = collections.array_append(&probs, msg)
+			if msg, mok := fmt_arena(arena, "SBOM component `{}` has no license and no row in docs/CREDITS.md Build inputs", cslice[i].name); mok {
+				_ = collections.append(&probs, msg)
 			}
 		}
 	}
@@ -1716,9 +1669,8 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 			}
 		}
 		if matches != 1 {
-			a := [3]format.Value{format.value(row.line), format.value(row.input), format.value(matches)}
-			if msg, mok := format.format_arena(arena, "docs/CREDITS.md:{}: Build inputs row `{}` matches {} components (expected 1)", a[:]); mok {
-				_ = collections.array_append(&probs, msg)
+			if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: Build inputs row `{}` matches {} components (expected 1)", row.line, row.input, matches); mok {
+				_ = collections.append(&probs, msg)
 			}
 		}
 	}
@@ -1726,22 +1678,20 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 	sort_sbom_components(cslice)
 	for i := 1; i < len(cslice); i += 1 {
 		if cslice[i].reference == cslice[i - 1].reference {
-			a := [1]format.Value{format.value(cslice[i].reference)}
-			if msg, mok := format.format_arena(arena, "duplicate SBOM component reference `{}`", a[:]); mok {
-				_ = collections.array_append(&probs, msg)
+			if msg, mok := fmt_arena(arena, "duplicate SBOM component reference `{}`", cslice[i].reference); mok {
+				_ = collections.append(&probs, msg)
 			}
 		}
 	}
 	for c in cslice {
 		if len(c.purl) == 0 || !is_lower_hex_64(c.sha256) || len(c.license) == 0 {
-			a := [1]format.Value{format.value(c.reference)}
-			if msg, mok := format.format_arena(arena, "SBOM component `{}` missing purl, sha256, or license", a[:]); mok {
-				_ = collections.array_append(&probs, msg)
+			if msg, mok := fmt_arena(arena, "SBOM component `{}` missing purl, sha256, or license", c.reference); mok {
+				_ = collections.append(&probs, msg)
 			}
 		}
 	}
 
-	rrefs := collections.array_slice(&root_refs)
+	rrefs := collections.to_slice(&root_refs)
 	sort_strings(rrefs)
 
 	root := Sbom_Component{
@@ -1759,80 +1709,80 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 	return Sbom_Document{
 		root       = root,
 		components = cslice,
-		problems   = collections.array_slice(&probs),
+		problems   = collections.to_slice(&probs),
 	}
 }
 
 @(private = "file")
-sbom_write_component_json :: proc(b: ^strings.String_Builder, c: Sbom_Component) {
-	_ = strings.builder_append_string(b, "{\"type\":")
+sbom_write_component_json :: proc(b: ^strings.Builder, c: Sbom_Component) {
+	_ = sb_append_str(b, "{\"type\":")
 	_ = append_quoted_literal(b, c.comp_type)
-	_ = strings.builder_append_string(b, ",\"bom-ref\":")
+	_ = sb_append_str(b, ",\"bom-ref\":")
 	_ = append_quoted_literal(b, c.reference)
-	_ = strings.builder_append_string(b, ",\"name\":")
+	_ = sb_append_str(b, ",\"name\":")
 	_ = append_quoted_literal(b, c.name)
 	if len(c.version) > 0 {
-		_ = strings.builder_append_string(b, ",\"version\":")
+		_ = sb_append_str(b, ",\"version\":")
 		_ = append_quoted_literal(b, c.version)
 	}
 	if len(c.description) > 0 {
-		_ = strings.builder_append_string(b, ",\"description\":")
+		_ = sb_append_str(b, ",\"description\":")
 		_ = append_quoted_literal(b, c.description)
 	}
 	if len(c.sha256) > 0 {
-		_ = strings.builder_append_string(b, ",\"hashes\":[{\"alg\":\"SHA-256\",\"content\":")
+		_ = sb_append_str(b, ",\"hashes\":[{\"alg\":\"SHA-256\",\"content\":")
 		_ = append_quoted_literal(b, c.sha256)
-		_ = strings.builder_append_byte(b, '}')
+		_ = sb_append_byte(b, '}')
 		if len(c.blake3) > 0 {
-			_ = strings.builder_append_string(b, ",{\"alg\":\"BLAKE3\",\"content\":")
+			_ = sb_append_str(b, ",{\"alg\":\"BLAKE3\",\"content\":")
 			_ = append_quoted_literal(b, c.blake3)
-			_ = strings.builder_append_byte(b, '}')
+			_ = sb_append_byte(b, '}')
 		}
-		_ = strings.builder_append_byte(b, ']')
+		_ = sb_append_byte(b, ']')
 	}
 	if len(c.license) > 0 {
-		_ = strings.builder_append_string(b, ",\"licenses\":[{\"expression\":")
+		_ = sb_append_str(b, ",\"licenses\":[{\"expression\":")
 		_ = append_quoted_literal(b, c.license)
-		_ = strings.builder_append_string(b, "}]")
+		_ = sb_append_str(b, "}]")
 	}
 	if len(c.purl) > 0 {
-		_ = strings.builder_append_string(b, ",\"purl\":")
+		_ = sb_append_str(b, ",\"purl\":")
 		_ = append_quoted_literal(b, c.purl)
 	}
 	if len(c.address) > 0 {
-		_ = strings.builder_append_string(b, ",\"externalReferences\":[{\"type\":\"distribution\",\"url\":")
+		_ = sb_append_str(b, ",\"externalReferences\":[{\"type\":\"distribution\",\"url\":")
 		_ = append_quoted_literal(b, c.address)
-		_ = strings.builder_append_string(b, "}]")
+		_ = sb_append_str(b, "}]")
 	}
-	_ = strings.builder_append_byte(b, '}')
+	_ = sb_append_byte(b, '}')
 }
 
 @(private = "file")
 sbom_render_cyclonedx_inner :: proc(arena: ^memory.Arena, doc: Sbom_Document, serial: string) -> string {
-	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"")
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"")
 	if len(serial) > 0 {
-		_ = strings.builder_append_string(&b, ",\"serialNumber\":")
+		_ = sb_append_str(&b, ",\"serialNumber\":")
 		_ = append_quoted_literal(&b, serial)
 	}
-	_ = strings.builder_append_string(&b, ",\"version\":1,\"metadata\":{\"tools\":{\"components\":[{\"type\":\"application\",\"name\":\"modustool\",\"version\":")
+	_ = sb_append_str(&b, ",\"version\":1,\"metadata\":{\"tools\":{\"components\":[{\"type\":\"application\",\"name\":\"modustool\",\"version\":")
 	_ = append_quoted_literal(&b, doc.root.version)
-	_ = strings.builder_append_string(&b, "}]},\"component\":")
+	_ = sb_append_str(&b, "}]},\"component\":")
 	sbom_write_component_json(&b, doc.root)
-	_ = strings.builder_append_string(&b, "},\"components\":[")
+	_ = sb_append_str(&b, "},\"components\":[")
 	for c, idx in doc.components {
-		if idx > 0 do _ = strings.builder_append_byte(&b, ',')
+		if idx > 0 do _ = sb_append_byte(&b, ',')
 		sbom_write_component_json(&b, c)
 	}
-	_ = strings.builder_append_string(&b, "],\"dependencies\":[{\"ref\":")
+	_ = sb_append_str(&b, "],\"dependencies\":[{\"ref\":")
 	_ = append_quoted_literal(&b, doc.root.reference)
-	_ = strings.builder_append_string(&b, ",\"dependsOn\":[")
+	_ = sb_append_str(&b, ",\"dependsOn\":[")
 	for dep, idx in doc.root.depends_on {
-		if idx > 0 do _ = strings.builder_append_byte(&b, ',')
+		if idx > 0 do _ = sb_append_byte(&b, ',')
 		_ = append_quoted_literal(&b, dep)
 	}
-	_ = strings.builder_append_string(&b, "]}]}\n")
-	return strings.builder_to_string(&b)
+	_ = sb_append_str(&b, "]}]}\n")
+	return strings.to_string(&b)
 }
 
 // Encodes `doc` as canonical single-line CycloneDX 1.6 JSON with a
@@ -1845,8 +1795,7 @@ sbom_write_cyclonedx :: proc(arena: ^memory.Arena, doc: Sbom_Document) -> string
 	h, ok := bytes_to_hex_arena(arena, digest[:16])
 	serial := ""
 	if ok && len(h) == 32 {
-		sargs := [5]format.Value{format.value(h[0:8]), format.value(h[8:12]), format.value(h[12:16]), format.value(h[16:20]), format.value(h[20:32])}
-		serial, _ = format.format_arena(arena, "urn:uuid:{}-{}-{}-{}-{}", sargs[:])
+		serial, _ = fmt_arena(arena, "urn:uuid:{}-{}-{}-{}-{}", h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
 	}
 	return sbom_render_cyclonedx_inner(arena, doc, serial)
 }
@@ -1856,17 +1805,15 @@ run_check_sbom :: proc(arena: ^memory.Arena, out_path: string = "") -> bool {
 	doc := sbom_collect_repo(arena)
 	if len(doc.problems) > 0 {
 		for p in doc.problems {
-			a := [1]format.Value{format.value(p)}
-			err_fmt(arena, "  FAIL: {}\n", a[:])
+			err_fmt(arena, "  FAIL: {}\n", p)
 		}
-		fa := [1]format.Value{format.value(len(doc.problems))}
-		err_fmt(arena, "modustool: [FAIL] sbom: {} consistency problems\n", fa[:])
+		err_fmt(arena, "modustool: [FAIL] sbom: {} consistency problems\n", len(doc.problems))
 		return false
 	}
 
 	cdx := sbom_write_cyclonedx(arena, doc)
 	// Round-trip verify emitted JSON via `formula:json`.
-	_, perr := json.tape_parse(arena, cdx)
+	_, perr := json.tape_parse(cdx, json.Parse_Options{}, memory.arena_allocator(arena))
 	if perr.kind != .None {
 		err_str("modustool: [FAIL] sbom: generated CycloneDX JSON failed parse verification\n")
 		return false
@@ -1877,19 +1824,12 @@ run_check_sbom :: proc(arena: ^memory.Arena, out_path: string = "") -> bool {
 		_ = os.make_directory_all(parent)
 	}
 	if !write_text_file(target, cdx) {
-		a := [1]format.Value{format.value(target)}
-		err_fmt(arena, "modustool: [FAIL] sbom: cannot write {}\n", a[:])
+		err_fmt(arena, "modustool: [FAIL] sbom: cannot write {}\n", target)
 		return false
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	oa := [4]format.Value{
-		format.value(len(doc.components)),
-		format.value(len(cdx)),
-		format.value(target),
-		format.value(format_duration_ms(arena, elapsed)),
-	}
-	out_fmt(arena, "modustool: [PASS] sbom: {} components verified (CycloneDX 1.6, {} bytes -> {}, {})\n", oa[:])
+	out_fmt(arena, "modustool: [PASS] sbom: {} components verified (CycloneDX 1.6, {} bytes -> {}, {})\n", len(doc.components), len(cdx), target, format_duration_ms(arena, elapsed))
 	return true
 }
 
@@ -1905,8 +1845,7 @@ cmd_sbom :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		doc := sbom_collect_repo(arena)
 		if len(doc.problems) > 0 {
 			for p in doc.problems {
-				a := [1]format.Value{format.value(p)}
-				err_fmt(arena, "  FAIL: {}\n", a[:])
+				err_fmt(arena, "  FAIL: {}\n", p)
 			}
 			return EXIT_FAILURE
 		}

@@ -28,22 +28,22 @@ each_icon :: proc(arena: ^memory.Arena, storage: []Named_Icon) -> []Named_Icon {
 	count := 0
 	for kind in value_kinds.Value_Kind {
 		if kind != .None {
-			builder := strings.builder_make(arena)
-			_ = strings.builder_append_string(&builder, "value kind ")
-			_ = strings.builder_append_uint(&builder, u64(kind))
+			builder := strings.builder_make(0, memory.arena_allocator(arena))
+			_, _ = strings.builder_write_string(&builder, "value kind ")
+			_, _ = strings.builder_write_u64(&builder, u64(kind))
 			storage[count] = Named_Icon{
-				name  = strings.builder_to_string(&builder),
+				name  = strings.to_string(&builder),
 				cells = cells_of_value_kind(kind),
 			}
 			count += 1
 		}
 	}
 	for kind in Desktop_Kind {
-		builder := strings.builder_make(arena)
-		_ = strings.builder_append_string(&builder, "desktop kind ")
-		_ = strings.builder_append_uint(&builder, u64(kind))
+		builder := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&builder, "desktop kind ")
+		_, _ = strings.builder_write_u64(&builder, u64(kind))
 		storage[count] = Named_Icon{
-			name  = strings.builder_to_string(&builder),
+			name  = strings.to_string(&builder),
 			cells = cells_of_desktop_kind(kind),
 		}
 		count += 1
@@ -55,14 +55,14 @@ each_icon :: proc(arena: ^memory.Arena, storage: []Named_Icon) -> []Named_Icon {
 // about square in a log.
 @(private = "file")
 text_art :: proc(arena: ^memory.Arena, cells: ^Cells) -> string {
-	art := strings.builder_make(arena)
+	art := strings.builder_make(0, memory.arena_allocator(arena))
 	for y in 0 ..< ICON_SIZE {
-		_ = strings.builder_append_string(&art, "\n    ")
+		_, _ = strings.builder_write_string(&art, "\n    ")
 		for x in 0 ..< ICON_SIZE {
-			_ = strings.builder_append_string(&art, cell_is_set(cells, x, y) ? "##" : " .")
+			_, _ = strings.builder_write_string(&art, cell_is_set(cells, x, y) ? "##" : " .")
 		}
 	}
-	return strings.builder_to_string(&art)
+	return strings.to_string(&art)
 }
 
 @(private = "file")

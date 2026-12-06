@@ -122,24 +122,24 @@ SHORT_PACKET_NUMBER :: 654360564 // RFC 9001, appendix A.5.
 CLIENT_PAYLOAD_LENGTH :: 1162 // RFC 9001, appendix A.2: the CRYPTO frame and PADDING frames.
 
 bytes_of :: proc(text: string) -> []u8 {
-	decoded_len, len_err := encoding.hex_decoded_len(len(text))
+	decoded_len, len_err := encoding.hex_decoded_length(len(text))
 	assert(len_err == .None, text)
 	if decoded_len == 0 {
 		return nil
 	}
 	dst := ([^]u8)(_rt.heap_alloc(decoded_len))[:decoded_len]
-	written, err := encoding.hex_decode(dst, text)
+	written, err := encoding.hex_decode_into(dst, text)
 	assert(err == .None, text)
 	return written
 }
 
 hex_of :: proc(bytes: []u8) -> string {
-	encoded_len := encoding.hex_encoded_len(len(bytes))
+	encoded_len := encoding.hex_encoded_length(len(bytes))
 	if encoded_len == 0 {
 		return ""
 	}
 	dst := ([^]u8)(_rt.heap_alloc(encoded_len))[:encoded_len]
-	written, err := encoding.hex_encode(dst, bytes)
+	written, err := encoding.hex_encode_into(dst, bytes)
 	assert(err == .None)
 	return string(written)
 }

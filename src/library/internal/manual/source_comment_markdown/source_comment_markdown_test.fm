@@ -26,58 +26,58 @@ shown :: proc(arena: ^memory.Arena, text: string) -> string {
 	if !read_into_table(text, &table) {
 		return "the table is too small"
 	}
-	b := strings.builder_make(arena)
+	b := strings.builder_make(0, memory.arena_allocator(arena))
 	for block, index in blocks[:table.block_count] {
 		if block.after_empty_line {
-			strings.builder_append_string(&b, "+")
+			_, _ = strings.builder_write_string(&b, "+")
 		}
 		switch block.kind {
 		case .Paragraph:
-			strings.builder_append_string(&b, "[P")
+			_, _ = strings.builder_write_string(&b, "[P")
 		case .List_Item:
-			strings.builder_append_string(&b, "[I")
-			strings.builder_append_uint(&b, u64(block.depth))
-			strings.builder_append_string(&b, " ")
-			strings.builder_append_string(&b, text[block.mark_start:block.mark_end])
+			_, _ = strings.builder_write_string(&b, "[I")
+			_, _ = strings.builder_write_u64(&b, u64(block.depth))
+			_, _ = strings.builder_write_string(&b, " ")
+			_, _ = strings.builder_write_string(&b, text[block.mark_start:block.mark_end])
 		case .Fenced:
-			strings.builder_append_string(&b, "[F")
+			_, _ = strings.builder_write_string(&b, "[F")
 			if block.language_end > block.language_start {
-				strings.builder_append_string(&b, " ")
-				strings.builder_append_string(&b, text[block.language_start:block.language_end])
+				_, _ = strings.builder_write_string(&b, " ")
+				_, _ = strings.builder_write_string(&b, text[block.language_start:block.language_end])
 			}
 		case .Example:
-			strings.builder_append_string(&b, "[E")
+			_, _ = strings.builder_write_string(&b, "[E")
 		}
 		if block.inside_item {
-			strings.builder_append_string(&b, "^")
-			strings.builder_append_uint(&b, u64(block.depth))
+			_, _ = strings.builder_write_string(&b, "^")
+			_, _ = strings.builder_write_u64(&b, u64(block.depth))
 		}
-		strings.builder_append_string(&b, "]")
+		_, _ = strings.builder_write_string(&b, "]")
 		last := index + 1 < table.block_count ? blocks[index + 1].first_span : table.span_count
 		for span in spans[block.first_span:last] {
-			strings.builder_append_string(&b, "{")
+			_, _ = strings.builder_write_string(&b, "{")
 			if .Bold in span.styles {
-				strings.builder_append_string(&b, "b")
+				_, _ = strings.builder_write_string(&b, "b")
 			}
 			if .Italic in span.styles {
-				strings.builder_append_string(&b, "i")
+				_, _ = strings.builder_write_string(&b, "i")
 			}
 			if .Code in span.styles {
-				strings.builder_append_string(&b, "c")
+				_, _ = strings.builder_write_string(&b, "c")
 			}
 			if .Link in span.styles {
-				strings.builder_append_string(&b, "l")
+				_, _ = strings.builder_write_string(&b, "l")
 			}
-			strings.builder_append_string(&b, ":")
-			strings.builder_append_string(&b, text[span.start:span.end])
+			_, _ = strings.builder_write_string(&b, ":")
+			_, _ = strings.builder_write_string(&b, text[span.start:span.end])
 			if .Link in span.styles {
-				strings.builder_append_string(&b, "->")
-				strings.builder_append_string(&b, text[span.target_start:span.target_end])
+				_, _ = strings.builder_write_string(&b, "->")
+				_, _ = strings.builder_write_string(&b, text[span.target_start:span.target_end])
 			}
-			strings.builder_append_string(&b, "}")
+			_, _ = strings.builder_write_string(&b, "}")
 		}
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")

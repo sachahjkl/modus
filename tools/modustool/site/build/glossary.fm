@@ -4,7 +4,6 @@
 #module build
 
 #import "std:collections"
-#import "std:format"
 rt :: #import "../rt"
 foundation :: #import "../foundation"
 
@@ -226,7 +225,7 @@ documentation_text_of_markdown :: proc(markdown: string) -> string {
 	blocks := rt.arr_make(Documentation_Block)
 	fenced := false
 	empty_before := false
-	add :: proc(blocks: ^collections.Dynamic_Array(Documentation_Block), empty_before: ^bool, block: Documentation_Block) {
+	add :: proc(blocks: ^collections.Array(Documentation_Block), empty_before: ^bool, block: Documentation_Block) {
 		if empty_before^ && len(rt.arr_slice(blocks)) > 0 {
 			rt.arr_push(blocks, Documentation_Block{})
 		}
@@ -391,7 +390,7 @@ glossary_group_file_name :: proc(group_name: string) -> string {
 
 // glossary_term_id gives the anchor of a term. A second term with the same
 // slug gets "-2".
-glossary_term_id :: proc(name: string, seen: ^collections.Hash_Map(string, int)) -> string {
+glossary_term_id :: proc(name: string, seen: ^collections.Map(string, int)) -> string {
 	id := foundation.join("term-", foundation.text_slug(name))
 	prev, _ := rt.map_str_get(seen, id)
 	count := prev + 1
@@ -436,7 +435,7 @@ glossary_markdown :: proc(lines: []string, first_line: int) -> (text: string, li
 
 // glossary_heading_indices gives the index in lines of each heading outside
 // code fences, then len(lines).
-glossary_heading_indices :: proc(p: string, lines: []string, problems: ^collections.Dynamic_Array(string)) -> []int {
+glossary_heading_indices :: proc(p: string, lines: []string, problems: ^collections.Array(string)) -> []int {
 	indices := rt.arr_make(int)
 	fenced := false
 	for line, index in lines {
@@ -601,7 +600,7 @@ glossary_read :: proc(index_content: string, group_files: []Glossary_File) -> (g
 }
 
 // glossary_group_read reads the file of one group.
-glossary_group_read :: proc(file: Glossary_File, seen_ids: ^collections.Hash_Map(string, int), problems: ^collections.Dynamic_Array(string)) -> (group: Glossary_Group, ok: bool) {
+glossary_group_read :: proc(file: Glossary_File, seen_ids: ^collections.Map(string, int), problems: ^collections.Array(string)) -> (group: Glossary_Group, ok: bool) {
 	lines := foundation.lines_of_text(file.content)
 	headings := glossary_heading_indices(file.path, lines, problems)
 	if len(headings) == 1 || rt.str_trim_space(rt.str_join(lines[:headings[0]], "")) != "" {
@@ -639,7 +638,7 @@ glossary_group_read :: proc(file: Glossary_File, seen_ids: ^collections.Hash_Map
 }
 
 // glossary_term_read reads the entry of one term.
-glossary_term_read :: proc(p, heading: string, heading_line: int, body: []string, seen_ids: ^collections.Hash_Map(string, int), problems: ^collections.Dynamic_Array(string)) -> Glossary_Term {
+glossary_term_read :: proc(p, heading: string, heading_line: int, body: []string, seen_ids: ^collections.Map(string, int), problems: ^collections.Array(string)) -> Glossary_Term {
 	term := Glossary_Term{name = term_name_of_heading(heading), file = p, line = heading_line}
 	term.id = glossary_term_id(term.name, seen_ids)
 
@@ -788,7 +787,7 @@ glossary_check :: proc() -> bool {
 		}
 	}
 	if unexplained > 0 {
-		rt.out_str(rt.fmt3("modustool: warning: {} of the {} terms of {} have a short definition and no explanation:\n", format.value(unexplained), format.value(len(terms)), format.value(GLOSSARY_FOLDER)))
+		rt.out_str(rt.fmt3("modustool: warning: {} of the {} terms of {} have a short definition and no explanation:\n", unexplained, len(terms), GLOSSARY_FOLDER))
 		for group in glossary.groups {
 			names := rt.arr_make(string)
 			for term in group.terms {

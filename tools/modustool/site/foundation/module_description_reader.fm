@@ -1245,7 +1245,7 @@ module_description_folders :: proc() -> (folders: []string, ok: bool) {
 			return nil, false
 		}
 		for entry in entries {
-			if entry.is_directory {
+			if entry.is_dir {
 				rt.arr_push(&list, join(start, entry.name))
 			}
 		}
@@ -1327,7 +1327,7 @@ module_descriptions_check :: proc() -> bool {
 		return false
 	}
 	for kind in kinds {
-		if !kind.is_directory {
+		if !kind.is_dir {
 			continue
 		}
 		kind_path := join(SOURCE_FOLDER_OUTSIDE, "/", kind.name)
@@ -1338,7 +1338,7 @@ module_descriptions_check :: proc() -> bool {
 		}
 		for entry in entries {
 			folder := join(kind_path, "/", entry.name)
-			if entry.is_directory && (rt.file_exists(join(folder, "/", MODULE_DESCRIPTION_FILE_NAME)) || rt.file_exists(join(folder, "/", MODULE_TEXT_FILE_NAME))) {
+			if entry.is_dir && (rt.file_exists(join(folder, "/", MODULE_DESCRIPTION_FILE_NAME)) || rt.file_exists(join(folder, "/", MODULE_TEXT_FILE_NAME))) {
 				rt.arr_push(&folders, folder)
 			}
 		}

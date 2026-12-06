@@ -42,17 +42,17 @@ the_cost_of_a_full_table_of_neighbors :: proc(t: ^testing.T) {
 	}
 	buf: [256]u8
 	arena := memory.arena_make(buf[:])
-	builder := strings.builder_make(&arena)
-	strings.builder_append_string(&builder, "measure: a full table of ")
-	strings.builder_append_int(&builder, i64(ARP_CAPACITY))
-	strings.builder_append_string(&builder, " neighbors: a find that misses ")
-	strings.builder_append_int(&builder, find_least)
-	strings.builder_append_string(&builder, " ns, a learn that replaces with ")
-	strings.builder_append_int(&builder, i64(BUSY))
-	strings.builder_append_string(&builder, " requests that wait ")
-	strings.builder_append_int(&builder, learn_least)
-	strings.builder_append_string(&builder, " ns\n")
-	os.write_standard_output(strings.builder_to_string(&builder))
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	_, _ = strings.builder_write_string(&builder, "measure: a full table of ")
+	_, _ = strings.builder_write_i64(&builder, i64(ARP_CAPACITY))
+	_, _ = strings.builder_write_string(&builder, " neighbors: a find that misses ")
+	_, _ = strings.builder_write_i64(&builder, find_least)
+	_, _ = strings.builder_write_string(&builder, " ns, a learn that replaces with ")
+	_, _ = strings.builder_write_i64(&builder, i64(BUSY))
+	_, _ = strings.builder_write_string(&builder, " requests that wait ")
+	_, _ = strings.builder_write_i64(&builder, learn_least)
+	_, _ = strings.builder_write_string(&builder, " ns\n")
+	os.write_standard_output(strings.to_string(&builder))
 }
 
 run_neighbor_speed_test :: proc() -> int {

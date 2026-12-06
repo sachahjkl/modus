@@ -64,21 +64,21 @@ expect_refusal :: proc(t: ^testing.T, text: string, refusal: Refusal, line: u32,
 
 @(private = "file")
 repeat_text :: proc(arena: ^memory.Arena, piece: string, count: int) -> string {
-	b := strings.builder_make(arena)
-	assert(strings.builder_reserve(&b, len(piece) * count))
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	assert(strings.reserve(&b, len(piece) * count) == .None)
 	for _ in 0 ..< count {
-		assert(strings.builder_append_string(&b, piece))
+		{ _, _werr := strings.builder_write_string(&b, piece); assert(_werr == .None) }
 	}
-	return strings.builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
 concat_two :: proc(arena: ^memory.Arena, a: string, b: string) -> string {
-	builder := strings.builder_make(arena)
-	assert(strings.builder_reserve(&builder, len(a) + len(b)))
-	assert(strings.builder_append_string(&builder, a))
-	assert(strings.builder_append_string(&builder, b))
-	return strings.builder_to_string(&builder)
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	assert(strings.reserve(&builder, len(a) + len(b)) == .None)
+	{ _, _werr := strings.builder_write_string(&builder, a); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&builder, b); assert(_werr == .None) }
+	return strings.to_string(&builder)
 }
 
 @(test)
@@ -299,11 +299,11 @@ jumps_and_labels_have_the_bytes_of_the_manual :: proc(t: ^testing.T) {
 				continue
 			}
 			arena := memory.arena_make(buf[:])
-			b := strings.builder_make(&arena)
-			assert(strings.builder_append_string(&b, "top: "))
-			assert(strings.builder_append_string(&b, item.name))
-			assert(strings.builder_append_string(&b, " top"))
-			expect_code(t, strings.builder_to_string(&b), {0x0F, 0x80 | u8(member), 0xFA, 0xFF, 0xFF, 0xFF})
+			b := strings.builder_make(0, memory.arena_allocator(&arena))
+			{ _, _werr := strings.builder_write_string(&b, "top: "); assert(_werr == .None) }
+			{ _, _werr := strings.builder_write_string(&b, item.name); assert(_werr == .None) }
+			{ _, _werr := strings.builder_write_string(&b, " top"); assert(_werr == .None) }
+			expect_code(t, strings.to_string(&b), {0x0F, 0x80 | u8(member), 0xFA, 0xFF, 0xFF, 0xFF})
 		}
 	}
 	// A label on its own line, and two labels at one place.
@@ -523,17 +523,17 @@ a_distance_past_2_gibibytes_is_refused :: proc(t: ^testing.T) {
 	count_at_bound := LARGEST_DISTANCE - (module.PAGE_SIZE - 7)
 	buf: [512]u8
 	arena := memory.arena_make(buf[:])
-	b1 := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&b1, "lea far(%rip), %rax; ret; section data; zero "))
-	assert(strings.builder_append_int(&b1, count_at_bound))
-	assert(strings.builder_append_string(&b1, "; far:"))
-	expect_code(t, strings.builder_to_string(&b1), {0x48, 0x8D, 0x05, 0xFF, 0xFF, 0xFF, 0x7F, 0xC3})
+	b1 := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&b1, "lea far(%rip), %rax; ret; section data; zero "); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_i64(&b1, count_at_bound); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&b1, "; far:"); assert(_werr == .None) }
+	expect_code(t, strings.to_string(&b1), {0x48, 0x8D, 0x05, 0xFF, 0xFF, 0xFF, 0x7F, 0xC3})
 
-	b2 := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&b2, "lea far(%rip), %rax; ret; section data; zero "))
-	assert(strings.builder_append_int(&b2, count_at_bound + 1))
-	assert(strings.builder_append_string(&b2, "; far:"))
-	record := expect_refusal(t, strings.builder_to_string(&b2), .Distance_Too_Large, 1, 5)
+	b2 := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&b2, "lea far(%rip), %rax; ret; section data; zero "); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_i64(&b2, count_at_bound + 1); assert(_werr == .None) }
+	{ _, _werr := strings.builder_write_string(&b2, "; far:"); assert(_werr == .None) }
+	record := expect_refusal(t, strings.to_string(&b2), .Distance_Too_Large, 1, 5)
 	testing.expect_value(t, record.value, u64(module.PAGE_SIZE + count_at_bound + 1))
 
 	// A jump: no text holds 2 GiB of code, so the label is moved after the
@@ -578,17 +578,17 @@ exports_that_break_a_rule_are_refused :: proc(t: ^testing.T) {
 	// 12 parameters, then 13.
 	buf: [4096]u8
 	arena := memory.arena_make(buf[:])
-	builder := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&builder, "export f("))
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&builder, "export f("); assert(_werr == .None) }
 	for index in 0 ..< module.PARAMETER_CAPACITY {
 		if index > 0 {
-			assert(strings.builder_append_string(&builder, ", "))
+			{ _, _werr := strings.builder_write_string(&builder, ", "); assert(_werr == .None) }
 		}
-		assert(strings.builder_append_byte(&builder, 'p'))
-		assert(strings.builder_append_int(&builder, i64(index)))
-		assert(strings.builder_append_string(&builder, ": Integer"))
+		assert(strings.builder_write_byte(&builder, 'p') == .None)
+		{ _, _werr := strings.builder_write_i64(&builder, i64(index)); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&builder, ": Integer"); assert(_werr == .None) }
 	}
-	twelve := strings.builder_to_string(&builder)
+	twelve := strings.to_string(&builder)
 	expect_code(t, concat_two(&arena, twelve, ") -> Integer; f: ret"), {0xC3})
 	thirteen := concat_two(&arena, twelve, ", last: Integer); f: ret")
 	record := expect_refusal(t, thirteen, .Too_Many_Parameters, 1, u32(len(twelve) + 3))
@@ -603,14 +603,14 @@ tables_past_their_capacity_are_refused :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing)
 
 	// 2048 labels, then 2049.
-	builder := strings.builder_make(&arena)
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
 	for index in 0 ..< LABEL_CAPACITY {
-		assert(strings.builder_append_string(&builder, "label_"))
-		assert(strings.builder_append_int(&builder, i64(index)))
-		assert(strings.builder_append_string(&builder, ":\n"))
+		{ _, _werr := strings.builder_write_string(&builder, "label_"); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_i64(&builder, i64(index)); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&builder, ":\n"); assert(_werr == .None) }
 	}
-	assert(strings.builder_append_string(&builder, "ret\n"))
-	labels_at_bound := strings.builder_to_string(&builder)
+	{ _, _werr := strings.builder_write_string(&builder, "ret\n"); assert(_werr == .None) }
+	labels_at_bound := strings.to_string(&builder)
 	expect_code(t, labels_at_bound, {0xC3})
 	record := expect_refusal(t, concat_two(&arena, labels_at_bound, "one_more: ret"), .Labels_Full, LABEL_CAPACITY + 2, 1)
 	testing.expect_value(t, record.value, u64(LABEL_CAPACITY))
@@ -624,15 +624,15 @@ tables_past_their_capacity_are_refused :: proc(t: ^testing.T) {
 	expect_refusal(t, concat_two(&arena, references_at_bound, "jmp x"), .References_Full, REFERENCE_CAPACITY + 1, 5)
 
 	// The exports of the workspace, then one more.
-	exports := strings.builder_make(&arena)
+	exports := strings.builder_make(0, memory.arena_allocator(&arena))
 	for index in 0 ..< EXPORT_CAPACITY {
-		assert(strings.builder_append_string(&exports, "export f"))
-		assert(strings.builder_append_int(&exports, i64(index)))
-		assert(strings.builder_append_string(&exports, "()\nf"))
-		assert(strings.builder_append_int(&exports, i64(index)))
-		assert(strings.builder_append_string(&exports, ": ret\n"))
+		{ _, _werr := strings.builder_write_string(&exports, "export f"); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_i64(&exports, i64(index)); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&exports, "()\nf"); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_i64(&exports, i64(index)); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&exports, ": ret\n"); assert(_werr == .None) }
 	}
-	exports_at_bound := strings.builder_to_string(&exports)
+	exports_at_bound := strings.to_string(&exports)
 	_, refusal = assemble(exports_at_bound, workspace)
 	testing.expect_value(t, refusal.refusal, Refusal.None)
 	expect_refusal(t, concat_two(&arena, exports_at_bound, "export g()"), .Exports_Full, 2 * EXPORT_CAPACITY + 1, 8)
@@ -904,19 +904,19 @@ quad_refuses_past_its_rebase_capacity :: proc(t: ^testing.T) {
 	assert(backing_ok)
 	defer linux.memory_free(backing)
 	arena := memory.arena_make(backing)
-	builder := strings.builder_make(&arena)
-	assert(strings.builder_append_string(&builder, "f: ret\nsection data\n"))
+	builder := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, _werr := strings.builder_write_string(&builder, "f: ret\nsection data\n"); assert(_werr == .None) }
 	for _ in 0 ..< REBASE_CAPACITY {
-		assert(strings.builder_append_string(&builder, "quad f\n"))
+		{ _, _werr := strings.builder_write_string(&builder, "quad f\n"); assert(_werr == .None) }
 	}
 	// The last quad that fits gives a module; one more is refused.
 	workspace := test_workspace_new()
 	defer test_workspace_free(workspace)
-	parts, refusal := assemble(strings.builder_to_string(&builder), workspace)
+	parts, refusal := assemble(strings.to_string(&builder), workspace)
 	testing.expect_value(t, refusal.refusal, Refusal.None)
 	testing.expect_value(t, len(parts.rebases), REBASE_CAPACITY)
-	assert(strings.builder_append_string(&builder, "quad 0, f"))
-	record := expect_refusal(t, strings.builder_to_string(&builder), .Rebases_Full, REBASE_CAPACITY + 3, 9)
+	{ _, _werr := strings.builder_write_string(&builder, "quad 0, f"); assert(_werr == .None) }
+	record := expect_refusal(t, strings.to_string(&builder), .Rebases_Full, REBASE_CAPACITY + 3, 9)
 	testing.expect_value(t, record.value, u64(REBASE_CAPACITY))
 }
 
@@ -1139,16 +1139,16 @@ the_scale_of_a_workspace_follows_the_text :: proc(t: ^testing.T) {
 	assert(backing_ok)
 	defer linux.memory_free(backing)
 	arena := memory.arena_make(backing)
-	labels := strings.builder_make(&arena)
+	labels := strings.builder_make(0, memory.arena_allocator(&arena))
 	for index in 0 ..< LABEL_CAPACITY + 1 {
-		assert(strings.builder_append_byte(&labels, 'l'))
-		assert(strings.builder_append_int(&labels, i64(index)))
-		assert(strings.builder_append_string(&labels, ":\n"))
+		assert(strings.builder_write_byte(&labels, 'l') == .None)
+		{ _, _werr := strings.builder_write_i64(&labels, i64(index)); assert(_werr == .None) }
+		{ _, _werr := strings.builder_write_string(&labels, ":\n"); assert(_werr == .None) }
 	}
-	assert(strings.builder_append_string(&labels, "ret"))
+	{ _, _werr := strings.builder_write_string(&labels, "ret"); assert(_werr == .None) }
 	small := test_workspace_new()
 	defer test_workspace_free(small)
-	_, refusal := assemble(strings.builder_to_string(&labels), small)
+	_, refusal := assemble(strings.to_string(&labels), small)
 	testing.expect_value(t, refusal.refusal, Refusal.Labels_Full)
 	next, ok = workspace_scale_after(refusal, 0)
 	testing.expect(t, ok && next == 1)
@@ -1160,7 +1160,7 @@ the_scale_of_a_workspace_follows_the_text :: proc(t: ^testing.T) {
 	defer linux.memory_free(mem)
 	larger, carved := workspace_carve(mem, bounds)
 	testing.expect(t, carved)
-	_, refusal = assemble(strings.builder_to_string(&labels), &larger)
+	_, refusal = assemble(strings.to_string(&labels), &larger)
 	testing.expect_value(t, refusal.refusal, Refusal.None)
 	// A block one byte short, or off its alignment, is no workspace.
 	_, carved = workspace_carve(mem[:len(mem) - 1], bounds)

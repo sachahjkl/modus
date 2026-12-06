@@ -25,7 +25,7 @@ Test_Glyphs :: struct {
 	face:           text_rendering.Face,
 	position_count: int,
 	entries:        [TEST_SCALE_COUNT][text_rendering.POSITION_LIMIT][font_characters.ASCII_COUNT]text_rendering.Glyph_Entry,
-	words:          collections.Dynamic_Array(u32),
+	words:          collections.Array(u32),
 }
 
 // test_glyphs_of draws and copies the glyphs of a face. The caller holds
@@ -51,9 +51,9 @@ test_glyphs_of :: proc(t: ^testing.T, face: text_rendering.Face) -> (glyphs: ^Te
 	glyphs.arena = arena
 	glyphs.face = face
 	glyphs.position_count = text_rendering.positions_of(face)
-	glyphs.words = collections.array_make(&glyphs.arena, u32)
-	reserved := collections.array_reserve(&glyphs.words, 524_288)
-	testing.expect(t, reserved, "reserve test glyph words")
+	glyphs.words = collections.array_make(u32, 0, memory.arena_allocator(&glyphs.arena))
+	reserve_err := collections.reserve(&glyphs.words, 524_288)
+	testing.expect(t, reserve_err == .None, "reserve test glyph words")
 
 	for scale in 1 ..= TEST_SCALE_COUNT {
 		for position in 0 ..< glyphs.position_count {
@@ -68,7 +68,7 @@ test_glyphs_of :: proc(t: ^testing.T, face: text_rendering.Face) -> (glyphs: ^Te
 				count := int(entry.row_count) * int(entry.width)
 				if count > 0 {
 					for i in 0 ..< count {
-						_ = collections.array_append(&glyphs.words, words[i])
+						_ = collections.append(&glyphs.words, words[i])
 					}
 				}
 				glyphs.entries[scale - 1][position][index] = copied
@@ -99,7 +99,7 @@ test_glyph :: proc(glyphs: ^Test_Glyphs, character: rune, scale: int, position :
 	if entry.row_count == 0 {
 		return entry, nil, true
 	}
-	all_words := collections.array_slice(&glyphs.words)
+	all_words := collections.to_slice(&glyphs.words)
 	return entry, raw_data(all_words[entry.word_offset:]), true
 }
 

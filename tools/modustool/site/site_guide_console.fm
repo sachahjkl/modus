@@ -184,7 +184,7 @@ site_guide_console_lines :: proc(source: string) -> []string {
 // attribute, encoding HTML metacharacters and line breaks (`&#10;`, `&#13;`,
 // `&#9;`) so the attribute stays single-line and decodes losslessly in DOM
 // dataset reads.
-site_guide_console_escape_attr :: proc(b: ^strings.String_Builder, text: string) {
+site_guide_console_escape_attr :: proc(b: ^strings.Builder, text: string) {
 	for i in 0 ..< len(text) {
 		switch text[i] {
 		case '&':
@@ -214,7 +214,7 @@ site_guide_console_escape_attr :: proc(b: ^strings.String_Builder, text: string)
 // disabled, the highlighted code and the "Open Web Console" link work cleanly;
 // `guide_console.js` reveals the "Run in browser console" button and mounts the
 // live browser-machine panel on demand.
-site_guide_console_widget_write :: proc(renderer: ^Site_Renderer, b: ^strings.String_Builder, code_html: string, lines: []string) {
+site_guide_console_widget_write :: proc(renderer: ^Site_Renderer, b: ^strings.Builder, code_html: string, lines: []string) {
 	if renderer == nil || b == nil || len(lines) == 0 {
 		return
 	}

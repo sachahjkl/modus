@@ -4,7 +4,6 @@
 #module commands
 
 #import "std:collections"
-#import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -16,12 +15,7 @@ cmd_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if len(scenario) == 0 || scenario == "list" {
 		out_str("modustool run [boot|volume_path]\n")
 		out_str("  Use `modustool boot-run` to build, sign, encode FAT32, and verify live QEMU/OVMF boot.\n")
-		ta := [3]format.Value{
-			format.value(tc.qemu_bin if len(tc.qemu_bin) > 0 else "(missing)"),
-			format.value(tc.ovmf_code if len(tc.ovmf_code) > 0 else "(unset)"),
-			format.value(tc.ovmf_vars if len(tc.ovmf_vars) > 0 else "(unset)"),
-		}
-		out_fmt(arena, "  Host QEMU: {}\n  OVMF_CODE: {}\n  OVMF_VARS: {}\n", ta[:])
+		out_fmt(arena, "  Host QEMU: {}\n  OVMF_CODE: {}\n  OVMF_VARS: {}\n", tc.qemu_bin if len(tc.qemu_bin) > 0 else "(missing)", tc.ovmf_code if len(tc.ovmf_code) > 0 else "(unset)", tc.ovmf_vars if len(tc.ovmf_vars) > 0 else "(unset)")
 		return EXIT_OK
 	}
 
@@ -41,35 +35,33 @@ cmd_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		vol = WORK_BOOT_RUN_DIR + "/boot_volume.img"
 	}
 	if !is_regular_file(vol) {
-		a := [2]format.Value{format.value(scenario), format.value(vol)}
-		err_fmt(arena, "modustool: run `{}`: boot volume `{}` not found (run `modustool build` or `modustool boot-run` first)\n", a[:])
+		err_fmt(arena, "modustool: run `{}`: boot volume `{}` not found (run `modustool build` or `modustool boot-run` first)\n", scenario, vol)
 		return EXIT_FAILURE
 	}
 
-	a := [2]format.Value{format.value(scenario), format.value(vol)}
-	out_fmt(arena, "modustool: launching headless QEMU for `{}` using `{}`...\n", a[:])
+	out_fmt(arena, "modustool: launching headless QEMU for `{}` using `{}`...\n", scenario, vol)
 
-	qargs := collections.array_make(arena, string)
-	_ = collections.array_append(&qargs, "-machine"); _ = collections.array_append(&qargs, "q35")
-	_ = collections.array_append(&qargs, "-m"); _ = collections.array_append(&qargs, "512M")
-	_ = collections.array_append(&qargs, "-display"); _ = collections.array_append(&qargs, "none")
-	_ = collections.array_append(&qargs, "-serial"); _ = collections.array_append(&qargs, "stdio")
-	_ = collections.array_append(&qargs, "-no-reboot")
+	qargs := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&qargs, "-machine"); _ = collections.append(&qargs, "q35")
+	_ = collections.append(&qargs, "-m"); _ = collections.append(&qargs, "512M")
+	_ = collections.append(&qargs, "-display"); _ = collections.append(&qargs, "none")
+	_ = collections.append(&qargs, "-serial"); _ = collections.append(&qargs, "stdio")
+	_ = collections.append(&qargs, "-no-reboot")
 	{
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "if=pflash,format=raw,readonly=on,file=")
-		_ = strings.builder_append_string(&b, tc.ovmf_code)
-		_ = collections.array_append(&qargs, "-drive")
-		_ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "if=pflash,format=raw,readonly=on,file=")
+		_ = sb_append_str(&b, tc.ovmf_code)
+		_ = collections.append(&qargs, "-drive")
+		_ = collections.append(&qargs, strings.to_string(&b))
 	}
 	{
-		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "format=raw,file=")
-		_ = strings.builder_append_string(&b, vol)
-		_ = collections.array_append(&qargs, "-drive")
-		_ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "format=raw,file=")
+		_ = sb_append_str(&b, vol)
+		_ = collections.append(&qargs, "-drive")
+		_ = collections.append(&qargs, strings.to_string(&b))
 	}
-	code, ok := os.run_process(arena, tc.qemu_bin, collections.array_slice(&qargs))
+	code, ok := run_process_inherit(arena, tc.qemu_bin, collections.to_slice(&qargs))
 	if !ok do return EXIT_FAILURE
 	return code
 }

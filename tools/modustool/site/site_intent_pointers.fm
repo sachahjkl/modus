@@ -4,7 +4,6 @@
 #module site
 
 #import "checks"
-#import "std:format"
 #import "foundation"
 #import "rt"
 
@@ -33,7 +32,7 @@ intent_pointer_problems :: proc(site: ^Site, file: checks.Intent_File) -> []stri
 			// a place after it, is most often a link with a wrong count of
 			// "..": it must not pass as a link that nobody checks.
 			if rt.str_has_suffix(link.target, ".md") {
-				rt.arr_push(&problems, rt.fmt4("{}, line {}: the link to {} has the heading of a place after it, {}, and names no document of docs/ and no intent file", format.value(from), format.value(link.line), format.value(link.target), format.value(rt.str_join(labels, ", "))))
+				rt.arr_push(&problems, rt.fmt4("{}, line {}: the link to {} has the heading of a place after it, {}, and names no document of docs/ and no intent file", from, link.line, link.target, rt.str_join(labels, ", ")))
 			}
 			continue
 		}

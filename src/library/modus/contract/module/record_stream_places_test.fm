@@ -42,9 +42,9 @@ Loader_Writes :: struct {
 EXTRA_PLACES_FIRST :: u64(PAGE_SIZE + 256)
 
 @(private = "file")
-append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+append_bytes :: proc(buf: ^collections.Array(u8), bytes: []u8) {
 	for b in bytes {
-		_ = collections.array_append(buf, b)
+		_ = collections.append(buf, b)
 	}
 }
 
@@ -53,24 +53,24 @@ places_file :: proc(arena: ^memory.Arena, output_places: [2]u64, input_place: u6
 	bytes_of :: proc(items: []$T) -> []u8 {
 		return ([^]u8)(raw_data(items))[:len(items) * size_of(T)]
 	}
-	file := collections.array_make(arena, u8)
+	file := collections.array_make(u8, 0, memory.arena_allocator(arena))
 	for _ in 0 ..< size_of(Header) + TABLE_COUNT * size_of(Table_Entry) {
-		_ = collections.array_append(&file, 0)
+		_ = collections.append(&file, 0)
 	}
 	directory: [TABLE_COUNT]Table_Entry
-	add :: proc(file: ^collections.Dynamic_Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
+	add :: proc(file: ^collections.Array(u8), directory: ^[TABLE_COUNT]Table_Entry, kind: Table_Kind, bytes: []u8, count, record_size: u32) {
 		for file.count % 8 != 0 {
-			_ = collections.array_append(file, 0)
+			_ = collections.append(file, 0)
 		}
 		directory[kind] = {offset = u64(file.count), count = count, record_size = record_size}
 		append_bytes(file, bytes)
 	}
 	data_flags := writes.data_flags == {} ? Segment_Flags{.Read, .Write} : writes.data_flags
 	segments := [3]Segment{{}, {memory_offset = 0, memory_size = PAGE_SIZE, flags = {.Read, .Execute}}, {memory_offset = PAGE_SIZE, memory_size = PAGE_SIZE, flags = data_flags}}
-	outputs := collections.array_make(arena, Record_Output)
-	_ = collections.array_append(&outputs, Record_Output{})
-	_ = collections.array_append(&outputs, Record_Output{place = output_places[0]})
-	_ = collections.array_append(&outputs, Record_Output{place = output_places[1]})
+	outputs := collections.array_make(Record_Output, 0, memory.arena_allocator(arena))
+	_ = collections.append(&outputs, Record_Output{})
+	_ = collections.append(&outputs, Record_Output{place = output_places[0]})
+	_ = collections.append(&outputs, Record_Output{place = output_places[1]})
 	next_place := EXTRA_PLACES_FIRST
 	extra_place_of :: proc(writes: Loader_Writes, next_place: ^u64) -> u64 {
 		if !writes.extra_places_apart {
@@ -81,16 +81,16 @@ places_file :: proc(arena: ^memory.Arena, output_places: [2]u64, input_place: u6
 		return place
 	}
 	for _ in 0 ..< writes.extra_rows[0] {
-		_ = collections.array_append(&outputs, Record_Output{place = extra_place_of(writes, &next_place)})
+		_ = collections.append(&outputs, Record_Output{place = extra_place_of(writes, &next_place)})
 	}
-	inputs := collections.array_make(arena, Record_Input)
-	_ = collections.array_append(&inputs, Record_Input{})
-	_ = collections.array_append(&inputs, Record_Input{place = input_place})
+	inputs := collections.array_make(Record_Input, 0, memory.arena_allocator(arena))
+	_ = collections.append(&inputs, Record_Input{})
+	_ = collections.append(&inputs, Record_Input{place = input_place})
 	for _ in 0 ..< writes.extra_rows[1] {
-		_ = collections.array_append(&inputs, Record_Input{place = extra_place_of(writes, &next_place)})
+		_ = collections.append(&inputs, Record_Input{place = extra_place_of(writes, &next_place)})
 	}
-	out_slice := collections.array_slice(&outputs)
-	in_slice := collections.array_slice(&inputs)
+	out_slice := collections.to_slice(&outputs)
+	in_slice := collections.to_slice(&inputs)
 	add(&file, &directory, .Segments, bytes_of(segments[:]), len(segments), size_of(Segment))
 	add(&file, &directory, .Record_Outputs, bytes_of(out_slice), u32(len(out_slice)), size_of(Record_Output))
 	add(&file, &directory, .Record_Inputs, bytes_of(in_slice), u32(len(in_slice)), size_of(Record_Input))
@@ -99,19 +99,19 @@ places_file :: proc(arena: ^memory.Arena, output_places: [2]u64, input_place: u6
 		add(&file, &directory, .Rebases, bytes_of(reb[:writes.rebase_count]), u32(writes.rebase_count), REBASE_WORD_SIZE)
 	}
 	if writes.import_slot_count != 0 {
-		import_slots := collections.array_make(arena, Import_Slot)
-		_ = collections.array_append(&import_slots, Import_Slot{})
+		import_slots := collections.array_make(Import_Slot, 0, memory.arena_allocator(arena))
+		_ = collections.append(&import_slots, Import_Slot{})
 		for idx in 0 ..< writes.import_slot_count {
-			_ = collections.array_append(&import_slots, writes.import_slots[idx])
+			_ = collections.append(&import_slots, writes.import_slots[idx])
 		}
-		imp_slice := collections.array_slice(&import_slots)
+		imp_slice := collections.to_slice(&import_slots)
 		add(&file, &directory, .Import_Slots, bytes_of(imp_slice), u32(len(imp_slice)), size_of(Import_Slot))
 	}
 	if writes.hash_place != 0 {
 		hash_places := [2]Own_Hash_Place{{}, {memory_offset = writes.hash_place}}
 		add(&file, &directory, .Own_Hash, bytes_of(hash_places[:]), len(hash_places), size_of(Own_Hash_Place))
 	}
-	out := collections.array_slice(&file)
+	out := collections.to_slice(&file)
 	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT, memory_size = 2 * PAGE_SIZE}
 	(^[TABLE_COUNT]Table_Entry)(&out[size_of(Header)])^ = directory
 	return out

@@ -116,7 +116,7 @@ site_mark_sheet_path :: proc(file_name: string) -> string {
 // only asks for them. The script names each tile map with the version of
 // its bytes: a tile map changes when a frame of an animation changes, and
 // a script must never cut the tile map of another build that a cache kept.
-site_mark_animation_files :: proc() -> (files: collections.Hash_Map(string, []u8), ok: bool) {
+site_mark_animation_files :: proc() -> (files: collections.Map(string, []u8), ok: bool) {
 	tile_maps := site_mark_tile_maps() or_return
 	files = rt.map_str_make([]u8)
 	addresses: [SITE_MARK_SHEET_COUNT]string
@@ -191,7 +191,7 @@ site_mark_animation_write :: proc(site: ^Site) -> bool {
 // sheet decodes, has the size of its sprites, no side longer than a
 // browser decodes, and each sprite has the pixels of its frame in
 // src/library/modus/mark; the script has its table; the moves agree with the frames.
-site_mark_animation_problems :: proc(files: collections.Hash_Map(string, []u8)) -> []string {
+site_mark_animation_problems :: proc(files: collections.Map(string, []u8)) -> []string {
 	files_map := files
 	problems := rt.arr_make(string)
 	tile_maps, tile_maps_ok := site_mark_tile_maps()
@@ -204,13 +204,13 @@ site_mark_animation_problems :: proc(files: collections.Hash_Map(string, []u8)) 
 		path := site_mark_sheet_path(tile_map.picture.file_name)
 		data, found := rt.map_str_get(&files_map, path)
 		if !found {
-			rt.arr_push(&problems, rt.fmt1("{} is not written", format.value(path)))
+			rt.arr_push(&problems, rt.fmt1("{} is not written", path))
 			continue
 		}
 		header, hdr_err := image.png_decode_header(data)
 		decoded, dec_ok := rt.png_decode(data)
 		if hdr_err != .None || !dec_ok {
-			rt.arr_push(&problems, rt.fmt1("{} does not decode", format.value(path)))
+			rt.arr_push(&problems, rt.fmt1("{} does not decode", path))
 			continue
 		}
 		expected, width, height, channels := resources.mark_tile_map_pixels(tile_map)
@@ -219,10 +219,10 @@ site_mark_animation_problems :: proc(files: collections.Hash_Map(string, []u8)) 
 			same = decoded.pixels[index] == expected[index]
 		}
 		if !same {
-			rt.arr_push(&problems, rt.fmt1("{} is not the frames of the animations of " + resources.MARK_SOURCE_FOLDER, format.value(path)))
+			rt.arr_push(&problems, rt.fmt1("{} is not the frames of the animations of " + resources.MARK_SOURCE_FOLDER, path))
 		}
 		if width > resources.MARK_PICTURE_SIDE_MOST || height > resources.MARK_PICTURE_SIDE_MOST {
-			rt.arr_push(&problems, rt.fmt4("{} is {} by {} pixels: a browser decodes at most {}", format.value(path), format.value(width), format.value(height), format.value(resources.MARK_PICTURE_SIDE_MOST)))
+			rt.arr_push(&problems, rt.fmt4("{} is {} by {} pixels: a browser decodes at most {}", path, width, height, resources.MARK_PICTURE_SIDE_MOST))
 		}
 	}
 	script, has_script := rt.map_str_get(&files_map, SITE_MARK_ANIMATION_SCRIPT)
@@ -252,10 +252,10 @@ site_mark_animation_problems :: proc(files: collections.Hash_Map(string, []u8)) 
 site_mark_animation_table_json :: proc(tile_maps: ^Site_Mark_Tile_Maps, sheet_addresses: [SITE_MARK_SHEET_COUNT]string) -> string {
 	// The braces are written as text, never through a format.
 	b := rt.sb_make()
-	write :: proc(b: ^strings.String_Builder, text: string) {
+	write :: proc(b: ^strings.Builder, text: string) {
 		rt.sb_write(b, text)
 	}
-	number :: proc(b: ^strings.String_Builder, value: int) {
+	number :: proc(b: ^strings.Builder, value: int) {
 		rt.sb_write_int(b, value)
 	}
 	// The table of the tile map of the home, as the generator writes it:
