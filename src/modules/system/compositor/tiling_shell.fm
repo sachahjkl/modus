@@ -21,6 +21,8 @@ tiling_shell_ready: bool
 layout_applying: bool
 tiling_session_i3 := true // Default session is pure i3 with bottom i3bar; unlock can choose Floating Desktop.
 tiling_resize_mode: bool  // Classic i3 Mod+r resize mode.
+tiling_initial_unlock_done: bool // Tracks whether initial login unlock has completed.
+tiling_suppress_initial_console: bool // One-shot suppression for boot-started console arriving after i3 unlock.
 
 Mod_Drag_Mode :: enum u8 {
 	None     = 0,
@@ -44,6 +46,12 @@ mod_right_drag: Mod_Right_Drag
 // layout mode (i3 tiling vs floating desktop) before unlocking.
 UNLOCK_SESSION_I3_HASH       :: u32(0x53455331)
 UNLOCK_SESSION_FLOATING_HASH :: u32(0x53455332)
+
+// Well-known Act_Names hashes any client can send (via display.act_names_set)
+// to request client-side decorations (zero server titlebar/border) and/or
+// floating placement instead of being forced into a narrow i3 tile.
+WINDOW_HINT_CSD_HASH      :: u32(0x57484353) // "WHCS" -> decoration = .Client
+WINDOW_HINT_FLOATING_HASH :: u32(0x5748464C) // "WHFL" -> open/switch to floating
 
 // Classic i3 / sway default visual palette for tiled frames, tabs, and bar pills.
 I3BAR_BG            :: graphics.Color(0x000000) // #000000 pure black i3bar
@@ -139,6 +147,8 @@ tiling_shell_reset :: proc "contextless" () {
 	tiling_super_chord_used = false
 	tiling_kept_key = 0
 	tiling_resize_mode = false
+	tiling_initial_unlock_done = false
+	tiling_suppress_initial_console = false
 	mod_right_drag = {}
 	tiling_bar_hits = {}
 	tiling_tab_count = 0
@@ -148,16 +158,82 @@ tiling_notify_window_opened :: proc "contextless" (index: int) {
 	if !tiling_shell_ready || index < 0 || index >= CLIENT_CAPACITY {
 		return
 	}
+	client := &clients[index]
 	// Keep the modal unlock dialog floating at its own centered size.
-	if is_unlock_client(&clients[index]) {
+	if is_unlock_client(client) {
 		return
+	}
+	// Keep client-side decorated (.Client) windows (such as Linux_Gui_Window /
+	// Chromium) floating at their own size, strictly clamped to the work area,
+	// rather than forcing them into a narrow i3 tile.
+	if client.decoration == .Client {
+		tiling_controller_state.manager.floating[index] = true
+		tiling_floating_clamp_client(client, true)
 	}
 	tiling_dispatch_event({
 		kind      = .Window_Opened,
 		window    = index,
-		workspace = clients[index].workspace_index,
+		workspace = client.workspace_index,
 		work_area = tiling_work_rect(),
 	})
+}
+
+// tiling_on_unlock_closed runs when the modal unlock window closes.
+// On initial login into the i3 session, hide and cleanly close any boot-opened
+// windows (such as console) — or arm one-shot suppression if console connects
+// right after unlock — so the i3 desktop starts completely empty with just
+// the wallpaper and bottom i3bar. Classic Modus Desktop (floating) keeps them.
+tiling_on_unlock_closed :: proc "contextless" (unlock_index: int) {
+	damage_whole_screen()
+	damage_bar()
+	if tiling_initial_unlock_done {
+		return
+	}
+	tiling_initial_unlock_done = true
+	if !tiling_session_is_i3() {
+		return
+	}
+	closed_console := false
+	for &client, idx in clients {
+		if idx == unlock_index || (!client.created && client.ring_memory == 0) || is_unlock_client(&client) {
+			continue
+		}
+		if system.name_of(client.title[:]) == "console" {
+			closed_console = true
+		}
+		// Hide immediately so zero frames flash before Close_Ready arrives.
+		client.tiling_hidden = true
+		if client.ring.head != nil {
+			window_close_ask(&client)
+		}
+	}
+	if !closed_console {
+		tiling_suppress_initial_console = true
+	}
+}
+
+// tiling_user_requested_console clears one-shot initial console suppression
+// when the user explicitly launches console (Mod+Return, dmenu/palette, menu).
+tiling_user_requested_console :: proc "contextless" () {
+	tiling_suppress_initial_console = false
+}
+
+// tiling_consume_initial_console_suppress catches the boot-auto-started console
+// when start_policy spawns it after unlock closes in an i3 session.
+tiling_consume_initial_console_suppress :: proc "contextless" (client: ^Client) -> bool {
+	if !tiling_suppress_initial_console || !tiling_session_is_i3() || client == nil {
+		return false
+	}
+	if system.name_of(client.title[:]) != "console" {
+		return false
+	}
+	tiling_suppress_initial_console = false
+	client.tiling_hidden = true
+	if client.ring.head != nil {
+		window_close_ask(client)
+	}
+	damage_whole_screen()
+	return true
 }
 
 tiling_notify_window_closed :: proc "contextless" (index: int) {
@@ -199,7 +275,23 @@ tiling_notify_work_area_changed :: proc "contextless" () {
 }
 
 tiling_refit_after_answer :: proc "contextless" (client: ^Client) {
-	if !tiling_shell_ready || client == nil || !client.tiling_refit_due || window_waits_for_answer(client) {
+	if !tiling_shell_ready || client == nil || window_waits_for_answer(client) {
+		return
+	}
+	// Flush any accumulated Mod+Right-drag floating resize delta that arrived
+	// while the client was answering the previous Resized event.
+	if mod_right_drag.mode == .Floating && mod_right_drag.window >= 0 && mod_right_drag.window < CLIENT_CAPACITY && &clients[mod_right_drag.window] == client {
+		if mod_right_drag.accum_x != 0 || mod_right_drag.accum_y != 0 {
+			ax, ay := mod_right_drag.accum_x, mod_right_drag.accum_y
+			mod_right_drag.accum_x, mod_right_drag.accum_y = 0, 0
+			tiling_floating_resize_by(client, ax, ay)
+			return
+		}
+	}
+	if !tiling_window_is_tiled_client(client) && (tiling_session_is_i3() || client.decoration == .Client) {
+		tiling_floating_clamp_client(client, false)
+	}
+	if !client.tiling_refit_due {
 		return
 	}
 	client.tiling_refit_due = false
@@ -208,7 +300,7 @@ tiling_refit_after_answer :: proc "contextless" (client: ^Client) {
 
 // tiling_refit_client re-applies the active workspace layout for client after
 // it declares itself resizable, ensuring an immediate Resized event with exact
-// tile content dimensions.
+// tile content dimensions (or clamping an oversized floating window to work).
 tiling_refit_client :: proc "contextless" (client: ^Client) {
 	if !tiling_shell_ready || client == nil {
 		return
@@ -217,7 +309,119 @@ tiling_refit_client :: proc "contextless" (client: ^Client) {
 		client.tiling_refit_due = true
 		return
 	}
+	if !tiling_window_is_tiled_client(client) && (tiling_session_is_i3() || client.decoration == .Client) {
+		tiling_floating_clamp_client(client, false)
+	}
 	tiling_apply_workspace_layout(client.workspace_index)
+}
+
+// tiling_floating_clamp_rect clamps a floating window's outer rectangle so it
+// fits completely inside work (never overflowing any edge or overlapping i3bar).
+tiling_floating_clamp_rect :: proc "contextless" (x, y, w, h: int, work: Tiling_Rect) -> Tiling_Rect {
+	if work.width <= 0 || work.height <= 0 {
+		return {x, y, max(1, w), max(1, h)}
+	}
+	clamped_w := clamp(w, 1, work.width)
+	clamped_h := clamp(h, 1, work.height)
+	max_x := work.x + work.width - clamped_w
+	max_y := work.y + work.height - clamped_h
+	clamped_x := clamp(x, work.x, max_x)
+	clamped_y := clamp(y, work.y, max_y)
+	return {clamped_x, clamped_y, clamped_w, clamped_h}
+}
+
+// tiling_floating_clamp_client keeps a floating window strictly within the
+// active work area (centering it when center is true, and shrinking via
+// window_frame_take if its outer size exceeds the work area).
+tiling_floating_clamp_client :: proc "contextless" (client: ^Client, center: bool) {
+	if client == nil || !client.created || is_unlock_client(client) {
+		return
+	}
+	work := tiling_work_rect()
+	if work.width <= 0 || work.height <= 0 {
+		return
+	}
+	outer_w, outer_h := window_outer_size(client)
+	target_w := min(max(1, outer_w), work.width)
+	target_h := min(max(1, outer_h), work.height)
+	want_x := client.x
+	want_y := client.y
+	if center {
+		want_x = is_linux_gui_client(client) ? work.x + max(0, work.width - target_w - 24) : work.x + (work.width - target_w) / 2
+		want_y = work.y + (work.height - target_h) / 2
+	}
+	clamped := tiling_floating_clamp_rect(want_x, want_y, target_w, target_h, work)
+	if clamped.width != outer_w || clamped.height != outer_h {
+		if client.resizable && !window_waits_for_answer(client) {
+			window_frame_take(client, clamped.x, clamped.y, clamped.width, clamped.height)
+			return
+		}
+	}
+	if clamped.x != client.x || clamped.y != client.y {
+		damage_window(client)
+		client.x, client.y = clamped.x, clamped.y
+		damage_window(client)
+	}
+}
+
+// tiling_client_apply_csd switches client to client-side decorations (zero
+// server titlebar/border) and clamps it inside the work area.
+tiling_client_apply_csd :: proc "contextless" (client: ^Client) {
+	if client == nil || !client.created || client.decoration == .Client {
+		return
+	}
+	damage_window(client)
+	client.decoration = .Client
+	if !tiling_window_is_tiled_client(client) {
+		tiling_floating_clamp_client(client, false)
+	}
+	damage_window(client)
+}
+
+// tiling_client_apply_floating ensures client is floating on its workspace
+// (removing it from the BSP tree and reflowing remaining tiled windows if it
+// was tiled), centered and clamped to the work area at its wanted size.
+tiling_client_apply_floating :: proc "contextless" (client: ^Client) {
+	if !tiling_shell_ready || client == nil || !client.created || is_unlock_client(client) {
+		return
+	}
+	base := uintptr(&clients[0])
+	addr := uintptr(client)
+	if addr < base || (addr - base) % size_of(Client) != 0 {
+		return
+	}
+	index := int((addr - base) / size_of(Client))
+	if !tiling_valid_window(index) {
+		return
+	}
+	m := &tiling_controller_state.manager
+	was_tiled := m.window_present[index] && !m.floating[index]
+	if was_tiled {
+		cmds: Layout_Command_List
+		_ = tiling_controller_toggle_floating(&tiling_controller_state, index, &cmds)
+		layout_commands_apply(&cmds)
+	} else {
+		m.floating[index] = true
+	}
+	client.tiling_rect = {}
+	work := tiling_work_rect()
+	chrome_w, chrome_h := window_chrome_of(client)
+	want_w := max(1, client.wanted_width) + chrome_w
+	want_h := max(1, client.wanted_height) + chrome_h
+	target_w := work.width > 0 ? min(want_w, work.width) : want_w
+	target_h := work.height > 0 ? min(want_h, work.height) : want_h
+	cx := work.x + max(0, (work.width - target_w) / 2)
+	cy := work.y + max(0, (work.height - target_h) / 2)
+	clamped := tiling_floating_clamp_rect(cx, cy, target_w, target_h, work)
+	outer_w, outer_h := window_outer_size(client)
+	if (clamped.width != outer_w || clamped.height != outer_h) && client.resizable && !window_waits_for_answer(client) {
+		window_frame_take(client, clamped.x, clamped.y, clamped.width, clamped.height)
+	} else {
+		damage_window(client)
+		client.x, client.y = clamped.x, clamped.y
+		damage_window(client)
+	}
+	damage_whole_screen()
 }
 
 // tiling_rect_clamp_to_work strictly intersects rect with work so a tile can
@@ -449,16 +653,24 @@ tiling_resize_mode_key_direction :: proc "contextless" (code: u32, character: ru
 }
 
 // tiling_floating_resize_by resizes a floating client by (dw, dh) logical pixels,
-// clamped to the desktop bounds (window_frame_take enforces the client's own size range).
+// strictly clamped to the active work area so it never overflows any screen edge
+// or overlaps i3bar (window_frame_take enforces the client's own size range).
 tiling_floating_resize_by :: proc "contextless" (client: ^Client, dw, dh: int) {
 	if client == nil || !client.created || !client.resizable || window_waits_for_answer(client) {
 		return
 	}
+	work := tiling_work_rect()
+	if work.width <= 0 || work.height <= 0 {
+		return
+	}
 	outer_w, outer_h := window_outer_size(client)
-	next_w := clamp(outer_w + dw, 120, max(120, desktop_width - client.x))
-	next_h := clamp(outer_h + dh, 80, max(80, desktop_height - client.y))
-	if next_w != outer_w || next_h != outer_h {
-		window_frame_take(client, client.x, client.y, next_w, next_h)
+	min_w := min(120, work.width)
+	min_h := min(80, work.height)
+	next_w := clamp(outer_w + dw, min_w, work.width)
+	next_h := clamp(outer_h + dh, min_h, work.height)
+	clamped := tiling_floating_clamp_rect(client.x, client.y, next_w, next_h, work)
+	if clamped.x != client.x || clamped.y != client.y || clamped.width != outer_w || clamped.height != outer_h {
+		window_frame_take(client, clamped.x, clamped.y, clamped.width, clamped.height)
 	}
 }
 
@@ -514,7 +726,13 @@ tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool) -
 			}
 		}
 	case .Floating:
-		tiling_floating_resize_by(&clients[win], dx, dy)
+		mod_right_drag.accum_x += dx
+		mod_right_drag.accum_y += dy
+		if (mod_right_drag.accum_x != 0 || mod_right_drag.accum_y != 0) && !window_waits_for_answer(&clients[win]) {
+			ax, ay := mod_right_drag.accum_x, mod_right_drag.accum_y
+			mod_right_drag.accum_x, mod_right_drag.accum_y = 0, 0
+			tiling_floating_resize_by(&clients[win], ax, ay)
+		}
 	}
 	return true
 }
@@ -614,6 +832,7 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 		handled = true
 	} else if code == display.KEY_ENTER && !shift && !ctrl {
 		// Mod+Return: launch console.
+		tiling_user_requested_console()
 		packed := system.name_pack("console")
 		system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 		handled = true

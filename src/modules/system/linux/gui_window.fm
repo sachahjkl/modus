@@ -14,6 +14,14 @@
 
 // Plan value: compositor window title for Linux graphical applications.
 LINUX_GUI_WINDOW_TITLE :: "Modus Linux"
+// Plan value: default logical floating window size (768x480 -> 960x600 physical
+// at 1.25x scale, matching LINUX_GPU_WIDTH x LINUX_GPU_HEIGHT 1:1).
+LINUX_GUI_OPEN_LOGICAL_WIDTH :: 768
+LINUX_GUI_OPEN_LOGICAL_HEIGHT :: 480
+// Format property: compositor Act_Names window hints requesting client-side
+// decoration (.Client) and floating placement ("WHCS", "WHFL").
+LINUX_GUI_WINDOW_HINT_CSD_HASH :: u32(0x57484353)
+LINUX_GUI_WINDOW_HINT_FLOATING_HASH :: u32(0x5748464C)
 // Plan value: bounded ring buffer capacity for translated guest GUI input events.
 LINUX_GUI_INPUT_CAPACITY :: 128
 
@@ -231,10 +239,10 @@ gui_window_should_present :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^L
 	return gpu.surface.present_generation > win.presented_generation || win.needs_full_redraw
 }
 
-// gui_window_present_from_gpu lazily opens the titled, resizable composited
-// window ("Modus Linux") on first scanout flush, blits the tile-clamped dirty
-// damage rectangle into the window canvas, and commits the damaged rect to the
-// compositor (never fullscreen).
+// gui_window_present_from_gpu lazily opens the floating, client-decorated
+// (.Client), resizable composited window ("Modus Linux") on first scanout
+// flush, blits the clamped dirty damage rectangle into the window canvas, and
+// commits the damaged rect to the compositor (never fullscreen).
 gui_window_present_from_gpu :: proc "contextless" (
 	win: ^Linux_Gui_Window,
 	ctx: ^system.Context,
@@ -248,8 +256,8 @@ gui_window_present_from_gpu :: proc "contextless" (
 			return false
 		}
 		limits := gui_window_size_limits()
-		open_w := clamp(int(gpu.surface.width), limits.least_width, limits.largest_width)
-		open_h := clamp(int(gpu.surface.height), limits.least_height, limits.largest_height)
+		open_w := clamp(LINUX_GUI_OPEN_LOGICAL_WIDTH, limits.least_width, limits.largest_width)
+		open_h := clamp(LINUX_GUI_OPEN_LOGICAL_HEIGHT, limits.least_height, limits.largest_height)
 		opened_win, ok := display.open(ctx, open_w, open_h, LINUX_GUI_WINDOW_TITLE)
 		if !ok {
 			return false
@@ -257,7 +265,24 @@ gui_window_present_from_gpu :: proc "contextless" (
 		win.window = opened_win
 		win.opened = true
 		win.needs_full_redraw = true
+		hints := [2]u32{LINUX_GUI_WINDOW_HINT_CSD_HASH, LINUX_GUI_WINDOW_HINT_FLOATING_HASH}
+		_ = display.act_names_send(&win.window, hints[:])
 		_, _ = display.resizable_set(&win.window, limits)
+		// Match VirtIO-GPU physical scanout dimensions 1:1 to the compositor
+		// canvas at any display scale (e.g. 1.0x, 1.25x, 1.5x, 2.0x).
+		if win.window.canvas.width > 0 && win.window.canvas.height > 0 {
+			phys_w := u32(win.window.canvas.width)
+			phys_h := u32(win.window.canvas.height)
+			if phys_w != gpu.surface.width || phys_h != gpu.surface.height {
+				ref := virtio_gpu_set_scanout_size(gpu, phys_w, phys_h)
+				system.log_fact(.Info, Gpu_Scanout_Resized{
+					width      = u64(phys_w),
+					height     = u64(phys_h),
+					generation = u64(gpu.transport.configuration_generation),
+					refusal    = u64(ref),
+				})
+			}
+		}
 	}
 	if !display.canvas_free(&win.window) {
 		return false
@@ -289,9 +314,9 @@ gui_window_present_from_gpu :: proc "contextless" (
 }
 
 // gui_window_poll_events drains compositor events from the Linux GUI window,
-// handling tile resize and close requests and translating input into win.input
-// for guest virtio-input / PS/2 delivery.
-gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window) -> (queued: int) {
+// handling live resize (propagated to VirtIO-GPU scanout 0) and close requests
+// and translating input into win.input for guest virtio-input / PS/2 delivery.
+gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linux_Virtio_Gpu = nil) -> (queued: int) {
 	if win == nil || !win.opened {
 		return 0
 	}
@@ -305,10 +330,36 @@ gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window) -> (queued
 			if display.surface_resize(&win.window, ev.width, ev.height) == .Succeeded {
 				win.needs_full_redraw = true
 				win.frames_presented = 0
+				if gpu != nil && gpu.enabled {
+					new_w := win.window.asked_surface.screen_width > 0 ? u32(win.window.asked_surface.screen_width) : u32(ev.width)
+					new_h := win.window.asked_surface.screen_height > 0 ? u32(win.window.asked_surface.screen_height) : u32(ev.height)
+					if new_w != gpu.surface.width || new_h != gpu.surface.height {
+						ref := virtio_gpu_set_scanout_size(gpu, new_w, new_h)
+						system.log_fact(.Info, Gpu_Scanout_Resized{
+							width      = u64(new_w),
+							height     = u64(new_h),
+							generation = u64(gpu.transport.configuration_generation),
+							refusal    = u64(ref),
+						})
+					}
+				}
 			}
 		case .Surface_Answer:
 			win.needs_full_redraw = true
 			win.frames_presented = 0
+			if gpu != nil && gpu.enabled && win.window.canvas.width > 0 && win.window.canvas.height > 0 {
+				phys_w := u32(win.window.canvas.width)
+				phys_h := u32(win.window.canvas.height)
+				if phys_w != gpu.surface.width || phys_h != gpu.surface.height {
+					ref := virtio_gpu_set_scanout_size(gpu, phys_w, phys_h)
+					system.log_fact(.Info, Gpu_Scanout_Resized{
+						width      = u64(phys_w),
+						height     = u64(phys_h),
+						generation = u64(gpu.transport.configuration_generation),
+						refusal    = u64(ref),
+					})
+				}
+			}
 		case .Close_Asked:
 			win.close_requested = true
 			display.unkept_changes_set(&win.window, false)

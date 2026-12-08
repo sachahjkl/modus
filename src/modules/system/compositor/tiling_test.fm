@@ -523,6 +523,188 @@ tiling_strict_clipping_and_content_box :: proc(t: ^testing.T) {
 	testing.expect_value(t, box.bottom, min(screen.height, screen_pixel_of(696 - BORDER)))
 }
 
+@(test)
+tiling_empty_i3_session_on_initial_unlock :: proc(t: ^testing.T) {
+	saved_ready, saved_i3, saved_done := tiling_shell_ready, tiling_session_i3, tiling_initial_unlock_done
+	saved_c0, saved_c1 := clients[0], clients[1]
+	defer {
+		tiling_shell_ready = saved_ready
+		tiling_session_i3 = saved_i3
+		tiling_initial_unlock_done = saved_done
+		clients[0] = saved_c0
+		clients[1] = saved_c1
+	}
+
+	// 1. Initial unlock in i3 session hides and closes boot-opened console.
+	tiling_shell_init()
+	tiling_shell_reset()
+	tiling_session_i3 = true
+	clients[0] = {}
+	clients[0].created = true
+	clients[0].ring_memory = 1
+	copy(clients[0].title[:], transmute([]u8)string("console"))
+	clients[1] = {}
+	clients[1].created = true
+	clients[1].ring_memory = 2
+	copy(clients[1].title[:], transmute([]u8)string("unlock"))
+
+	tiling_on_unlock_closed(1)
+	testing.expect(t, tiling_initial_unlock_done)
+	testing.expect(t, clients[0].tiling_hidden)
+
+	// 2. Subsequent unlock (after lock/unlock) preserves user-opened windows.
+	clients[0] = {}
+	clients[0].created = true
+	clients[0].ring_memory = 3
+	copy(clients[0].title[:], transmute([]u8)string("console"))
+	tiling_on_unlock_closed(1)
+	testing.expect(t, !clients[0].tiling_hidden)
+
+	// 3. Initial unlock in Modus Desktop (floating) keeps console open.
+	tiling_shell_reset()
+	tiling_session_i3 = false
+	clients[0] = {}
+	clients[0].created = true
+	clients[0].ring_memory = 4
+	copy(clients[0].title[:], transmute([]u8)string("console"))
+	tiling_on_unlock_closed(1)
+	testing.expect(t, tiling_initial_unlock_done)
+	testing.expect(t, !clients[0].tiling_hidden)
+	testing.expect(t, !tiling_suppress_initial_console)
+
+	// 4. Initial unlock in i3 when console has NOT opened yet arms one-shot
+	// suppression so the boot-auto-started console is caught when it arrives.
+	tiling_shell_reset()
+	tiling_session_i3 = true
+	clients[0] = {}
+	clients[1] = {}
+	clients[1].created = true
+	copy(clients[1].title[:], transmute([]u8)string("unlock"))
+	tiling_on_unlock_closed(1)
+	testing.expect(t, tiling_suppress_initial_console)
+
+	clients[0] = {}
+	clients[0].created = true
+	copy(clients[0].title[:], transmute([]u8)string("console"))
+	testing.expect(t, tiling_consume_initial_console_suppress(&clients[0]))
+	testing.expect(t, clients[0].tiling_hidden)
+	testing.expect(t, !tiling_suppress_initial_console)
+
+	// Next console (e.g. Mod+Return) is NOT suppressed.
+	clients[0] = {}
+	clients[0].created = true
+	copy(clients[0].title[:], transmute([]u8)string("console"))
+	testing.expect(t, !tiling_consume_initial_console_suppress(&clients[0]))
+	testing.expect(t, !clients[0].tiling_hidden)
+
+	// Explicit user launch clears armed suppression immediately.
+	tiling_shell_reset()
+	tiling_session_i3 = true
+	clients[0] = {}
+	tiling_on_unlock_closed(1)
+	testing.expect(t, tiling_suppress_initial_console)
+	tiling_user_requested_console()
+	testing.expect(t, !tiling_suppress_initial_console)
+}
+
+@(test)
+tiling_csd_floating_clamping_and_hints :: proc(t: ^testing.T) {
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_screen := screen
+	saved_ready, saved_i3 := tiling_shell_ready, tiling_session_i3
+	saved_c0, saved_c1 := clients[0], clients[1]
+	saved_drag := mod_right_drag
+	defer {
+		desktop_width, desktop_height = saved_w, saved_h
+		screen = saved_screen
+		tiling_shell_ready, tiling_session_i3 = saved_ready, saved_i3
+		clients[0] = saved_c0
+		clients[1] = saved_c1
+		mod_right_drag = saved_drag
+	}
+
+	desktop_width, desktop_height = 1920, 1080
+	screen.width, screen.height = 1920, 1080
+	tiling_shell_init()
+	tiling_shell_reset()
+	tiling_session_i3 = true
+	work := tiling_i3_work_rect(1920, 1080) // {0, 0, 1920, 1056}
+
+	// Strict floating rect clamping: negative origin, right/bottom overflow, and oversize.
+	c1 := tiling_floating_clamp_rect(-50, -20, 1024, 640, work)
+	testing.expect_value(t, c1, Tiling_Rect{0, 0, 1024, 640})
+	c2 := tiling_floating_clamp_rect(1500, 800, 1024, 640, work)
+	testing.expect_value(t, c2, Tiling_Rect{1920 - 1024, 1056 - 640, 1024, 640})
+	c3 := tiling_floating_clamp_rect(100, 100, 2400, 1500, work)
+	testing.expect_value(t, c3, Tiling_Rect{0, 0, 1920, 1056})
+
+	// A .Client window (Modus Linux / Chromium) opens floating with zero server
+	// chrome and is centered strictly inside the work area.
+	clients[0] = {}
+	clients[0].created = true
+	clients[0].decoration = .Client
+	clients[0].width = 1024
+	clients[0].height = 640
+	clients[0].wanted_width = 1024
+	clients[0].wanted_height = 640
+	clients[0].surface.width = 1024
+	clients[0].surface.height = 640
+	clients[0].x = 1800
+	clients[0].y = 900
+	copy(clients[0].title[:], transmute([]u8)string("Modus Linux"))
+	testing.expect(t, is_linux_gui_client(&clients[0]))
+
+	tiling_notify_window_opened(0)
+	testing.expect(t, !tiling_window_is_tiled(0))
+	testing.expect(t, tiling_controller_state.manager.floating[0])
+	_, _, cx, cy, cw, ch, border, title_h := window_content_box(&clients[0])
+	testing.expect_value(t, border, 0)
+	testing.expect_value(t, title_h, 0)
+	testing.expect_value(t, cw, 1024)
+	testing.expect_value(t, ch, 640)
+	testing.expect(t, cx >= work.x && cx + cw <= work.x + work.width)
+	testing.expect(t, cy >= work.y && cy + ch <= work.y + work.height)
+
+	// Oversized floating CSD surface is still strictly clipped to work_rect (never over i3bar).
+	clients[0].x = 1200
+	clients[0].y = 700
+	clients[0].width = 1024
+	clients[0].height = 640
+	clients[0].surface.width = 1024
+	clients[0].surface.height = 640
+	box := surface_screen_box(&clients[0])
+	testing.expect(t, box.right <= screen.width)
+	testing.expect(t, box.bottom <= screen_pixel_of(work.height))
+
+	// WINDOW_HINT_CSD_HASH + WINDOW_HINT_FLOATING_HASH helpers untile a tiled window.
+	clients[1] = {}
+	clients[1].created = true
+	clients[1].width = 800
+	clients[1].height = 500
+	clients[1].wanted_width = 800
+	clients[1].wanted_height = 500
+	copy(clients[1].title[:], transmute([]u8)string("browser"))
+	tiling_notify_window_opened(1)
+	testing.expect(t, tiling_window_is_tiled(1))
+	tiling_client_apply_csd(&clients[1])
+	tiling_client_apply_floating(&clients[1])
+	testing.expect(t, clients[1].decoration == .Client)
+	testing.expect(t, !tiling_window_is_tiled(1))
+	testing.expect(t, clients[1].x >= work.x && clients[1].x + clients[1].width <= work.x + work.width)
+	testing.expect(t, clients[1].y >= work.y && clients[1].y + clients[1].height <= work.y + work.height)
+
+	// Mod+Right-drag accumulates delta while client waits for resize answer.
+	clients[0].resizable = true
+	clients[0].resize_asked = true
+	tiling_mod_right_drag_begin(0, 500, 500)
+	testing.expect_value(t, mod_right_drag.mode, Mod_Drag_Mode.Floating)
+	testing.expect(t, tiling_mod_right_drag_move(540, 530, true))
+	testing.expect_value(t, mod_right_drag.accum_x, 40)
+	testing.expect_value(t, mod_right_drag.accum_y, 30)
+	testing.expect(t, !tiling_mod_right_drag_move(540, 530, false))
+	testing.expect_value(t, mod_right_drag.mode, Mod_Drag_Mode.None)
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -536,5 +718,7 @@ run_tiling_test :: proc() -> int {
 	tiling_mod_r_resize_mode_and_mod_right_drag(&state)
 	typed_dmenu_filtering_navigation_and_value(&state)
 	tiling_strict_clipping_and_content_box(&state)
+	tiling_empty_i3_session_on_initial_unlock(&state)
+	tiling_csd_floating_clamping_and_hints(&state)
 	return state.failed
 }

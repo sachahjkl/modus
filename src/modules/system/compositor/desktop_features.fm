@@ -550,6 +550,7 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 			// A key that filters or moves the choice: the menu damaged its card.
 			return
 		case .New_Console:
+			tiling_user_requested_console()
 			packed := system.name_pack("console")
 			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 		case .Open_Monitor:

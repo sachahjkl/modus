@@ -77,6 +77,86 @@ virtio_gpu_init :: proc "contextless" (
 	return .None
 }
 
+// virtio_gpu_set_scanout_size updates scanout 0's dimensions inside the
+// existing double-buffered backing store, preserves present_generation and the
+// existing front-buffer pixels in the intersection (so the window never flashes
+// black while the guest reflows), sets VIRTIO_GPU_EVENT_DISPLAY in events_read,
+// bumps configuration_generation, and asserts the VirtIO-MMIO config-change
+// IRQ so Linux virtio_gpu + cage + Chromium reflow live to the new window size.
+virtio_gpu_set_scanout_size :: proc "contextless" (
+	dev: ^Linux_Virtio_Gpu,
+	width, height: u32,
+) -> Gui_Surface_Refusal {
+	if dev == nil || !dev.enabled || !dev.surface.initialized {
+		return .Nil_Input
+	}
+	next_surface: Linux_Gui_Surface
+	stride := width * u32(GUI_BYTES_PER_PIXEL)
+	ref := gui_surface_init(&next_surface, width, height, stride, dev.surface.format, u64(len(dev.surface_pixels)))
+	if ref != .None {
+		return ref
+	}
+	next_surface.present_generation = dev.surface.present_generation
+	next_surface.frames_presented = dev.surface.frames_presented
+
+	old_w := dev.surface.width
+	old_h := dev.surface.height
+	old_stride := u64(dev.surface.stride_bytes)
+	old_front := dev.surface.front_offset
+	new_stride := u64(next_surface.stride_bytes)
+	copy_w := min(old_w, width)
+	copy_h := min(old_h, height)
+	copy_row_bytes := u64(copy_w) * GUI_BYTES_PER_PIXEL
+
+	// Move old front buffer to offset 0 first (disjoint from old_front when
+	// old_front >= old_frame_bytes) so stride-repacking is strictly overlap-free.
+	old_total := old_stride * u64(old_h)
+	if old_front > 0 && old_total > 0 && old_front + old_total <= u64(len(dev.surface_pixels)) {
+		copy(dev.surface_pixels[:old_total], dev.surface_pixels[old_front:old_front + old_total])
+	}
+	if new_stride <= old_stride {
+		for y in u32(0) ..< copy_h {
+			src := u64(y) * old_stride
+			dst := u64(y) * new_stride
+			copy(dev.row_scratch[:copy_row_bytes], dev.surface_pixels[src:src + copy_row_bytes])
+			copy(dev.surface_pixels[dst:dst + copy_row_bytes], dev.row_scratch[:copy_row_bytes])
+			for &b in dev.surface_pixels[dst + copy_row_bytes:dst + new_stride] {
+				b = 0
+			}
+		}
+	} else {
+		for rev in u32(0) ..< copy_h {
+			y := copy_h - 1 - rev
+			src := u64(y) * old_stride
+			dst := u64(y) * new_stride
+			copy(dev.row_scratch[:copy_row_bytes], dev.surface_pixels[src:src + copy_row_bytes])
+			copy(dev.surface_pixels[dst:dst + copy_row_bytes], dev.row_scratch[:copy_row_bytes])
+			for &b in dev.surface_pixels[dst + copy_row_bytes:dst + new_stride] {
+				b = 0
+			}
+		}
+	}
+	for y in copy_h ..< height {
+		dst := u64(y) * new_stride
+		for &b in dev.surface_pixels[dst:dst + new_stride] {
+			b = 0
+		}
+	}
+	// Mirror the preserved front buffer into the new back buffer so partial
+	// updates after resize never expose stale bytes.
+	new_total := new_stride * u64(height)
+	if next_surface.back_offset + new_total <= u64(len(dev.surface_pixels)) {
+		copy(dev.surface_pixels[next_surface.back_offset:next_surface.back_offset + new_total], dev.surface_pixels[:new_total])
+	}
+
+	dev.surface = next_surface
+	dev.last_present_damage = {}
+	dev.events_read |= vgpu.EVENT_DISPLAY
+	dev.transport.configuration_generation += 1
+	dev.transport.interrupt_status |= guest_os.VIRTIO_INTERRUPT_CONFIGURATION
+	return .None
+}
+
 virtio_gpu_features :: proc "contextless" () -> u64 {
 	return guest_os.VIRTIO_FEATURE_VERSION_1
 }
@@ -426,8 +506,13 @@ gpu_handle_control_cmd :: proc "contextless" (
 		if gpu_find_resource(dev, res_id) == nil {
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
-		if res_id == dev.scanout_resource_id && dev.surface.initialized {
-			if gui_surface_mark_damage(&dev.surface, {x = rx, y = ry, width = rw, height = rh}) != .None {
+		if rw == 0 || rh == 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
+		}
+		if res_id == dev.scanout_resource_id && dev.surface.initialized && rx < dev.surface.width && ry < dev.surface.height {
+			cw := min(rw, dev.surface.width - rx)
+			ch := min(rh, dev.surface.height - ry)
+			if gui_surface_mark_damage(&dev.surface, {x = rx, y = ry, width = cw, height = ch}) != .None {
 				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
 			if dmg, _, presented := gui_surface_present_commit(&dev.surface); presented {

@@ -1512,6 +1512,7 @@ client_remove :: proc "contextless" (memory: system.Handle) {
 // that is about the window, which window_unmade shares.
 window_leave :: proc "contextless" (index: int) {
 	client := &clients[index]
+	was_unlock_created := client.created && is_unlock_client(client)
 	// The window leaves the bound of a wide grant and the screen: its id
 	// is never given again, so no later window takes its place there.
 	wide_grant_window_closed(client) // wide_grant_screen.odin
@@ -1553,6 +1554,9 @@ window_leave :: proc "contextless" (index: int) {
 		tiling_notify_window_closed(index) // tiling_shell.fm
 		if client.created {
 			window_grants_window_closed(system.name_of(client.title[:])) // powerbox_dialog.odin
+		}
+		if was_unlock_created {
+			tiling_on_unlock_closed(index) // tiling_shell.fm
 		}
 	}
 }
@@ -1677,6 +1681,16 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 		client.decoration = .Client
 		client.x = max(0, (desktop_width - client.width) / 2)
 		client.y = max(0, (desktop_height - client.height) / 2)
+	} else if is_linux_gui_client(client) {
+		// Open Linux_Gui_Window (Chromium) with client-side decorations (zero
+		// server i3 titlebar), positioned on the right side of the work area so
+		// the linux terminal on the left stays visible beside it.
+		client.decoration = .Client
+		work := tiling_work_rect()
+		rx := work.x + max(0, work.width - client.width - 24)
+		cy := work.y + max(0, (work.height - client.height) / 2)
+		clamped := tiling_floating_clamp_rect(rx, cy, client.width, client.height, work)
+		client.x, client.y = clamped.x, clamped.y
 	} else {
 		// A free place of the work area, or a cascade place that covers no title
 		// (src/md/features/window_placement.md). A window larger than the work
@@ -1717,7 +1731,9 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	palette_entries_refresh() // A window appeared.
 	taskbar_preview_dismiss()
 	windows_menu_rows_build() // start_menu.odin
-	tiling_notify_window_opened(index) // tiling_shell.fm
+	if !tiling_consume_initial_console_suppress(client) {
+		tiling_notify_window_opened(index) // tiling_shell.fm
+	}
 }
 
 // lower moves a window to the back: a minimized window gives the focus to
@@ -1868,9 +1884,16 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 				clients[dragging].bar_refit_due = false
 			}
 			damage_window(&clients[dragging])
-			// The window follows the pointer to the pixel, and a part
-			// of its title stays on the screen at each edge.
-			clients[dragging].x, clients[dragging].y = bar.dragged_window_place(pointer_x, pointer_y, drag_x, drag_y, window_frame_of(&clients[dragging]), desktop_work_box())
+			// In i3 mode or for client-decorated (.Client) windows, strictly clamp
+			// floating drags inside the active work area so no window overflows the
+			// screen edge or i3bar. Classic Modus Desktop keeps title-on-screen drag.
+			if tiling_session_is_i3() || clients[dragging].decoration == .Client {
+				outer_w, outer_h := window_outer_size(&clients[dragging])
+				clamped := tiling_floating_clamp_rect(pointer_x - drag_x, pointer_y - drag_y, outer_w, outer_h, tiling_work_rect())
+				clients[dragging].x, clients[dragging].y = clamped.x, clamped.y
+			} else {
+				clients[dragging].x, clients[dragging].y = bar.dragged_window_place(pointer_x, pointer_y, drag_x, drag_y, window_frame_of(&clients[dragging]), desktop_work_box())
+			}
 			damage_window(&clients[dragging])
 		} else {
 			// The input put the window down: the log has its new place.
@@ -2177,6 +2200,10 @@ window_content_box :: proc "contextless" (client: ^Client) -> (win_x, win_y, con
 
 is_unlock_client :: proc "contextless" (client: ^Client) -> bool {
 	return client != nil && system.name_of(client.title[:]) == "unlock"
+}
+
+is_linux_gui_client :: proc "contextless" (client: ^Client) -> bool {
+	return client != nil && system.name_of(client.title[:]) == "Modus Linux"
 }
 
 raise_client :: proc "contextless" (index: int) {
@@ -2880,7 +2907,8 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		fill := tiling_rect_clamp_to_work({content_x, content_y, content_w, content_h}, bounds)
 
 		first := table.record_count
-		outer := screen_rectangle_of(win_x, win_y, content_w + 2 * border, content_h + title_h + border)
+		outer_clamped := tiling_rect_clamp_to_work({win_x, win_y, content_w + 2 * border, content_h + title_h + border}, bounds)
+		outer := screen_rectangle_of(outer_clamped.x, outer_clamped.y, outer_clamped.width, outer_clamped.height)
 		// Always fill the window's content box with the dark background color
 		// before blitting client.surface so resizing or smaller surfaces never
 		// leave visual garbage or transparent holes.

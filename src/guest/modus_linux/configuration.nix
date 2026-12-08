@@ -9,6 +9,9 @@
     exec ${lib.getExe pkgs.cage} -s -- ${lib.getExe pkgs.chromium} \
       --ozone-platform=wayland \
       --no-sandbox \
+      --no-first-run \
+      --test-type \
+      --disable-features=HighEfficiencyModeAvailable,MemorySaver \
       "$@"
   '';
 in {

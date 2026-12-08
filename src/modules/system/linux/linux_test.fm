@@ -1184,6 +1184,137 @@ vt_bridge_render_throttle_and_immediate_flush :: proc(t: ^testing.T) {
 	testing.expect(t, vt_bridge_should_render(true, true, true, 100, 100))
 }
 
+virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	memory.bytes_zero(test_gpu_surface_pixels[:])
+	test_workstation_bus = {}
+	bus := &test_workstation_bus
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+
+	// Start at 16x12 (768 B/frame -> 4096 aligned, 8192 double-buffered).
+	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 16, 12, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
+	bus.gpu.surface.present_generation = 7
+	bus.gpu.surface.frames_presented = 7
+
+	DESC :: u64(0x1000)
+	AVAIL :: u64(0x2000)
+	USED :: u64(0x3000)
+	REQ :: u64(0x4000)
+	RESP :: u64(0x5000)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_GPU_BASE, vgpu.CONTROL_QUEUE_INDEX, 16, DESC, AVAIL, USED)
+
+	// Confirm clean initial state: no event, config_generation == 0, no IRQ.
+	ev0, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
+	gen0, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Configuration_Generation), 4)
+	irq0, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Status), 4)
+	testing.expect_value(t, ev0, u32(0))
+	testing.expect_value(t, gen0, u32(0))
+	testing.expect_value(t, irq0, u32(0))
+	testing.expect(t, !mmio_transport_irq_pending(&bus.gpu.transport))
+
+	// Invalid or oversized resize requests fail atomically without modifying state or asserting IRQs.
+	testing.expect_value(t, virtio_gpu_set_scanout_size(&bus.gpu, 0, 20), Gui_Surface_Refusal.Invalid_Dimensions)
+	testing.expect_value(t, virtio_gpu_set_scanout_size(&bus.gpu, 64, 64), Gui_Surface_Refusal.Backing_Too_Small)
+	testing.expect_value(t, bus.gpu.surface.width, u32(16))
+	testing.expect_value(t, bus.gpu.surface.height, u32(12))
+	testing.expect_value(t, bus.gpu.events_read, u32(0))
+	testing.expect_value(t, bus.gpu.transport.configuration_generation, u32(0))
+	testing.expect(t, !mmio_transport_irq_pending(&bus.gpu.transport))
+
+	// Paint a marker pixel at (x=5, y=4) in front buffer (front_offset == 0)
+	// so we verify pixel preservation across grow (16x12 -> 32x24) and shrink (32x24 -> 10x8).
+	marker_off0, marker_ok0 := gui_surface_pixel_offset(&bus.gpu.surface, 5, 4, false)
+	testing.expect(t, marker_ok0)
+	copy(test_gpu_surface_pixels[marker_off0:marker_off0 + 4], []u8{0x44, 0x55, 0x66, 0xFF})
+
+	// Dynamic resize to 32x24 (3072 B/frame -> fits in 4096 aligned backing):
+	// sets VIRTIO_GPU_EVENT_DISPLAY, increments config_generation, asserts config IRQ,
+	// preserves present_generation, and preserves intersection pixels (no black flash).
+	testing.expect_value(t, virtio_gpu_set_scanout_size(&bus.gpu, 32, 24), Gui_Surface_Refusal.None)
+	testing.expect_value(t, bus.gpu.surface.width, u32(32))
+	testing.expect_value(t, bus.gpu.surface.height, u32(24))
+	testing.expect_value(t, bus.gpu.surface.present_generation, u64(7))
+	testing.expect_value(t, bus.gpu.surface.frames_presented, u64(7))
+	marker_off1, marker_ok1 := gui_surface_pixel_offset(&bus.gpu.surface, 5, 4, false)
+	testing.expect(t, marker_ok1)
+	testing.expect_value(t, test_gpu_surface_pixels[marker_off1 + 0], u8(0x44))
+	testing.expect_value(t, test_gpu_surface_pixels[marker_off1 + 1], u8(0x55))
+	testing.expect_value(t, test_gpu_surface_pixels[marker_off1 + 2], u8(0x66))
+
+	ev1, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
+	gen1, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Configuration_Generation), 4)
+	irq1, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Status), 4)
+	testing.expect_value(t, ev1, vgpu.EVENT_DISPLAY)
+	testing.expect_value(t, gen1, u32(1))
+	testing.expect(t, (irq1 & guest_os.VIRTIO_INTERRUPT_CONFIGURATION) != 0)
+	testing.expect(t, mmio_transport_irq_pending(&bus.gpu.transport))
+
+	// Guest acknowledges config IRQ and clears VIRTIO_GPU_EVENT_DISPLAY.
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Acknowledge), guest_os.VIRTIO_INTERRUPT_CONFIGURATION)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_CLEAR, vgpu.EVENT_DISPLAY)
+	ev2, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_EVENTS_READ, 4)
+	irq2, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Interrupt_Status), 4)
+	testing.expect_value(t, ev2, u32(0))
+	testing.expect_value(t, irq2, u32(0))
+
+	// Guest issues GET_DISPLAY_INFO and receives updated 32x24 scanout 0 geometry.
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Get_Display_Info))
+	test_vq_set_desc(ram, DESC, 0, REQ, vgpu.CTRL_HEADER_SIZE, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+	test_vq_set_desc(ram, DESC, 1, RESP, vgpu.RESP_DISPLAY_INFO_SIZE, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, AVAIL, 16, 0)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP)), u32(vgpu.Command_Type.Response_Ok_Display_Info))
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP) + 24 + 8), u32(32))
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP) + 24 + 12), u32(24))
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP) + 24 + 16), u32(1))
+
+	// Shrink scanout to 10x8: config_generation bumps to 2 and an in-flight
+	// Resource_Flush for the previous 32x24 rect clamps cleanly without error.
+	testing.expect_value(t, virtio_gpu_set_scanout_size(&bus.gpu, 10, 8), Gui_Surface_Refusal.None)
+	gen2, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Configuration_Generation), 4)
+	testing.expect_value(t, gen2, u32(2))
+
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Create_2D))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, u32(vgpu.Pixel_Format.B8G8R8A8_Unorm))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 32)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 24)
+	test_vq_set_desc(ram, DESC, 0, REQ, vgpu.RESOURCE_CREATE_2D_SIZE, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+	test_vq_set_desc(ram, DESC, 1, RESP, vgpu.CTRL_HEADER_SIZE, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, AVAIL, 16, 0)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP)), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Set_Scanout))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 0)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 44, 1)
+	test_vq_set_desc(ram, DESC, 0, REQ, vgpu.SET_SCANOUT_SIZE, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+	test_vq_set_desc(ram, DESC, 1, RESP, vgpu.CTRL_HEADER_SIZE, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, AVAIL, 16, 0)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP)), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Flush))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 0)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, 0)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 32)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 24)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 1)
+	test_vq_set_desc(ram, DESC, 0, REQ, vgpu.RESOURCE_FLUSH_SIZE, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+	test_vq_set_desc(ram, DESC, 1, RESP, vgpu.CTRL_HEADER_SIZE, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, AVAIL, 16, 0)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP)), u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, bus.gpu.surface.present_generation, u64(8))
+	testing.expect_value(t, bus.gpu.last_present_damage.width, u32(10))
+	testing.expect_value(t, bus.gpu.last_present_damage.height, u32(8))
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -1198,6 +1329,7 @@ run_linux_tests :: proc() -> int {
 	virtio_blk_mmio_read_write_flush_and_bounds(&t)
 	virtio_net_mmio_tx_rx_frames_and_headers(&t)
 	virtio_gpu_2d_lifecycle_and_gui_surface_pixels(&t)
+	virtio_gpu_dynamic_scanout_resize_and_config_irq(&t)
 	vt_bridge_renders_ansi_colors_cursor_alt_screen_and_resize(&t)
 	gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu(&t)
 	desktop_entries_parser_catalog_and_field_code_stripping(&t)

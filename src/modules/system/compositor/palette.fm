@@ -784,13 +784,24 @@ palette_act_names_take :: proc "contextless" (client: ^Client, record: ring.Reco
 		return
 	}
 	client.act_names = set
-	if ok && is_unlock_client(client) {
-		for i in 0 ..< set.count {
-			switch set.hashes[i] {
-			case UNLOCK_SESSION_FLOATING_HASH:
-				tiling_session_mode_apply(true)
-			case UNLOCK_SESSION_I3_HASH:
-				tiling_session_mode_apply(false)
+	if ok {
+		if is_unlock_client(client) {
+			for i in 0 ..< set.count {
+				switch set.hashes[i] {
+				case UNLOCK_SESSION_FLOATING_HASH:
+					tiling_session_mode_apply(true)
+				case UNLOCK_SESSION_I3_HASH:
+					tiling_session_mode_apply(false)
+				}
+			}
+		} else {
+			for i in 0 ..< set.count {
+				switch set.hashes[i] {
+				case WINDOW_HINT_CSD_HASH:
+					tiling_client_apply_csd(client)
+				case WINDOW_HINT_FLOATING_HASH:
+					tiling_client_apply_floating(client)
+				}
 			}
 		}
 	}
@@ -1470,6 +1481,7 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 	case .Module:
 		if number < len(bar.names) {
 			packed := system.name_pack(bar.names[number])
+			tiling_user_requested_console()
 			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 			system.log_fact(.Info, Palette_Starts{entry = entry_field(name_text)})
 		}

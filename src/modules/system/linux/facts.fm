@@ -124,3 +124,12 @@ Step_Failed :: struct {
 	status_word: call_outcome.Call_Outcome_Word,
 	step:        [40]u8,
 }
+
+// The composited Linux GUI window resized and updated the VirtIO-GPU scanout.
+@(log_fact = "linux: gpu scanout resized to {width}x{height} (generation {generation}, refusal {refusal})")
+Gpu_Scanout_Resized :: struct {
+	width:      u64,
+	height:     u64,
+	generation: u64,
+	refusal:    u64,
+}

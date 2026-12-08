@@ -263,6 +263,7 @@ menu_choice_do :: proc "contextless" (from_keys: bool) -> bool {
 	}
 	if menu_open == .Start && menu_line >= 0 && menu_line < bar.shown_count(bar_layout) {
 		packed := system.name_pack(bar.names[menu_line])
+		tiling_user_requested_console()
 		system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
 	}
 	if menu_open == .Windows && menu_line >= 0 && menu_line < windows_menu_row_count {
