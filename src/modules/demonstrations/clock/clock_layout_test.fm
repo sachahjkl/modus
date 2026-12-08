@@ -46,8 +46,11 @@ clock_layout_refuses_bad_sizes :: proc() -> int {
 
 @(private = "file")
 clock_layouts_do_not_overlap :: proc() -> int {
-	sizes := [3][2]int{
+	sizes := [6][2]int{
 		{LEAST_WIDTH, LEAST_HEIGHT},
+		{320, 696},
+		{508, 348},
+		{636, 672},
 		{WIDTH, HEIGHT},
 		{LARGEST_WIDTH, LARGEST_HEIGHT},
 	}

@@ -19,12 +19,12 @@
 // **Grants**: **Terminal**, the console of the guest; **Store**, the private
 // store `linux` with the objects `kernel` and `initial_archive`.
 //
-// **What a reader sees**: a terminal window with the status line "Linux
-// starts", then a shell. On the log: "linux: boots the kernel of ...", one
-// line "linux: guest: <line>" for each line of the kernel log, one line
-// "linux: shell: <line>" for each line of the shell, and at the end
-// "linux: the guest halted after N exits: the process ends" when the guest
-// runs `poweroff`.
+// **What a reader sees**: a terminal window with the single status line
+// "Starting Modus Linux...", then a clean interactive shell. On the log:
+// "linux: boots the kernel of ...", one line "linux: guest: <line>" for each
+// line of the kernel log, one line "linux: shell: <line>" for each line of
+// the shell, and at the end "linux: the guest halted after N exits: the
+// process ends" when the guest runs `poweroff`.
 #module linux_shell
 
 #import "modus:contract/call_outcome"
@@ -189,7 +189,7 @@ input_forward :: proc "contextless" () {
 window_resize :: proc "contextless" (columns, rows: int) {
 	wraps := guest_os.console_line_set_columns(&console, min(columns, guest_os.CONSOLE_LINE_BYTES))
 	sized := vt_bridge_resize(&vt_bridge, &machine, columns, rows)
-	if started && session.terminal_attached {
+	if session.terminal_attached {
 		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
 	}
 	system.log_fact(.Info, Window_Resized{columns = u64(columns), rows = u64(rows), taken = wraps && sized ? 1 : 0})
@@ -221,6 +221,7 @@ console_drain :: proc "contextless" () {
 		}
 		if !started {
 			started = true
+			vt_bridge_clear_boot_status(&vt_bridge)
 			if session.terminal_attached {
 				terminal.status(&output, "", 0, 0)
 			}
@@ -234,7 +235,7 @@ console_drain :: proc "contextless" () {
 			}
 		}
 	}
-	if started && session.terminal_attached && vt_bridge_needs_render(&vt_bridge) {
+	if session.terminal_attached && vt_bridge_needs_render(&vt_bridge) {
 		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
 	}
 }
@@ -443,10 +444,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		step_failed(map_status, step)
 	}
 
-	// The status line says what a principal waits for, until the guest
-	// waits for its first key.
+	// Show a single clean status line in ghostty_vt while the guest boots,
+	// without terminal progress counters ("0 of 1"), until hvc0 prints.
 	if session.terminal_attached {
-		terminal.status(&output, "Linux starts", 0, 1)
+		terminal.status(&output, "", 0, 0)
+		vt_bridge_show_boot_status(&vt_bridge)
+		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
 	}
 	for {
 		input_forward()

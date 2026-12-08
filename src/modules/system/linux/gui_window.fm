@@ -154,12 +154,24 @@ gui_input_translate_display_event :: proc "contextless" (
 Linux_Gui_Window :: struct {
 	opened:               bool,
 	close_requested:      bool,
+	needs_full_redraw:    bool,
 	window:               display.Window,
 	presented_generation: u64,
 	frames_presented:     u64,
 	last_damage:          Gui_Damage_Rect,
 	prev_buttons:         u32,
 	input:                Linux_Gui_Input_Queue,
+}
+
+// gui_window_size_limits returns the resizable tile bounds for the Linux GUI
+// window so the compositor tiles and resizes it like any standard i3 tile.
+gui_window_size_limits :: proc "contextless" () -> display.Size_Limits {
+	return {
+		least_width    = display.RESIZABLE_LEAST_WIDTH,
+		least_height   = display.RESIZABLE_LEAST_HEIGHT,
+		largest_width  = display.SURFACE_LIMIT,
+		largest_height = display.SURFACE_LIMIT,
+	}
 }
 
 // gui_window_blit_damage copies only the clamped dirty damage rectangle from
@@ -209,17 +221,19 @@ gui_window_blit_damage :: proc "contextless" (
 }
 
 // gui_window_should_present reports whether gpu has an active scanout 0 with a
-// newly flushed frame that win has not yet presented to the compositor.
+// newly flushed frame (or a pending post-resize redraw) that win has not yet
+// presented to the compositor.
 gui_window_should_present :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linux_Virtio_Gpu) -> bool {
 	if win == nil || gpu == nil || !gpu.enabled || gpu.scanout_resource_id == 0 || !gpu.surface.initialized {
 		return false
 	}
-	return gpu.surface.present_generation > win.presented_generation
+	return gpu.surface.present_generation > win.presented_generation || win.needs_full_redraw
 }
 
-// gui_window_present_from_gpu lazily opens the titled composited window
-// ("Modus Linux") on first scanout flush, blits the dirty damage rectangle into
-// the window canvas, and commits the damaged rect to the compositor.
+// gui_window_present_from_gpu lazily opens the titled, resizable composited
+// window ("Modus Linux") on first scanout flush, blits the tile-clamped dirty
+// damage rectangle into the window canvas, and commits the damaged rect to the
+// compositor (never fullscreen).
 gui_window_present_from_gpu :: proc "contextless" (
 	win: ^Linux_Gui_Window,
 	ctx: ^system.Context,
@@ -232,24 +246,35 @@ gui_window_present_from_gpu :: proc "contextless" (
 		if ctx == nil || ctx.handles[system.GRANT_DISPLAY] == 0 {
 			return false
 		}
-		opened_win, ok := display.open(ctx, int(gpu.surface.width), int(gpu.surface.height), LINUX_GUI_WINDOW_TITLE)
+		limits := gui_window_size_limits()
+		open_w := clamp(int(gpu.surface.width), limits.least_width, limits.largest_width)
+		open_h := clamp(int(gpu.surface.height), limits.least_height, limits.largest_height)
+		opened_win, ok := display.open(ctx, open_w, open_h, LINUX_GUI_WINDOW_TITLE)
 		if !ok {
 			return false
 		}
 		win.window = opened_win
 		win.opened = true
+		win.needs_full_redraw = true
+		_, _ = display.resizable_set(&win.window, limits)
 	}
 	if !display.canvas_free(&win.window) {
 		return false
 	}
 
-	// First two frames initialize both double-buffered compositor pictures.
+	// First two frames and post-resize redraws initialize both double-buffered
+	// compositor pictures across the visible tile bounds.
 	damage := gpu.last_present_damage
-	if win.frames_presented < 2 || damage.width == 0 || damage.height == 0 {
+	if win.needs_full_redraw || win.frames_presented < 2 || damage.width == 0 || damage.height == 0 {
 		damage = {x = 0, y = 0, width = gpu.surface.width, height = gpu.surface.height}
 	}
 	clamped, _, blitted := gui_window_blit_damage(win.window.canvas, &gpu.surface, gpu.surface_pixels, damage)
 	if !blitted {
+		// If an incremental damage rectangle lies completely outside a smaller
+		// tiled canvas, consume the generation instead of retrying forever.
+		if !win.needs_full_redraw && win.window.canvas.pixels != nil && win.window.canvas.width > 0 && win.window.canvas.height > 0 {
+			win.presented_generation = gpu.surface.present_generation
+		}
 		return false
 	}
 	if !display.present_rectangle(&win.window, int(clamped.x), int(clamped.y), int(clamped.width), int(clamped.height)) {
@@ -257,12 +282,14 @@ gui_window_present_from_gpu :: proc "contextless" (
 	}
 	win.presented_generation = gpu.surface.present_generation
 	win.frames_presented += 1
+	win.needs_full_redraw = false
 	win.last_damage = clamped
 	return true
 }
 
-// gui_window_poll_events drains compositor events from the Linux GUI window
-// into win.input for guest virtio-input / PS/2 delivery.
+// gui_window_poll_events drains compositor events from the Linux GUI window,
+// handling tile resize and close requests and translating input into win.input
+// for guest virtio-input / PS/2 delivery.
 gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window) -> (queued: int) {
 	if win == nil || !win.opened {
 		return 0
@@ -270,6 +297,14 @@ gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window) -> (queued
 	for ev in display.next_event(&win.window) {
 		if ev.kind == .Key && ev.pressed && ev.key_serial != 0 {
 			display.key_shown(&win.window, ev.key_serial)
+		} else if ev.kind == .Resized {
+			if display.surface_resize(&win.window, ev.width, ev.height) == .Succeeded {
+				win.needs_full_redraw = true
+				win.frames_presented = 0
+			}
+		} else if ev.kind == .Surface_Answer {
+			win.needs_full_redraw = true
+			win.frames_presented = 0
 		} else if ev.kind == .Close_Asked {
 			win.close_requested = true
 			display.unkept_changes_set(&win.window, false)

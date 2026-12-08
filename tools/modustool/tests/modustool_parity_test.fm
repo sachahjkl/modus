@@ -374,6 +374,99 @@ test_machine_cli_and_encoders :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, commands.read_u32_le(it, 32), u32(0xFFFF_FFFF))
 }
 
+test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// 1. OUTLINES v1 vector font encoder check.
+	fo, fo_ok := commands.encode_font_outlines_v1(arena)
+	testing.expect(t, fo_ok)
+	testing.expect(t, len(fo) > 900_000)
+	testing.expect(t, string(fo[0:8]) == "OUTLINES")
+	testing.expect_value(t, commands.read_u32_le(fo, 8), u32(1))
+	testing.expect_value(t, commands.read_u32_le(fo, 12), u32(5))
+	testing.expect_value(t, commands.read_u64_le(fo, 16), u64(len(fo)))
+
+	expected_fonts := [5]string{"b612", "b612_bold", "paper_mono", "paper_mono_semibold", "noto_sans"}
+	records_end := u64(commands.FONT_OUTLINES_HEADER_SIZE + 5 * commands.FONT_OUTLINES_RECORD_SIZE)
+	for want_name, idx in expected_fonts {
+		rec_off := commands.FONT_OUTLINES_HEADER_SIZE + idx * commands.FONT_OUTLINES_RECORD_SIZE
+		name_len := 0
+		for name_len < commands.FONT_OUTLINES_NAME_SIZE && fo[rec_off + name_len] != 0 {
+			name_len += 1
+		}
+		testing.expect_value(t, string(fo[rec_off : rec_off + name_len]), want_name)
+		f_off := commands.read_u64_le(fo, rec_off + 64)
+		f_size := commands.read_u64_le(fo, rec_off + 72)
+		testing.expect(t, f_off >= records_end && f_off % 8 == 0)
+		testing.expect(t, f_size > 0 && f_off + f_size <= u64(len(fo)))
+		got_hash := blake3.hash(fo[int(f_off) : int(f_off + f_size)])
+		hash_match := true
+		for h_i in 0 ..< 32 {
+			if fo[rec_off + 32 + h_i] != got_hash[h_i] {
+				hash_match = false
+				break
+			}
+		}
+		testing.expect(t, hash_match)
+	}
+
+	// 2. Data-driven sessions resource check.
+	sess, sess_ok := commands.read_sessions_resource(arena)
+	testing.expect(t, sess_ok)
+	sess_str := string(sess)
+	testing.expect(t, strings.contains(sess_str, "i3\ti3 (Tiling)\ttiling\n"))
+	testing.expect(t, strings.contains(sess_str, "floating\tModus Desktop\tfloating\n"))
+
+	// 3. IMGTREEF v2 empty tree when only reserved boot records exist.
+	dummy_sl := [4]u8{1, 2, 3, 4}
+	reserved_only := [2]commands.Boot_Image_File{
+		{name = "start_list", data = dummy_sl[:]},
+		{name = "rescue_list", data = dummy_sl[:]},
+	}
+	empty_tree, et_ok := commands.encode_image_tree_v2(arena, reserved_only[:])
+	testing.expect(t, et_ok)
+	testing.expect_value(t, len(empty_tree), 40)
+	testing.expect_value(t, commands.read_u32_le(empty_tree, 12), u32(1))
+	testing.expect_value(t, commands.read_u32_le(empty_tree, 16), u32(0))
+
+	// 4. IMGTREEF v2 desktop tree with font_outlines -> fonts/font_outlines and sessions -> sessions.
+	desk_res := collections.array_make(commands.Boot_Image_File, 0, memory.arena_allocator(arena))
+	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "start_list", data = dummy_sl[:]})
+	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "rescue_list", data = dummy_sl[:]})
+	testing.expect(t, commands.append_desktop_resources(arena, &desk_res))
+	desk_slice := collections.to_slice(&desk_res)
+	testing.expect_value(t, len(desk_slice), 4)
+	testing.expect_value(t, desk_slice[2].name, "font_outlines")
+	testing.expect_value(t, desk_slice[3].name, "sessions")
+
+	tree, tree_ok := commands.encode_image_tree_v2(arena, desk_slice)
+	testing.expect(t, tree_ok)
+	testing.expect(t, string(tree[0:8]) == "IMGTREEF")
+	testing.expect_value(t, commands.read_u32_le(tree, 8), u32(2))
+	testing.expect_value(t, commands.read_u32_le(tree, 12), u32(2)) // root + fonts
+	testing.expect_value(t, commands.read_u32_le(tree, 16), u32(3)) // fonts, sessions, font_outlines
+	// Root node: first_entry=0, entry_count=2, parent=0xFFFFFFFF.
+	testing.expect_value(t, commands.read_u32_le(tree, 24), u32(0))
+	testing.expect_value(t, commands.read_u32_le(tree, 28), u32(2))
+	testing.expect_value(t, commands.read_u32_le(tree, 32), u32(0xFFFF_FFFF))
+	// Fonts node (index 1): first_entry=2, entry_count=1, parent=0.
+	testing.expect_value(t, commands.read_u32_le(tree, 40), u32(2))
+	testing.expect_value(t, commands.read_u32_le(tree, 44), u32(1))
+	testing.expect_value(t, commands.read_u32_le(tree, 48), u32(0))
+	// Entry 0 (fonts): Tree targeting node 1.
+	e0 := 24 + 2 * 16
+	testing.expect_value(t, tree[e0 + 0], u8(2))
+	testing.expect_value(t, commands.read_u32_le(tree, e0 + 8), u32(1))
+	// Entry 1 (sessions): Object targeting resource index 3.
+	e1 := e0 + 56
+	testing.expect_value(t, tree[e1 + 0], u8(1))
+	testing.expect_value(t, commands.read_u32_le(tree, e1 + 8), u32(3))
+	testing.expect_value(t, commands.read_u64_le(tree, e1 + 16), u64(len(desk_slice[3].data)))
+	// Entry 2 (font_outlines): Object targeting resource index 2.
+	e2 := e1 + 56
+	testing.expect_value(t, tree[e2 + 0], u8(1))
+	testing.expect_value(t, commands.read_u32_le(tree, e2 + 8), u32(2))
+	testing.expect_value(t, commands.read_u64_le(tree, e2 + 16), u64(len(desk_slice[2].data)))
+}
+
 test_floor_spec_scanner :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Verify MODULE_BUDGET + wiring_derived scanning on real Modus system modules.
 	console_spec := commands.scan_module_floor_spec(arena, "src/modules/system/console", "console")
@@ -409,6 +502,7 @@ run_modustool_fm_all :: proc() -> int {
 	run_one_fm(&t, &arena, test_sdk_debug_object_v2)
 	run_one_fm(&t, &arena, test_cache_server_loopback_http)
 	run_one_fm(&t, &arena, test_machine_cli_and_encoders)
+	run_one_fm(&t, &arena, test_desktop_resources_and_image_tree)
 	run_one_fm(&t, &arena, test_floor_spec_scanner)
 	return t.failed
 }

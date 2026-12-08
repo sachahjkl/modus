@@ -250,12 +250,12 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	tiled_recs: [64]interface.Draw_Record
 	tiled_text: [256]u8
 	tiled_table := interface.Draw_Table{records = tiled_recs[:], text = tiled_text[:]}
-	frame_records(&tiled_table, &client, 10, 40, true, false, true, false)
+	frame_records(&tiled_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, true, false)
 
 	float_recs: [64]interface.Draw_Record
 	float_text: [256]u8
 	float_table := interface.Draw_Table{records = float_recs[:], text = float_text[:]}
-	frame_records(&float_table, &client, 10, 40, true, false, false, false)
+	frame_records(&float_table, &client, 10, 40, client.width, client.height, TITLE_HEIGHT, true, false, false, false)
 
 	// Pure i3 tiled frame: 5 rectangles (title fill + 4 borders) + 1 title text record = 6 records.
 	// Zero gradient records and only 1 text record (the title; no 'x' close button).
@@ -403,6 +403,57 @@ typed_dmenu_filtering_navigation_and_value :: proc(t: ^testing.T) {
 	testing.expect_value(t, dmenu_key(&s, display.KEY_ESCAPE, 0), Dmenu_Status.Cancelled)
 }
 
+@(test)
+tiling_strict_clipping_and_content_box :: proc(t: ^testing.T) {
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_screen := screen
+	saved_ready, saved_i3 := tiling_shell_ready, tiling_session_i3
+	saved_client := clients[0]
+	defer {
+		desktop_width, desktop_height = saved_w, saved_h
+		screen = saved_screen
+		tiling_shell_ready, tiling_session_i3 = saved_ready, saved_i3
+		clients[0] = saved_client
+	}
+	desktop_width, desktop_height = 1280, 720
+	screen.width, screen.height = 1280, 720
+	tiling_shell_init()
+	tiling_session_i3 = true
+
+	// Clamping to i3 work area stops any tile from overlapping the bottom 24 px i3bar.
+	work := tiling_i3_work_rect(1280, 720)
+	clamped := tiling_rect_clamp_to_work({-20, -10, 1400, 800}, work)
+	testing.expect_value(t, clamped, Tiling_Rect{0, 0, 1280, 720 - I3BAR_HEIGHT})
+
+	// A tiled window with an oversized surface is strictly clipped to its tile
+	// content box (subtracting 2 px borders and 22 px i3 title strip).
+	clients[0] = {}
+	clients[0].created = true
+	clients[0].width = 1100
+	clients[0].height = 900
+	clients[0].surface.width = 1100
+	clients[0].surface.height = 900
+	clients[0].tiling_rect = {0, 0, 640, 696}
+	tiling_controller_state.manager.window_present[0] = true
+	tiling_controller_state.manager.window_workspace[0] = 0
+	tiling_controller_state.manager.floating[0] = false
+	tiling_controller_state.manager.workspaces[0].mode = .Tiling
+
+	_, _, cx, cy, cw, ch, border, title_h := window_content_box(&clients[0])
+	testing.expect_value(t, border, BORDER)
+	testing.expect_value(t, title_h, TILING_TAB_HEIGHT)
+	testing.expect_value(t, cx, BORDER)
+	testing.expect_value(t, cy, TILING_TAB_HEIGHT)
+	testing.expect_value(t, cw, 640 - 2 * BORDER)
+	testing.expect_value(t, ch, 696 - TILING_TAB_HEIGHT - BORDER)
+
+	box := surface_screen_box(&clients[0])
+	testing.expect_value(t, box.left, screen_pixel_of(BORDER))
+	testing.expect_value(t, box.top, screen_pixel_of(TILING_TAB_HEIGHT))
+	testing.expect_value(t, box.right, screen_pixel_of(640 - BORDER))
+	testing.expect_value(t, box.bottom, min(screen.height, screen_pixel_of(696 - BORDER)))
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -414,5 +465,6 @@ run_tiling_test :: proc() -> int {
 	tiling_i3_work_area_and_bottom_i3bar(&state)
 	tiling_mod_r_resize_mode_and_mod_right_drag(&state)
 	typed_dmenu_filtering_navigation_and_value(&state)
+	tiling_strict_clipping_and_content_box(&state)
 	return state.failed
 }

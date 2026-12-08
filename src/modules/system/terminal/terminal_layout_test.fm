@@ -118,6 +118,14 @@ terminal_apply_surface_size_updates_grid_and_chrome :: proc() -> int {
 	if terminal_places.bottom_bar.y + terminal_places.bottom_bar.height != new_height do return 45
 	if terminal_places.bottom_bar.width != new_width do return 46
 	if hint_y <= old_height do return 47
+
+	// Narrow split tile below TERMINAL_WINDOW_BOUNDS.min_columns must still
+	// shrink columns strictly inside the tile width so zero characters overflow.
+	narrow_w := cw + 24 * CELL_WIDTH
+	narrow_h := ch + 10 * CELL_HEIGHT
+	if !terminal_apply_surface_size(narrow_w, narrow_h) do return 48
+	if columns * CELL_WIDTH > narrow_w - cw do return 49
+	if rows * CELL_HEIGHT > narrow_h - ch do return 50
 	return 0
 }
 

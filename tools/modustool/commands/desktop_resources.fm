@@ -1,0 +1,363 @@
+// Desktop boot-image resources: vector font outlines (`OUTLINES` v1),
+// data-driven session definitions (`sessions`), and canonical `IMGTREEF` v2
+// image-tree manifest encoding for Modus desktop boot images.
+#module commands
+
+#import "std:collections"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:strings"
+
+FONT_OUTLINES_RESOURCE_NAME :: "font_outlines"
+FONT_OUTLINES_HEADER_SIZE   :: 64
+FONT_OUTLINES_RECORD_SIZE   :: 80
+FONT_OUTLINES_NAME_SIZE     :: 32
+FONT_OUTLINES_ALIGNMENT     :: 8
+FONT_OUTLINES_DIR           :: "resources/fonts"
+
+SESSIONS_RESOURCE_NAME :: "sessions"
+SESSIONS_FILE_PATH     :: "resources/sessions"
+DEFAULT_SESSIONS_TEXT  :: "i3\ti3 (Tiling)\ttiling\nfloating\tModus Desktop\tfloating\n"
+
+// Ordered list of vector font subsets packed into `font_outlines` matching
+// `modus:text_rendering` (`b612`, `b612_bold`, `paper_mono`,
+// `paper_mono_semibold`, `noto_sans`).
+FONT_OUTLINES_FONTS := [5]string{
+	"b612",
+	"b612_bold",
+	"paper_mono",
+	"paper_mono_semibold",
+	"noto_sans",
+}
+
+// Encodes the canonical Modus `OUTLINES` v1 binary resource from the five
+// TrueType font subsets in `resources/fonts/`.
+encode_font_outlines_v1 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	names := FONT_OUTLINES_FONTS
+	font_data: [len(names)][]u8
+	font_offsets: [len(names)]int
+
+	place := FONT_OUTLINES_HEADER_SIZE + len(names) * FONT_OUTLINES_RECORD_SIZE
+	for name, i in names {
+		if len(name) == 0 || len(name) >= FONT_OUTLINES_NAME_SIZE do return nil, false
+		pb := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&pb, FONT_OUTLINES_DIR)
+		_ = sb_append_byte(&pb, '/')
+		_ = sb_append_str(&pb, name)
+		_ = sb_append_str(&pb, ".ttf")
+		data, rok := read_file_bytes(arena, strings.to_string(&pb))
+		if !rok || len(data) == 0 do return nil, false
+		font_data[i] = data
+		place = (place + FONT_OUTLINES_ALIGNMENT - 1) & ~int(FONT_OUTLINES_ALIGNMENT - 1)
+		font_offsets[i] = place
+		place += len(data)
+	}
+
+	total_size := place
+	buf, aok := memory.arena_allocate_bytes(arena, total_size, FONT_OUTLINES_ALIGNMENT)
+	if !aok do return nil, false
+	memory.bytes_zero(buf)
+
+	// Header (64 bytes): "OUTLINES", version=1, font_count, file_size, reserved[40].
+	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("OUTLINES"))
+	write_u32_le(buf, 8, 1)
+	write_u32_le(buf, 12, u32(len(names)))
+	write_u64_le(buf, 16, u64(total_size))
+
+	// Font_Record table (80 bytes each) + 8-byte aligned font payloads.
+	for name, i in names {
+		rec_off := FONT_OUTLINES_HEADER_SIZE + i * FONT_OUTLINES_RECORD_SIZE
+		nb := transmute([]u8)name
+		_ = memory.bytes_copy(buf[rec_off : rec_off + len(nb)], nb)
+		digest := blake3.hash(font_data[i])
+		for b_idx in 0 ..< 32 {
+			buf[rec_off + 32 + b_idx] = digest[b_idx]
+		}
+		write_u64_le(buf, rec_off + 64, u64(font_offsets[i]))
+		write_u64_le(buf, rec_off + 72, u64(len(font_data[i])))
+		_ = memory.bytes_copy(buf[font_offsets[i] : font_offsets[i] + len(font_data[i])], font_data[i])
+	}
+	return buf, true
+}
+
+// Loads the data-driven `sessions` resource from `resources/sessions`,
+// falling back to `DEFAULT_SESSIONS_TEXT` if the file is absent.
+read_sessions_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	if is_regular_file(SESSIONS_FILE_PATH) {
+		if data, rok := read_file_bytes(arena, SESSIONS_FILE_PATH); rok && len(data) > 0 {
+			return data, true
+		}
+	}
+	fallback := transmute([]u8)string(DEFAULT_SESSIONS_TEXT)
+	buf, aok := memory.arena_allocate_bytes(arena, len(fallback), 1)
+	if !aok do return nil, false
+	_ = memory.bytes_copy(buf, fallback)
+	return buf, true
+}
+
+// Appends `font_outlines` and `sessions` to `extra_res` for desktop boot images.
+append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
+	if arena == nil || extra_res == nil do return false
+	font_bytes, fok := encode_font_outlines_v1(arena)
+	if !fok do return false
+	sess_bytes, sok := read_sessions_resource(arena)
+	if !sok do return false
+	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
+	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
+	return true
+}
+
+// ============================================================================
+// Canonical `IMGTREEF` v2 Image Tree Manifest Encoder
+// ============================================================================
+
+@(private = "file")
+IMAGE_TREE_HEADER_SIZE :: 24
+@(private = "file")
+IMAGE_TREE_NODE_SIZE   :: 16
+@(private = "file")
+IMAGE_TREE_ENTRY_SIZE  :: 56
+@(private = "file")
+IMAGE_TREE_KIND_OBJECT :: u8(1)
+@(private = "file")
+IMAGE_TREE_KIND_TREE   :: u8(2)
+
+@(private = "file")
+image_tree_is_reserved_boot_record :: proc(name: string) -> bool {
+	switch name {
+	case "system_description", "system_description_signature",
+		"start_list", "rescue_list", "replacement_list",
+		"default_plan_values", "test_plan_values",
+		"measure_run", "modus_source", "image_tree":
+		return true
+	}
+	return false
+}
+
+// Maps a boot-image resource name to its canonical structured object path in
+// the image tree (matching `image_tree_pack.odin`).
+@(private = "file")
+image_tree_object_path_of :: proc(resource_name: string) -> (object_path: string, include: bool) {
+	if image_tree_is_reserved_boot_record(resource_name) do return "", false
+	switch resource_name {
+	case "pointers":
+		return "pointer_themes/posy", true
+	case "pointers_system":
+		return "pointer_themes/system", true
+	case FONT_OUTLINES_RESOURCE_NAME:
+		return "fonts/font_outlines", true
+	case "script_fonts_name":
+		return "fonts/script_fonts_name", true
+	case "manual_pages":
+		return "manual/pages", true
+	}
+	return resource_name, true
+}
+
+@(private = "file")
+Image_Tree_Draft_Entry :: struct {
+	kind:         u8,
+	name:         string,
+	target_index: u32, // Resource index for Object; draft node index for Tree.
+	size:         u64,
+	hash:         [32]u8,
+}
+
+@(private = "file")
+Image_Tree_Draft_Node :: struct {
+	parent_draft: int,
+	final_index:  u32,
+	entries:      collections.Array(Image_Tree_Draft_Entry),
+}
+
+@(private = "file")
+cmp_utf8_bytes :: proc(a, b: string) -> int {
+	n := len(a) if len(a) < len(b) else len(b)
+	for i in 0 ..< n {
+		if a[i] != b[i] {
+			return -1 if a[i] < b[i] else 1
+		}
+	}
+	if len(a) < len(b) do return -1
+	if len(a) > len(b) do return 1
+	return 0
+}
+
+@(private = "file")
+sort_draft_entries :: proc(entries: []Image_Tree_Draft_Entry) {
+	for i in 1 ..< len(entries) {
+		key := entries[i]
+		j := i - 1
+		for j >= 0 && cmp_utf8_bytes(entries[j].name, key.name) > 0 {
+			entries[j + 1] = entries[j]
+			j -= 1
+		}
+		entries[j + 1] = key
+	}
+}
+
+// Encodes a canonical Modus `IMGTREEF` v2 manifest covering all non-reserved
+// resources in `resources` (whose 0-based indices match the boot image's
+// resource table).
+encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File) -> (bytes: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	alloc := memory.arena_allocator(arena)
+
+	nodes := collections.array_make(Image_Tree_Draft_Node, 0, alloc)
+	root_node := Image_Tree_Draft_Node{
+		parent_draft = -1,
+		entries      = collections.array_make(Image_Tree_Draft_Entry, 0, alloc),
+	}
+	if collections.append(&nodes, root_node) != .None do return nil, false
+
+	// Insert every non-reserved resource into the draft tree.
+	for res, res_idx in resources {
+		obj_path, include := image_tree_object_path_of(res.name)
+		if !include || len(obj_path) == 0 do continue
+
+		segs, sok := split_by_byte(arena, obj_path, '/')
+		if !sok || len(segs) == 0 do return nil, false
+
+		cur_node := 0
+		for seg_i in 0 ..< len(segs) - 1 {
+			seg := segs[seg_i]
+			if len(seg) == 0 || len(seg) > 255 do return nil, false
+			// Find existing Tree entry in cur_node.
+			nslice := collections.to_slice(&nodes)
+			eslice := collections.to_slice(&nslice[cur_node].entries)
+			found_child := -1
+			for e in eslice {
+				if e.name == seg {
+					if e.kind != IMAGE_TREE_KIND_TREE do return nil, false
+					found_child = int(e.target_index)
+					break
+				}
+			}
+			if found_child >= 0 {
+				cur_node = found_child
+			} else {
+				new_idx := nodes.count
+				child := Image_Tree_Draft_Node{
+					parent_draft = cur_node,
+					entries      = collections.array_make(Image_Tree_Draft_Entry, 0, alloc),
+				}
+				if collections.append(&nodes, child) != .None do return nil, false
+				nslice = collections.to_slice(&nodes)
+				if collections.append(&nslice[cur_node].entries, Image_Tree_Draft_Entry{
+					kind         = IMAGE_TREE_KIND_TREE,
+					name         = seg,
+					target_index = u32(new_idx),
+				}) != .None do return nil, false
+				cur_node = new_idx
+			}
+		}
+
+		leaf_name := segs[len(segs) - 1]
+		if len(leaf_name) == 0 || len(leaf_name) > 255 do return nil, false
+		nslice := collections.to_slice(&nodes)
+		for e in collections.to_slice(&nslice[cur_node].entries) {
+			if e.name == leaf_name do return nil, false // Duplicate or path conflict.
+		}
+		if collections.append(&nslice[cur_node].entries, Image_Tree_Draft_Entry{
+			kind         = IMAGE_TREE_KIND_OBJECT,
+			name         = leaf_name,
+			target_index = u32(res_idx),
+			size         = u64(len(res.data)),
+			hash         = blake3.hash(res.data),
+		}) != .None do return nil, false
+	}
+
+	// Sort entries in every node by strict UTF-8 byte order.
+	nslice := collections.to_slice(&nodes)
+	for i in 0 ..< len(nslice) {
+		sort_draft_entries(collections.to_slice(&nslice[i].entries))
+	}
+
+	// Assign canonical pre-order node indices via DFS stack.
+	order := collections.array_make(int, 0, alloc)
+	stack := collections.array_make(int, 0, alloc)
+	if collections.append(&stack, 0) != .None do return nil, false
+	for stack.count > 0 {
+		s_slice := collections.to_slice(&stack)
+		draft_idx := s_slice[len(s_slice) - 1]
+		stack.count -= 1
+		nslice[draft_idx].final_index = u32(order.count)
+		if collections.append(&order, draft_idx) != .None do return nil, false
+		eslice := collections.to_slice(&nslice[draft_idx].entries)
+		// Push children in reverse so smallest name is visited first.
+		for k := len(eslice) - 1; k >= 0; k -= 1 {
+			if eslice[k].kind == IMAGE_TREE_KIND_TREE {
+				if collections.append(&stack, int(eslice[k].target_index)) != .None do return nil, false
+			}
+		}
+	}
+
+	order_slice := collections.to_slice(&order)
+	node_count := len(order_slice)
+	entry_count := 0
+	names_bytes := 0
+	for draft_idx in order_slice {
+		eslice := collections.to_slice(&nslice[draft_idx].entries)
+		entry_count += len(eslice)
+		for e in eslice {
+			names_bytes += len(e.name)
+		}
+	}
+
+	total_size := IMAGE_TREE_HEADER_SIZE + node_count * IMAGE_TREE_NODE_SIZE + entry_count * IMAGE_TREE_ENTRY_SIZE + names_bytes
+	buf, aok := memory.arena_allocate_bytes(arena, total_size, 8)
+	if !aok do return nil, false
+	memory.bytes_zero(buf)
+
+	// Header (24 bytes): "IMGTREEF", version=2, node_count, entry_count, names_bytes.
+	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("IMGTREEF"))
+	write_u32_le(buf, 8, 2)
+	write_u32_le(buf, 12, u32(node_count))
+	write_u32_le(buf, 16, u32(entry_count))
+	write_u32_le(buf, 20, u32(names_bytes))
+
+	entries_base := IMAGE_TREE_HEADER_SIZE + node_count * IMAGE_TREE_NODE_SIZE
+	names_base := entries_base + entry_count * IMAGE_TREE_ENTRY_SIZE
+	running_entry := u32(0)
+	running_name := u32(0)
+
+	for draft_idx, final_idx in order_slice {
+		eslice := collections.to_slice(&nslice[draft_idx].entries)
+		node_off := IMAGE_TREE_HEADER_SIZE + final_idx * IMAGE_TREE_NODE_SIZE
+		parent_final := u32(0xFFFF_FFFF)
+		if nslice[draft_idx].parent_draft >= 0 {
+			parent_final = nslice[nslice[draft_idx].parent_draft].final_index
+		}
+		write_u32_le(buf, node_off + 0, running_entry)
+		write_u32_le(buf, node_off + 4, u32(len(eslice)))
+		write_u32_le(buf, node_off + 8, parent_final)
+		write_u32_le(buf, node_off + 12, 0)
+
+		for e in eslice {
+			e_off := entries_base + int(running_entry) * IMAGE_TREE_ENTRY_SIZE
+			target := e.target_index
+			if e.kind == IMAGE_TREE_KIND_TREE {
+				target = nslice[int(e.target_index)].final_index
+			}
+			buf[e_off + 0] = e.kind
+			buf[e_off + 1] = u8(len(e.name))
+			// e_off + 2..4 reserved_u16 = 0
+			write_u32_le(buf, e_off + 4, running_name)
+			write_u32_le(buf, e_off + 8, target)
+			// e_off + 12..16 reserved_u32 = 0
+			write_u64_le(buf, e_off + 16, e.size)
+			if e.kind == IMAGE_TREE_KIND_OBJECT {
+				for h_idx in 0 ..< 32 {
+					buf[e_off + 24 + h_idx] = e.hash[h_idx]
+				}
+			}
+			_ = memory.bytes_copy(buf[names_base + int(running_name) : names_base + int(running_name) + len(e.name)], transmute([]u8)e.name)
+			running_name += u32(len(e.name))
+			running_entry += 1
+		}
+	}
+
+	return buf, true
+}

@@ -180,6 +180,35 @@ tiling_refit_after_answer :: proc "contextless" (client: ^Client) {
 	layout_commands_apply(&cmds)
 }
 
+// tiling_refit_client re-applies the active workspace layout for client after
+// it declares itself resizable, ensuring an immediate Resized event with exact
+// tile content dimensions.
+tiling_refit_client :: proc "contextless" (client: ^Client) {
+	if !tiling_shell_ready || client == nil {
+		return
+	}
+	if window_waits_for_answer(client) {
+		client.tiling_refit_due = true
+		return
+	}
+	cmds: Layout_Command_List
+	tiling_controller_emit_workspace_layout(&tiling_controller_state, client.workspace_index, &cmds)
+	layout_commands_apply(&cmds)
+}
+
+// tiling_rect_clamp_to_work strictly intersects rect with work so a tile can
+// never spill outside the screen work area or overlap i3bar.
+tiling_rect_clamp_to_work :: proc "contextless" (rect, work: Tiling_Rect) -> Tiling_Rect {
+	if work.width <= 0 || work.height <= 0 {
+		return rect
+	}
+	left := max(rect.x, work.x)
+	top := max(rect.y, work.y)
+	right := min(rect.x + max(0, rect.width), work.x + work.width)
+	bottom := min(rect.y + max(0, rect.height), work.y + work.height)
+	return {left, top, max(0, right - left), max(0, bottom - top)}
+}
+
 // tiling_window_is_tiled reports whether client index is currently tiled on its workspace.
 tiling_window_is_tiled :: proc "contextless" (index: int) -> bool {
 	if !tiling_shell_ready {
@@ -270,20 +299,30 @@ layout_commands_apply :: proc "contextless" (cmds: ^Layout_Command_List) {
 		case .Set_Window_Rect:
 			if cmd.window >= 0 && cmd.window < CLIENT_CAPACITY && clients[cmd.window].created {
 				client := &clients[cmd.window]
-				if cmd.rect.width > 0 && cmd.rect.height > 0 {
+				rect := cmd.rect
+				if tiling_session_is_i3() {
+					rect = tiling_rect_clamp_to_work(rect, tiling_work_rect())
+				}
+				if rect.width > 0 && rect.height > 0 {
+					rect_changed := client.tiling_rect != rect
+					if rect_changed {
+						damage_window(client)
+						client.tiling_rect = rect
+						damage_window(client)
+					}
 					outer_w, outer_h := window_outer_size(client)
-					if client.x != cmd.rect.x || client.y != cmd.rect.y || outer_w != cmd.rect.width || outer_h != cmd.rect.height {
+					if client.x != rect.x || client.y != rect.y || outer_w != rect.width || outer_h != rect.height {
 						client.maximized = false
 						client.snap_zone = .Floating
 						client.bar_refit_due = false
 						if window_waits_for_answer(client) {
 							damage_window(client)
-							client.x, client.y = cmd.rect.x, cmd.rect.y
+							client.x, client.y = rect.x, rect.y
 							client.tiling_refit_due = true
 							damage_window(client)
 						} else {
 							client.tiling_refit_due = false
-							window_frame_take(client, cmd.rect.x, cmd.rect.y, cmd.rect.width, cmd.rect.height)
+							window_frame_take(client, rect.x, rect.y, rect.width, rect.height)
 						}
 					}
 				}

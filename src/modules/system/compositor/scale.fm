@@ -85,10 +85,31 @@ desktop_size_follow_screen :: proc "contextless" (zones: bool) {
 }
 
 // interior_screen_box gives the box of the screen of the logical interior
-// of a window: the room of its surface. The compositor copies the surface
-// from its corner and cuts it to this box.
+// of a window: the room of its surface, strictly clamped to the screen work
+// area in i3 mode (and always to the screen bounds). The compositor copies
+// the surface at 1:1 scale from its corner and crops it strictly to this box.
 interior_screen_box :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
-	return bar.screen_box_of({client.x + BORDER, client.y + TITLE_HEIGHT, client.x + BORDER + client.width, client.y + TITLE_HEIGHT + client.height}, scale)
+	_, _, content_x, content_y, content_w, content_h, _, _ := window_content_box(client)
+	box := bar.screen_box_of({content_x, content_y, content_x + content_w, content_y + content_h}, scale)
+	clip_left := 0
+	clip_top := 0
+	clip_right := screen.width
+	clip_bottom := screen.height
+	if tiling_session_is_i3() && system.name_of(client.title[:]) != "unlock" {
+		work := tiling_i3_work_rect(desktop_width, desktop_height)
+		clip_left = max(0, screen_pixel_of(work.x))
+		clip_top = max(0, screen_pixel_of(work.y))
+		clip_right = min(screen.width, screen_pixel_of(work.x + work.width))
+		clip_bottom = min(screen.height, screen_pixel_of(work.y + work.height))
+	}
+	left := max(box.left, clip_left)
+	top := max(box.top, clip_top)
+	right := min(box.right, clip_right)
+	bottom := min(box.bottom, clip_bottom)
+	if right <= left || bottom <= top {
+		return {left, top, left, top}
+	}
+	return {left, top, right, bottom}
 }
 
 // The count of the windows that declined the scale in force, as the last
@@ -197,7 +218,7 @@ window_fit_target :: proc "contextless" (client: ^Client) -> (x, y, width, heigh
 		}
 	}
 	wanted_width, wanted_height = width, height
-	work_box := bar.work_box(bar_layout)
+	work_box := desktop_work_box()
 	work := bar.Work_Box{left = work_box.x, top = work_box.y, width = work_box.width, height = work_box.height}
 	fitted_x, fitted_y: int
 	fitted_x, fitted_y, width, height = bar.window_fit({x = x, y = y, width = width, height = height, chrome_width = chrome_width, chrome_height = chrome_height}, work)
@@ -275,12 +296,19 @@ window_frame_inner :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
 }
 
 // surface_screen_box gives the part of the screen that the surface of a
-// window covers: copied pixel for pixel from the corner of the interior,
-// cut to the interior. A surface of an older scale, larger than the
-// interior, covers no frame and no other window. The frame is drawn from
-// the logical place of the window; its borders reach under the interior by
-// one logical pixel, so the rounding of the corner leaves no gap.
+// window covers: copied pixel for pixel (1:1) from the corner of the interior,
+// strictly cropped to the assigned tile content box and screen work area.
 surface_screen_box :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
+	_, _, content_x, content_y, _, _, _, _ := window_content_box(client)
+	origin_x := screen_pixel_of(content_x)
+	origin_y := screen_pixel_of(content_y)
 	interior := interior_screen_box(client)
-	return bar.surface_clip(interior.left, interior.top, client.surface.width, client.surface.height, interior)
+	left := max(origin_x, interior.left)
+	top := max(origin_y, interior.top)
+	right := min(origin_x + client.surface.width, interior.right)
+	bottom := min(origin_y + client.surface.height, interior.bottom)
+	if right <= left || bottom <= top {
+		return {left, top, left, top}
+	}
+	return {left, top, right, bottom}
 }

@@ -351,6 +351,7 @@ Client :: struct {
 	workspace_index:  int,
 	tiling_hidden:    bool,
 	tiling_refit_due: bool,
+	tiling_rect:      Tiling_Rect,
 	maximized:       bool,
 	// Explicit snap zone of the window (cleared on drag, resize, or unmaximize)
 	// so cell-quantized windows keep their zone across bar moves.
@@ -524,6 +525,8 @@ damage_rectangle_add :: proc "contextless" (x, y, width, height: int) -> bool {
 // damage_window records the rectangle of a window.
 damage_window :: proc "contextless" (client: ^Client) {
 	if client.created {
+		win_x, win_y, _, _, content_w, content_h, border, title_h := window_content_box(client)
+		damage_add(win_x, win_y, content_w + 2 * border, content_h + title_h + border)
 		damage_add(client.x, client.y, client.width + 2 * BORDER, client.height + TITLE_HEIGHT + BORDER)
 	}
 }
@@ -1570,6 +1573,7 @@ window_left_tell :: proc "contextless" () {
 // made it, with no window: so a failed open leaves no window behind, and
 // the next Surface_Create of the process makes one again.
 window_unmade :: proc "contextless" (index: int) {
+	was_unlock := system.name_of(clients[index].title[:]) == "unlock"
 	window_leave(index)
 	client := &clients[index]
 	kept := Client {
@@ -1584,6 +1588,9 @@ window_unmade :: proc "contextless" (index: int) {
 	}
 	client^ = kept
 	window_left_tell()
+	if was_unlock {
+		damage_whole_screen()
+	}
 }
 
 surface_create :: proc "contextless" (index: int, record: ring.Record) {
@@ -1664,14 +1671,23 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	// window has the nickname that the root service gave.
 	client.title = client.from_disk ? client.nickname : system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
 	client.icon = bar.icon_of(system.name_of(client.title[:]))
-	// A free place of the work area, or a cascade place that covers no title
-	// (src/md/features/window_placement.md). A window larger than the work
-	// area keeps its close button on the screen.
-	frame := window_frame_of(client)
-	if x, y, found := bar.new_window_free_place(desktop_work_box(), shown_window_boxes(index), frame.outer_width, client.height + frame.title_height + frame.border, frame.title_height); found {
-		client.x, client.y = x, y
+	is_unlock := system.name_of(client.title[:]) == "unlock"
+	if is_unlock {
+		// Render the unlock login manager as a centered borderless card over
+		// the full-screen dark backdrop.
+		client.decoration = .Client
+		client.x = max(0, (desktop_width - client.width) / 2)
+		client.y = max(0, (desktop_height - client.height) / 2)
 	} else {
-		client.x, client.y = bar.new_window_place(bar.CASCADE_X, bar.CASCADE_Y, frame, client.height, desktop_work_box())
+		// A free place of the work area, or a cascade place that covers no title
+		// (src/md/features/window_placement.md). A window larger than the work
+		// area keeps its close button on the screen.
+		frame := window_frame_of(client)
+		if x, y, found := bar.new_window_free_place(desktop_work_box(), shown_window_boxes(index), frame.outer_width, client.height + frame.title_height + frame.border, frame.title_height); found {
+			client.x, client.y = x, y
+		} else {
+			client.x, client.y = bar.new_window_place(bar.CASCADE_X, bar.CASCADE_Y, frame, client.height, desktop_work_box())
+		}
 	}
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
@@ -1680,7 +1696,11 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	order_count += 1
 	opened[opened_count] = index
 	opened_count += 1
-	damage_window(client)
+	if is_unlock {
+		damage_whole_screen()
+	} else {
+		damage_window(client)
+	}
 	system.log_fact(.Info, Surface_Made{window = window_field(client.title[:]), width = u64(client.width), height = u64(client.height), x = u64(client.x), y = u64(client.y)})
 	// The take of the window, by the display contract: the window writes
 	// the fact of the contract when it reads it.
@@ -2111,13 +2131,66 @@ title_button_at :: proc "contextless" (client: ^Client, px, py: int) -> bar.Titl
 	return bar.title_button_hit(buttons, client.y, TITLE_HEIGHT, CLOSE_SIZE, TITLE_CTRL_PITCH, px, py)
 }
 
+// window_title_height_of returns the title strip height for client:
+// 0 for client-decorated windows, TILING_TAB_HEIGHT (22 px) for tiled i3
+// windows, and TITLE_HEIGHT (24 px) for floating windows.
+window_title_height_of :: proc "contextless" (client: ^Client) -> int {
+	if client == nil || client.decoration == .Client {
+		return 0
+	}
+	if tiling_window_is_tiled_client(client) {
+		return TILING_TAB_HEIGHT
+	}
+	return TITLE_HEIGHT
+}
+
+// window_content_box returns the outer origin (win_x, win_y), logical content
+// box (content_x, content_y, content_w, content_h), and chrome metrics (border,
+// title_h) for client. Tiled windows use their assigned tile rect so neither
+// chrome nor surface can overflow the tile.
+window_content_box :: proc "contextless" (client: ^Client) -> (win_x, win_y, content_x, content_y, content_w, content_h, border, title_h: int) {
+	if client == nil {
+		return
+	}
+	border = client.decoration == .Client ? 0 : BORDER
+	title_h = window_title_height_of(client)
+	if tiling_window_is_tiled_client(client) && client.tiling_rect.width > 0 && client.tiling_rect.height > 0 {
+		win_x = client.tiling_rect.x
+		win_y = client.tiling_rect.y
+		content_x = win_x + border
+		content_y = win_y + title_h
+		content_w = max(0, client.tiling_rect.width - 2 * border)
+		content_h = max(0, client.tiling_rect.height - title_h - border)
+		return
+	}
+	win_x = client.x
+	win_y = client.y
+	content_x = win_x + border
+	content_y = win_y + title_h
+	content_w = max(0, client.width)
+	content_h = max(0, client.height)
+	return
+}
+
+// unlock_window_active reports whether the modal unlock Login Manager window
+// is currently open and visible.
+unlock_window_active :: proc "contextless" () -> bool {
+	for position in 0 ..< order_count {
+		client := &clients[order[position]]
+		if window_shown(client) && system.name_of(client.title[:]) == "unlock" {
+			return true
+		}
+	}
+	return false
+}
+
 // window_outer_size gives the size of a window with its frame: the surface
 // alone for a window that draws its own frame.
 window_outer_size :: proc "contextless" (client: ^Client) -> (width, height: int) {
 	if client.decoration == .Client {
 		return client.width, client.height
 	}
-	return client.width + 2 * BORDER, client.height + TITLE_HEIGHT + BORDER
+	return client.width + 2 * BORDER, client.height + window_title_height_of(client) + BORDER
 }
 
 // window_position_at gives the place in the order of the top window whose
@@ -2129,8 +2202,8 @@ window_position_at :: proc "contextless" (x, y: int) -> int {
 		if !window_shown(client) {
 			continue
 		}
-		width, height := window_outer_size(client)
-		if inside(x, y, client.x, client.y, width, height) {
+		win_x, win_y, _, _, content_w, content_h, border, title_h := window_content_box(client)
+		if inside(x, y, win_x, win_y, content_w + 2 * border, content_h + title_h + border) {
 			return position
 		}
 	}
@@ -2140,9 +2213,12 @@ window_position_at :: proc "contextless" (x, y: int) -> int {
 // surface_point gives the place of (x, y) on the surface of a window, and
 // says if it is on the surface: the place that the process receives.
 surface_point :: proc "contextless" (client: ^Client, x, y: int) -> (surface_x, surface_y: int, on_surface: bool) {
-	surface_x = x - client.x - BORDER
-	surface_y = y - client.y - TITLE_HEIGHT
-	return surface_x, surface_y, inside(surface_x, surface_y, 0, 0, client.width, client.height)
+	_, _, content_x, content_y, content_w, content_h, _, _ := window_content_box(client)
+	surface_x = x - content_x
+	surface_y = y - content_y
+	hit_w := min(client.width, content_w)
+	hit_h := min(client.height, content_h)
+	return surface_x, surface_y, inside(surface_x, surface_y, 0, 0, hit_w, hit_h)
 }
 
 // pointer_leaves_front tells the process of the window in front that the
@@ -2345,8 +2421,8 @@ rectangles_of_areas :: proc "contextless" (areas: []Rectangle, rectangles: []int
 // line, the borders, the title, the close button (docs/DESIGN.md, section
 // 9). By hand the same frame of 800 x 600 took 8.5 us, as 9 records 8.9 us
 // (one measure run, docs/INTERFACE.md, section 12).
-frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y: int, focus, pointer_over: bool, tiled := false, focused_inactive := false) {
-	outer_width := client.width + 2 * BORDER
+frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y, content_w, content_h, title_h: int, focus, pointer_over: bool, tiled := false, focused_inactive := false) {
+	outer_width := content_w + 2 * BORDER
 	start := graphics.Color(focus ? graphics.colors.title : graphics.colors.title_quiet)
 	end := graphics.Color(focus ? graphics.colors.title_end : graphics.colors.title_quiet_end)
 	// The title and the borders reach one logical pixel under the surface
@@ -2354,11 +2430,11 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	// surface is copied at the pixel of the screen of its own corner, which
 	// rounds on its own, and is drawn over them, so no pixel of the
 	// background shows between the frame and the surface.
-	parts := bar.frame_parts(x, y, client.width, client.height, BORDER, TITLE_HEIGHT)
+	parts := bar.frame_parts(x, y, content_w, content_h, BORDER, title_h)
 	title_part, bottom_part, left_part, right_part := parts[0], parts[1], parts[2], parts[3]
 	title_text_color := focus ? graphics.COLOR_WHITE : graphics.colors.dim
 	if tiled {
-		// Pure i3 chrome: 2 px border + sleek buttonless title strip, zero min/max/close buttons.
+		// Pure i3 chrome: 2 px border + sleek 22 px buttonless title strip, zero min/max/close buttons.
 		// focused: #285577 fill / #4c7899 border / #ffffff text;
 		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
 		// unfocused: #222222 fill / #333333 border / #888888 text.
@@ -2372,7 +2448,7 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 		interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, border_col)
 		title_room := max(0, outer_width - 2 * TILING_BORDER_WIDTH - 12)
 		title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), title_room)
-		interface.draw_text(table, x + TILING_BORDER_WIDTH + 6, y + (TITLE_HEIGHT - graphics.CELL_HEIGHT) / 2, title, title_text_color, interface.FONT_INTERFACE)
+		interface.draw_text(table, x + TILING_BORDER_WIDTH + 6, y + max(0, (title_h - graphics.CELL_HEIGHT) / 2), title, title_text_color, interface.FONT_INTERFACE)
 		return
 	}
 	interface.draw_horizontal_gradient(table, title_part.left, title_part.top, title_part.right - title_part.left, 1, graphics.shade(start, 125), graphics.shade(end, 125))
@@ -2760,57 +2836,91 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	screen_table = {records = screen_records[:], text = screen_text[:], interface_font = interface_font}
 	table := &screen_table
 	pointer_close := close_button_under_pointer()
+	unlock_active := unlock_window_active()
+	if unlock_active {
+		// Full-screen dark Login Manager backdrop behind the centered unlock card.
+		backdrop_first := table.record_count
+		interface.draw_rectangle(table, 0, 0, desktop_width, desktop_height, graphics.Color(0x0B0F17))
+		interface.draw_rectangle(table, 0, 0, desktop_width, 3, graphics.Color(0x285577))
+		screen_part_end(backdrop_first, nil, {0, 0, screen.width, screen.height}, true, true)
+	}
 	for position in 0 ..< order_count {
-		client := &clients[order[position]]
+		win_idx := order[position]
+		client := &clients[win_idx]
 		if !window_shown(client) {
 			continue
 		}
+		is_unlock := system.name_of(client.title[:]) == "unlock"
+		if unlock_active && !is_unlock {
+			continue
+		}
 		focus := position == order_count - 1
+		is_tiled := tiling_window_is_tiled(win_idx)
+		is_focused_inactive := is_tiled && !focus && tiling_window_is_focused_inactive(win_idx)
+		win_x, win_y, content_x, content_y, content_w, content_h, border, title_h := window_content_box(client)
+
+		// Clamp logical content fill to the screen work area in i3 mode (and
+		// always to the screen bounds) so no window ever spills outside its
+		// tile or over the bottom i3bar.
+		fill_left := content_x
+		fill_top := content_y
+		fill_right := content_x + content_w
+		fill_bottom := content_y + content_h
+		if tiling_session_is_i3() && !is_unlock {
+			work := tiling_i3_work_rect(desktop_width, desktop_height)
+			fill_left = max(fill_left, work.x)
+			fill_top = max(fill_top, work.y)
+			fill_right = min(fill_right, work.x + work.width)
+			fill_bottom = min(fill_bottom, work.y + work.height)
+		} else {
+			fill_left = max(fill_left, 0)
+			fill_top = max(fill_top, 0)
+			fill_right = min(fill_right, desktop_width)
+			fill_bottom = min(fill_bottom, desktop_height)
+		}
+
 		first := table.record_count
-		// A window shows a picture that its process presented, or none:
-		// before the first Present, and while a rescale released its
-		// surface, the window has the background color, under the frame,
-		// whose borders reach one logical pixel into the interior.
-		outer := screen_rectangle_of(client.x, client.y, client.width + 2 * BORDER, client.height + TITLE_HEIGHT + BORDER)
-		box := surface_screen_box(client)
-		shows_surface := client.presents > 0 && client.surface.pixels != nil
-		if !shows_surface {
-			interface.draw_rectangle(table, client.x + BORDER, client.y + TITLE_HEIGHT, client.width, client.height, graphics.colors.background)
+		outer := screen_rectangle_of(win_x, win_y, content_w + 2 * border, content_h + title_h + border)
+		// Always fill the window's content box with the dark background color
+		// before blitting client.surface so resizing or smaller surfaces never
+		// leave visual garbage or transparent holes.
+		if fill_right > fill_left && fill_bottom > fill_top {
+			interface.draw_rectangle(table, fill_left, fill_top, fill_right - fill_left, fill_bottom - fill_top, graphics.colors.background)
 		}
 		if client.decoration != .Client {
-			win_idx := order[position]
-			is_tiled := tiling_window_is_tiled(win_idx)
-			is_focused_inactive := is_tiled && !focus && tiling_window_is_focused_inactive(win_idx)
-			frame_records(table, client, client.x, client.y, focus, client == pointer_close, is_tiled, is_focused_inactive)
+			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive)
 		}
 		screen_part_end(first, nil, outer, true, true)
+		shows_surface := client.presents > 0 && client.surface.pixels != nil
 		if !shows_surface {
 			continue
 		}
-		// The surface: its pixels of the screen, from the corner of the
-		// interior on the screen, with no scale. The picture is the view of
-		// the part inside the interior: its stride stays the stride of the
-		// surface. A surface of an older scale is cut to the interior; one
-		// that is smaller leaves strips, which the background fills, only
-		// where the frame does not cover them, so no pixel is written twice
-		// (bar.background_strips).
+		// Blit client.surface 1:1 (never stretched), strictly cropped to the
+		// assigned tile content box AND the screen work area.
 		surface_first := table.record_count
 		memory := client.surface.pixels[:client.surface.stride * client.surface.height]
-		strips := bar.background_strips(box, window_frame_inner(client))
-		for strip in strips {
-			if strip.right > strip.left {
-				interface.draw_rectangle(table, strip.left, strip.top, strip.right - strip.left, strip.bottom - strip.top, graphics.colors.background)
+		origin_x, origin_y := screen_pixel_of(content_x), screen_pixel_of(content_y)
+		box := surface_screen_box(client)
+		blit_w := box.right - box.left
+		blit_h := box.bottom - box.top
+		src_x := max(0, box.left - origin_x)
+		src_y := max(0, box.top - origin_y)
+		if blit_w > 0 && blit_h > 0 && src_x < client.surface.width && src_y < client.surface.height {
+			blit_w = min(blit_w, client.surface.width - src_x)
+			blit_h = min(blit_h, client.surface.height - src_y)
+			if blit_w > 0 && blit_h > 0 {
+				view := client.surface
+				view.pixels = client.surface.pixels[src_y * client.surface.stride + src_x:]
+				view.width, view.height = blit_w, blit_h
+				screen_picture_append(box.left, box.top, view, memory, 0)
+				screen_part_end(surface_first, memory, {box.left, box.top, box.left + blit_w, box.top + blit_h}, true, false)
 			}
 		}
-		view := client.surface
-		view.width, view.height = box.right - box.left, box.bottom - box.top
-		screen_picture_append(box.left, box.top, view, memory, 0)
-		screen_part_end(surface_first, memory, {box.left, box.top, box.right, box.bottom}, true, false)
-		if client.resizable && client.decoration != .Client && !tiling_window_is_tiled(order[position]) {
+		if client.resizable && client.decoration != .Client && !is_tiled {
 			grip_first := table.record_count
-			outer_width := client.width + 2 * BORDER
-			gx := client.x + outer_width - BORDER - bar.GRIP_SIZE
-			gy := client.y + TITLE_HEIGHT + client.height - bar.GRIP_SIZE
+			outer_width := content_w + 2 * BORDER
+			gx := win_x + outer_width - BORDER - bar.GRIP_SIZE
+			gy := win_y + title_h + content_h - bar.GRIP_SIZE
 			grip_col := focus ? graphics.colors.text : graphics.colors.dim
 			interface.draw_rectangle(table, gx + 7, gy + 1, 2, 8, grip_col)
 			interface.draw_rectangle(table, gx + 1, gy + 7, 8, 2, grip_col)
@@ -2831,11 +2941,13 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			screen_part_end(first, nil, screen_rectangle_of(outline.left, outline.top, outline.right - outline.left, outline.bottom - outline.top), true, true)
 		}
 	}
-	tiling_chrome_first := table.record_count
-	tiling_chrome_records(table)
-	if table.record_count > tiling_chrome_first {
-		work := tiling_work_rect()
-		screen_part_end(tiling_chrome_first, nil, screen_rectangle_of(work.x, work.y, work.width, work.height), true, true)
+	if !unlock_active {
+		tiling_chrome_first := table.record_count
+		tiling_chrome_records(table)
+		if table.record_count > tiling_chrome_first {
+			work := tiling_work_rect()
+			screen_part_end(tiling_chrome_first, nil, screen_rectangle_of(work.x, work.y, work.width, work.height), true, true)
+		}
 	}
 	keyboard_first := table.record_count
 	if keyboard_box, keyboard_drawn := keyboard_window_records(table); keyboard_drawn { // keyboard_desktop.odin
@@ -2844,9 +2956,12 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 
 	// In i3 session mode, draw ONLY the authentic bottom 24 px #000000 i3bar
 	// (zero Modus Desktop top bar, Start Menu bird, taskbar buttons, or tray).
+	// While the full-screen unlock Login Manager is active, hide the desktop bar.
 	bar_first := table.record_count
 	card_frame := interface.Frame{table = table}
-	if tiling_session_is_i3() {
+	if unlock_active {
+		// Nothing to draw for the desktop bar on the Login Manager screen.
+	} else if tiling_session_is_i3() {
 		tiling_i3bar_draw(table, now)
 		capture_popover_records(&card_frame)
 		desktop_magnifier_bar_records(table)
@@ -2983,5 +3098,5 @@ shown_window_boxes :: proc "contextless" (except: int) -> []bar.Box {
 }
 
 window_frame_of :: proc "contextless" (client: ^Client) -> bar.Window_Frame {
-	return {outer_width = client.width + 2 * BORDER, border = BORDER, close_size = CLOSE_SIZE, title_height = TITLE_HEIGHT}
+	return {outer_width = client.width + 2 * BORDER, border = BORDER, close_size = CLOSE_SIZE, title_height = window_title_height_of(client)}
 }

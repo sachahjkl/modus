@@ -19,6 +19,8 @@ LINUX_VT_PASTE_STAGING_BYTES :: PENDING_INPUT_BYTES
 // rendering ghostty_vt cells into Modus's composited terminal window.
 LINUX_VT_ROW_MAX_RUNS :: 64
 LINUX_VT_ROW_TEXT_BYTES :: 512
+// Clean single-line boot status shown inside ghostty_vt before hvc0 prints.
+LINUX_BOOT_STATUS_LINE :: "Starting Modus Linux..."
 
 // Format property: default foreground/background RGB used when resolving
 // non-default indexed/truecolor attributes.
@@ -39,9 +41,12 @@ Vt_Row_Frame :: struct {
 }
 
 Linux_Vt_Bridge :: struct {
-	emu:               ghostty_vt.Vt_Emulator,
-	backing:           [LINUX_VT_ARENA_BYTES]u8,
-	last_rendered_gen: u64,
+	emu:                ghostty_vt.Vt_Emulator,
+	backing:            [LINUX_VT_ARENA_BYTES]u8,
+	last_rendered_gen:  u64,
+	viewport_cols:      u16,
+	viewport_rows:      u16,
+	boot_status_active: bool,
 }
 
 // vt_bridge_init initializes bridge with (cols, rows) and bounded scrollback.
@@ -50,6 +55,9 @@ vt_bridge_init :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, rows: u16)
 		return .Nil_Input
 	}
 	bridge.last_rendered_gen = 0
+	bridge.viewport_cols = cols
+	bridge.viewport_rows = rows
+	bridge.boot_status_active = false
 	scrollback_bytes := u64(cols) * u64(size_of(ghostty_vt.Vt_Cell)) * LINUX_VT_SCROLLBACK_ROWS
 	opts := ghostty_vt.Terminal_Options{
 		cols                 = cols,
@@ -57,6 +65,70 @@ vt_bridge_init :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, rows: u16)
 		max_scrollback_bytes = scrollback_bytes,
 	}
 	return ghostty_vt.vt_init(&bridge.emu, opts, bridge.backing[:])
+}
+
+// vt_bridge_clamped_cols returns the active column bound clamped to both the
+// emulator grid and the current terminal window viewport.
+vt_bridge_clamped_cols :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> u16 {
+	if bridge == nil || !bridge.emu.initialized {
+		return 0
+	}
+	return min(bridge.emu.cols, bridge.viewport_cols)
+}
+
+// vt_bridge_clamped_rows returns the active row bound clamped to both the
+// emulator grid and the current terminal window viewport.
+vt_bridge_clamped_rows :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> u16 {
+	if bridge == nil || !bridge.emu.initialized {
+		return 0
+	}
+	return min(bridge.emu.rows, bridge.viewport_rows)
+}
+
+// vt_bridge_set_viewport updates the terminal window viewport bounds used to
+// clamp rendered rows and columns, marking the grid dirty when bounds change.
+vt_bridge_set_viewport :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, rows: int) {
+	if bridge == nil || !bridge.emu.initialized {
+		return
+	}
+	clamped_cols := u16(clamp(cols, 0, int(ghostty_vt.MAX_COLS)))
+	clamped_rows := u16(clamp(rows, 0, int(ghostty_vt.MAX_ROWS)))
+	if bridge.viewport_cols != clamped_cols || bridge.viewport_rows != clamped_rows {
+		bridge.viewport_cols = clamped_cols
+		bridge.viewport_rows = clamped_rows
+		bridge.emu.dirty_generation += 1
+	}
+}
+
+// vt_bridge_show_boot_status writes a single clean, viewport-clamped boot
+// status line into ghostty_vt without raw progress counters or cursor noise.
+vt_bridge_show_boot_status :: proc "contextless" (bridge: ^Linux_Vt_Bridge) {
+	if bridge == nil || !bridge.emu.initialized {
+		return
+	}
+	ris := "\x1bc"
+	ghostty_vt.vt_feed_bytes(&bridge.emu, transmute([]u8)ris)
+	bridge.emu.cursor_visible = false
+	bridge.boot_status_active = true
+	max_cols := int(vt_bridge_clamped_cols(bridge))
+	text := LINUX_BOOT_STATUS_LINE
+	if max_cols < len(text) {
+		text = text[:max_cols]
+	}
+	if len(text) > 0 {
+		ghostty_vt.vt_feed_bytes(&bridge.emu, transmute([]u8)text)
+	}
+}
+
+// vt_bridge_clear_boot_status clears the boot status line and resets the
+// emulator screen to a clean state before interactive hvc0 shell output begins.
+vt_bridge_clear_boot_status :: proc "contextless" (bridge: ^Linux_Vt_Bridge) {
+	if bridge == nil || !bridge.emu.initialized {
+		return
+	}
+	bridge.boot_status_active = false
+	ris := "\x1bc"
+	ghostty_vt.vt_feed_bytes(&bridge.emu, transmute([]u8)ris)
 }
 
 // vt_bridge_feed feeds raw bytes emitted by the Linux guest on hvc0 into the
@@ -162,17 +234,23 @@ vt_cell_is_blank_default :: proc "contextless" (cell: ghostty_vt.Vt_Cell) -> boo
 }
 
 // vt_bridge_extract_row extracts one row from the active ghostty_vt screen
-// buffer into coalesced styled UTF-8 runs, trimming trailing default blanks.
+// buffer into coalesced styled UTF-8 runs, strictly clamped to the current
+// terminal viewport's (columns, rows) and trimming trailing default blanks.
 vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16, include_cursor: bool, out: ^Vt_Row_Frame) -> bool {
-	if bridge == nil || !bridge.emu.initialized || out == nil || row >= bridge.emu.rows {
+	if bridge == nil || !bridge.emu.initialized || out == nil {
+		return false
+	}
+	max_cols := vt_bridge_clamped_cols(bridge)
+	max_rows := vt_bridge_clamped_rows(bridge)
+	if row >= max_rows || max_cols == 0 {
 		return false
 	}
 	out.text_len = 0
 	out.run_count = 0
 
-	cursor_on_row := include_cursor && bridge.emu.cursor_visible && bridge.emu.cursor.row == row
+	cursor_on_row := include_cursor && bridge.emu.cursor_visible && bridge.emu.cursor.row == row && bridge.emu.cursor.col < max_cols
 	last_col := -1
-	for c in 0 ..< int(bridge.emu.cols) {
+	for c in 0 ..< int(max_cols) {
 		cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c))
 		if !ok {
 			break
@@ -193,7 +271,10 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 		}
 		is_cursor := cursor_on_row && u16(c) == bridge.emu.cursor.col
 		style := vt_cell_to_terminal_style(cell, is_cursor)
-		cp := cell.codepoint == 0 ? ' ' : cell.codepoint
+		cp := cell.codepoint
+		if cp < 0x20 || cp == 0x7F {
+			cp = ' '
+		}
 		encoded: [4]u8
 		n := vt_encode_utf8(cp, encoded[:])
 		if n == 0 || out.text_len + n > LINUX_VT_ROW_TEXT_BYTES {
@@ -219,19 +300,25 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 	return true
 }
 
-// vt_bridge_visible_row_count returns how many active rows should be rendered:
-// all rows in alternate screen mode, or up through the lowest non-empty/cursor
-// row in primary screen mode.
+// vt_bridge_visible_row_count returns how many active rows should be rendered,
+// strictly clamped to the current terminal viewport's row count: all clamped
+// rows in alternate screen mode, or up through the lowest non-empty/cursor row
+// in primary screen mode.
 vt_bridge_visible_row_count :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> u16 {
-	if bridge == nil || !bridge.emu.initialized || bridge.emu.rows == 0 {
+	if bridge == nil || !bridge.emu.initialized {
+		return 0
+	}
+	max_rows := vt_bridge_clamped_rows(bridge)
+	max_cols := vt_bridge_clamped_cols(bridge)
+	if max_rows == 0 || max_cols == 0 {
 		return 0
 	}
 	if bridge.emu.using_alt_screen {
-		return bridge.emu.rows
+		return max_rows
 	}
-	highest := bridge.emu.cursor.row
-	for r := int(bridge.emu.rows) - 1; r > int(highest); r -= 1 {
-		for c in 0 ..< int(bridge.emu.cols) {
+	highest := min(bridge.emu.cursor.row, max_rows - 1)
+	for r := int(max_rows) - 1; r > int(highest); r -= 1 {
+		for c in 0 ..< int(max_cols) {
 			cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, u16(r), u16(c))
 			if ok && !vt_cell_is_blank_default(cell) {
 				highest = u16(r)
@@ -239,7 +326,7 @@ vt_bridge_visible_row_count :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> 
 			}
 		}
 	}
-	return min(highest + 1, bridge.emu.rows)
+	return min(highest + 1, max_rows)
 }
 
 Vt_Clear_Callback :: #type proc "contextless" (ctx: rawptr)
@@ -259,7 +346,7 @@ vt_bridge_render_with :: proc "contextless" (
 	if on_clear != nil {
 		on_clear(ctx)
 	}
-	row_count := vt_bridge_visible_row_count(bridge)
+	row_count := min(vt_bridge_visible_row_count(bridge), vt_bridge_clamped_rows(bridge))
 	row_frame: Vt_Row_Frame
 	for r in u16(0) ..< row_count {
 		if vt_bridge_extract_row(bridge, r, true, &row_frame) && on_row != nil {
@@ -304,14 +391,20 @@ vt_bridge_render_to_terminal :: proc "contextless" (bridge: ^Linux_Vt_Bridge, te
 	return vt_bridge_render_with(bridge, term, vt_terminal_on_clear, vt_terminal_on_row)
 }
 
-// vt_bridge_resize updates the VT emulator grid and the guest virtio-console
-// dimensions together so SIGWINCH and the local grid remain in lockstep.
+// vt_bridge_resize updates the VT emulator grid, viewport bounds, and the
+// guest virtio-console dimensions together so SIGWINCH and the local grid
+// remain in lockstep.
 vt_bridge_resize :: proc "contextless" (bridge: ^Linux_Vt_Bridge, machine: ^guest_os.Linux_Machine, cols, rows: int) -> bool {
 	if bridge == nil || !bridge.emu.initialized || cols <= 0 || rows <= 0 || cols > int(ghostty_vt.MAX_COLS) || rows > int(ghostty_vt.MAX_ROWS) {
 		return false
 	}
+	bridge.viewport_cols = u16(cols)
+	bridge.viewport_rows = u16(rows)
 	if ghostty_vt.vt_resize(&bridge.emu, u16(cols), u16(rows)) != .None {
 		return false
+	}
+	if bridge.boot_status_active {
+		vt_bridge_show_boot_status(bridge)
 	}
 	if machine != nil {
 		return guest_os.linux_machine_console_resize(machine, cols, rows)

@@ -168,28 +168,21 @@ Argon2id_Cost :: struct {
 	ed25519_public_key :: proc "c" (secret: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 }
 
-WIDTH :: 520
-HEIGHT :: 216
-KEY_F2 :: 0x3C // PS/2 set-1 scan code for F2: toggle session mode on the unlock screen.
-
-Session_Mode :: enum u8 {
-	I3       = 0, // Pure i3 tiling workstation (default).
-	Floating = 1, // Floating Windows-style desktop.
-}
-
-SESSION_MODE_OBJECT          :: "session_mode"
-UNLOCK_SESSION_I3_HASH       :: u32(0x53455331)
-UNLOCK_SESSION_FLOATING_HASH :: u32(0x53455332)
+WIDTH :: 580
+HEIGHT :: 324
+KEY_F2 :: 0x3C // PS/2 set-1 scan code for F2: cycle session on the login manager.
 
 Session_Pill_Box :: struct {
 	x, y, width, height: int,
 }
 
-session_mode: Session_Mode = .I3
+sessions: Session_Registry
 session_picker_focused: bool
 session_pointer_was_down: bool
-session_i3_box: Session_Pill_Box
-session_floating_box: Session_Pill_Box
+session_boxes: [SESSION_CAPACITY]Session_Pill_Box
+principal_boxes: [principals.PRINCIPAL_CAPACITY]Session_Pill_Box
+sign_in_box: Session_Pill_Box
+active_window: ^display.Window
 // The bound of an answer of the root service: it answers each command at
 // once, so this bound only ends a wait for a service that stopped.
 ROOT_ANSWER_LIMIT :: 10_000
@@ -2625,6 +2618,7 @@ session_start :: proc "contextless" (secrets: ^[principals.SECRET_KEYS_SIZE]u8, 
 		message, message_failed = "The root service did not start the session.", true
 		return
 	}
+	session_mode_send(active_window)
 	session_mode_save()
 	unlock_cmd := [7]u64{values[0], values[1], values[2], values[3], number, u64(origin), 0}
 	defer erase(([^]u8)(&unlock_cmd)[:size_of(unlock_cmd)])
@@ -2697,35 +2691,73 @@ session_picker_visible :: proc "contextless" () -> bool {
 	return mode == .Unlock || mode == .Create_First || mode == .Create_Again
 }
 
-session_mode_hash :: proc "contextless" (m: Session_Mode) -> u32 {
-	return m == .Floating ? UNLOCK_SESSION_FLOATING_HASH : UNLOCK_SESSION_I3_HASH
-}
-
 session_mode_send :: proc "contextless" (window: ^display.Window) {
 	if window == nil {
 		return
 	}
-	hashes := [1]u32{session_mode_hash(session_mode)}
+	hashes := [1]u32{session_mode_hash(sessions_current_mode(&sessions))}
 	_ = display.act_names_send(window, hashes[:])
 }
 
-session_mode_load :: proc "contextless" () {
-	buf: [1]u8
-	read_bytes, present, status := storage.read(&client, storage.ROOT, SESSION_MODE_OBJECT, buf[:])
-	if status == .Ok && present && len(read_bytes) >= 1 && read_bytes[0] == u8(Session_Mode.Floating) {
-		session_mode = .Floating
-	} else {
-		session_mode = .I3
+sessions_load_from_system :: proc "contextless" (ctx: ^system.Context) {
+	sessions = {}
+	// 1. Try the boot image "sessions" resource when GRANT_IMAGE is available.
+	if ctx != nil && ctx.handles[system.GRANT_IMAGE] != 0 {
+		image_size := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
+		if image_size > 0 {
+			if addr, st := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); st == .Succeeded {
+				image := ([^]u8)(addr)[:image_size]
+				if resource := system.image_find(image, SESSIONS_RESOURCE_NAME); len(resource) > 0 {
+					_ = sessions_parse(resource, &sessions)
+				}
+				system.memory_unmap(addr)
+			}
+		}
 	}
+	// 2. Try a persisted "sessions" table in unlock's store.
+	if sessions.count == 0 {
+		buf: [1024]u8
+		if read_bytes, present, status := storage.read(&client, storage.ROOT, SESSIONS_RESOURCE_NAME, buf[:]); status == .Ok && present && len(read_bytes) > 0 {
+			_ = sessions_parse(read_bytes, &sessions)
+		}
+	}
+	// 3. Clean fallback table when no external sessions resource is present.
+	if sessions.count == 0 {
+		sessions_load_default(&sessions)
+	}
+	session_mode_load()
+}
+
+session_mode_load :: proc "contextless" () {
+	buf: [SESSION_ID_LIMIT]u8
+	read_bytes, present, status := storage.read(&client, storage.ROOT, SESSION_MODE_OBJECT, buf[:])
+	if status == .Ok && present && len(read_bytes) > 0 {
+		if len(read_bytes) == 1 && (read_bytes[0] == u8(Session_Mode.I3) || read_bytes[0] == u8(Session_Mode.Floating)) {
+			_ = sessions_select_by_mode(&sessions, Session_Mode(read_bytes[0]))
+			return
+		}
+		if sessions_select_by_id(&sessions, string(read_bytes)) {
+			return
+		}
+	}
+	sessions.selected = 0
 }
 
 session_mode_save :: proc "contextless" () {
-	buf := [1]u8{u8(session_mode)}
+	if entry, ok := sessions_current(&sessions); ok && entry.id_len > 0 {
+		_, _ = storage.write(&client, storage.ROOT, SESSION_MODE_OBJECT, entry.id[:entry.id_len])
+		return
+	}
+	buf := [1]u8{u8(sessions_current_mode(&sessions))}
 	_, _ = storage.write(&client, storage.ROOT, SESSION_MODE_OBJECT, buf[:])
 }
 
-session_mode_toggle :: proc "contextless" (window: ^display.Window) {
-	session_mode = session_mode == .I3 ? .Floating : .I3
+session_mode_cycle :: proc "contextless" (window: ^display.Window, step: int) {
+	if step < 0 {
+		sessions_select_prev(&sessions)
+	} else {
+		sessions_select_next(&sessions)
+	}
 	session_mode_send(window)
 }
 
@@ -2733,23 +2765,47 @@ session_pill_hit :: proc "contextless" (box: Session_Pill_Box, x, y: int) -> boo
 	return box.width > 0 && box.height > 0 && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height
 }
 
-session_picker_pointer :: proc "contextless" (window: ^display.Window, x, y: int, buttons: u32) -> bool {
+login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int, buttons: u32) -> bool {
 	down := (buttons & display.BUTTON_LEFT) != 0
 	clicked := down && !session_pointer_was_down
 	session_pointer_was_down = down
-	if !clicked || !session_picker_visible() {
+	if !clicked {
 		return false
 	}
-	if session_pill_hit(session_i3_box, x, y) {
-		session_mode = .I3
-		session_picker_focused = true
-		session_mode_send(window)
-		return true
+	// Principal selector pills in Unlock mode.
+	if mode == .Unlock && discovered_count > 1 {
+		for i in 0 ..< discovered_count {
+			if session_pill_hit(principal_boxes[i], x, y) {
+				session_picker_focused = false
+				if i != discovered_selected {
+					erase(typed[:])
+					typed_count = 0
+					unlock_dead_key = {}
+					discovered_selected = i
+					if principal_file_read_slot(discovered_principals[discovered_selected].slot) {
+						principal_ask()
+					}
+				}
+				return true
+			}
+		}
 	}
-	if session_pill_hit(session_floating_box, x, y) {
-		session_mode = .Floating
-		session_picker_focused = true
-		session_mode_send(window)
+	// Dynamic session selector pills.
+	if session_picker_visible() {
+		for i in 0 ..< sessions.count {
+			if session_pill_hit(session_boxes[i], x, y) {
+				_ = sessions_select_index(&sessions, i)
+				session_picker_focused = true
+				session_mode_send(window)
+				return true
+			}
+		}
+	}
+	// Primary Sign In / submit button.
+	if session_pill_hit(sign_in_box, x, y) {
+		session_picker_focused = false
+		unlock_dead_key = {}
+		enter(window)
 		return true
 	}
 	session_picker_focused = false
@@ -2765,20 +2821,20 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	frame := interface.window_frame_begin(&drawing, window)
 	interface.action_bar_input_take(&frame, &bar)
 	table := frame.table
-	interface.draw_rectangle(table, 0, 0, WIDTH, HEIGHT, graphics.colors.background)
+	// Dark Login Manager card surface with crisp accent border.
+	interface.draw_rectangle(table, 0, 0, WIDTH, HEIGHT, graphics.Color(0x11161F))
+	interface.draw_outline(table, 0, 0, WIDTH, HEIGHT, 1, graphics.Color(0x285577))
 	// What the window asks for: the passphrase of a named principal, the
 	// machine passphrase or the recovery key of principal 0, or what it
-	// shows: a new recovery key. The widest line, the message after a new
-	// seal, has 60 cells of 8 pixels after a margin of 12 pixels: it fits in
-	// the window of 520 pixels.
-	label := "Unlock  "
+	// shows: a new recovery key.
+	label := "Sign In"
 	subject := the_name()
 	prompt := "Passphrase  "
 	// The keys of the mode, in the action bar (docs/INTERFACE.md, "4.4 The
 	// action bar"): Enter, and Escape that clears what is typed. A mode
 	// whose Enter does another thing with nothing typed says it in the
 	// name of the item.
-	enter_name := "Unlock"
+	enter_name := "Sign In"
 	clears := true
 	note := "" // A fact at the left of the bar.
 	switch mode {
@@ -2879,14 +2935,54 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		prompt = "Recovery key  "
 		enter_name, clears = "Done", false
 	}
-	// Crisp dark login manager header strip with subtle #4c7899 accent hairline.
-	interface.draw_rectangle(table, 0, 0, WIDTH, 34, graphics.Color(0x161B22))
-	interface.draw_rectangle(table, 0, 34, WIDTH, 1, graphics.Color(0x285577))
-	x := interface.draw_text(table, 12, 9, label, graphics.colors.dim)
-	interface.draw_text(table, x, 9, subject, graphics.COLOR_WHITE)
-	interface.draw_text(table, WIDTH - 12 - 5 * graphics.CELL_WIDTH, 9, "modus", graphics.Color(0x4C7899))
+	// Crisp dark Login Manager header strip with #285577 accent hairline.
+	HEADER_H :: 42
+	interface.draw_rectangle(table, 1, 1, WIDTH - 2, HEADER_H - 1, graphics.Color(0x161B22))
+	interface.draw_rectangle(table, 1, HEADER_H, WIDTH - 2, 1, graphics.Color(0x285577))
+	brand_end := interface.draw_text(table, 16, 13, "modus", graphics.Color(0x4C7899))
+	interface.draw_text(table, brand_end + 12, 13, label, graphics.COLOR_WHITE)
+	if session_picker_visible() {
+		if cur, ok := sessions_current(&sessions); ok {
+			cur_label := session_entry_label(cur)
+			badge_x := max(brand_end + 120, WIDTH - 16 - len(cur_label) * graphics.CELL_WIDTH)
+			interface.draw_text(table, badge_x, 13, cur_label, graphics.colors.dim)
+		}
+	}
 
-	x = interface.draw_text(table, 12, 50, prompt, graphics.colors.dim)
+	// User / Principal selector row (y = 56..82).
+	principal_boxes = {}
+	USER_Y :: 56
+	USER_H :: 26
+	ux := interface.draw_text(table, 16, USER_Y + 5, "Account   ", graphics.colors.dim)
+	if mode == .Unlock && discovered_count > 0 {
+		for i in 0 ..< discovered_count {
+			pname := string(discovered_principals[i].name[:discovered_principals[i].name_length])
+			pill_w := max(64, len(pname) * graphics.CELL_WIDTH + 20)
+			if ux + pill_w > WIDTH - 16 {
+				break
+			}
+			active := i == discovered_selected
+			bg := active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
+			border := active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
+			fg := active ? graphics.COLOR_WHITE : graphics.colors.dim
+			principal_boxes[i] = {ux, USER_Y, pill_w, USER_H}
+			interface.draw_rectangle(table, ux, USER_Y, pill_w, USER_H, bg)
+			interface.draw_outline(table, ux, USER_Y, pill_w, USER_H, 1, border)
+			interface.draw_text(table, ux + (pill_w - len(pname) * graphics.CELL_WIDTH) / 2, USER_Y + 5, pname, fg)
+			ux += pill_w + 8
+		}
+	} else if subject != "" {
+		pill_w := min(WIDTH - ux - 16, max(72, len(subject) * graphics.CELL_WIDTH + 20))
+		interface.draw_rectangle(table, ux, USER_Y, pill_w, USER_H, graphics.Color(0x161B22))
+		interface.draw_outline(table, ux, USER_Y, pill_w, USER_H, 1, graphics.Color(0x333D4A))
+		interface.draw_text(table, ux + 10, USER_Y + 5, subject, graphics.COLOR_WHITE)
+	} else {
+		interface.draw_text(table, ux, USER_Y + 5, "Machine", graphics.COLOR_WHITE)
+	}
+
+	// Passphrase / Recovery input row (y = 98..126).
+	FIELD_Y :: 98
+	x := interface.draw_text(table, 16, FIELD_Y + 4, prompt, graphics.colors.dim)
 	of_the_machine: bool
 	switch mode {
 	case .Machine_Unlock, .Machine_Create_First, .Machine_Create_Again, .Machine_Recovery, .Recovery_Shown, .Machine_Reseal_First, .Machine_Reseal_Again, .Machine_Reseal_Result:
@@ -2903,79 +2999,82 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	}
 	switch mode {
 	case .Recovery_Shown, .Principal_Recovery_Shown, .Write_Unknown:
-		// The recovery key, in the font of the cells: 39 cells of 8 pixels
-		// after a prompt of 14 cells fit in the window. Its element name
-		// gives a machine test its place.
 		shown := string(recovery_text[:])
-		interface.draw_text(table, x, 50, shown, graphics.colors.text)
-		interface.element_name(&frame, {x, 50, len(shown) * graphics.CELL_WIDTH, graphics.CELL_HEIGHT}, "recovery_key")
+		interface.draw_text(table, x, FIELD_Y + 4, shown, graphics.colors.text)
+		interface.element_name(&frame, {x, FIELD_Y + 4, len(shown) * graphics.CELL_WIDTH, graphics.CELL_HEIGHT}, "recovery_key")
 	case .Change_Result, .Machine_Reseal_Result, .Write_Result:
 		// Nothing is typed: the sentence of the end is the message below.
 	case .Machine_Recovery, .Principal_Recovery:
-		// The recovery key typed is drawn: it is copied from paper, and its
-		// user checks it. At most RECOVERY_TYPED_LIMIT cells: it fits.
-		end := interface.draw_text(table, x, 50, string(typed[:typed_count]), graphics.colors.text)
-		interface.draw_rectangle(table, end + 2, 50, 2, 16, graphics.colors.text)
+		end := interface.draw_text(table, x, FIELD_Y + 4, string(typed[:typed_count]), graphics.colors.text)
+		interface.draw_rectangle(table, end + 2, FIELD_Y + 4, 2, 16, graphics.colors.text)
 	case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Machine_Create_First, .Machine_Create_Again, .Machine_Reseal_First, .Machine_Reseal_Again, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Done:
 		// Recessed dark passphrase field with dots and cursor.
-		field_w := max(120, WIDTH - x - 12)
+		field_w := max(120, WIDTH - x - 16)
 		field_border := !session_picker_focused ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
-		interface.draw_rectangle(table, x, 46, field_w, 24, graphics.Color(0x0E131B))
-		interface.draw_outline(table, x, 46, field_w, 24, 1, field_border)
+		interface.draw_rectangle(table, x, FIELD_Y, field_w, 26, graphics.Color(0x0B0F17))
+		interface.draw_outline(table, x, FIELD_Y, field_w, 26, 1, field_border)
 		dots := text_encoding.character_count(typed[:typed_count])
 		max_dots := max(0, (field_w - 16) / 10)
 		shown_dots := min(dots, max_dots)
 		for index in 0 ..< shown_dots {
-			interface.draw_rectangle(table, x + 8 + index * 10, 55, 6, 6, graphics.COLOR_WHITE)
+			interface.draw_rectangle(table, x + 8 + index * 10, FIELD_Y + 10, 6, 6, graphics.COLOR_WHITE)
 		}
-		interface.draw_rectangle(table, x + 8 + shown_dots * 10, 50, 2, 16, graphics.Color(0x4C7899))
+		interface.draw_rectangle(table, x + 8 + shown_dots * 10, FIELD_Y + 5, 2, 16, graphics.Color(0x4C7899))
 	}
-	if message != "" {
-		interface.draw_text(table, 12, 82, message, message_failed ? graphics.colors.failed : graphics.colors.process)
-	}
-	session_i3_box = {}
-	session_floating_box = {}
+
+	// Dynamic Session selector row (y = 140..166) built from the sessions registry.
+	session_boxes = {}
 	if session_picker_visible() {
-		SESSION_Y :: 110
-		SESSION_H :: 24
-		I3_PILL_W :: 56
-		FLOAT_PILL_W :: 96
+		SESSION_Y :: 140
+		SESSION_H :: 26
 		PILL_GAP :: 8
-		sx := interface.draw_text(table, 12, SESSION_Y + 4, "Session:  ", graphics.colors.dim)
-		session_i3_box = {sx, SESSION_Y, I3_PILL_W, SESSION_H}
-		session_floating_box = {sx + I3_PILL_W + PILL_GAP, SESSION_Y, FLOAT_PILL_W, SESSION_H}
+		sx := interface.draw_text(table, 16, SESSION_Y + 5, "Session   ", graphics.colors.dim)
+		for i in 0 ..< sessions.count {
+			slabel := session_entry_label(&sessions.entries[i])
+			pill_w := max(56, len(slabel) * graphics.CELL_WIDTH + 20)
+			if sx + pill_w > WIDTH - 44 {
+				break
+			}
+			active := i == sessions.selected
+			bg := active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
+			border := active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
+			fg := active ? graphics.COLOR_WHITE : graphics.colors.dim
+			bw := (active && session_picker_focused) ? 2 : 1
+			session_boxes[i] = {sx, SESSION_Y, pill_w, SESSION_H}
+			interface.draw_rectangle(table, sx, SESSION_Y, pill_w, SESSION_H, bg)
+			interface.draw_outline(table, sx, SESSION_Y, pill_w, SESSION_H, bw, border)
+			interface.draw_text(table, sx + (pill_w - len(slabel) * graphics.CELL_WIDTH) / 2, SESSION_Y + 5, slabel, fg)
+			sx += pill_w + PILL_GAP
+		}
+		interface.draw_text(table, min(sx + 4, WIDTH - 32), SESSION_Y + 5, "F2", graphics.colors.dim)
+	}
 
-		i3_active := session_mode == .I3
-		i3_bg := i3_active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
-		i3_border := i3_active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
-		i3_fg := i3_active ? graphics.COLOR_WHITE : graphics.colors.dim
-		i3_bw := (i3_active && session_picker_focused) ? 2 : 1
-		interface.draw_rectangle(table, session_i3_box.x, session_i3_box.y, session_i3_box.width, session_i3_box.height, i3_bg)
-		interface.draw_outline(table, session_i3_box.x, session_i3_box.y, session_i3_box.width, session_i3_box.height, i3_bw, i3_border)
-		interface.draw_text(table, session_i3_box.x + (session_i3_box.width - 2 * graphics.CELL_WIDTH) / 2, SESSION_Y + 4, "i3", i3_fg)
+	// Primary Sign In / submit button (y = 182..210).
+	BTN_Y :: 182
+	BTN_H :: 28
+	btn_label := mode == .Unlock ? "Sign In" : enter_name
+	if len(btn_label) > 16 {
+		btn_label = "Continue"
+	}
+	btn_w := max(108, len(btn_label) * graphics.CELL_WIDTH + 28)
+	sign_in_box = {WIDTH - 16 - btn_w, BTN_Y, btn_w, BTN_H}
+	interface.draw_rectangle(table, sign_in_box.x, sign_in_box.y, sign_in_box.width, sign_in_box.height, graphics.Color(0x285577))
+	interface.draw_outline(table, sign_in_box.x, sign_in_box.y, sign_in_box.width, sign_in_box.height, 1, graphics.Color(0x4C7899))
+	interface.draw_text(table, sign_in_box.x + (sign_in_box.width - len(btn_label) * graphics.CELL_WIDTH) / 2, BTN_Y + 6, btn_label, graphics.COLOR_WHITE)
 
-		fl_active := session_mode == .Floating
-		fl_bg := fl_active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
-		fl_border := fl_active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
-		fl_fg := fl_active ? graphics.COLOR_WHITE : graphics.colors.dim
-		fl_bw := (fl_active && session_picker_focused) ? 2 : 1
-		interface.draw_rectangle(table, session_floating_box.x, session_floating_box.y, session_floating_box.width, session_floating_box.height, fl_bg)
-		interface.draw_outline(table, session_floating_box.x, session_floating_box.y, session_floating_box.width, session_floating_box.height, fl_bw, fl_border)
-		interface.draw_text(table, session_floating_box.x + (session_floating_box.width - 7 * graphics.CELL_WIDTH) / 2, SESSION_Y + 4, "Desktop", fl_fg)
-
-		interface.draw_text(table, session_floating_box.x + session_floating_box.width + 12, SESSION_Y + 4, "F2", graphics.colors.dim)
+	if message != "" {
+		interface.draw_text(table, 16, 224, message, message_failed ? graphics.colors.failed : graphics.colors.process)
 	}
 	switch {
 	case mode == .Write_Result || mode == .Write_Unknown:
 		// The store holds no seal, or one that is not known: a sentence on
 		// a seal would say what the disk may not hold.
 	case of_the_machine:
-		interface.draw_text(table, 12, 148, machine_seal_sentence(), graphics.colors.dim)
+		interface.draw_text(table, 16, 250, machine_seal_sentence(), graphics.colors.dim)
 	case of_the_principal_tpm:
-		// 58 cells of 8 pixels after a margin of 12: it fits in 520 pixels.
-		interface.draw_text(table, 12, 148, "Sealed by the TPM with the passphrase and a recovery copy.", graphics.colors.dim)
+		interface.draw_text(table, 16, 250, "Sealed by the TPM with the passphrase and a recovery copy.", graphics.colors.dim)
 	case:
-		interface.draw_text(table, 12, 148, "No TPM seal: the passphrase alone protects the keys.", graphics.colors.dim)
+		interface.draw_text(table, 16, 250, "No TPM seal: the passphrase alone protects the keys.", graphics.colors.dim)
 	}
 	bar_y := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
 	interface.draw_rectangle(table, 0, bar_y, WIDTH, interface.ACTION_BAR_ROW_HEIGHT, graphics.colors.card_bottom)
@@ -3693,11 +3792,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	work = {bytes = ([^]u8)(address), count = 0, capacity = principals.DERIVATION_MEMORY_KIBIBYTES * 1024}
 	display.fonts_map_from_storage(&client)
-	session_mode_load()
+	sessions_load_from_system(ctx)
 	window, opened := display.open(ctx, WIDTH, HEIGHT, "unlock")
 	if !opened {
 		system.stop(.Failed)
 	}
+	active_window = &window
 	session_mode_send(&window)
 	for mode != .Done {
 		// A press on an item of the action bar runs its key, as the key
@@ -3712,7 +3812,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		for event in interface.window_next_event(&drawing, &window, .Every_Event) {
 			switch event.kind {
 			case .Pointer:
-				_ = session_picker_pointer(&window, event.x, event.y, event.buttons)
+				_ = login_manager_pointer(&window, event.x, event.y, event.buttons)
 			case .Key:
 				alt_graph_key := event.code == (0x38 | display.KEY_EXTENDED)
 				if alt_graph_key {
@@ -3765,13 +3865,11 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 	switch {
 	case session_picker_visible() && press.code == KEY_F2:
 		session_picker_focused = true
-		session_mode_toggle(window)
+		session_mode_cycle(window, 1)
 	case session_picker_visible() && session_picker_focused && press.code == display.KEY_LEFT:
-		session_mode = .I3
-		session_mode_send(window)
+		session_mode_cycle(window, -1)
 	case session_picker_visible() && session_picker_focused && press.code == display.KEY_RIGHT:
-		session_mode = .Floating
-		session_mode_send(window)
+		session_mode_cycle(window, 1)
 	case mode == .Unlock && discovered_count > 1 && (press.character == '\t' || press.code == display.KEY_UP || press.code == display.KEY_DOWN):
 		// Cycle between discovered named principals on the chooser, clearing
 		// any typed bytes and loading the newly selected principal's file and

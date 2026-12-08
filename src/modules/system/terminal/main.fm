@@ -270,6 +270,17 @@ layout_for_size :: proc "contextless" (surface_width, surface_height: int) {
 	list_scroll_identity = interface.identity("the scroll bar of the completion list")
 }
 
+// terminal_grid_bounds returns the resizable cell bounds for this terminal.
+// Non-measure terminals allow narrower split tiles down to 20 columns while
+// measure terminals preserve 40 columns for the rate graph header.
+terminal_grid_bounds :: proc "contextless" () -> grid_resize.Grid_Bounds {
+	bounds := grid_resize.TERMINAL_WINDOW_BOUNDS
+	if !measure {
+		bounds.min_columns = 20
+	}
+	return bounds
+}
+
 // terminal_apply_surface_size updates the grid dimensions and chrome layout
 // once Surface_Answer has installed the new logical surface size on the window.
 terminal_apply_surface_size :: proc "contextless" (surface_width, surface_height: int) -> (resized: bool) {
@@ -278,7 +289,19 @@ terminal_apply_surface_size :: proc "contextless" (surface_width, surface_height
 	}
 	cw, ch := chrome_size()
 	new_columns, new_rows, resize_err := grid_resize.grid_dimensions_from_window(surface_width, surface_height, cw, ch, CELL_WIDTH, CELL_HEIGHT, grid.bounds)
-	if resize_err == .None && grid_resize.grid_resize_cells(&grid, new_columns, new_rows) == .None {
+	if resize_err != .None {
+		// Even on a clamped tile narrower/shorter than min bounds, shrink
+		// (columns, rows) strictly inside the surface so zero characters overflow.
+		fit_cols := clamp((surface_width - cw) / CELL_WIDTH, 1, COLUMNS_LIMIT)
+		fit_rows := clamp((surface_height - ch) / CELL_HEIGHT, 1, ROWS_LIMIT)
+		saved_bounds := grid.bounds
+		grid.bounds = grid_resize.DEFAULT_BOUNDS
+		if grid_resize.grid_resize_cells(&grid, fit_cols, fit_rows) == .None {
+			columns = grid.columns
+			rows = grid.rows
+		}
+		grid.bounds = saved_bounds
+	} else if grid_resize.grid_resize_cells(&grid, new_columns, new_rows) == .None {
 		columns = grid.columns
 		rows = grid.rows
 	}
@@ -1847,9 +1870,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("no surface")
 	}
 	// Bind the resizable grid to view.cells and declare window resize limits.
-	_ = grid_resize.grid_init(&grid, ([^]Cell)(&view.cells[0][0])[:ROWS_LIMIT * COLUMNS_LIMIT], COLUMNS_LIMIT, columns, rows, grid_resize.TERMINAL_WINDOW_BOUNDS)
+	bounds := terminal_grid_bounds()
+	_ = grid_resize.grid_init(&grid, ([^]Cell)(&view.cells[0][0])[:ROWS_LIMIT * COLUMNS_LIMIT], COLUMNS_LIMIT, columns, rows, bounds)
 	chrome_w, chrome_h := chrome_size()
-	if limits, limits_ok := grid_resize.window_size_limits(chrome_w, chrome_h, CELL_WIDTH, CELL_HEIGHT, grid_resize.TERMINAL_WINDOW_BOUNDS); limits_ok {
+	if limits, limits_ok := grid_resize.window_size_limits(chrome_w, chrome_h, CELL_WIDTH, CELL_HEIGHT, bounds); limits_ok {
 		_, _ = display.resizable_set(&window, limits)
 	}
 	// The surface is text: the pointer over it is the text shape.
@@ -2003,7 +2027,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if event.kind == .Resized {
 				cw, ch := chrome_size()
 				_, _, resize_err := grid_resize.grid_dimensions_from_window(event.width, event.height, cw, ch, CELL_WIDTH, CELL_HEIGHT, grid.bounds)
-				if resize_err != .None {
+				if resize_err != .None && (event.width < cw + CELL_WIDTH || event.height < ch + CELL_HEIGHT) {
 					_ = display.resize_decline(&window)
 					continue
 				}

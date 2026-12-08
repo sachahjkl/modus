@@ -47,8 +47,8 @@
 // the logical screen of the reference screen (src/md/features/window_resize.md).
 WIDTH :: 720
 HEIGHT :: 560
-LEAST_WIDTH :: 480
-LEAST_HEIGHT :: 420
+LEAST_WIDTH :: 320
+LEAST_HEIGHT :: 300
 LARGEST_WIDTH :: 1536
 LARGEST_HEIGHT :: 864
 
@@ -66,9 +66,10 @@ MARGIN :: graphics.MARGIN
 GAP :: graphics.GAP
 BUTTON_HEIGHT :: 28
 TAB_WIDTH :: 120
+TAB_WIDTH_LEAST :: 72
 // Minimum pane bounds so the tab strip, digits, buttons, and calendar fit
 // without overlap or clipped text at the smallest resizable window size.
-#assert(LEAST_WIDTH >= 2 * MARGIN + 3 * TAB_WIDTH + 2 * GAP)
+#assert(LEAST_WIDTH >= 2 * MARGIN + 3 * TAB_WIDTH_LEAST + 2 * GAP)
 #assert(LEAST_HEIGHT >= 3 * MARGIN + BUTTON_HEIGHT + GAP + 1 + DIGITS_SIZE_LEAST + 2 * BUTTON_HEIGHT + 4 * interface.TABLE_LINE)
 // The waits while a stopwatch or a timer runs and is shown: the tenths of
 // a second move.
@@ -135,9 +136,10 @@ clock_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, height
 	if _, st := layout.box_open(tree, {size = {.X = layout.fill(), .Y = layout.px(BUTTON_HEIGHT)}, child_axis = .X, gap = tokens.gap}); st != .Done {
 		return {}, false
 	}
+	tab_w := i32(min(TAB_WIDTH, max(TAB_WIDTH_LEAST, (width - 2 * int(tokens.margin) - 2 * int(tokens.gap)) / len(Section))))
 	for chosen in Section {
 		st: layout.Box_Status
-		tab_boxes[chosen], st = layout.box_add(tree, {size = {.X = layout.px(TAB_WIDTH), .Y = layout.fill()}})
+		tab_boxes[chosen], st = layout.box_add(tree, {size = {.X = layout.px(tab_w), .Y = layout.fill()}})
 		if st != .Done {
 			return {}, false
 		}
@@ -469,8 +471,8 @@ calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, p
 	interface.draw_text(frame.table, places.cal_header.x, places.cal_header.y + (BUTTON_HEIGHT - interface.LINE) / 2, clock_model.month_title_text(&title, year, month), clock_tokens.text, interface.FONT_INTERFACE_BOLD)
 	// The button today shows only away from the month of today.
 	labels := [3]string{"Previous", calendar_year == 0 ? "" : "Today", "Next"}
-	BUTTON_WIDTH :: 88
-	switch buttons_row(frame, places.cal_buttons, labels[:], BUTTON_WIDTH) {
+	button_width := places.cal_header.width < 420 ? 64 : 88
+	switch buttons_row(frame, places.cal_buttons, labels[:], button_width) {
 	case 0:
 		calendar_move(today, -1)
 	case 1:
@@ -478,11 +480,15 @@ calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, p
 	case 2:
 		calendar_move(today, 1)
 	}
-	cell_width := min(places.cal_grid.width / clock_model.WEEK_DAYS, 96)
-	cell_height := clamp(places.cal_grid.height / clock_model.MONTH_ROWS_LIMIT, interface.TABLE_LINE, 64)
-	left := places.cal_grid.x + (places.cal_grid.width - cell_width * clock_model.WEEK_DAYS) / 2
+	cell_width := clamp(places.cal_grid.width / clock_model.WEEK_DAYS, 24, 128)
+	rows_shown := max(grid.row_count, 1)
+	cell_height := clamp(places.cal_grid.height / rows_shown, interface.TABLE_LINE, 112)
+	grid_total_w := cell_width * clock_model.WEEK_DAYS
+	grid_total_h := cell_height * rows_shown
+	left := places.cal_grid.x + max(0, (places.cal_grid.width - grid_total_w) / 2)
+	top := places.cal_grid.y + max(0, (places.cal_grid.height - grid_total_h) / 2)
 	for head, column in WEEKDAY_HEADS {
-		interface.cell_text(frame, {left + column * cell_width + 6, places.cal_weekdays.y, cell_width - 8, interface.TABLE_LINE}, head, clock_tokens.text_dim)
+		interface.cell_text(frame, {left + column * cell_width + 6, places.cal_weekdays.y, max(cell_width - 8, 0), interface.TABLE_LINE}, head, clock_tokens.text_dim)
 	}
 	is_today_month := year == today.year && month == today.month
 	for row_index in 0 ..< grid.row_count {
@@ -491,9 +497,12 @@ calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, p
 			if !has_day {
 				continue
 			}
-			x, y := left + column * cell_width, places.cal_grid.y + row_index * cell_height
+			x, y := left + column * cell_width, top + row_index * cell_height
+			if y + cell_height - 2 > places.cal_grid.y + places.cal_grid.height {
+				continue
+			}
 			today_cell := is_today_month && day == today.day
-			interface.draw_rectangle(frame.table, x, y, cell_width - 2, cell_height - 2, today_cell ? clock_tokens.surface_chosen : clock_tokens.surface_track)
+			interface.draw_rectangle(frame.table, x, y, max(cell_width - 2, 1), max(cell_height - 2, 1), today_cell ? clock_tokens.surface_chosen : clock_tokens.surface_track)
 			number: clock_model.Text_Room
 			clock_model.text_put_digits(&number, u64(day), 1)
 			interface.draw_text(frame.table, x + 6, y + 4, clock_model.text_of(&number), today_cell ? clock_tokens.text_on_chosen : clock_tokens.text)
@@ -510,7 +519,8 @@ clock_section :: proc "contextless" (frame: ^interface.Frame, area: interface.Ar
 	today := clock_model.local_civil(milliseconds, zone)
 	font := digits_font(area.width, area.height / 4, 8)
 	labels := [3]string{"Previous", calendar_year == 0 ? "" : "Today", "Next"}
-	places, layout_ok := clock_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], 88), clock_tokens)
+	button_width := area.width < 420 ? 64 : 88
+	places, layout_ok := clock_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], button_width), clock_tokens)
 	if !layout_ok {
 		return
 	}

@@ -1,0 +1,3 @@
+type: Fixed
+
+**Vector fonts, strict 1:1 tile clipping, data-driven Login Manager, and clean Linux boot UX.** Packed `font_outlines` (`b612`, `paper_mono`, `noto_sans`), `sessions`, and `image_tree` v2 into desktop boot images, fixed the `Resizable` tiling refit race and enforced strict 1:1 tile clipping with dark background fill in `compositor`, made `clock` and `terminal` re-layout dynamically into `i3` tiles, replaced hardcoded unlock buttons with a full-screen data-driven Login Manager (`unlock/sessions.fm`), and replaced Linux's `0 of 1` boot bar with a clean single-line `Starting Modus Linux...` status and strict `vt_bridge` clamping.

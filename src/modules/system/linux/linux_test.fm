@@ -1018,6 +1018,119 @@ wsl_background_mode_and_on_demand_app_launch :: proc(t: ^testing.T) {
 	testing.expect(t, test_session.terminal_requested)
 }
 
+// Clean Linux boot status formatting, strict viewport row/column clamping in
+// vt_bridge, and Linux_Gui_Window tile-bounded blit clipping.
+@(private = "file")
+linux_boot_status_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^testing.T) {
+	// 1. Clean single-line boot status in ghostty_vt (no "0 of 1" counter).
+	test_vt_bridge = {}
+	bridge := &test_vt_bridge
+	testing.expect_value(t, vt_bridge_init(bridge, 40, 8), ghostty_vt.Vt_Refusal.None)
+	vt_bridge_show_boot_status(bridge)
+	testing.expect(t, bridge.boot_status_active)
+	testing.expect(t, !bridge.emu.cursor_visible)
+
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 1)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), LINUX_BOOT_STATUS_LINE)
+
+	// Narrow tile resize during boot keeps a single clamped status line without wrapping.
+	testing.expect(t, vt_bridge_resize(bridge, nil, 12, 4))
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 1)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), "Starting Mod")
+
+	// Clean transition when interactive hvc0 shell output arrives.
+	vt_bridge_clear_boot_status(bridge)
+	testing.expect(t, !bridge.boot_status_active)
+	testing.expect(t, bridge.emu.cursor_visible)
+	testing.expect(t, vt_bridge_resize(bridge, nil, 20, 6))
+	shell_prompt := "modus# "
+	vt_bridge_feed(bridge, transmute([]u8)string(shell_prompt))
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 1)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:7]), "modus# ")
+
+	// 2. Strict row/column clamping in vt_bridge when viewport is smaller than grid.
+	vt_bridge_clear_boot_status(bridge)
+	lines := "0123456789ABCDEFGHIJ\r\nLINE1-WIDE-CONTENT!!\r\nLINE2-WIDE-CONTENT!!\r\nLINE3-OVERFLOW-ROW!!\r\nLINE4-OVERFLOW-ROW!!"
+	vt_bridge_feed(bridge, transmute([]u8)string(lines))
+	vt_bridge_set_viewport(bridge, 8, 3)
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 3)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), "01234567")
+	testing.expect_value(t, string(test_vt_sink.rows[1].text[:test_vt_sink.rows[1].text_len]), "LINE1-WI")
+	testing.expect_value(t, string(test_vt_sink.rows[2].text[:test_vt_sink.rows[2].text_len]), "LINE2-WI")
+
+	// Alt-screen is also strictly clamped to viewport rows and columns.
+	alt_seq := "\x1b[?1049h\x1b[1;1HABCDEFGHIJKLMNOPQRST\x1b[4;1HHIDDEN"
+	vt_bridge_feed(bridge, transmute([]u8)string(alt_seq))
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 3)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), "ABCDEFGH")
+
+	// 3. Linux_Gui_Window titled tile limits + tile-bounded blit clipping.
+	testing.expect_value(t, LINUX_GUI_WINDOW_TITLE, "Modus Linux")
+	limits := gui_window_size_limits()
+	testing.expect_value(t, limits.least_width, display.RESIZABLE_LEAST_WIDTH)
+	testing.expect_value(t, limits.least_height, display.RESIZABLE_LEAST_HEIGHT)
+	testing.expect_value(t, limits.largest_width, display.SURFACE_LIMIT)
+	testing.expect_value(t, limits.largest_height, display.SURFACE_LIMIT)
+
+	surface: Linux_Gui_Surface
+	memory.bytes_zero(test_gpu_surface_pixels[:])
+	testing.expect_value(t, gui_surface_init(&surface, 8, 8, 8 * 4, .Bgra_8888, u64(len(test_gpu_surface_pixels))), Gui_Surface_Refusal.None)
+	for y in u32(0) ..< 8 {
+		for x in u32(0) ..< 8 {
+			off, ok := gui_surface_pixel_offset(&surface, x, y, true)
+			testing.expect(t, ok)
+			test_gpu_surface_pixels[off + 0] = u8(0x10 + x)
+			test_gpu_surface_pixels[off + 1] = u8(0x20 + y)
+			test_gpu_surface_pixels[off + 2] = 0xAA
+			test_gpu_surface_pixels[off + 3] = 0xFF
+		}
+	}
+	testing.expect_value(t, gui_surface_mark_damage(&surface, {x = 0, y = 0, width = 8, height = 8}), Gui_Surface_Refusal.None)
+	_, _, presented := gui_surface_present_commit(&surface)
+	testing.expect(t, presented)
+
+	// Blit 8x8 surface into a smaller 4x3 tile canvas (stride 8) -> clips cleanly to 4x3.
+	SENTINEL :: graphics.Color(0x00CAFE01)
+	for &px in test_mock_canvas_pixels {
+		px = SENTINEL
+	}
+	tile_canvas := graphics.Canvas{
+		pixels = raw_data(test_mock_canvas_pixels[:]),
+		width  = 4,
+		height = 3,
+		stride = 8,
+	}
+	clamped, blitted, ok := gui_window_blit_damage(tile_canvas, &surface, test_gpu_surface_pixels[:], {x = 0, y = 0, width = 8, height = 8})
+	testing.expect(t, ok)
+	testing.expect_value(t, clamped, Gui_Damage_Rect{x = 0, y = 0, width = 4, height = 3})
+	testing.expect_value(t, blitted, u64(12))
+	for y in 0 ..< 8 {
+		for x in 0 ..< 8 {
+			px := test_mock_canvas_pixels[y * 8 + x]
+			if x < 4 && y < 3 {
+				testing.expect_value(t, px, graphics.rgb(0xAA, u32(0x20 + y), u32(0x10 + x)))
+			} else {
+				testing.expect_value(t, px, SENTINEL)
+			}
+		}
+	}
+
+	// Damage rect completely outside the 4x3 tile is rejected cleanly with 0 pixels touched.
+	_, off_blitted, off_ok := gui_window_blit_damage(tile_canvas, &surface, test_gpu_surface_pixels[:], {x = 5, y = 5, width = 2, height = 2})
+	testing.expect(t, !off_ok)
+	testing.expect_value(t, off_blitted, u64(0))
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -1036,5 +1149,6 @@ run_linux_tests :: proc() -> int {
 	gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu(&t)
 	desktop_entries_parser_catalog_and_field_code_stripping(&t)
 	wsl_background_mode_and_on_demand_app_launch(&t)
+	linux_boot_status_vt_clamping_and_gui_window_tile_bounds(&t)
 	return t.failed
 }

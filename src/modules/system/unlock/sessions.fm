@@ -1,0 +1,230 @@
+// Data-driven session registry for the unlock Login Manager.
+//
+// Parses tab-separated `<id>\t<label>\t<mode>` lines from the boot image
+// ("sessions" resource) or store, falling back cleanly to default entries
+// when no external resource is present.
+#module unlock
+
+Session_Mode :: enum u8 {
+	I3       = 0, // Tiling window manager (i3).
+	Floating = 1, // Floating desktop session.
+}
+
+SESSION_ID_LIMIT    :: 32
+SESSION_LABEL_LIMIT :: 48
+SESSION_CAPACITY    :: 8
+
+SESSION_MODE_OBJECT          :: "session_mode"
+SESSIONS_RESOURCE_NAME       :: "sessions"
+UNLOCK_SESSION_I3_HASH       :: u32(0x53455331)
+UNLOCK_SESSION_FLOATING_HASH :: u32(0x53455332)
+
+Session_Entry :: struct {
+	id:        [SESSION_ID_LIMIT]u8,
+	id_len:    int,
+	label:     [SESSION_LABEL_LIMIT]u8,
+	label_len: int,
+	mode:      Session_Mode,
+}
+
+Session_Registry :: struct {
+	entries:  [SESSION_CAPACITY]Session_Entry,
+	count:    int,
+	selected: int,
+}
+
+DEFAULT_SESSIONS_TABLE :: "i3\ti3 Tiling\ti3\nfloating\tModus Desktop\tfloating\n"
+
+session_mode_hash :: proc "contextless" (m: Session_Mode) -> u32 {
+	return m == .Floating ? UNLOCK_SESSION_FLOATING_HASH : UNLOCK_SESSION_I3_HASH
+}
+
+session_entry_id :: proc "contextless" (entry: ^Session_Entry) -> string {
+	if entry == nil || entry.id_len <= 0 {
+		return ""
+	}
+	return string(entry.id[:entry.id_len])
+}
+
+session_entry_label :: proc "contextless" (entry: ^Session_Entry) -> string {
+	if entry == nil || entry.label_len <= 0 {
+		return ""
+	}
+	return string(entry.label[:entry.label_len])
+}
+
+@(private = "file")
+session_trim_spaces :: proc "contextless" (s: []u8) -> []u8 {
+	start := 0
+	for start < len(s) && (s[start] == ' ' || s[start] == '\r') {
+		start += 1
+	}
+	end := len(s)
+	for end > start && (s[end - 1] == ' ' || s[end - 1] == '\r') {
+		end -= 1
+	}
+	return s[start:end]
+}
+
+@(private = "file")
+session_ascii_equal_fold :: proc "contextless" (a: []u8, b: string) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		ca := a[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		cb := b[i]
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+session_mode_parse :: proc "contextless" (field: []u8) -> (mode: Session_Mode, ok: bool) {
+	trimmed := session_trim_spaces(field)
+	if session_ascii_equal_fold(trimmed, "floating") || session_ascii_equal_fold(trimmed, "desktop") {
+		return .Floating, true
+	}
+	if session_ascii_equal_fold(trimmed, "i3") || session_ascii_equal_fold(trimmed, "tiling") {
+		return .I3, true
+	}
+	return .I3, false
+}
+
+// sessions_parse parses tab-separated `<id>\t<label>\t<mode>` lines into reg.
+// Empty lines and lines starting with '#' are skipped. Malformed lines without
+// three valid fields are ignored.
+sessions_parse :: proc "contextless" (data: []u8, reg: ^Session_Registry) -> int {
+	if reg == nil {
+		return 0
+	}
+	reg^ = {}
+	pos := 0
+	for pos < len(data) && reg.count < SESSION_CAPACITY {
+		line_start := pos
+		for pos < len(data) && data[pos] != '\n' {
+			pos += 1
+		}
+		line := session_trim_spaces(data[line_start:pos])
+		if pos < len(data) && data[pos] == '\n' {
+			pos += 1
+		}
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		tab1 := -1
+		tab2 := -1
+		for i in 0 ..< len(line) {
+			if line[i] == '\t' {
+				if tab1 < 0 {
+					tab1 = i
+				} else if tab2 < 0 {
+					tab2 = i
+					break
+				}
+			}
+		}
+		if tab1 <= 0 || tab2 <= tab1 + 1 || tab2 + 1 >= len(line) {
+			continue
+		}
+		id_field := session_trim_spaces(line[:tab1])
+		label_field := session_trim_spaces(line[tab1 + 1:tab2])
+		mode_field := session_trim_spaces(line[tab2 + 1:])
+		if len(id_field) == 0 || len(label_field) == 0 {
+			continue
+		}
+		parsed_mode, mode_ok := session_mode_parse(mode_field)
+		if !mode_ok {
+			continue
+		}
+		entry := &reg.entries[reg.count]
+		entry.id_len = min(len(id_field), SESSION_ID_LIMIT)
+		copy(entry.id[:entry.id_len], id_field[:entry.id_len])
+		entry.label_len = min(len(label_field), SESSION_LABEL_LIMIT)
+		copy(entry.label[:entry.label_len], label_field[:entry.label_len])
+		entry.mode = parsed_mode
+		reg.count += 1
+	}
+	reg.selected = 0
+	return reg.count
+}
+
+// sessions_load_default populates reg with the built-in fallback table.
+sessions_load_default :: proc "contextless" (reg: ^Session_Registry) {
+	if reg == nil {
+		return
+	}
+	raw := DEFAULT_SESSIONS_TABLE
+	_ = sessions_parse(transmute([]u8)raw, reg)
+}
+
+sessions_current :: proc "contextless" (reg: ^Session_Registry) -> (entry: ^Session_Entry, ok: bool) {
+	if reg == nil || reg.count <= 0 {
+		return nil, false
+	}
+	idx := clamp(reg.selected, 0, reg.count - 1)
+	return &reg.entries[idx], true
+}
+
+sessions_current_mode :: proc "contextless" (reg: ^Session_Registry) -> Session_Mode {
+	if entry, ok := sessions_current(reg); ok {
+		return entry.mode
+	}
+	return .I3
+}
+
+sessions_select_index :: proc "contextless" (reg: ^Session_Registry, idx: int) -> bool {
+	if reg == nil || idx < 0 || idx >= reg.count {
+		return false
+	}
+	reg.selected = idx
+	return true
+}
+
+sessions_select_next :: proc "contextless" (reg: ^Session_Registry) {
+	if reg == nil || reg.count <= 0 {
+		return
+	}
+	reg.selected = (reg.selected + 1) % reg.count
+}
+
+sessions_select_prev :: proc "contextless" (reg: ^Session_Registry) {
+	if reg == nil || reg.count <= 0 {
+		return
+	}
+	reg.selected = (reg.selected + reg.count - 1) % reg.count
+}
+
+sessions_select_by_id :: proc "contextless" (reg: ^Session_Registry, id: string) -> bool {
+	if reg == nil || len(id) == 0 {
+		return false
+	}
+	for i in 0 ..< reg.count {
+		if session_entry_id(&reg.entries[i]) == id {
+			reg.selected = i
+			return true
+		}
+	}
+	return false
+}
+
+sessions_select_by_mode :: proc "contextless" (reg: ^Session_Registry, target: Session_Mode) -> bool {
+	if reg == nil {
+		return false
+	}
+	for i in 0 ..< reg.count {
+		if reg.entries[i].mode == target {
+			reg.selected = i
+			return true
+		}
+	}
+	return false
+}

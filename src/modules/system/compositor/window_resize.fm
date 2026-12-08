@@ -49,6 +49,9 @@ resizable_take :: proc "contextless" (client: ^Client, record: ring.Record) {
 	client.resizable, client.size_limits = true, limits
 	palette_entries_refresh() // The palette offers the resize of the window in front by keys.
 	system.log_fact(.Info, Window_Resizable{least_width = u64(limits.least_width), least_height = u64(limits.least_height), largest_width = u64(limits.largest_width), largest_height = u64(limits.largest_height), window = window_field(client.title[:])})
+	if tiling_window_is_tiled_client(client) {
+		tiling_refit_client(client)
+	}
 }
 
 // surface_resize_take takes the record Surface_Resize of a window: the
@@ -649,22 +652,22 @@ window_size_ask :: proc "contextless" (client: ^Client, width, height: int, edge
 }
 
 // window_chrome_of gives the columns and the lines of the frame of a window
-// around its surface: none for a window that draws its own frame.
+// around its surface: none for a window that draws its own frame, 2 px border
+// + 22 px i3 title strip for tiled windows, and 2 px border + 24 px title for
+// floating windows.
 window_chrome_of :: proc "contextless" (client: ^Client) -> (chrome_width, chrome_height: int) {
 	if client.decoration == .Client {
 		return 0, 0
 	}
-	return 2 * BORDER, TITLE_HEIGHT + BORDER
+	return 2 * BORDER, window_title_height_of(client) + BORDER
 }
 
 // window_frame_take puts a window into a frame of the screen: its place,
 // and the size of its surface that fills the outer size of the frame.
 window_frame_take :: proc "contextless" (client: ^Client, x, y, outer_width, outer_height: int) {
-	width, height := outer_width - 2 * BORDER, outer_height - TITLE_HEIGHT - BORDER
-	if client.decoration == .Client {
-		// The process draws its own frame inside its surface.
-		width, height = outer_width, outer_height
-	}
+	chrome_width, chrome_height := window_chrome_of(client)
+	width := max(1, outer_width - chrome_width)
+	height := max(1, outer_height - chrome_height)
 	window_place_and_size_take(client, x, y, width, height)
 }
 

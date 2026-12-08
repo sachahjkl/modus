@@ -2643,7 +2643,16 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 				{name = "root", data = rbytes},
 				{name = "math", data = mbytes},
 			}
-			if signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, bmods[:], nil, seed); sign_ok {
+			extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+			compositor_mod_path := WORK_MODULES_DIR + "/compositor/compositor.module"
+			if is_regular_file(compositor_mod_path) {
+				if append_desktop_resources(arena, &extra_res) {
+					if tree_bytes, tok := encode_image_tree_v2(arena, collections.to_slice(&extra_res)); tok {
+						_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = tree_bytes})
+					}
+				}
+			}
+			if signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, bmods[:], collections.to_slice(&extra_res), seed); sign_ok {
 				_ = os.make_directory_all("build")
 				if os.write_entire_file("build/boot.image", signed_img) == .None {
 					boot_image_path = "build/boot.image"
