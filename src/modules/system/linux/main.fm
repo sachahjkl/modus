@@ -102,6 +102,9 @@ exits: u64
 runs: u64 // Each Guest_Run: the exits of the guest and the exits Interrupted.
 pending: Pending_Input // The keys and the pastes that wait for room in the virtio console.
 started: bool // The shell wrote its first byte on hvc0: serial boot streaming handed off to hvc0.
+vt_last_render_ms: u64 // Monotonic millisecond timestamp of the last VT repaint sent to terminal.
+vt_has_rendered: bool // True after the first VT repaint has been emitted.
+input_echo_pending: bool // A key was forwarded to the guest; flush the next hvc0 echo immediately.
 
 // The most bytes of one key (key_bytes).
 KEY_BYTES_MOST :: 4
@@ -173,13 +176,27 @@ input_forward :: proc "contextless" () {
 			case .None, .List_First:
 			case .Key:
 				bytes, count := key_bytes(given.key)
-				_ = pending_push(&pending, bytes[:count])
+				if count > 0 && pending_push(&pending, bytes[:count]) {
+					input_echo_pending = true
+				}
 			case .Resized:
 				window_resize(given.columns, given.rows)
 			}
 		}
 	}
 	pending_feed(&pending, &machine)
+}
+
+// vt_render_flush emits any pending dirty VT grid immediately and records its
+// render timestamp so the 30 Hz throttle stays synchronized with explicit flushes.
+vt_render_flush :: proc "contextless" () {
+	if session.terminal_attached && vt_bridge_needs_render(&vt_bridge) {
+		now := system.time()
+		if vt_bridge_render_to_terminal(&vt_bridge, &output) {
+			vt_last_render_ms = now
+			vt_has_rendered = true
+		}
+	}
 }
 
 // window_resize gives the guest the size of the window: the console line
@@ -190,9 +207,7 @@ input_forward :: proc "contextless" () {
 window_resize :: proc "contextless" (columns, rows: int) {
 	wraps := guest_os.console_line_set_columns(&console, min(columns, guest_os.CONSOLE_LINE_BYTES))
 	sized := vt_bridge_resize(&vt_bridge, &machine, columns, rows)
-	if session.terminal_attached {
-		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
-	}
+	vt_render_flush()
 	system.log_fact(.Info, Window_Resized{columns = u64(columns), rows = u64(rows), taken = wraps && sized ? 1 : 0})
 }
 
@@ -202,8 +217,10 @@ window_resize :: proc "contextless" (columns, rows: int) {
 // always go to the system log. Once hvc0 starts, hvc0 bytes feed ghostty_vt
 // (preserving ANSI/256-color/truecolor SGR, cursor, and alt-screen) and render
 // into the composited terminal window when attached; completed shell lines
-// also go to the system log.
-console_drain :: proc "contextless" () {
+// also go to the system log. All pending COM1 and hvc0 bytes drain before
+// rendering, and heavy boot output repaints are throttled to ~30 Hz (33 ms)
+// while idle wakes and hvc0 input echo flush immediately.
+console_drain :: proc "contextless" (force_flush := false) {
 	buffer: [OUTPUT_BYTES_AT_ONCE]u8
 	for {
 		count := guest_os.serial_output_take(&machine.serial, buffer[:])
@@ -221,13 +238,17 @@ console_drain :: proc "contextless" () {
 			}
 		}
 	}
+	hvc0_received := false
+	just_started := false
 	for {
 		count := guest_os.linux_machine_console_output_take(&machine, buffer[:])
 		if count == 0 {
 			break
 		}
+		hvc0_received = true
 		if !started {
 			started = true
+			just_started = true
 			vt_bridge_handoff_to_shell(&vt_bridge)
 			if session.terminal_attached {
 				terminal.status(&output, "", 0, 0)
@@ -243,7 +264,17 @@ console_drain :: proc "contextless" () {
 		}
 	}
 	if session.terminal_attached && vt_bridge_needs_render(&vt_bridge) {
-		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
+		now := system.time()
+		flush_now := force_flush || just_started || (hvc0_received && input_echo_pending)
+		if vt_bridge_should_render(true, flush_now, vt_has_rendered, now, vt_last_render_ms) {
+			if vt_bridge_render_to_terminal(&vt_bridge, &output) {
+				vt_last_render_ms = now
+				vt_has_rendered = true
+				if hvc0_received {
+					input_echo_pending = false
+				}
+			}
+		}
 	}
 }
 
@@ -263,8 +294,9 @@ nanoseconds_as_ticks :: proc "contextless" (nanoseconds: u64) -> u64 {
 
 // guest_wait waits for a key, or for the next tick of the timer of the
 // guest in the time of the machine, then gives the guest the time that
-// passed and the keys.
+// passed and the keys. Any throttled VT frame flushes immediately before idle.
 guest_wait :: proc "contextless" (registers: ^op.Guest_Registers) {
+	vt_render_flush()
 	ticks, bounded := guest_os.linux_machine_wait_ticks(&machine)
 	start := system.nanoseconds()
 	deadline := u64(system.WAIT_FOREVER)
@@ -319,7 +351,7 @@ refuse :: proc "contextless" (text: string) -> ! {
 // guest wrote before come first, and the line of the kernel that it wrote
 // last, which the window does not show, goes to the log.
 fail :: proc "contextless" (text: string) -> ! {
-	console_drain()
+	console_drain(true)
 	if line, _ := guest_os.console_line_text(&kernel_log); len(line) > 0 {
 		system.log_fact(.Info, Guest_Line{text = value_kinds.text_field(string(line), 128)})
 	}
@@ -461,6 +493,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		vcpu_idx, has_ready := guest_smp_select_next(&smp_runtime)
 		if !has_ready {
 			if !guest_smp_has_live_vcpu(&smp_runtime) {
+				vt_render_flush()
 				system.log_fact(.Info, Guest_Halted{exits = exits, own_page_writes = machine.own_page_writes})
 				if session.terminal_attached {
 					if started {
@@ -529,6 +562,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		case .Halted:
 			vcpu.state = .Halted
 			if !guest_smp_has_live_vcpu(&smp_runtime) {
+				vt_render_flush()
 				system.log_fact(.Info, Guest_Halted{exits = exits, own_page_writes = machine.own_page_writes})
 				if session.terminal_attached {
 					if started {

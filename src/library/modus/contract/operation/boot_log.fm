@@ -1,0 +1,116 @@
+#module operation
+
+// Structured kernel boot log contract: fixed-size, zero-padding ABI types
+// shared by the kernel boot log writer and userspace readers (such as console
+// dmesg()).
+
+BOOT_LOG_ENTRY_CAPACITY :: 64
+BOOT_LOG_KEY_CAPACITY :: 16
+BOOT_LOG_VALUE_CAPACITY :: 96
+
+Boot_Log_Section :: enum u8 {
+	Header    = 0,
+	Hardware  = 1,
+	Isolation = 2,
+	Services  = 3,
+	Notice    = 4,
+}
+
+Boot_Log_Status :: enum u8 {
+	Ok   = 0,
+	Off  = 1,
+	Warn = 2,
+	Err  = 3,
+}
+
+@(rodata)
+BOOT_LOG_SECTION_NAMES := [Boot_Log_Section]string {
+	.Header    = "header",
+	.Hardware  = "hardware",
+	.Isolation = "isolation",
+	.Services  = "services",
+	.Notice    = "notice",
+}
+
+@(rodata)
+BOOT_LOG_STATUS_NAMES := [Boot_Log_Status]string {
+	.Ok   = "ok",
+	.Off  = "off",
+	.Warn = "warn",
+	.Err  = "err",
+}
+
+// One structured boot log entry: 128 bytes, naturally aligned, zero padding.
+Boot_Log_Entry :: struct {
+	timestamp_us: u64,
+	section:      u8,
+	status:       u8,
+	key_len:      u8,
+	value_len:    u8,
+	reserved:     u32,
+	key:          [BOOT_LOG_KEY_CAPACITY]u8,
+	value:        [BOOT_LOG_VALUE_CAPACITY]u8,
+}
+
+// Structured kernel boot log snapshot returned by Inspect(Inspect_Kind.Boot_Log).
+Boot_Log_Report :: struct {
+	count:   u32,
+	dropped: u32,
+	entries: [BOOT_LOG_ENTRY_CAPACITY]Boot_Log_Entry,
+}
+
+#assert(size_of(Boot_Log_Entry) == 128)
+#assert(align_of(Boot_Log_Entry) == 8)
+#assert(size_of(Boot_Log_Report) == 8 + BOOT_LOG_ENTRY_CAPACITY * size_of(Boot_Log_Entry))
+#assert(align_of(Boot_Log_Report) == 8)
+
+boot_log_section_name :: proc "contextless" (raw: u8) -> string {
+	if raw > u8(max(Boot_Log_Section)) {
+		return "unknown"
+	}
+	return BOOT_LOG_SECTION_NAMES[Boot_Log_Section(raw)]
+}
+
+boot_log_status_name :: proc "contextless" (raw: u8) -> string {
+	if raw > u8(max(Boot_Log_Status)) {
+		return "unknown"
+	}
+	return BOOT_LOG_STATUS_NAMES[Boot_Log_Status(raw)]
+}
+
+boot_log_entry_key :: proc "contextless" (entry: ^Boot_Log_Entry) -> string {
+	n := min(int(entry.key_len), BOOT_LOG_KEY_CAPACITY)
+	return string(entry.key[:n])
+}
+
+boot_log_entry_value :: proc "contextless" (entry: ^Boot_Log_Entry) -> string {
+	n := min(int(entry.value_len), BOOT_LOG_VALUE_CAPACITY)
+	return string(entry.value[:n])
+}
+
+// boot_log_report_append appends one structured entry to report.
+// When the fixed capacity is full, dropped increments and existing entries stay intact.
+boot_log_report_append :: proc "contextless" (
+	report: ^Boot_Log_Report,
+	timestamp_us: u64,
+	section: Boot_Log_Section,
+	status: Boot_Log_Status,
+	key: string,
+	value: string,
+) -> bool {
+	if report.count >= BOOT_LOG_ENTRY_CAPACITY {
+		report.dropped += 1
+		return false
+	}
+	entry := &report.entries[report.count]
+	entry^ = {}
+	entry.timestamp_us = timestamp_us
+	entry.section = u8(section)
+	entry.status = u8(status)
+	key_taken := copy(entry.key[:], transmute([]u8)key)
+	value_taken := copy(entry.value[:], transmute([]u8)value)
+	entry.key_len = u8(key_taken)
+	entry.value_len = u8(value_taken)
+	report.count += 1
+	return true
+}

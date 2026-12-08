@@ -10,20 +10,8 @@ op :: #import "modus:contract/operation"
 // report on the serial port and in the kernel log ring, without repeating a
 // "kernel:" prefix on every boot summary line.
 
-Boot_Log_Section :: enum u8 {
-	Header    = 0,
-	Hardware  = 1,
-	Isolation = 2,
-	Services  = 3,
-	Notice    = 4,
-}
-
-Boot_Log_Status :: enum u8 {
-	Ok   = 0,
-	Off  = 1,
-	Warn = 2,
-	Err  = 3,
-}
+Boot_Log_Section :: op.Boot_Log_Section
+Boot_Log_Status :: op.Boot_Log_Status
 
 Boot_Log_Record :: struct {
 	section: Boot_Log_Section,
@@ -49,6 +37,7 @@ BOOT_LOG_HEX_DIGITS :: [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 
 boot_log_section: Boot_Log_Section
 @(private = "file")
 boot_log_section_open: bool
+boot_log_report: op.Boot_Log_Report
 
 @(private = "file")
 boot_log_section_title :: proc "contextless" (section: Boot_Log_Section) -> string {
@@ -149,63 +138,88 @@ boot_log_put_parts :: proc "contextless" (buffer: []u8, count: ^int, dropped: ^i
 	}
 }
 
-// boot_log_header writes the boot banner and resets the active section.
+@(private = "file")
+boot_log_render_status_prefix :: proc "contextless" (buffer: []u8, count: ^int, dropped: ^int, status: Boot_Log_Status) {
+	switch status {
+	case .Ok:
+	case .Off:
+		boot_log_put(buffer, count, dropped, transmute([]u8)string("off: "))
+	case .Warn:
+		boot_log_put(buffer, count, dropped, transmute([]u8)string("[warn] "))
+	case .Err:
+		boot_log_put(buffer, count, dropped, transmute([]u8)string("[err] "))
+	}
+}
+
+// boot_log_record appends one structured boot entry to boot_log_report and
+// renders the same record to COM1 and the kernel log ring.
+boot_log_record :: proc "contextless" (record: Boot_Log_Record) {
+	op.boot_log_report_append(&boot_log_report, microseconds(cycles_now()), record.section, record.status, record.key, record.value)
+	switch record.section {
+	case .Header:
+		log_with_level(.Info, "MODUS ", record.value)
+	case .Notice:
+		buffer: [320]u8
+		count := 0
+		dropped := 0
+		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("  "))
+		boot_log_render_status_prefix(buffer[:], &count, &dropped, record.status)
+		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)record.value)
+		count, _, _ = cut_mark.apply(buffer[:], count, dropped)
+		log_with_level(boot_log_level(record.status), string(buffer[:count]))
+	case .Hardware, .Isolation, .Services:
+		boot_log_section_enter(record.section)
+		buffer: [320]u8
+		count := 0
+		dropped := 0
+		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("  "))
+		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)record.key)
+		pad := BOOT_LOG_KEY_WIDTH - len(record.key)
+		if pad < 0 {
+			pad = 0
+		}
+		for _ in 0 ..< pad + 2 {
+			boot_log_put(buffer[:], &count, &dropped, {' '})
+		}
+		boot_log_render_status_prefix(buffer[:], &count, &dropped, record.status)
+		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)record.value)
+		count, _, _ = cut_mark.apply(buffer[:], count, dropped)
+		log_with_level(boot_log_level(record.status), string(buffer[:count]))
+	}
+}
+
+// boot_log_header writes the boot banner and resets the active section and report.
 boot_log_header :: proc "contextless" (version: string = BOOT_LOG_VERSION, arch: string = BOOT_LOG_ARCH) {
 	boot_log_section = .Header
 	boot_log_section_open = false
-	log_with_level(.Info, "MODUS ", version, " (", arch, ")")
+	boot_log_report = {}
+	value_buf: [op.BOOT_LOG_VALUE_CAPACITY]u8
+	count := 0
+	dropped := 0
+	boot_log_put(value_buf[:], &count, &dropped, transmute([]u8)version)
+	boot_log_put(value_buf[:], &count, &dropped, transmute([]u8)string(" ("))
+	boot_log_put(value_buf[:], &count, &dropped, transmute([]u8)arch)
+	boot_log_put(value_buf[:], &count, &dropped, transmute([]u8)string(")"))
+	count, _, _ = cut_mark.apply(value_buf[:], count, dropped)
+	boot_log_record({section = .Header, status = .Ok, key = "modus", value = string(value_buf[:count])})
 }
 
-// boot_log_row writes one aligned key/value row under its section heading.
+// boot_log_row formats parts and records one aligned key/value row.
 boot_log_row :: proc "contextless" (section: Boot_Log_Section, status: Boot_Log_Status, key: string, parts: ..Log_Part) {
-	boot_log_section_enter(section)
-	buffer: [320]u8
+	value_buf: [op.BOOT_LOG_VALUE_CAPACITY]u8
 	count := 0
 	dropped := 0
-	boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("  "))
-	boot_log_put(buffer[:], &count, &dropped, transmute([]u8)key)
-	pad := BOOT_LOG_KEY_WIDTH - len(key)
-	if pad < 0 {
-		pad = 0
-	}
-	for _ in 0 ..< pad + 2 {
-		boot_log_put(buffer[:], &count, &dropped, {' '})
-	}
-	switch status {
-	case .Ok:
-	case .Off:
-		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("off: "))
-	case .Warn:
-		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("[warn] "))
-	case .Err:
-		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("[err] "))
-	}
-	boot_log_put_parts(buffer[:], &count, &dropped, parts)
-	count, _, _ = cut_mark.apply(buffer[:], count, dropped)
-	log_with_level(boot_log_level(status), string(buffer[:count]))
+	boot_log_put_parts(value_buf[:], &count, &dropped, parts)
+	count, _, _ = cut_mark.apply(value_buf[:], count, dropped)
+	boot_log_record({section = section, status = status, key = key, value = string(value_buf[:count])})
 }
 
-// boot_log_record writes one Boot_Log_Record through boot_log_row.
-boot_log_record :: proc "contextless" (record: Boot_Log_Record) {
-	boot_log_row(record.section, record.status, record.key, record.value)
-}
-
-// boot_log_notice writes a standalone boot notice without changing sections.
+// boot_log_notice records and writes a standalone boot notice without changing sections.
 boot_log_notice :: proc "contextless" (status: Boot_Log_Status, parts: ..Log_Part) {
-	buffer: [320]u8
+	value_buf: [op.BOOT_LOG_VALUE_CAPACITY]u8
 	count := 0
 	dropped := 0
-	switch status {
-	case .Ok:
-		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("  "))
-	case .Off:
-		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("  off: "))
-	case .Warn:
-		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("  [warn] "))
-	case .Err:
-		boot_log_put(buffer[:], &count, &dropped, transmute([]u8)string("  [err] "))
-	}
-	boot_log_put_parts(buffer[:], &count, &dropped, parts)
-	count, _, _ = cut_mark.apply(buffer[:], count, dropped)
-	log_with_level(boot_log_level(status), string(buffer[:count]))
+	boot_log_put_parts(value_buf[:], &count, &dropped, parts)
+	count, _, _ = cut_mark.apply(value_buf[:], count, dropped)
+	boot_log_record({section = .Notice, status = status, key = "", value = string(value_buf[:count])})
 }

@@ -665,7 +665,8 @@ Operation :: enum u32 {
 	// - `Process_Mappings`, `Threads`, `Stop`: the reports of a developer tool for the process slot `index`:
 	//   `Process_Mapping_Report`, `Thread_Table_Report`, `Stop_Report`;
 	// - `Pages`: the `Page_Report` of the process that asks, for the address that it wrote in the record;
-	//   `index` must be 0.
+	//   `index` must be 0;
+	// - `Boot_Log`: the `Boot_Log_Report` of structured kernel boot entries; `index` is not read.
 	//
 	// A slot or a processor with no process, or out of the table, gives a report of zeros.
 	//
@@ -3018,6 +3019,7 @@ Inspect_Kind :: enum u64 {
 	// must be 0: a page that gets a frame in another process is a fact that
 	// it can watch page by page (a side channel), so no slot but its own.
 	Pages            = 10,
+	Boot_Log         = 11, // The `Boot_Log_Report` of structured kernel boot entries. `index` is not read.
 }
 
 // A fact about one mapping of a process, in `Process_Mapping.flags`.

@@ -1,0 +1,67 @@
+#+build !freestanding
+#+build !modus
+#module operation
+
+#import "std:testing"
+
+@(test)
+boot_log_report_records_entries_and_truncates_long_fields :: proc(t: ^testing.T) {
+	report: Boot_Log_Report
+	ok := boot_log_report_append(&report, 1234, .Hardware, .Ok, "cpus", "4")
+	testing.expect(t, ok, "first append must succeed")
+	testing.expect_value(t, report.count, u32(1))
+	testing.expect_value(t, report.dropped, u32(0))
+	testing.expect_value(t, report.entries[0].timestamp_us, u64(1234))
+	testing.expect_value(t, boot_log_section_name(report.entries[0].section), "hardware")
+	testing.expect_value(t, boot_log_status_name(report.entries[0].status), "ok")
+	testing.expect_value(t, boot_log_entry_key(&report.entries[0]), "cpus")
+	testing.expect_value(t, boot_log_entry_value(&report.entries[0]), "4")
+
+	long_key := "0123456789abcdef_extra_key"
+	long_val := "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345_overflow"
+	ok = boot_log_report_append(&report, 5678, .Isolation, .Warn, long_key, long_val)
+	testing.expect(t, ok, "second append must succeed")
+	testing.expect_value(t, report.count, u32(2))
+	testing.expect_value(t, report.entries[1].key_len, u8(BOOT_LOG_KEY_CAPACITY))
+	testing.expect_value(t, report.entries[1].value_len, u8(BOOT_LOG_VALUE_CAPACITY))
+	testing.expect_value(t, boot_log_entry_key(&report.entries[1]), long_key[:BOOT_LOG_KEY_CAPACITY])
+	testing.expect_value(t, boot_log_entry_value(&report.entries[1]), long_val[:BOOT_LOG_VALUE_CAPACITY])
+}
+
+@(test)
+boot_log_report_counts_dropped_entries_past_capacity :: proc(t: ^testing.T) {
+	report: Boot_Log_Report
+	for i in 0 ..< BOOT_LOG_ENTRY_CAPACITY {
+		ok := boot_log_report_append(&report, u64(i * 10), .Services, .Ok, "svc", "ready")
+		testing.expect(t, ok, "append within capacity must succeed")
+	}
+	testing.expect_value(t, report.count, u32(BOOT_LOG_ENTRY_CAPACITY))
+	testing.expect_value(t, report.dropped, u32(0))
+
+	ok := boot_log_report_append(&report, 9999, .Notice, .Err, "late", "overflow")
+	testing.expect(t, !ok, "append past capacity must return false")
+	testing.expect_value(t, report.count, u32(BOOT_LOG_ENTRY_CAPACITY))
+	testing.expect_value(t, report.dropped, u32(1))
+	testing.expect_value(t, report.entries[BOOT_LOG_ENTRY_CAPACITY - 1].timestamp_us, u64((BOOT_LOG_ENTRY_CAPACITY - 1) * 10))
+}
+
+@(test)
+boot_log_accessors_clamp_untrusted_lengths_and_unknown_enums :: proc(t: ^testing.T) {
+	entry: Boot_Log_Entry
+	entry.section = 250
+	entry.status = 251
+	entry.key_len = 255
+	entry.value_len = 255
+	testing.expect_value(t, boot_log_section_name(entry.section), "unknown")
+	testing.expect_value(t, boot_log_status_name(entry.status), "unknown")
+	testing.expect_value(t, len(boot_log_entry_key(&entry)), BOOT_LOG_KEY_CAPACITY)
+	testing.expect_value(t, len(boot_log_entry_value(&entry)), BOOT_LOG_VALUE_CAPACITY)
+}
+
+run_boot_log_tests :: proc() -> int {
+	t: testing.T
+	boot_log_report_records_entries_and_truncates_long_fields(&t)
+	boot_log_report_counts_dropped_entries_past_capacity(&t)
+	boot_log_accessors_clamp_untrusted_lengths_and_unknown_enums(&t)
+	return t.failed
+}

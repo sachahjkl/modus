@@ -1165,6 +1165,25 @@ linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^test
 	testing.expect_value(t, off_blitted, u64(0))
 }
 
+vt_bridge_render_throttle_and_immediate_flush :: proc(t: ^testing.T) {
+	// Not dirty: never renders even with force_flush.
+	testing.expect(t, !vt_bridge_should_render(false, false, false, 0, 0))
+	testing.expect(t, !vt_bridge_should_render(false, true, true, 1000, 0))
+
+	// First frame renders immediately even at now_ms == 0.
+	testing.expect(t, vt_bridge_should_render(true, false, false, 0, 0))
+
+	// During heavy boot output (< 33 ms since last render): throttled.
+	testing.expect(t, !vt_bridge_should_render(true, false, true, 100, 100))
+	testing.expect(t, !vt_bridge_should_render(true, false, true, 100 + LINUX_VT_RENDER_INTERVAL_MS - 1, 100))
+
+	// Once 33 ms elapsed (~30 Hz): renders.
+	testing.expect(t, vt_bridge_should_render(true, false, true, 100 + LINUX_VT_RENDER_INTERVAL_MS, 100))
+
+	// Idle wake or hvc0 input echo (force_flush = true): renders immediately even at 0 ms delta.
+	testing.expect(t, vt_bridge_should_render(true, true, true, 100, 100))
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -1184,5 +1203,6 @@ run_linux_tests :: proc() -> int {
 	desktop_entries_parser_catalog_and_field_code_stripping(&t)
 	wsl_background_mode_and_on_demand_app_launch(&t)
 	linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds(&t)
+	vt_bridge_render_throttle_and_immediate_flush(&t)
 	return t.failed
 }

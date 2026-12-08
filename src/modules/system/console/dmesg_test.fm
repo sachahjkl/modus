@@ -1,0 +1,109 @@
+#module console
+
+#import "std:testing"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+
+@(private = "file")
+dmesg_reset_line :: proc() {
+	scratch_count = 0
+	table_used = 0
+	failed = false
+	failure_reset()
+}
+
+@(test)
+dmesg_formats_boot_log_report_as_typed_table :: proc(t: ^testing.T) {
+	dmesg_reset_line()
+
+	report: op.Boot_Log_Report
+	op.boot_log_report_append(&report, 0, .Header, .Ok, "modus", "0.1 (x86-64)")
+	op.boot_log_report_append(&report, 1420, .Hardware, .Ok, "cpus", "4")
+	op.boot_log_report_append(&report, 2850, .Isolation, .Off, "svm", "disabled in BIOS")
+	op.boot_log_report_append(&report, 3910, .Isolation, .Warn, "irq-remap", "unit did not turn remapping on")
+	op.boot_log_report_append(&report, 4100, .Notice, .Err, "", "boot warning")
+
+	val := dmesg_table_from_report(&report)
+	testing.expect(t, !failed, "dmesg_table_from_report must succeed")
+	testing.expect_value(t, val.kind, Kind.Table)
+
+	tbl, ok := table_of(val)
+	testing.expect(t, ok, "result must be a valid Table")
+	testing.expect_value(t, tbl.rows, 5)
+
+	section_f, ok_section := table_field(tbl, "section")
+	key_f, ok_key := table_field(tbl, "key")
+	status_f, ok_status := table_field(tbl, "status")
+	value_f, ok_value := table_field(tbl, "value")
+	time_f, ok_time := table_field(tbl, "time_us")
+	testing.expect(t, ok_section && ok_key && ok_status && ok_value && ok_time, "all five dmesg columns must exist")
+
+	r0 := table_row(tbl, val, 0)
+	testing.expect_value(t, module.field_text(r0, section_f), "header")
+	testing.expect_value(t, module.field_text(r0, key_f), "modus")
+	testing.expect_value(t, module.field_text(r0, status_f), "ok")
+	testing.expect_value(t, module.field_text(r0, value_f), "0.1 (x86-64)")
+	testing.expect_value(t, module.field_integer(r0, time_f), i64(0))
+
+	r1 := table_row(tbl, val, 1)
+	testing.expect_value(t, module.field_text(r1, section_f), "hardware")
+	testing.expect_value(t, module.field_text(r1, key_f), "cpus")
+	testing.expect_value(t, module.field_text(r1, status_f), "ok")
+	testing.expect_value(t, module.field_text(r1, value_f), "4")
+	testing.expect_value(t, module.field_integer(r1, time_f), i64(1420))
+
+	r2 := table_row(tbl, val, 2)
+	testing.expect_value(t, module.field_text(r2, section_f), "isolation")
+	testing.expect_value(t, module.field_text(r2, key_f), "svm")
+	testing.expect_value(t, module.field_text(r2, status_f), "off")
+	testing.expect_value(t, module.field_text(r2, value_f), "disabled in BIOS")
+	testing.expect_value(t, module.field_integer(r2, time_f), i64(2850))
+
+	r3 := table_row(tbl, val, 3)
+	testing.expect_value(t, module.field_text(r3, section_f), "isolation")
+	testing.expect_value(t, module.field_text(r3, key_f), "irq-remap")
+	testing.expect_value(t, module.field_text(r3, status_f), "warn")
+	testing.expect_value(t, module.field_text(r3, value_f), "unit did not turn remapping on")
+	testing.expect_value(t, module.field_integer(r3, time_f), i64(3910))
+
+	r4 := table_row(tbl, val, 4)
+	testing.expect_value(t, module.field_text(r4, section_f), "notice")
+	testing.expect_value(t, module.field_text(r4, key_f), "")
+	testing.expect_value(t, module.field_text(r4, status_f), "err")
+	testing.expect_value(t, module.field_text(r4, value_f), "boot warning")
+	testing.expect_value(t, module.field_integer(r4, time_f), i64(4100))
+}
+
+@(test)
+dmesg_clamps_corrupt_count_and_unknown_enum_bytes :: proc(t: ^testing.T) {
+	dmesg_reset_line()
+
+	report: op.Boot_Log_Report
+	report.count = op.BOOT_LOG_ENTRY_CAPACITY + 17
+	report.entries[0].section = 99
+	report.entries[0].status = 88
+	report.entries[0].key_len = 200
+	report.entries[0].value_len = 200
+	report.entries[0].timestamp_us = 777
+
+	val := dmesg_table_from_report(&report)
+	testing.expect(t, !failed, "dmesg_table_from_report must handle malformed counts safely")
+	tbl, ok := table_of(val)
+	testing.expect(t, ok)
+	testing.expect_value(t, tbl.rows, op.BOOT_LOG_ENTRY_CAPACITY)
+
+	section_f, _ := table_field(tbl, "section")
+	status_f, _ := table_field(tbl, "status")
+	time_f, _ := table_field(tbl, "time_us")
+	r0 := table_row(tbl, val, 0)
+	testing.expect_value(t, module.field_text(r0, section_f), "unknown")
+	testing.expect_value(t, module.field_text(r0, status_f), "unknown")
+	testing.expect_value(t, module.field_integer(r0, time_f), i64(777))
+}
+
+run_dmesg_tests :: proc() -> int {
+	t: testing.T
+	dmesg_formats_boot_log_report_as_typed_table(&t)
+	dmesg_clamps_corrupt_count_and_unknown_enum_bytes(&t)
+	return t.failed
+}

@@ -1080,6 +1080,12 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			boot_report(record)
 			user_copy_to_process(v[3], record, size_of(op.Boot_Report))
 			results[0] = size_of(op.Boot_Report)
+		case .Boot_Log:
+			if v[4] < size_of(op.Boot_Log_Report) || !user_range(process, v[3], size_of(op.Boot_Log_Report), true) {
+				return .Argument_Refused
+			}
+			user_copy_to_process(v[3], &boot_log_report, size_of(op.Boot_Log_Report))
+			results[0] = size_of(op.Boot_Log_Report)
 		case .Mappings:
 			if v[4] < size_of(op.Mapping_Report) || !user_range(process, v[3], size_of(op.Mapping_Report), true) {
 				return .Argument_Refused

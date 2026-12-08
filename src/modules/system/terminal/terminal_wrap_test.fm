@@ -28,7 +28,7 @@ wrap_start :: proc(column_count, row_count: int) {
 	lines = &test_lines_storage[0]
 	runs = &test_runs_storage[0]
 	bytes = test_bytes_storage[:]
-	lines_written, runs_written, bytes_written, oldest = 0, 0, 0, 0
+	lines_written, runs_written, bytes_written, oldest, clear_generation = 0, 0, 0, 0, 0
 	line_flows = {}
 	edit_line, hint_line, status_line = {}, {}, {}
 	columns, rows = column_count, row_count
@@ -362,6 +362,36 @@ a_held_view_below_the_oldest_line_is_gone :: proc() -> int {
 	return 0
 }
 
+@(private = "file")
+clear_resets_line_buffer_and_view_to_one_of_n :: proc() -> int {
+	wrap_start(10, 25)
+	// Write a wrapped line at index 0 plus 99 more lines, then hold the view scrolled up.
+	wrap_line(repeat_byte('W', 30))
+	for _ in 1 ..< 100 {
+		wrap_line("old")
+	}
+	request = {follow = false, top = 10}
+	view_make()
+	if line_rows(0) != 3 do return 150
+	if view.count != 100 || view.top != 10 do return 151
+
+	// Repeated Clear + 25-row repaints (as a VT bridge emits) must stay strictly
+	// at lines 1 to 25 of 25, never accumulating into the hundreds of thousands,
+	// and must invalidate stale line_flows from before Clear.
+	for _ in 0 ..< 50 {
+		forget()
+		for _ in 0 ..< 25 {
+			wrap_line("row")
+		}
+		view_make()
+		if lines_written != 25 || oldest != 0 do return 152
+		if view.count != 25 || view.oldest != 0 || view.top != 0 || view.text_lines != 25 do return 153
+		if view.gone do return 154
+		if line_rows(0) != 1 do return 155
+	}
+	return 0
+}
+
 run_wrap_tests :: proc() -> int {
 	if rc := a_line_wraps_at_the_last_column(); rc != 0 do return rc
 	if rc := a_long_line_takes_each_row_that_it_needs(); rc != 0 do return rc
@@ -378,5 +408,6 @@ run_wrap_tests :: proc() -> int {
 	if rc := two_lines_of_one_kept_place_give_their_own_rows(); rc != 0 do return rc
 	if rc := the_view_that_follows_ends_with_the_edit_line(); rc != 0 do return rc
 	if rc := a_held_view_below_the_oldest_line_is_gone(); rc != 0 do return rc
+	if rc := clear_resets_line_buffer_and_view_to_one_of_n(); rc != 0 do return rc
 	return 0
 }

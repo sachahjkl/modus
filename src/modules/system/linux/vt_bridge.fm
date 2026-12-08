@@ -19,6 +19,10 @@ LINUX_VT_PASTE_STAGING_BYTES :: PENDING_INPUT_BYTES
 // rendering ghostty_vt cells into Modus's composited terminal window.
 LINUX_VT_ROW_MAX_RUNS :: 64
 LINUX_VT_ROW_TEXT_BYTES :: 512
+// Plan value: cap VT screen repaints during heavy boot output to ~30 Hz (33 ms)
+// so per-byte COM1 VM exits never flood terminal's IPC ring; idle wakes and
+// interactive hvc0 shell echo flush immediately.
+LINUX_VT_RENDER_INTERVAL_MS :: u64(33)
 
 // Format property: default foreground/background RGB used when resolving
 // non-default indexed/truecolor attributes.
@@ -149,6 +153,26 @@ vt_bridge_needs_render :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> bool 
 		return false
 	}
 	return bridge.emu.dirty_generation != bridge.last_rendered_gen
+}
+
+// vt_bridge_should_render reports whether a dirty VT grid should flush to
+// Modus's terminal window now: immediately on the first frame or when
+// force_flush is set (idle wake, interactive hvc0 echo, resize, or shutdown),
+// otherwise throttled to at most once per LINUX_VT_RENDER_INTERVAL_MS (~30 Hz).
+vt_bridge_should_render :: proc "contextless" (
+	needs_render: bool,
+	force_flush: bool,
+	has_rendered: bool,
+	now_ms: u64,
+	last_render_ms: u64,
+) -> bool {
+	if !needs_render {
+		return false
+	}
+	if force_flush || !has_rendered {
+		return true
+	}
+	return now_ms >= last_render_ms && now_ms - last_render_ms >= LINUX_VT_RENDER_INTERVAL_MS
 }
 
 // vt_cell_to_terminal_style converts a ghostty_vt cell (including 256-color,

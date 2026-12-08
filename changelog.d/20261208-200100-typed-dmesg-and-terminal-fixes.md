@@ -1,0 +1,3 @@
+type: Added
+
+**Typed `dmesg()` command, declarative terminal clear, 30 Hz VT throttling, and 1080p terminal resize budget.** Added `Inspect_Kind.Boot_Log` (`op.Boot_Log_Report`) backed by `modulus/boot_log.fm` and exposed a typed `dmesg() -> Table(Boot_Log)` command in `console`, reset `terminal`'s line counters on `.Clear` (eliminating the 353k-line VT flood), throttled `linux` VT repaints to 30 Hz with immediate flush on interactive echo/idle, and raised `terminal`'s `MODULE_BUDGET` `working_memory_pages` with a compile-time `#assert` so 1080p tile resizes succeed without `Budget_Or_Capacity_Exhausted`.

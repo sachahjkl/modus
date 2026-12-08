@@ -106,14 +106,18 @@ box_layout :: #import "modus:layout"
 terminal :: #import "modus:terminal"
 #import "base:intrinsics"
 
-// The floor window size holds the initial terminal surface at scale 2;
-// resizing up to the reference screen draws from the growth factor of the
-// budget.
+// The floor window size holds one full-screen surface at scale 2; because
+// `terminal` runs under the Strict_System budget profile (reserved = limit =
+// floor, zero elastic headroom), `working_memory_pages` explicitly covers the
+// second simultaneous full-screen surface held during a resize plus both
+// private glyph caches.
 WINDOW_FLOOR_WIDTH :: 960
 WINDOW_FLOOR_HEIGHT :: 540
+WORKING_MEMORY_PAGES :: 4832
 // Two threads run the interface loop and the terminal ring reader; the tool
-// counts the module, its stacks, its window and MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WINDOW_FLOOR_WIDTH, window_height = WINDOW_FLOOR_HEIGHT}
+// counts the module, its stacks, its window, WORKING_MEMORY_PAGES and
+// MODULE_START_OBJECTS.
+MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WINDOW_FLOOR_WIDTH, window_height = WINDOW_FLOOR_HEIGHT, working_memory_pages = WORKING_MEMORY_PAGES}
 
 COLUMNS_LIMIT :: terminal.COLUMNS_LIMIT
 ROWS_LIMIT :: terminal.ROWS_LIMIT
@@ -395,15 +399,15 @@ BYTES_AREA_PAGES :: 2048
 // The three ring buffers of kept terminal lines created before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{LINES_AREA_PAGES, RUNS_AREA_PAGES, BYTES_AREA_PAGES}
 
-// The start objects and the floor window hold the lines, the initial window
-// surface and both glyph caches; twice that floor holds the lines, two full
-// surfaces of the reference screen during a resize and both glyph caches.
+// The start objects, the floor window and WORKING_MEMORY_PAGES hold the lines,
+// two full surfaces of the reference screen simultaneously during a resize,
+// and both glyph caches within the Strict_System floor budget.
 LINES_PAGES :: LINES_AREA_PAGES + RUNS_AREA_PAGES + BYTES_AREA_PAGES
 INITIAL_SURFACE_PAGES :: 1800
 WINDOW_FLOOR_PAGES :: display.PICTURE_COUNT * ((2 * WINDOW_FLOOR_WIDTH) * (2 * WINDOW_FLOOR_HEIGHT) * size_of(graphics.Color) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 SCREEN_SURFACE_PAGES :: (display.PICTURE_COUNT * reference_screen.WIDTH * reference_screen.HEIGHT * size_of(graphics.Color) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 #assert(LINES_PAGES + INITIAL_SURFACE_PAGES + 2 * display.TEXT_MEMORY_PAGES <= LINES_PAGES + WINDOW_FLOOR_PAGES)
-#assert(2 * (LINES_PAGES + WINDOW_FLOOR_PAGES) >= LINES_PAGES + 2 * SCREEN_SURFACE_PAGES + 2 * display.TEXT_MEMORY_PAGES)
+#assert(LINES_PAGES + WINDOW_FLOOR_PAGES + WORKING_MEMORY_PAGES >= LINES_PAGES + 2 * SCREEN_SURFACE_PAGES + 2 * display.TEXT_MEMORY_PAGES + 64)
 
 lines: [^]Line
 runs: [^]Run
@@ -412,6 +416,7 @@ lines_written: u64 // The lines that ended. lines[lines_written] is the line tha
 runs_written: u64
 bytes_written: u64
 oldest: u64 // The oldest line that the terminal still has.
+clear_generation: u64 // Incremented by forget() so the view resets scroll offset after Clear.
 records_read: u64
 source: ring.Ring // The terminal ring.
 source_text: []u8 // The text region, read-only.
@@ -529,6 +534,7 @@ View :: struct {
 	// chain that it draws one, and once that one has no font.
 	fallback_first, fallback_last: rune,
 	key_serial: u64, // The newest key that the edit line of the view shows (edit_key_serial).
+	clear_generation: u64, // The clear_generation of the reader when this view was built.
 }
 
 request: Request
@@ -974,10 +980,14 @@ list_icon_form :: proc "contextless" (icon: terminal.List_Icon) -> (form: ^kind_
 }
 
 forget :: proc "contextless" () {
-	lines_written += 1
-	lines[lines_written & (LINE_CAPACITY - 1)] = {first_run = runs_written}
-	oldest = lines_written
+	lines_written = 0
+	runs_written = 0
+	bytes_written = 0
+	oldest = 0
+	lines[0] = {}
+	line_flows = {}
 	status_line = {}
+	clear_generation += 1
 }
 
 // note adds a line of the terminal itself.
@@ -1234,16 +1244,18 @@ view_make :: proc "contextless" () {
 	// the end follows, and the view that follows then starts at most
 	// tail_rows rows lower than a held view at that line.
 	view.follow_line = lines_fitting_before(count, rows)
-	top := request.top
+	cleared := view.clear_generation != clear_generation
+	view.clear_generation = clear_generation
+	top := cleared ? u64(0) : request.top
 	skip := 0
 	// A held view that would end before the rows of the view are full is
-	// the view that follows.
-	if request.follow || top > follow_top || (top == follow_top && follow_skip == 0) {
+	// the view that follows. A Clear also resets the view to follow from 0.
+	if request.follow || cleared || top > follow_top || (top == follow_top && follow_skip == 0) {
 		top, skip = follow_top, follow_skip
 	}
 	// The held view shows lines that the terminal does not have now: the
 	// view keeps its cells.
-	view.gone = !request.follow && top == view.top && top < oldest
+	view.gone = !request.follow && !cleared && top == view.top && top < oldest
 	if view.gone {
 		view.list_columns = 0
 		view.text_lines = 0
@@ -1916,6 +1928,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Window_Ready{ring_records = u64(ring.capacity(&source.commands)), shown_process = shown_process_field()})
 
 	request.follow = true
+	clear_generation_seen: u64
 	now := system.time()
 	sample_time := now
 	sample_lines, sample_records, sample_bytes, sample_entries: u64
@@ -2255,6 +2268,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		drawn, dirty = current, false
 		view_take()
+		if view.clear_generation != clear_generation_seen {
+			clear_generation_seen = view.clear_generation
+			request.follow = true
+			request.top = 0
+		}
 		// The picture shows the edit line of the view: its Present names the
 		// newest key that the process put in it, for the measure of a key
 		// to the screen.
@@ -2264,10 +2282,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			elapsed := now - sample_time
 			entries := process != 0 ? system.process_entries(process) : sample_entries
 			records := view.records - sample_records
+			delta_lines := view.count >= sample_lines ? view.count - sample_lines : view.count
+			delta_bytes := view.bytes >= sample_bytes ? view.bytes - sample_bytes : view.bytes
 			rates = {
-				lines   = (view.count - sample_lines) * 1000 / elapsed,
+				lines   = delta_lines * 1000 / elapsed,
 				records = records * 1000 / elapsed,
-				bytes   = (view.bytes - sample_bytes) * 1000 / elapsed,
+				bytes   = delta_bytes * 1000 / elapsed,
 				entries = records != 0 && entries >= sample_entries ? (entries - sample_entries) * 1_000_000 / records : 0,
 				frames  = (frames - sample_frames) * 1000 / elapsed,
 			}
@@ -2282,10 +2302,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				} else if now - second_start >= 1000 {
 					second_logged = true
 					time := now - second_start
+					second_delta_lines := view.count >= second_lines ? view.count - second_lines : view.count
 					system.log_fact(
 						.Info,
 						Second_Measured {
-							lines_per_second = (view.count - second_lines) * 1000 / time,
+							lines_per_second = second_delta_lines * 1000 / time,
 							records_per_second = (view.records - second_records) * 1000 / time,
 							kernel_entries_per_million = (entries - second_entries) * 1_000_000 / max(view.records - second_records, 1),
 							pictures_per_second = (frames - second_frames) * 1000 / time,

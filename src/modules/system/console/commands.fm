@@ -355,6 +355,11 @@ commands_start :: proc "contextless" () {
 	//
 	// It needs the grant **machine**, as `memory()`.
 	command("locks", {}, .Table, "the waits and the takes of each kind of kernel lock", list_locks)
+	// Gives one row for each structured entry of the kernel boot log: its
+	// section, key, status, value and timestamp in microseconds.
+	//
+	// It needs the grant **machine**, as `memory()`.
+	command("dmesg", {}, .Table, "the structured kernel boot log", show_dmesg)
 	// Gives one row for each module of the boot image: its name, its bytes
 	// and the head of its BLAKE3 hash, the first 8 bytes.
 	//
@@ -1419,6 +1424,41 @@ list_locks :: proc "contextless" (arguments: []Value) -> Value {
 		made_integer(&table, row, 2, i64(report.locks[kind].takes))
 	}
 	return made_value(&table, "locks")
+}
+
+boot_log_report_buffer: op.Boot_Log_Report
+
+dmesg_table_from_report :: proc "contextless" (report: ^op.Boot_Log_Report) -> Value {
+	columns := [5]Column {
+		text_column("section", 12),
+		text_column("key", op.BOOT_LOG_KEY_CAPACITY),
+		text_column("status", 8),
+		text_column("value", op.BOOT_LOG_VALUE_CAPACITY),
+		integer_column("time_us"),
+	}
+	table, made := made_table("Boot_Log", columns[:])
+	if !made {
+		return fail("dmesg: the line has no room for the description")
+	}
+	count := min(int(report.count), op.BOOT_LOG_ENTRY_CAPACITY)
+	for index in 0 ..< count {
+		entry := &report.entries[index]
+		row := made_row(&table)
+		made_text(&table, row, 0, op.boot_log_section_name(entry.section))
+		made_text(&table, row, 1, op.boot_log_entry_key(entry))
+		made_text(&table, row, 2, op.boot_log_status_name(entry.status))
+		made_text(&table, row, 3, op.boot_log_entry_value(entry))
+		made_integer(&table, row, 4, i64(entry.timestamp_us))
+	}
+	return made_value(&table, "dmesg")
+}
+
+show_dmesg :: proc "contextless" (arguments: []Value) -> Value {
+	_, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Boot_Log), 0, u64(uintptr(&boot_log_report_buffer)), size_of(boot_log_report_buffer))
+	if status != .Succeeded {
+		return fail("the console has no grant to inspect the machine")
+	}
+	return dmesg_table_from_report(&boot_log_report_buffer)
 }
 
 hex_text :: proc "contextless" (bytes: []u8) -> string {
