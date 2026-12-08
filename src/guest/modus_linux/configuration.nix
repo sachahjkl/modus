@@ -76,6 +76,10 @@ in {
   # Enable DRM/KMS graphics stack for virtio-gpu and Wayland compositors.
   hardware.graphics.enable = true;
 
+  fonts.packages = with pkgs; [
+    dejavu_fonts
+  ];
+
   # Automatic passwordless login on virtio console hvc0.
   services.getty.autologinUser = "root";
   users.users.root.initialHashedPassword = "";
@@ -166,8 +170,11 @@ in {
       fastfetch
       chromium
       cage
+      foot
       modusBrowser
       git
+      gcc
+      gnumake
       curl
       iproute2
       htop
