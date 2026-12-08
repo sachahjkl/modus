@@ -4,6 +4,7 @@
 _ft :: #import "std:testing"
 #import "modus:contract/draw_record"
 #import "modus:display"
+#import "modus:graphics"
 #import "modus:interface"
 #import "std:testing"
 
@@ -232,14 +233,13 @@ layout_controller_protocol_events_and_commands :: proc(t: ^testing.T) {
 
 @(test)
 tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
-	// Tiled windows never have floating min/max/close buttons; floating SSD windows do.
-	testing.expect(t, !frame_has_title_buttons(true, false))
-	testing.expect(t, !frame_has_title_buttons(true, true))
-	testing.expect(t, frame_has_title_buttons(false, false))
-	testing.expect(t, !frame_has_title_buttons(false, true))
+	saved_ready := tiling_shell_ready
+	saved_i3 := tiling_session_i3
+	defer {
+		tiling_shell_ready = saved_ready
+		tiling_session_i3 = saved_i3
+	}
 
-	// Render a tiled frame vs a floating frame into Draw_Table and verify zero
-	// close/min/max button records in tiled mode.
 	client: Client
 	client.width = 400
 	client.height = 300
@@ -247,20 +247,28 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	title := "terminal"
 	copy(client.title[:], transmute([]u8)title)
 
+	// In i3 session mode, BOTH tiled AND floating windows never have min/max/close buttons.
+	tiling_shell_ready = true
+	tiling_session_i3 = true
+	testing.expect(t, !frame_has_title_buttons(true, false))
+	testing.expect(t, !frame_has_title_buttons(true, true))
+	testing.expect(t, !frame_has_title_buttons(false, false))
+	testing.expect(t, !frame_has_title_buttons(false, true))
+
 	tiled_recs: [64]interface.Draw_Record
 	tiled_text: [256]u8
 	tiled_table := interface.Draw_Table{records = tiled_recs[:], text = tiled_text[:]}
 	frame_records(&tiled_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, true, false)
 
-	float_recs: [64]interface.Draw_Record
-	float_text: [256]u8
-	float_table := interface.Draw_Table{records = float_recs[:], text = float_text[:]}
-	frame_records(&float_table, &client, 10, 40, client.width, client.height, TITLE_HEIGHT, true, false, false, false)
+	i3_float_recs: [64]interface.Draw_Record
+	i3_float_text: [256]u8
+	i3_float_table := interface.Draw_Table{records = i3_float_recs[:], text = i3_float_text[:]}
+	frame_records(&i3_float_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, false, false)
 
-	// Pure i3 tiled frame: 5 rectangles (title fill + 4 borders) + 1 title text record = 6 records.
+	// Pure i3 frame (tiled and floating): 5 rectangles (title fill + 4 borders) + 1 title text record = 6 records.
 	// Zero gradient records and only 1 text record (the title; no 'x' close button).
 	testing.expect_value(t, tiled_table.record_count, 6)
-	testing.expect(t, float_table.record_count > tiled_table.record_count)
+	testing.expect_value(t, i3_float_table.record_count, 6)
 	tiled_rects := 0
 	tiled_texts := 0
 	for i in 0 ..< tiled_table.record_count {
@@ -270,20 +278,81 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 		case .Text:
 			tiled_texts += 1
 		case .None, .Picture, .Text_Grid, .Gradient, .Path, .Clip_Push, .Clip_Pop, .Element_Push, .Element_Pop:
-			testing.expect(t, false, "tiled frame must emit only rectangles and one title text record")
+			testing.expect(t, false, "i3 frame must emit only rectangles and one title text record")
 		}
 	}
 	testing.expect_value(t, tiled_rects, 5)
 	testing.expect_value(t, tiled_texts, 1)
 
+	// In Modus Desktop floating session, floating SSD windows show min/max/close buttons.
+	tiling_session_i3 = false
+	testing.expect(t, !frame_has_title_buttons(true, false))
+	testing.expect(t, !frame_has_title_buttons(true, true))
+	testing.expect(t, frame_has_title_buttons(false, false))
+	testing.expect(t, !frame_has_title_buttons(false, true))
+
+	float_recs: [64]interface.Draw_Record
+	float_text: [256]u8
+	float_table := interface.Draw_Table{records = float_recs[:], text = float_text[:]}
+	frame_records(&float_table, &client, 10, 40, client.width, client.height, TITLE_HEIGHT, true, false, false, false)
+
+	testing.expect(t, float_table.record_count > tiled_table.record_count)
 	float_texts := 0
 	for i in 0 ..< float_table.record_count {
 		if draw_record.Draw_Kind(float_table.records[i].kind) == .Text {
 			float_texts += 1
 		}
 	}
-	// Floating frame emits both the title text and the close 'x' button glyph.
+	// Floating Modus Desktop frame emits both the title text and the close 'x' button glyph.
 	testing.expect(t, float_texts >= 2)
+}
+
+@(test)
+tiling_hides_stale_surface_during_pending_resize :: proc(t: ^testing.T) {
+	saved_ready := tiling_shell_ready
+	saved_i3 := tiling_session_i3
+	defer {
+		tiling_shell_ready = saved_ready
+		tiling_session_i3 = saved_i3
+	}
+	tiling_shell_ready = true
+	tiling_session_i3 = true
+
+	dummy_pixel: graphics.Color
+	client: Client
+	client.resizable = true
+	client.width = 801
+	client.height = 454
+	client.surface.width = 801
+	client.surface.height = 454
+
+	// Pending Resized request with different target dimensions suppresses stale initial surface.
+	client.resize_asked = true
+	client.resize_asked_width = 1908
+	client.resize_asked_height = 1050
+	testing.expect(t, client_hides_stale_tiled_surface(&client, true))
+	testing.expect(t, !client_hides_stale_tiled_surface(&client, false))
+
+	// Non-resizable clients blit immediately.
+	client.resizable = false
+	testing.expect(t, !client_hides_stale_tiled_surface(&client, true))
+	client.resizable = true
+
+	// Pending Surface_Resize awaiting first resized Present also suppresses stale surface.
+	client.resize_asked = false
+	client.resize_pictures = &dummy_pixel
+	client.resize_width = 1908
+	client.resize_height = 1050
+	testing.expect(t, client_hides_stale_tiled_surface(&client, true))
+
+	// Once resized Present completes (or resize was refused), surface blits immediately.
+	client.resize_pictures = nil
+	testing.expect(t, !client_hides_stale_tiled_surface(&client, true))
+
+	// Floating Modus Desktop session never suppresses surfaces.
+	client.resize_asked = true
+	tiling_session_i3 = false
+	testing.expect(t, !client_hides_stale_tiled_surface(&client, true))
 }
 
 @(test)
@@ -462,6 +531,7 @@ run_tiling_test :: proc() -> int {
 	tiling_tabbed_stacked_floating_and_fullscreen(&state)
 	layout_controller_protocol_events_and_commands(&state)
 	tiling_chrome_has_zero_window_buttons(&state)
+	tiling_hides_stale_surface_during_pending_resize(&state)
 	tiling_i3_work_area_and_bottom_i3bar(&state)
 	tiling_mod_r_resize_mode_and_mod_right_drag(&state)
 	typed_dmenu_filtering_navigation_and_value(&state)

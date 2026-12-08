@@ -6,8 +6,9 @@
 // and joins the virtio console of the guest, the terminal hvc0 of Linux
 // where its shell runs, to its terminal: the lines of hvc0 are the lines of
 // the terminal, and the keys of the terminal are the bytes that hvc0
-// reads. The serial port of the guest carries the log of the kernel: its
-// lines go to the log of the system only. An idle guest waits for a key, or
+// reads. The serial port of the guest carries the log of the kernel: while
+// booting (before hvc0 emits output), its lines stream live into ghostty_vt
+// and always go to the log of the system. An idle guest waits for a key, or
 // for the next tick of its timer in the time of the machine. A paste waits
 // here until the guest has room for it, and a resize of the window gives
 // the guest its new size: the width of the console line, and the size of
@@ -19,8 +20,8 @@
 // **Grants**: **Terminal**, the console of the guest; **Store**, the private
 // store `linux` with the objects `kernel` and `initial_archive`.
 //
-// **What a reader sees**: a terminal window with the single status line
-// "Starting Modus Linux...", then a clean interactive shell. On the log:
+// **What a reader sees**: a terminal window streaming the live Linux kernel
+// boot log from COM1 right up to the interactive hvc0 shell prompt. On the log:
 // "linux: boots the kernel of ...", one line "linux: guest: <line>" for each
 // line of the kernel log, one line "linux: shell: <line>" for each line of
 // the shell, and at the end "linux: the guest halted after N exits: the
@@ -100,7 +101,7 @@ guest: system.Handle
 exits: u64
 runs: u64 // Each Guest_Run: the exits of the guest and the exits Interrupted.
 pending: Pending_Input // The keys and the pastes that wait for room in the virtio console.
-started: bool // The shell wrote its first byte on hvc0: the status line left.
+started: bool // The shell wrote its first byte on hvc0: serial boot streaming handed off to hvc0.
 
 // The most bytes of one key (key_bytes).
 KEY_BYTES_MOST :: 4
@@ -195,16 +196,22 @@ window_resize :: proc "contextless" (columns, rows: int) {
 	system.log_fact(.Info, Window_Resized{columns = u64(columns), rows = u64(rows), taken = wraps && sized ? 1 : 0})
 }
 
-// console_drain gives the lines of the guest to their places: hvc0 bytes feed
-// ghostty_vt (preserving ANSI/256-color/truecolor SGR, cursor, and alt-screen)
-// and render into the composited terminal window when attached; completed lines
-// also go to the system log. The serial port (kernel log) goes to the log only.
+// console_drain gives the lines of the guest to their places: while booting
+// (before hvc0 emits output), COM1 serial boot output streams live into
+// ghostty_vt so the user sees the real kernel boot log; completed serial lines
+// always go to the system log. Once hvc0 starts, hvc0 bytes feed ghostty_vt
+// (preserving ANSI/256-color/truecolor SGR, cursor, and alt-screen) and render
+// into the composited terminal window when attached; completed shell lines
+// also go to the system log.
 console_drain :: proc "contextless" () {
 	buffer: [OUTPUT_BYTES_AT_ONCE]u8
 	for {
 		count := guest_os.serial_output_take(&machine.serial, buffer[:])
 		if count == 0 {
 			break
+		}
+		if !started {
+			vt_bridge_feed_boot(&vt_bridge, buffer[:count])
 		}
 		for value in buffer[:count] {
 			if guest_os.console_line_put(&kernel_log, value) == .Ended {
@@ -221,7 +228,7 @@ console_drain :: proc "contextless" () {
 		}
 		if !started {
 			started = true
-			vt_bridge_clear_boot_status(&vt_bridge)
+			vt_bridge_handoff_to_shell(&vt_bridge)
 			if session.terminal_attached {
 				terminal.status(&output, "", 0, 0)
 			}
@@ -444,12 +451,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		step_failed(map_status, step)
 	}
 
-	// Show a single clean status line in ghostty_vt while the guest boots,
-	// without terminal progress counters ("0 of 1"), until hvc0 prints.
+	// Clear any terminal status bar before live COM1 kernel boot output streams
+	// into ghostty_vt.
 	if session.terminal_attached {
 		terminal.status(&output, "", 0, 0)
-		vt_bridge_show_boot_status(&vt_bridge)
-		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
 	}
 	for {
 		input_forward()

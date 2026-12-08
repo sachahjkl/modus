@@ -178,8 +178,12 @@ Session_Pill_Box :: struct {
 
 sessions: Session_Registry
 session_picker_focused: bool
+session_dropdown_open: bool
+session_dropdown_hover := -1
 session_pointer_was_down: bool
-session_boxes: [SESSION_CAPACITY]Session_Pill_Box
+session_select_box: Session_Pill_Box
+session_dropdown_boxes: [SESSION_CAPACITY]Session_Pill_Box
+session_dropdown_panel: Session_Pill_Box
 principal_boxes: [principals.PRINCIPAL_CAPACITY]Session_Pill_Box
 sign_in_box: Session_Pill_Box
 active_window: ^display.Window
@@ -2766,17 +2770,51 @@ session_pill_hit :: proc "contextless" (box: Session_Pill_Box, x, y: int) -> boo
 }
 
 login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int, buttons: u32) -> bool {
+	if session_picker_visible() && session_dropdown_open {
+		hovered := -1
+		for i in 0 ..< sessions.count {
+			if session_pill_hit(session_dropdown_boxes[i], x, y) {
+				hovered = i
+				break
+			}
+		}
+		session_dropdown_hover = hovered
+	}
 	down := (buttons & display.BUTTON_LEFT) != 0
 	clicked := down && !session_pointer_was_down
 	session_pointer_was_down = down
 	if !clicked {
 		return false
 	}
+	// When the Session dropdown is open, clicks pick an entry or dismiss it.
+	if session_picker_visible() && session_dropdown_open {
+		for i in 0 ..< sessions.count {
+			if session_pill_hit(session_dropdown_boxes[i], x, y) {
+				_ = sessions_select_index(&sessions, i)
+				session_dropdown_open = false
+				session_dropdown_hover = -1
+				session_picker_focused = true
+				session_mode_send(window)
+				return true
+			}
+		}
+		if session_pill_hit(session_select_box, x, y) {
+			session_dropdown_open = false
+			session_dropdown_hover = -1
+			return true
+		}
+		session_dropdown_open = false
+		session_dropdown_hover = -1
+		session_picker_focused = false
+		return true
+	}
 	// Principal selector pills in Unlock mode.
 	if mode == .Unlock && discovered_count > 1 {
 		for i in 0 ..< discovered_count {
 			if session_pill_hit(principal_boxes[i], x, y) {
 				session_picker_focused = false
+				session_dropdown_open = false
+				session_dropdown_hover = -1
 				if i != discovered_selected {
 					erase(typed[:])
 					typed_count = 0
@@ -2790,20 +2828,18 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 			}
 		}
 	}
-	// Dynamic session selector pills.
-	if session_picker_visible() {
-		for i in 0 ..< sessions.count {
-			if session_pill_hit(session_boxes[i], x, y) {
-				_ = sessions_select_index(&sessions, i)
-				session_picker_focused = true
-				session_mode_send(window)
-				return true
-			}
-		}
+	// Session select dropdown trigger.
+	if session_picker_visible() && session_pill_hit(session_select_box, x, y) {
+		session_picker_focused = true
+		session_dropdown_open = true
+		session_dropdown_hover = sessions.selected
+		return true
 	}
 	// Primary Sign In / submit button.
 	if session_pill_hit(sign_in_box, x, y) {
 		session_picker_focused = false
+		session_dropdown_open = false
+		session_dropdown_hover = -1
 		unlock_dead_key = {}
 		enter(window)
 		return true
@@ -2941,13 +2977,6 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	interface.draw_rectangle(table, 1, HEADER_H, WIDTH - 2, 1, graphics.Color(0x285577))
 	brand_end := interface.draw_text(table, 16, 13, "modus", graphics.Color(0x4C7899))
 	interface.draw_text(table, brand_end + 12, 13, label, graphics.COLOR_WHITE)
-	if session_picker_visible() {
-		if cur, ok := sessions_current(&sessions); ok {
-			cur_label := session_entry_label(cur)
-			badge_x := max(brand_end + 120, WIDTH - 16 - len(cur_label) * graphics.CELL_WIDTH)
-			interface.draw_text(table, badge_x, 13, cur_label, graphics.colors.dim)
-		}
-	}
 
 	// User / Principal selector row (y = 56..82).
 	principal_boxes = {}
@@ -2983,20 +3012,6 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	// Passphrase / Recovery input row (y = 98..126).
 	FIELD_Y :: 98
 	x := interface.draw_text(table, 16, FIELD_Y + 4, prompt, graphics.colors.dim)
-	of_the_machine: bool
-	switch mode {
-	case .Machine_Unlock, .Machine_Create_First, .Machine_Create_Again, .Machine_Recovery, .Recovery_Shown, .Machine_Reseal_First, .Machine_Reseal_Again, .Machine_Reseal_Result:
-		of_the_machine = true
-	case .Unlock, .Create_First, .Create_Again, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
-		// A mode of a named principal.
-	}
-	// The keys of the named principal are sealed by the TPM when its file
-	// has that form, or when a creation will give it that form.
-	creating := mode == .Create_First || mode == .Create_Again
-	of_the_principal_tpm := principal_form == .Sealed_By_The_Tpm
-	if creating {
-		of_the_principal_tpm = has_tpm && seal_allowed
-	}
 	switch mode {
 	case .Recovery_Shown, .Principal_Recovery_Shown, .Write_Unknown:
 		shown := string(recovery_text[:])
@@ -3022,31 +3037,27 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		interface.draw_rectangle(table, x + 8 + shown_dots * 10, FIELD_Y + 5, 2, 16, graphics.Color(0x4C7899))
 	}
 
-	// Dynamic Session selector row (y = 140..166) built from the sessions registry.
-	session_boxes = {}
+	// Session Dropdown / Select control (y = 140..166).
+	session_select_box = {}
+	session_dropdown_boxes = {}
+	session_dropdown_panel = {}
 	if session_picker_visible() {
 		SESSION_Y :: 140
 		SESSION_H :: 26
-		PILL_GAP :: 8
 		sx := interface.draw_text(table, 16, SESSION_Y + 5, "Session   ", graphics.colors.dim)
-		for i in 0 ..< sessions.count {
-			slabel := session_entry_label(&sessions.entries[i])
-			pill_w := max(56, len(slabel) * graphics.CELL_WIDTH + 20)
-			if sx + pill_w > WIDTH - 44 {
-				break
-			}
-			active := i == sessions.selected
-			bg := active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
-			border := active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
-			fg := active ? graphics.COLOR_WHITE : graphics.colors.dim
-			bw := (active && session_picker_focused) ? 2 : 1
-			session_boxes[i] = {sx, SESSION_Y, pill_w, SESSION_H}
-			interface.draw_rectangle(table, sx, SESSION_Y, pill_w, SESSION_H, bg)
-			interface.draw_outline(table, sx, SESSION_Y, pill_w, SESSION_H, bw, border)
-			interface.draw_text(table, sx + (pill_w - len(slabel) * graphics.CELL_WIDTH) / 2, SESSION_Y + 5, slabel, fg)
-			sx += pill_w + PILL_GAP
+		select_w := max(200, min(280, WIDTH - sx - 16))
+		session_select_box = {sx, SESSION_Y, select_w, SESSION_H}
+		focused := session_picker_focused || session_dropdown_open
+		select_border := focused ? graphics.Color(0x4C7899) : graphics.Color(0x333333)
+		interface.draw_rectangle(table, sx, SESSION_Y, select_w, SESSION_H, graphics.Color(0x0E131B))
+		interface.draw_outline(table, sx, SESSION_Y, select_w, SESSION_H, 1, select_border)
+		if cur, ok := sessions_current(&sessions); ok {
+			cur_label := session_entry_label(cur)
+			interface.draw_text(table, sx + 10, SESSION_Y + 5, cur_label, graphics.COLOR_WHITE)
 		}
-		interface.draw_text(table, min(sx + 4, WIDTH - 32), SESSION_Y + 5, "F2", graphics.colors.dim)
+		chevron := session_dropdown_open ? "^" : "v"
+		chevron_col := focused ? graphics.Color(0x4C7899) : graphics.colors.dim
+		interface.draw_text(table, sx + select_w - 18, SESSION_Y + 5, chevron, chevron_col)
 	}
 
 	// Primary Sign In / submit button (y = 182..210).
@@ -3065,18 +3076,29 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	if message != "" {
 		interface.draw_text(table, 16, 224, message, message_failed ? graphics.colors.failed : graphics.colors.process)
 	}
-	switch {
-	case mode == .Write_Result || mode == .Write_Unknown:
-		// The store holds no seal, or one that is not known: a sentence on
-		// a seal would say what the disk may not hold.
-	case of_the_machine:
-		interface.draw_text(table, 16, 250, machine_seal_sentence(), graphics.colors.dim)
-	case of_the_principal_tpm:
-		interface.draw_text(table, 16, 250, "Sealed by the TPM with the passphrase and a recovery copy.", graphics.colors.dim)
-	case:
-		interface.draw_text(table, 16, 250, "No TPM seal: the passphrase alone protects the keys.", graphics.colors.dim)
-	}
 	bar_y := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
+	// Render the open Session dropdown list on top of the Sign In button and message.
+	if session_picker_visible() && session_dropdown_open && sessions.count > 0 {
+		panel_y := session_select_box.y + session_select_box.height
+		avail_h := max(24, bar_y - panel_y - 4)
+		item_h := max(18, min(26, (avail_h - 2) / sessions.count))
+		panel_h := item_h * sessions.count + 2
+		session_dropdown_panel = {session_select_box.x, panel_y, session_select_box.width, panel_h}
+		interface.draw_rectangle(table, session_dropdown_panel.x, session_dropdown_panel.y, session_dropdown_panel.width, session_dropdown_panel.height, graphics.Color(0x0E131B))
+		interface.draw_outline(table, session_dropdown_panel.x, session_dropdown_panel.y, session_dropdown_panel.width, session_dropdown_panel.height, 1, graphics.Color(0x4C7899))
+		for i in 0 ..< sessions.count {
+			iy := panel_y + 1 + i * item_h
+			item_box := Session_Pill_Box{session_select_box.x + 1, iy, session_select_box.width - 2, item_h}
+			session_dropdown_boxes[i] = item_box
+			highlighted := (session_dropdown_hover >= 0 && i == session_dropdown_hover) || (session_dropdown_hover < 0 && i == sessions.selected)
+			if highlighted {
+				interface.draw_rectangle(table, item_box.x, item_box.y, item_box.width, item_box.height, graphics.Color(0x285577))
+			}
+			slabel := session_entry_label(&sessions.entries[i])
+			fg := (highlighted || i == sessions.selected) ? graphics.COLOR_WHITE : graphics.colors.dim
+			interface.draw_text(table, item_box.x + 9, iy + max(0, (item_h - graphics.CELL_HEIGHT) / 2), slabel, fg)
+		}
+	}
 	interface.draw_rectangle(table, 0, bar_y, WIDTH, interface.ACTION_BAR_ROW_HEIGHT, graphics.colors.card_bottom)
 	interface.draw_rectangle(table, 0, bar_y, WIDTH, 1, graphics.colors.track)
 	bar_left := 0
@@ -3862,10 +3884,38 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 // key_run runs one key: a typed key, or the key of an item of the action
 // bar that a press ran.
 key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Press) {
+	if session_picker_visible() && session_dropdown_open {
+		switch {
+		case press.code == display.KEY_UP:
+			sessions_select_prev(&sessions)
+			session_dropdown_hover = sessions.selected
+			session_mode_send(window)
+			return
+		case press.code == display.KEY_DOWN:
+			sessions_select_next(&sessions)
+			session_dropdown_hover = sessions.selected
+			session_mode_send(window)
+			return
+		case press.character == '\n':
+			session_dropdown_open = false
+			session_dropdown_hover = -1
+			session_picker_focused = false
+			session_mode_send(window)
+			return
+		case press.code == display.KEY_ESCAPE || press.code == KEY_F2:
+			session_dropdown_open = false
+			session_dropdown_hover = -1
+			return
+		}
+	}
 	switch {
 	case session_picker_visible() && press.code == KEY_F2:
 		session_picker_focused = true
-		session_mode_cycle(window, 1)
+		session_dropdown_open = true
+		session_dropdown_hover = sessions.selected
+	case session_picker_visible() && session_picker_focused && press.code == display.KEY_DOWN:
+		session_dropdown_open = true
+		session_dropdown_hover = sessions.selected
 	case session_picker_visible() && session_picker_focused && press.code == display.KEY_LEFT:
 		session_mode_cycle(window, -1)
 	case session_picker_visible() && session_picker_focused && press.code == display.KEY_RIGHT:
@@ -3921,6 +3971,8 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 		}
 	case text_encoding.character_in_text(press.character):
 		session_picker_focused = false
+		session_dropdown_open = false
+		session_dropdown_hover = -1
 		// A character whose bytes do not fit is not typed.
 		recovery := mode == .Machine_Recovery || mode == .Principal_Recovery
 		limit := recovery ? RECOVERY_TYPED_LIMIT : len(typed)

@@ -1018,46 +1018,80 @@ wsl_background_mode_and_on_demand_app_launch :: proc(t: ^testing.T) {
 	testing.expect(t, test_session.terminal_requested)
 }
 
-// Clean Linux boot status formatting, strict viewport row/column clamping in
-// vt_bridge, and Linux_Gui_Window tile-bounded blit clipping.
+// Live Linux COM1 kernel boot log streaming through vt_bridge with scrolling,
+// strict viewport row/column clamping, seamless handoff to hvc0 shell I/O, and
+// Linux_Gui_Window tile-bounded blit clipping.
 @(private = "file")
-linux_boot_status_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^testing.T) {
-	// 1. Clean single-line boot status in ghostty_vt (no "0 of 1" counter).
+linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds :: proc(t: ^testing.T) {
+	// 1. Live COM1 kernel boot log streaming into ghostty_vt with bare LF + CRLF
+	//    and clean scrolling when boot lines exceed rows.
 	test_vt_bridge = {}
 	bridge := &test_vt_bridge
-	testing.expect_value(t, vt_bridge_init(bridge, 40, 8), ghostty_vt.Vt_Refusal.None)
-	vt_bridge_show_boot_status(bridge)
-	testing.expect(t, bridge.boot_status_active)
-	testing.expect(t, !bridge.emu.cursor_visible)
+	testing.expect_value(t, vt_bridge_init(bridge, 24, 4), ghostty_vt.Vt_Refusal.None)
 
+	boot_chunk_1 := "[0.00] Linux 6.12\n[0.01] BIOS-e820\r\n[0.02] ACPI MADT\n"
+	vt_bridge_feed_boot(bridge, transmute([]u8)string(boot_chunk_1))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
-	testing.expect_value(t, test_vt_sink.row_count, 1)
-	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), LINUX_BOOT_STATUS_LINE)
+	testing.expect_value(t, test_vt_sink.row_count, 4)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), "[0.00] Linux 6.12")
+	testing.expect_value(t, string(test_vt_sink.rows[1].text[:test_vt_sink.rows[1].text_len]), "[0.01] BIOS-e820")
+	testing.expect_value(t, string(test_vt_sink.rows[2].text[:test_vt_sink.rows[2].text_len]), "[0.02] ACPI MADT")
 
-	// Narrow tile resize during boot keeps a single clamped status line without wrapping.
-	testing.expect(t, vt_bridge_resize(bridge, nil, 12, 4))
+	// Additional boot lines exceed 4 rows -> scrolls cleanly inside ghostty_vt.
+	boot_chunk_2 := "[0.03] virtio_console\n[0.04] Run /init\n"
+	vt_bridge_feed_boot(bridge, transmute([]u8)string(boot_chunk_2))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
-	testing.expect_value(t, test_vt_sink.row_count, 1)
-	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), "Starting Mod")
+	testing.expect_value(t, test_vt_sink.row_count, 4)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), "[0.02] ACPI MADT")
+	testing.expect_value(t, string(test_vt_sink.rows[1].text[:test_vt_sink.rows[1].text_len]), "[0.03] virtio_console")
+	testing.expect_value(t, string(test_vt_sink.rows[2].text[:test_vt_sink.rows[2].text_len]), "[0.04] Run /init")
 
-	// Clean transition when interactive hvc0 shell output arrives.
-	vt_bridge_clear_boot_status(bridge)
-	testing.expect(t, !bridge.boot_status_active)
+	// Seamless handoff to interactive hvc0 shell keeps visible boot log intact
+	// and continues with the hvc0 prompt + user input/output.
+	vt_bridge_handoff_to_shell(bridge)
 	testing.expect(t, bridge.emu.cursor_visible)
-	testing.expect(t, vt_bridge_resize(bridge, nil, 20, 6))
 	shell_prompt := "modus# "
 	vt_bridge_feed(bridge, transmute([]u8)string(shell_prompt))
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
-	testing.expect_value(t, test_vt_sink.row_count, 1)
-	testing.expect_value(t, string(test_vt_sink.rows[0].text[:7]), "modus# ")
+	testing.expect_value(t, test_vt_sink.row_count, 4)
+	testing.expect_value(t, string(test_vt_sink.rows[2].text[:test_vt_sink.rows[2].text_len]), "[0.04] Run /init")
+	testing.expect_value(t, string(test_vt_sink.rows[3].text[:7]), "modus# ")
+
+	// Interactive hvc0 input queues cleanly and echoed output scrolls smoothly.
+	test_pending_input = {}
+	enter_bytes, enter_len := key_bytes({code = display.KEY_ENTER})
+	cmd := "uname"
+	testing.expect(t, pending_push(&test_pending_input, transmute([]u8)string(cmd)))
+	testing.expect(t, pending_push(&test_pending_input, enter_bytes[:enter_len]))
+	testing.expect_value(t, string(test_pending_input.bytes[:test_pending_input.count]), "uname\r")
+	shell_reply := "uname\r\nLinux\r\nmodus# "
+	vt_bridge_feed(bridge, transmute([]u8)string(shell_reply))
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 4)
+	testing.expect_value(t, string(test_vt_sink.rows[1].text[:test_vt_sink.rows[1].text_len]), "modus# uname")
+	testing.expect_value(t, string(test_vt_sink.rows[2].text[:test_vt_sink.rows[2].text_len]), "Linux")
+	testing.expect_value(t, string(test_vt_sink.rows[3].text[:7]), "modus# ")
+
+	// Partial serial boot line without trailing newline advances cleanly on handoff.
+	testing.expect_value(t, vt_bridge_init(bridge, 24, 4), ghostty_vt.Vt_Refusal.None)
+	partial_boot := "[0.05] mounting root"
+	vt_bridge_feed_boot(bridge, transmute([]u8)string(partial_boot))
+	vt_bridge_handoff_to_shell(bridge)
+	vt_bridge_feed(bridge, transmute([]u8)string(shell_prompt))
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 2)
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:test_vt_sink.rows[0].text_len]), "[0.05] mounting root")
+	testing.expect_value(t, string(test_vt_sink.rows[1].text[:7]), "modus# ")
 
 	// 2. Strict row/column clamping in vt_bridge when viewport is smaller than grid.
-	vt_bridge_clear_boot_status(bridge)
+	testing.expect_value(t, vt_bridge_init(bridge, 20, 6), ghostty_vt.Vt_Refusal.None)
 	lines := "0123456789ABCDEFGHIJ\r\nLINE1-WIDE-CONTENT!!\r\nLINE2-WIDE-CONTENT!!\r\nLINE3-OVERFLOW-ROW!!\r\nLINE4-OVERFLOW-ROW!!"
-	vt_bridge_feed(bridge, transmute([]u8)string(lines))
+	vt_bridge_feed_boot(bridge, transmute([]u8)string(lines))
 	vt_bridge_set_viewport(bridge, 8, 3)
 	test_vt_sink = {}
 	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
@@ -1149,6 +1183,6 @@ run_linux_tests :: proc() -> int {
 	gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu(&t)
 	desktop_entries_parser_catalog_and_field_code_stripping(&t)
 	wsl_background_mode_and_on_demand_app_launch(&t)
-	linux_boot_status_vt_clamping_and_gui_window_tile_bounds(&t)
+	linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds(&t)
 	return t.failed
 }

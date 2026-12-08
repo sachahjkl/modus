@@ -25,6 +25,23 @@ op :: #import "modus:contract/operation"
 // for it.
 
 
+// client_hides_stale_tiled_surface reports whether a tiled resizable window in
+// i3 mode has a pending resize whose target size differs from its current
+// surface. Suppressing the stale surface avoids flashing an undersized initial
+// window before the first resized Present arrives.
+client_hides_stale_tiled_surface :: proc "contextless" (client: ^Client, is_tiled: bool) -> bool {
+	if client == nil || !is_tiled || !tiling_session_is_i3() || !client.resizable {
+		return false
+	}
+	if client.resize_asked {
+		return client.resize_asked_width != client.width || client.resize_asked_height != client.height
+	}
+	if client.resize_pictures != nil {
+		return client.resize_width != client.surface.width || client.resize_height != client.surface.height
+	}
+	return false
+}
+
 // resizable_take takes the record Resizable of a window: its size limits,
 // checked at the border against the size that the window wants, which its
 // layout has: the size that it opened with, or the last size of the
@@ -72,6 +89,7 @@ surface_resize_take :: proc "contextless" (client: ^Client, record: ring.Record)
 		declined_w, declined_h := client.resize_asked_width, client.resize_asked_height
 		client.resizes_refused += 1
 		client.resize_asked, client.resize_edges = false, {}
+		damage_window(client)
 		if was_asked {
 			bar.live_resize_declined(&client.live_resize, declined_w, declined_h)
 		}
@@ -224,6 +242,7 @@ resize_declined_take :: proc "contextless" (client: ^Client) {
 	was_clamp := client.resize_asked_clamp
 	declined_w, declined_h := client.resize_asked_width, client.resize_asked_height
 	client.resize_asked, client.resize_edges = false, {}
+	damage_window(client)
 	bar.live_resize_declined(&client.live_resize, declined_w, declined_h)
 	system.log_fact(.Info, Window_Keeps_Size{width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
 	desktop_restore_size_after_answer(client) // desktop_features.odin

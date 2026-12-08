@@ -2115,8 +2115,11 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 }
 
 // frame_has_title_buttons reports whether a window renders floating min/max/close buttons.
-// Tiled windows in i3 mode never render titlebar buttons.
+// Windows in i3 mode (both tiled and floating) and tiled/CSD windows never render titlebar buttons.
 frame_has_title_buttons :: proc "contextless" (tiled: bool, csd: bool) -> bool {
+	if tiling_session_is_i3() {
+		return false
+	}
 	return !tiled && !csd
 }
 
@@ -2132,13 +2135,14 @@ title_button_at :: proc "contextless" (client: ^Client, px, py: int) -> bar.Titl
 }
 
 // window_title_height_of returns the title strip height for client:
-// 0 for client-decorated windows, TILING_TAB_HEIGHT (22 px) for tiled i3
-// windows, and TITLE_HEIGHT (24 px) for floating windows.
+// 0 for client-decorated windows, TILING_TAB_HEIGHT (22 px) for tiled windows
+// or any window in an i3 session, and TITLE_HEIGHT (24 px) for Modus Desktop
+// floating windows.
 window_title_height_of :: proc "contextless" (client: ^Client) -> int {
 	if client == nil || client.decoration == .Client {
 		return 0
 	}
-	if tiling_window_is_tiled_client(client) {
+	if tiling_window_is_tiled_client(client) || tiling_session_is_i3() {
 		return TILING_TAB_HEIGHT
 	}
 	return TITLE_HEIGHT
@@ -2433,8 +2437,9 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	parts := bar.frame_parts(x, y, content_w, content_h, BORDER, title_h)
 	title_part, bottom_part, left_part, right_part := parts[0], parts[1], parts[2], parts[3]
 	title_text_color := focus ? graphics.COLOR_WHITE : graphics.colors.dim
-	if tiled {
-		// Pure i3 chrome: 2 px border + sleek 22 px buttonless title strip, zero min/max/close buttons.
+	if tiled || tiling_session_is_i3() {
+		// Pure i3 chrome: 2 px border + sleek 22 px buttonless title strip, zero min/max/close buttons
+		// (applies coherently to both tiled and floating windows inside an i3 session).
 		// focused: #285577 fill / #4c7899 border / #ffffff text;
 		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
 		// unfocused: #222222 fill / #333333 border / #888888 text.
@@ -2891,7 +2896,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive)
 		}
 		screen_part_end(first, nil, outer, true, true)
-		shows_surface := client.presents > 0 && client.surface.pixels != nil
+		shows_surface := client.presents > 0 && client.surface.pixels != nil && !client_hides_stale_tiled_surface(client, is_tiled)
 		if !shows_surface {
 			continue
 		}

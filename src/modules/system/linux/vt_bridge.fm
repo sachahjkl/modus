@@ -19,8 +19,6 @@ LINUX_VT_PASTE_STAGING_BYTES :: PENDING_INPUT_BYTES
 // rendering ghostty_vt cells into Modus's composited terminal window.
 LINUX_VT_ROW_MAX_RUNS :: 64
 LINUX_VT_ROW_TEXT_BYTES :: 512
-// Clean single-line boot status shown inside ghostty_vt before hvc0 prints.
-LINUX_BOOT_STATUS_LINE :: "Starting Modus Linux..."
 
 // Format property: default foreground/background RGB used when resolving
 // non-default indexed/truecolor attributes.
@@ -41,12 +39,11 @@ Vt_Row_Frame :: struct {
 }
 
 Linux_Vt_Bridge :: struct {
-	emu:                ghostty_vt.Vt_Emulator,
-	backing:            [LINUX_VT_ARENA_BYTES]u8,
-	last_rendered_gen:  u64,
-	viewport_cols:      u16,
-	viewport_rows:      u16,
-	boot_status_active: bool,
+	emu:               ghostty_vt.Vt_Emulator,
+	backing:           [LINUX_VT_ARENA_BYTES]u8,
+	last_rendered_gen: u64,
+	viewport_cols:     u16,
+	viewport_rows:     u16,
 }
 
 // vt_bridge_init initializes bridge with (cols, rows) and bounded scrollback.
@@ -57,7 +54,6 @@ vt_bridge_init :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, rows: u16)
 	bridge.last_rendered_gen = 0
 	bridge.viewport_cols = cols
 	bridge.viewport_rows = rows
-	bridge.boot_status_active = false
 	scrollback_bytes := u64(cols) * u64(size_of(ghostty_vt.Vt_Cell)) * LINUX_VT_SCROLLBACK_ROWS
 	opts := ghostty_vt.Terminal_Options{
 		cols                 = cols,
@@ -100,35 +96,41 @@ vt_bridge_set_viewport :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, ro
 	}
 }
 
-// vt_bridge_show_boot_status writes a single clean, viewport-clamped boot
-// status line into ghostty_vt without raw progress counters or cursor noise.
-vt_bridge_show_boot_status :: proc "contextless" (bridge: ^Linux_Vt_Bridge) {
-	if bridge == nil || !bridge.emu.initialized {
+// vt_bridge_feed_boot streams raw COM1 kernel boot bytes into ghostty_vt,
+// normalizing bare LF into CRLF so earlyprintk and kernel log lines align at
+// column 0 and scroll cleanly within the emulator grid.
+vt_bridge_feed_boot :: proc "contextless" (bridge: ^Linux_Vt_Bridge, data: []u8) {
+	if bridge == nil || !bridge.emu.initialized || len(data) == 0 {
 		return
 	}
-	ris := "\x1bc"
-	ghostty_vt.vt_feed_bytes(&bridge.emu, transmute([]u8)ris)
-	bridge.emu.cursor_visible = false
-	bridge.boot_status_active = true
-	max_cols := int(vt_bridge_clamped_cols(bridge))
-	text := LINUX_BOOT_STATUS_LINE
-	if max_cols < len(text) {
-		text = text[:max_cols]
+	start := 0
+	for b, i in data {
+		if b == '\n' {
+			if i > start {
+				ghostty_vt.vt_feed_bytes(&bridge.emu, data[start:i])
+			}
+			crlf := [2]u8{'\r', '\n'}
+			ghostty_vt.vt_feed_bytes(&bridge.emu, crlf[:])
+			start = i + 1
+		}
 	}
-	if len(text) > 0 {
-		ghostty_vt.vt_feed_bytes(&bridge.emu, transmute([]u8)text)
+	if start < len(data) {
+		ghostty_vt.vt_feed_bytes(&bridge.emu, data[start:])
 	}
 }
 
-// vt_bridge_clear_boot_status clears the boot status line and resets the
-// emulator screen to a clean state before interactive hvc0 shell output begins.
-vt_bridge_clear_boot_status :: proc "contextless" (bridge: ^Linux_Vt_Bridge) {
+// vt_bridge_handoff_to_shell completes any unfinished serial boot line so
+// interactive hvc0 shell output starts cleanly at column 0 without wiping the
+// visible kernel boot log.
+vt_bridge_handoff_to_shell :: proc "contextless" (bridge: ^Linux_Vt_Bridge) {
 	if bridge == nil || !bridge.emu.initialized {
 		return
 	}
-	bridge.boot_status_active = false
-	ris := "\x1bc"
-	ghostty_vt.vt_feed_bytes(&bridge.emu, transmute([]u8)ris)
+	if bridge.emu.cursor.col > 0 {
+		crlf := [2]u8{'\r', '\n'}
+		ghostty_vt.vt_feed_bytes(&bridge.emu, crlf[:])
+	}
+	bridge.emu.cursor_visible = true
 }
 
 // vt_bridge_feed feeds raw bytes emitted by the Linux guest on hvc0 into the
@@ -402,9 +404,6 @@ vt_bridge_resize :: proc "contextless" (bridge: ^Linux_Vt_Bridge, machine: ^gues
 	bridge.viewport_rows = u16(rows)
 	if ghostty_vt.vt_resize(&bridge.emu, u16(cols), u16(rows)) != .None {
 		return false
-	}
-	if bridge.boot_status_active {
-		vt_bridge_show_boot_status(bridge)
 	}
 	if machine != nil {
 		return guest_os.linux_machine_console_resize(machine, cols, rows)
