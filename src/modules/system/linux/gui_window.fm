@@ -1,0 +1,280 @@
+// Composited Modus GUI window binding for a Linux guest's VirtIO-GPU 2D
+// scanout surface (src/md/features/linux_workstation_guest.md).
+//
+// Opens a normal titled Modus compositor window ("Modus Linux") on demand when
+// the guest activates scanout 0 (SET_SCANOUT + RESOURCE_FLUSH), blits only the
+// clamped dirty damage rectangle into the window's pixel canvas, presents with
+// display.present_rectangle (never fullscreen), and queues compositor keyboard
+// and pointer events into a bounded guest input queue.
+#module linux_shell
+
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:system"
+
+// Plan value: compositor window title for Linux graphical applications.
+LINUX_GUI_WINDOW_TITLE :: "Modus Linux"
+// Plan value: bounded ring buffer capacity for translated guest GUI input events.
+LINUX_GUI_INPUT_CAPACITY :: 128
+
+Linux_Gui_Input_Kind :: enum u8 {
+	None           = 0,
+	Key            = 1,
+	Pointer_Move   = 2,
+	Pointer_Button = 3,
+	Pointer_Wheel  = 4,
+	Pointer_Delta  = 5,
+}
+
+Linux_Gui_Input_Event :: struct {
+	kind:      Linux_Gui_Input_Kind,
+	code:      u32,
+	character: rune,
+	pressed:   bool,
+	modifiers: u32,
+	x:         i32,
+	y:         i32,
+	dx:        i32,
+	dy:        i32,
+	buttons:   u32,
+	wheel:     i32,
+}
+
+// Linux_Gui_Input_Queue buffers translated compositor keyboard and pointer
+// events for injection into a Linux guest's virtio-input or PS/2 device.
+Linux_Gui_Input_Queue :: struct {
+	events:  [LINUX_GUI_INPUT_CAPACITY]Linux_Gui_Input_Event,
+	head:    int,
+	count:   int,
+	dropped: u64,
+}
+
+gui_input_push :: proc "contextless" (q: ^Linux_Gui_Input_Queue, ev: Linux_Gui_Input_Event) -> bool {
+	if q == nil || ev.kind == .None {
+		return false
+	}
+	if q.count >= LINUX_GUI_INPUT_CAPACITY {
+		q.dropped += 1
+		return false
+	}
+	tail := (q.head + q.count) % LINUX_GUI_INPUT_CAPACITY
+	q.events[tail] = ev
+	q.count += 1
+	return true
+}
+
+gui_input_pop :: proc "contextless" (q: ^Linux_Gui_Input_Queue) -> (ev: Linux_Gui_Input_Event, ok: bool) {
+	if q == nil || q.count <= 0 {
+		return {}, false
+	}
+	ev = q.events[q.head]
+	q.head = (q.head + 1) % LINUX_GUI_INPUT_CAPACITY
+	q.count -= 1
+	return ev, true
+}
+
+// gui_input_translate_display_event converts one Modus compositor event into
+// zero or more guest input events on q.
+gui_input_translate_display_event :: proc "contextless" (
+	q: ^Linux_Gui_Input_Queue,
+	ev: display.Event,
+	prev_buttons: ^u32,
+) -> (queued: int) {
+	if q == nil {
+		return 0
+	}
+	switch ev.kind {
+	case .Key:
+		if gui_input_push(q, {
+			kind      = .Key,
+			code      = ev.code,
+			character = ev.character,
+			pressed   = ev.pressed,
+			modifiers = ev.modifiers,
+		}) {
+			queued += 1
+		}
+	case .Pointer:
+		if gui_input_push(q, {
+			kind    = .Pointer_Move,
+			x       = i32(ev.x),
+			y       = i32(ev.y),
+			buttons = ev.buttons,
+		}) {
+			queued += 1
+		}
+		last_buttons := prev_buttons != nil ? prev_buttons^ : 0
+		changed := ev.buttons ~ last_buttons
+		if changed != 0 {
+			for bit in ([2]u32{display.BUTTON_LEFT, display.BUTTON_RIGHT}) {
+				if changed & bit != 0 {
+					if gui_input_push(q, {
+						kind    = .Pointer_Button,
+						code    = bit,
+						pressed = (ev.buttons & bit) != 0,
+						x       = i32(ev.x),
+						y       = i32(ev.y),
+						buttons = ev.buttons,
+					}) {
+						queued += 1
+					}
+				}
+			}
+		}
+		if prev_buttons != nil {
+			prev_buttons^ = ev.buttons
+		}
+		if ev.wheel != 0 {
+			if gui_input_push(q, {
+				kind    = .Pointer_Wheel,
+				x       = i32(ev.x),
+				y       = i32(ev.y),
+				buttons = ev.buttons,
+				wheel   = i32(ev.wheel),
+			}) {
+				queued += 1
+			}
+		}
+	case .Pointer_Delta:
+		if gui_input_push(q, {
+			kind    = .Pointer_Delta,
+			dx      = ev.dx,
+			dy      = ev.dy,
+			buttons = ev.buttons,
+		}) {
+			queued += 1
+		}
+	case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Pointer_Lock_Changed, .Close_Asked:
+	}
+	return queued
+}
+
+// Linux_Gui_Window binds a Linux guest's VirtIO-GPU scanout surface to a
+// composited Modus window tile and its guest input queue.
+Linux_Gui_Window :: struct {
+	opened:               bool,
+	close_requested:      bool,
+	window:               display.Window,
+	presented_generation: u64,
+	frames_presented:     u64,
+	last_damage:          Gui_Damage_Rect,
+	prev_buttons:         u32,
+	input:                Linux_Gui_Input_Queue,
+}
+
+// gui_window_blit_damage copies only the clamped dirty damage rectangle from
+// surface's presented front buffer into the compositor canvas, leaving all
+// pixels outside the damage rectangle untouched.
+gui_window_blit_damage :: proc "contextless" (
+	canvas: graphics.Canvas,
+	surface: ^Linux_Gui_Surface,
+	surface_pixels: []u8,
+	damage: Gui_Damage_Rect,
+) -> (clamped: Gui_Damage_Rect, blitted_pixels: u64, ok: bool) {
+	if canvas.pixels == nil || canvas.width <= 0 || canvas.height <= 0 || canvas.stride < canvas.width {
+		return {}, 0, false
+	}
+	if surface == nil || !surface.initialized || damage.width == 0 || damage.height == 0 {
+		return {}, 0, false
+	}
+	max_w := min(surface.width, u32(canvas.width))
+	max_h := min(surface.height, u32(canvas.height))
+	if damage.x >= max_w || damage.y >= max_h {
+		return {}, 0, false
+	}
+	cw := min(damage.width, max_w - damage.x)
+	ch := min(damage.height, max_h - damage.y)
+	if cw == 0 || ch == 0 {
+		return {}, 0, false
+	}
+
+	clamped = {x = damage.x, y = damage.y, width = cw, height = ch}
+	for row in u32(0) ..< ch {
+		sy := clamped.y + row
+		dst_row := int(sy) * canvas.stride
+		for col in u32(0) ..< cw {
+			sx := clamped.x + col
+			off, off_ok := gui_surface_pixel_offset(surface, sx, sy, false)
+			if !off_ok || off + GUI_BYTES_PER_PIXEL > u64(len(surface_pixels)) {
+				return clamped, blitted_pixels, false
+			}
+			b := u32(surface_pixels[off + 0])
+			g := u32(surface_pixels[off + 1])
+			r := u32(surface_pixels[off + 2])
+			canvas.pixels[dst_row + int(sx)] = graphics.rgb(r, g, b)
+			blitted_pixels += 1
+		}
+	}
+	return clamped, blitted_pixels, true
+}
+
+// gui_window_should_present reports whether gpu has an active scanout 0 with a
+// newly flushed frame that win has not yet presented to the compositor.
+gui_window_should_present :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linux_Virtio_Gpu) -> bool {
+	if win == nil || gpu == nil || !gpu.enabled || gpu.scanout_resource_id == 0 || !gpu.surface.initialized {
+		return false
+	}
+	return gpu.surface.present_generation > win.presented_generation
+}
+
+// gui_window_present_from_gpu lazily opens the titled composited window
+// ("Modus Linux") on first scanout flush, blits the dirty damage rectangle into
+// the window canvas, and commits the damaged rect to the compositor.
+gui_window_present_from_gpu :: proc "contextless" (
+	win: ^Linux_Gui_Window,
+	ctx: ^system.Context,
+	gpu: ^Linux_Virtio_Gpu,
+) -> bool {
+	if !gui_window_should_present(win, gpu) {
+		return false
+	}
+	if !win.opened {
+		if ctx == nil || ctx.handles[system.GRANT_DISPLAY] == 0 {
+			return false
+		}
+		opened_win, ok := display.open(ctx, int(gpu.surface.width), int(gpu.surface.height), LINUX_GUI_WINDOW_TITLE)
+		if !ok {
+			return false
+		}
+		win.window = opened_win
+		win.opened = true
+	}
+	if !display.canvas_free(&win.window) {
+		return false
+	}
+
+	// First two frames initialize both double-buffered compositor pictures.
+	damage := gpu.last_present_damage
+	if win.frames_presented < 2 || damage.width == 0 || damage.height == 0 {
+		damage = {x = 0, y = 0, width = gpu.surface.width, height = gpu.surface.height}
+	}
+	clamped, _, blitted := gui_window_blit_damage(win.window.canvas, &gpu.surface, gpu.surface_pixels, damage)
+	if !blitted {
+		return false
+	}
+	if !display.present_rectangle(&win.window, int(clamped.x), int(clamped.y), int(clamped.width), int(clamped.height)) {
+		return false
+	}
+	win.presented_generation = gpu.surface.present_generation
+	win.frames_presented += 1
+	win.last_damage = clamped
+	return true
+}
+
+// gui_window_poll_events drains compositor events from the Linux GUI window
+// into win.input for guest virtio-input / PS/2 delivery.
+gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window) -> (queued: int) {
+	if win == nil || !win.opened {
+		return 0
+	}
+	for ev in display.next_event(&win.window) {
+		if ev.kind == .Key && ev.pressed && ev.key_serial != 0 {
+			display.key_shown(&win.window, ev.key_serial)
+		} else if ev.kind == .Close_Asked {
+			win.close_requested = true
+			display.unkept_changes_set(&win.window, false)
+		}
+		queued += gui_input_translate_display_event(&win.input, ev, &win.prev_buttons)
+	}
+	return queued
+}

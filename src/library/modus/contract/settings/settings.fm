@@ -542,11 +542,11 @@ Choice :: struct {
 	languages:           Language_List, // The languages that the principal reads, which language_list_valid took.
 }
 
-// choice_default gives the choice of a principal who set nothing: the
-// first value of each setting, and the scale 1.25. A Choice of all zero is
-// not it: the zero of the scale names no member.
+// choice_default gives the choice of a principal who set nothing: the dark
+// appearance, the scale 1.25, and the first value of each other setting. A
+// Choice of all zero is not it: the zero of the scale names no member.
 choice_default :: proc "contextless" () -> Choice {
-	return {scale = scale_factor.DEFAULT}
+	return {appearance = .Dark, scale = scale_factor.DEFAULT}
 }
 
 // page_defaults_write writes the defaults into a page that the root

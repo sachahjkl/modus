@@ -2008,7 +2008,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			csd := client.decoration == .Client
 			client_index := order[position]
 			raise(position)
-			if !csd {
+			if !csd && !tiling_window_is_tiled(client_index) {
 				if pointer_y < client.y + TITLE_HEIGHT {
 					if client.resizable || client.maximized {
 						title_double_press = last_title_press
@@ -2047,10 +2047,16 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	}
 }
 
+// frame_has_title_buttons reports whether a window renders floating min/max/close buttons.
+// Tiled windows in i3 mode never render titlebar buttons.
+frame_has_title_buttons :: proc "contextless" (tiled: bool, csd: bool) -> bool {
+	return !tiled && !csd
+}
+
 // title_button_at returns which visible titlebar button holds (px, py), matching
 // the exact geometry and fixed/narrow-window visibility rules of frame_records.
 title_button_at :: proc "contextless" (client: ^Client, px, py: int) -> bar.Title_Button {
-	if client == nil || client.decoration == .Client {
+	if client == nil || !frame_has_title_buttons(tiling_window_is_tiled_client(client), client.decoration == .Client) {
 		return .None
 	}
 	outer_width, _ := window_outer_size(client)
@@ -2305,26 +2311,28 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	title_part, bottom_part, left_part, right_part := parts[0], parts[1], parts[2], parts[3]
 	title_text_color := focus ? graphics.COLOR_WHITE : graphics.colors.dim
 	if tiled {
-		// Classic i3 / sway default colors:
+		// Pure i3 chrome: 2 px border + sleek buttonless title strip, zero min/max/close buttons.
 		// focused: #285577 fill / #4c7899 border / #ffffff text;
 		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
 		// unfocused: #222222 fill / #333333 border / #888888 text.
 		fill_col := focus ? I3_FOCUSED_BG : (focused_inactive ? I3_INACTIVE_BG : I3_UNFOCUSED_BG)
 		border_col := focus ? I3_FOCUSED_BORDER : (focused_inactive ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BORDER)
 		title_text_color = (focus || focused_inactive) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
-		start, end = fill_col, fill_col
 		interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
 		interface.draw_rectangle(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, border_col)
 		interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, border_col)
 		interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, border_col)
 		interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, border_col)
-	} else {
-		interface.draw_horizontal_gradient(table, title_part.left, title_part.top, title_part.right - title_part.left, 1, graphics.shade(start, 125), graphics.shade(end, 125))
-		interface.draw_horizontal_gradient(table, title_part.left, title_part.top + 1, title_part.right - title_part.left, title_part.bottom - title_part.top - 1, start, end)
-		interface.draw_horizontal_gradient(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, start, end)
-		interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, start)
-		interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, end)
+		title_room := max(0, outer_width - 2 * TILING_BORDER_WIDTH - 12)
+		title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), title_room)
+		interface.draw_text(table, x + TILING_BORDER_WIDTH + 6, y + (TITLE_HEIGHT - graphics.CELL_HEIGHT) / 2, title, title_text_color, interface.FONT_INTERFACE)
+		return
 	}
+	interface.draw_horizontal_gradient(table, title_part.left, title_part.top, title_part.right - title_part.left, 1, graphics.shade(start, 125), graphics.shade(end, 125))
+	interface.draw_horizontal_gradient(table, title_part.left, title_part.top + 1, title_part.right - title_part.left, title_part.bottom - title_part.top - 1, start, end)
+	interface.draw_horizontal_gradient(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, start, end)
+	interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, start)
+	interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, end)
 	// The icon of the module, then the title: a name, cut in its font to
 	// the room before visible titlebar controls. Fixed windows hide Maximize.
 	icon_color := title_text_color
@@ -2409,10 +2417,14 @@ title_measure :: proc "contextless" () {
 // the pointer, or nil: the button of the window in front at that place.
 close_button_under_pointer :: proc "contextless" () -> ^Client {
 	for position := order_count - 1; position >= 0; position -= 1 {
-		client := &clients[order[position]]
+		index := order[position]
+		client := &clients[index]
 		outer_width := client.width + 2 * BORDER
 		if !inside(pointer_x, pointer_y, client.x, client.y, outer_width, client.height + TITLE_HEIGHT + BORDER) {
 			continue
+		}
+		if !frame_has_title_buttons(tiling_window_is_tiled(index), client.decoration == .Client) {
+			return nil
 		}
 		if inside(pointer_x, pointer_y, client.x + outer_width - BORDER - CLOSE_SIZE, client.y, CLOSE_SIZE, TITLE_HEIGHT) {
 			return client
@@ -2614,20 +2626,14 @@ bar_mark_build :: proc "contextless" () {
 	}
 }
 
-// background_build draws the background of the rules into its canvas: one
-// color, and a grid of points. The compositor draws it once at its start,
-// and again at each change of the appearance.
+// background_build draws the desktop wallpaper into its canvas. The compositor
+// draws it once at its start, on resize, and again at each change of appearance.
 background_build :: proc "contextless" () {
 	background_appearance = graphics.appearance
-	graphics.clear(background, graphics.colors.background)
-	// The grid of points is in logical pixels of the desktop: each point
-	// goes to the screen by the rule of each edge.
-	for y := graphics.POINT_STEP / 2; y < desktop_height; y += graphics.POINT_STEP {
-		for x := graphics.POINT_STEP / 2; x < desktop_width; x += graphics.POINT_STEP {
-			point := screen_rectangle_of(x, y, graphics.POINT_SIZE, graphics.POINT_SIZE)
-			graphics.fill(background, point.left, point.top, point.right - point.left, point.bottom - point.top, graphics.colors.point)
-		}
+	if !wallpaper_custom {
+		wallpaper_state = wallpaper_default_state(graphics.appearance == .Light)
 	}
+	wallpaper_render(&background, &wallpaper_state)
 }
 
 // screen_draw_part draws the records first ..< first + count of a table
@@ -2753,7 +2759,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		view.width, view.height = box.right - box.left, box.bottom - box.top
 		screen_picture_append(box.left, box.top, view, memory, 0)
 		screen_part_end(surface_first, memory, {box.left, box.top, box.right, box.bottom}, true, false)
-		if client.resizable && client.decoration != .Client {
+		if client.resizable && client.decoration != .Client && !tiling_window_is_tiled(order[position]) {
 			grip_first := table.record_count
 			outer_width := client.width + 2 * BORDER
 			gx := client.x + outer_width - BORDER - bar.GRIP_SIZE

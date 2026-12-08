@@ -1,0 +1,176 @@
+// Desktop wallpaper renderer for the compositor background canvas.
+// Supports a dark architectural gradient (default), a solid color fill, and
+// a center-cropped cover-scaled BGRA8888 image buffer with strict bounds checks.
+#module compositor
+
+#import "modus:graphics"
+
+WALLPAPER_DARK_SOLID           :: graphics.Color(0x111317)
+WALLPAPER_DARK_GRADIENT_TOP    :: graphics.Color(0x0E131B)
+WALLPAPER_DARK_GRADIENT_BOTTOM :: graphics.Color(0x182433)
+WALLPAPER_DARK_GRADIENT_ACCENT :: graphics.Color(0x1F3347)
+
+Wallpaper_Kind :: enum u8 {
+	Gradient = 0, // Dark architectural deep-slate/midnight-blue gradient with diagonal accent band.
+	Solid    = 1, // Uniform fill of solid_color.
+	Image    = 2, // Center-cropped cover-scaled BGRA8888 pixel buffer.
+}
+
+Wallpaper_State :: struct {
+	kind:            Wallpaper_Kind,
+	solid_color:     graphics.Color,
+	gradient_top:    graphics.Color,
+	gradient_bottom: graphics.Color,
+	gradient_accent: graphics.Color,
+	image_pixels:    []u32, // Caller-provided BGRA8888 pixels (0xAARRGGBB in little-endian u32).
+	image_width:     int,
+	image_height:    int,
+	image_stride:    int, // Pixels per row; defaults to image_width when <= 0.
+}
+
+wallpaper_state: Wallpaper_State
+wallpaper_custom: bool
+
+wallpaper_default_state :: proc "contextless" (light := false) -> Wallpaper_State {
+	if light {
+		return {
+			kind            = .Gradient,
+			solid_color     = graphics.colors.background,
+			gradient_top    = graphics.colors.background,
+			gradient_bottom = graphics.shade(graphics.colors.background, 94),
+			gradient_accent = graphics.mix(graphics.colors.background, graphics.colors.title, 22),
+		}
+	}
+	return {
+		kind            = .Gradient,
+		solid_color     = WALLPAPER_DARK_SOLID,
+		gradient_top    = WALLPAPER_DARK_GRADIENT_TOP,
+		gradient_bottom = WALLPAPER_DARK_GRADIENT_BOTTOM,
+		gradient_accent = WALLPAPER_DARK_GRADIENT_ACCENT,
+	}
+}
+
+@(private = "file")
+wallpaper_render_solid :: proc "contextless" (canvas: ^graphics.Canvas, color: graphics.Color) {
+	rgb_color := color & 0x00FFFFFF
+	for y in 0 ..< canvas.height {
+		row := y * canvas.stride
+		for x in 0 ..< canvas.width {
+			canvas.pixels[row + x] = rgb_color
+		}
+	}
+}
+
+@(private = "file")
+wallpaper_render_gradient :: proc "contextless" (canvas: ^graphics.Canvas, top_in, bottom_in, accent_in: graphics.Color) {
+	top := top_in & 0x00FFFFFF
+	bottom := bottom_in & 0x00FFFFFF
+	accent := accent_in & 0x00FFFFFF
+	if top == 0 && bottom == 0 && accent == 0 {
+		top = WALLPAPER_DARK_GRADIENT_TOP
+		bottom = WALLPAPER_DARK_GRADIENT_BOTTOM
+		accent = WALLPAPER_DARK_GRADIENT_ACCENT
+	}
+	w_den := max(canvas.width - 1, 1)
+	h_den := max(canvas.height - 1, 1)
+	for y in 0 ..< canvas.height {
+		v := u32(i64(y) * 255 / i64(h_den))
+		row := y * canvas.stride
+		for x in 0 ..< canvas.width {
+			u := u32(i64(x) * 255 / i64(w_den))
+			// Base gradient flows gently from top-left toward bottom-right.
+			base_t := (v * 3 + u) / 4
+			color := graphics.mix(top, bottom, base_t)
+			// Subtle diagonal architectural accent band centered around d = 140.
+			d := (u * 3 + v * 5) / 8
+			dist := d >= 140 ? d - 140 : 140 - d
+			if dist < 64 {
+				// Quadratic falloff keeps the band smooth and understated.
+				fall := 64 - dist
+				band_level := (fall * fall * 180) / (64 * 64)
+				color = graphics.mix(color, accent, band_level)
+			}
+			canvas.pixels[row + x] = color
+		}
+	}
+}
+
+@(private = "file")
+wallpaper_render_image :: proc "contextless" (canvas: ^graphics.Canvas, state: ^Wallpaper_State) -> bool {
+	src_w := state.image_width
+	src_h := state.image_height
+	if len(state.image_pixels) == 0 || src_w <= 0 || src_h <= 0 {
+		return false
+	}
+	src_stride := state.image_stride > 0 ? state.image_stride : src_w
+	if src_stride < src_w {
+		return false
+	}
+	required := i64(src_h - 1) * i64(src_stride) + i64(src_w)
+	if required <= 0 || required > i64(len(state.image_pixels)) {
+		return false
+	}
+
+	dst_w := canvas.width
+	dst_h := canvas.height
+
+	// Cover-fit center crop: preserve aspect ratio and fill the entire canvas.
+	crop_x, crop_y, crop_w, crop_h: int
+	if i64(src_w) * i64(dst_h) > i64(dst_w) * i64(src_h) {
+		crop_h = src_h
+		crop_w = clamp(int(i64(src_h) * i64(dst_w) / i64(dst_h)), 1, src_w)
+		crop_x = (src_w - crop_w) / 2
+		crop_y = 0
+	} else {
+		crop_w = src_w
+		crop_h = clamp(int(i64(src_w) * i64(dst_h) / i64(dst_w)), 1, src_h)
+		crop_x = 0
+		crop_y = (src_h - crop_h) / 2
+	}
+
+	src := state.image_pixels
+	for dy in 0 ..< dst_h {
+		fy := (dst_h > 1 && crop_h > 1) ? (i64(dy) * i64(crop_h - 1) * 256 / i64(dst_h - 1)) : i64(0)
+		sy0 := clamp(crop_y + int(fy >> 8), 0, src_h - 1)
+		sy1 := clamp(sy0 + 1, 0, src_h - 1)
+		wy := u32(fy & 0xFF)
+		row0 := sy0 * src_stride
+		row1 := sy1 * src_stride
+		dst_row := dy * canvas.stride
+		for dx in 0 ..< dst_w {
+			fx := (dst_w > 1 && crop_w > 1) ? (i64(dx) * i64(crop_w - 1) * 256 / i64(dst_w - 1)) : i64(0)
+			sx0 := clamp(crop_x + int(fx >> 8), 0, src_w - 1)
+			sx1 := clamp(sx0 + 1, 0, src_w - 1)
+			wx := u32(fx & 0xFF)
+			c00 := graphics.Color(src[row0 + sx0] & 0x00FFFFFF)
+			c10 := graphics.Color(src[row0 + sx1] & 0x00FFFFFF)
+			c01 := graphics.Color(src[row1 + sx0] & 0x00FFFFFF)
+			c11 := graphics.Color(src[row1 + sx1] & 0x00FFFFFF)
+			top_mix := graphics.mix(c00, c10, wx)
+			bot_mix := graphics.mix(c01, c11, wx)
+			canvas.pixels[dst_row + dx] = graphics.mix(top_mix, bot_mix, wy)
+		}
+	}
+	return true
+}
+
+// wallpaper_render draws the configured wallpaper into canvas with strict bounds checks.
+wallpaper_render :: proc "contextless" (canvas: ^graphics.Canvas, state: ^Wallpaper_State) {
+	if canvas == nil || canvas.pixels == nil || canvas.width <= 0 || canvas.height <= 0 || canvas.stride < canvas.width {
+		return
+	}
+	effective := wallpaper_default_state(false)
+	if state != nil {
+		effective = state^
+	}
+	switch effective.kind {
+	case .Solid:
+		wallpaper_render_solid(canvas, effective.solid_color)
+	case .Image:
+		if !wallpaper_render_image(canvas, &effective) {
+			wallpaper_render_gradient(canvas, effective.gradient_top, effective.gradient_bottom, effective.gradient_accent)
+		}
+	case .Gradient:
+		wallpaper_render_gradient(canvas, effective.gradient_top, effective.gradient_bottom, effective.gradient_accent)
+	}
+}

@@ -2,6 +2,8 @@
 #module compositor
 
 _ft :: #import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:interface"
 #import "std:testing"
 
 @(test)
@@ -227,6 +229,62 @@ layout_controller_protocol_events_and_commands :: proc(t: ^testing.T) {
 	testing.expect(t, found_focus)
 }
 
+@(test)
+tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
+	// Tiled windows never have floating min/max/close buttons; floating SSD windows do.
+	testing.expect(t, !frame_has_title_buttons(true, false))
+	testing.expect(t, !frame_has_title_buttons(true, true))
+	testing.expect(t, frame_has_title_buttons(false, false))
+	testing.expect(t, !frame_has_title_buttons(false, true))
+
+	// Render a tiled frame vs a floating frame into Draw_Table and verify zero
+	// close/min/max button records in tiled mode.
+	client: Client
+	client.width = 400
+	client.height = 300
+	client.resizable = true
+	title := "terminal"
+	copy(client.title[:], transmute([]u8)title)
+
+	tiled_recs: [64]interface.Draw_Record
+	tiled_text: [256]u8
+	tiled_table := interface.Draw_Table{records = tiled_recs[:], text = tiled_text[:]}
+	frame_records(&tiled_table, &client, 10, 40, true, false, true, false)
+
+	float_recs: [64]interface.Draw_Record
+	float_text: [256]u8
+	float_table := interface.Draw_Table{records = float_recs[:], text = float_text[:]}
+	frame_records(&float_table, &client, 10, 40, true, false, false, false)
+
+	// Pure i3 tiled frame: 5 rectangles (title fill + 4 borders) + 1 title text record = 6 records.
+	// Zero gradient records and only 1 text record (the title; no 'x' close button).
+	testing.expect_value(t, tiled_table.record_count, 6)
+	testing.expect(t, float_table.record_count > tiled_table.record_count)
+	tiled_rects := 0
+	tiled_texts := 0
+	for i in 0 ..< tiled_table.record_count {
+		switch draw_record.Draw_Kind(tiled_table.records[i].kind) {
+		case .Rectangle:
+			tiled_rects += 1
+		case .Text:
+			tiled_texts += 1
+		case .None, .Picture, .Text_Grid, .Gradient, .Path, .Clip_Push, .Clip_Pop, .Element_Push, .Element_Pop:
+			testing.expect(t, false, "tiled frame must emit only rectangles and one title text record")
+		}
+	}
+	testing.expect_value(t, tiled_rects, 5)
+	testing.expect_value(t, tiled_texts, 1)
+
+	float_texts := 0
+	for i in 0 ..< float_table.record_count {
+		if draw_record.Draw_Kind(float_table.records[i].kind) == .Text {
+			float_texts += 1
+		}
+	}
+	// Floating frame emits both the title text and the close 'x' button glyph.
+	testing.expect(t, float_texts >= 2)
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -234,5 +292,6 @@ run_tiling_test :: proc() -> int {
 	tiling_focus_swap_and_resize(&state)
 	tiling_tabbed_stacked_floating_and_fullscreen(&state)
 	layout_controller_protocol_events_and_commands(&state)
+	tiling_chrome_has_zero_window_buttons(&state)
 	return state.failed
 }

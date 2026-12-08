@@ -784,6 +784,16 @@ palette_act_names_take :: proc "contextless" (client: ^Client, record: ring.Reco
 		return
 	}
 	client.act_names = set
+	if ok && system.name_of(client.title[:]) == "unlock" {
+		for i in 0 ..< set.count {
+			switch set.hashes[i] {
+			case UNLOCK_SESSION_FLOATING_HASH:
+				tiling_session_mode_apply(true)
+			case UNLOCK_SESSION_I3_HASH:
+				tiling_session_mode_apply(false)
+			}
+		}
+	}
 	if client.act_name_sets_logged < ACT_NAME_SETS_LOGGED {
 		client.act_name_sets_logged += 1
 		if ok {

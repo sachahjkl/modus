@@ -26,7 +26,10 @@ A principal who works with multiple windows can arrange them without dragging bo
 - `Stacked` renders stacked 22 px title headers at the top of the work area and displays only the active tiled window below them.
 - `Floating` leaves windows at their floating positions unless a window is fullscreen.
 - Per-window floating override (`Mod+Shift+Space`) removes a window from its workspace's BSP tree while keeping it visible above tiled windows.
-- Tiled windows use classic i3/sway colors: focused `#285577` fill / `#4c7899` 2 px border / `#ffffff` text; focused-inactive `#5f676a` fill / `#333333` border / `#ffffff` text; unfocused `#222222` fill / `#333333` border / `#888888` text.
+- Tiled windows use pure i3 chrome with zero floating window buttons (no minimize, maximize, or close buttons) and classic i3/sway colors: focused `#285577` fill / `#4c7899` 2 px border / `#ffffff` text; focused-inactive `#5f676a` fill / `#333333` border / `#ffffff` text; unfocused `#222222` fill / `#333333` border / `#888888` text. Full floating chrome (minimize, maximize, close buttons and resize grip) renders only in Floating Desktop mode or for explicitly floating windows (`Mod+Shift+Space`).
+- **Unlock session picker (`unlock/main.fm`).** The unlock screen offers a session selector (`i3` [default] vs `Desktop (Floating)`), switchable by click, `F2`, or `Left`/`Right` when focused. `unlock` persists the choice in its store (`session_mode`) and passes it to the compositor via `Act_Names` (`UNLOCK_SESSION_I3_HASH` / `UNLOCK_SESSION_FLOATING_HASH`), which configures the initial workspace layout mode while keeping the modal unlock window itself floating.
+- **Desktop wallpaper (`wallpaper.fm`).** `background_build()` renders through `wallpaper_render` supporting `.Gradient` (default dark architectural `#0e131b` -> `#182433` with subtle `#1f3347` diagonal accent band so 6 px tile gaps look crisp), `.Solid`, and center-cropped cover-scaled `BGRA8888` `.Image` buffers with strict bounds checks.
+- **Dark mode default (`src/library/modus/contract/settings/settings.fm`).** `choice_default()` defaults `appearance` to `.Dark` across Modus while still allowing `.Light` or `.Auto` in Settings.
 
 **Keyboard shortcuts (`Mod` = Super).**
 - `Mod+1..9` switches to workspace 1..9; `Mod+Shift+1..9` moves the focused window to workspace 1..9.
@@ -52,4 +55,4 @@ A principal who works with multiple windows can arrange them without dragging bo
 
 ## State
 
-Built: pure-data BSP tiling engine and host unit tests (`tiling.fm`, `tiling_test.fm`), 9 workspaces, `Tiling` / `Tabbed` / `Stacked` / `Floating` modes, fullscreen and per-window floating toggle, `Mod` shortcuts, focused tile borders, tab/stack headers, and clickable bar workspace pills and layout badge.
+Built: pure-data BSP tiling engine and host unit tests (`tiling.fm`, `tiling_test.fm`), 9 workspaces, `Tiling` / `Tabbed` / `Stacked` / `Floating` modes, fullscreen and per-window floating toggle, `Mod` shortcuts, pure buttonless i3 chrome for tiled windows, tab/stack headers, clickable bar workspace pills and layout badge, unlock screen session picker (`i3` vs `Desktop (Floating)`), wallpaper renderer (`wallpaper.fm`, `wallpaper_test.fm`), and dark mode by default.

@@ -269,7 +269,7 @@ the_appearance_in_force_update_advances_change_count :: proc(t: ^testing.T) {
 // An all-zero page holds the word 0 for the scale, which names no scale:
 // it is refused, and its choice is the defaults with the scale 1.25. The
 // page that the root service creates is written with the defaults first:
-// the setting auto, dark in force, the scale 1.25.
+// the setting dark, dark in force, the scale 1.25.
 @(test)
 an_all_zero_page_is_refused :: proc(t: ^testing.T) {
 	empty: Page
@@ -280,7 +280,7 @@ an_all_zero_page_is_refused :: proc(t: ^testing.T) {
 	page_defaults_write(&created)
 	choice, ok := read(&created)
 	testing.expect(t, ok)
-	testing.expect_value(t, choice.appearance, Appearance.Auto)
+	testing.expect_value(t, choice.appearance, Appearance.Dark)
 	testing.expect_value(t, choice.appearance_in_force, Appearance_In_Force.Dark)
 	testing.expect_value(t, choice.scale, scale_factor.DEFAULT)
 	testing.expect_value(t, created.values[Setting.Scale], u32(scale_factor.DEFAULT))

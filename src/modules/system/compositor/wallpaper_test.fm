@@ -1,0 +1,112 @@
+#+build !freestanding
+#module compositor
+
+_ft_wp :: #import "std:testing"
+#import "modus:graphics"
+#import "std:testing"
+
+@(test)
+wallpaper_gradient_non_uniform_and_bounds :: proc(t: ^testing.T) {
+	pixels: [64 * 48]graphics.Color
+	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 64, height = 48, stride = 64}
+	state := wallpaper_default_state(false)
+	testing.expect_value(t, state.kind, Wallpaper_Kind.Gradient)
+
+	wallpaper_render(&canvas, &state)
+
+	top_left := pixels[0]
+	bottom_right := pixels[47 * 64 + 63]
+	center := pixels[24 * 64 + 32]
+	testing.expect(t, top_left != bottom_right)
+	testing.expect(t, top_left != center)
+	for p in pixels {
+		// Top 8 bits remain clear (0x00RRGGBB).
+		testing.expect_value(t, p >> 24, graphics.Color(0))
+	}
+}
+
+@(test)
+wallpaper_solid_fill :: proc(t: ^testing.T) {
+	pixels: [16 * 12]graphics.Color
+	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 16, height = 12, stride = 16}
+	state := Wallpaper_State{kind = .Solid, solid_color = graphics.Color(0xFF1A2B3C)}
+
+	wallpaper_render(&canvas, &state)
+
+	for p in pixels {
+		testing.expect_value(t, p, graphics.Color(0x001A2B3C))
+	}
+}
+
+@(test)
+wallpaper_image_cover_scale_and_aspect_crop :: proc(t: ^testing.T) {
+	// Wide 8x2 source image: left 2 cols red, middle 4 cols green, right 2 cols blue.
+	// Rendering into a 4x4 square canvas cover-crops to the center 2x2 (pure green).
+	src: [8 * 2]u32
+	for y in 0 ..< 2 {
+		for x in 0 ..< 8 {
+			col: u32 = 0xFF00FF00
+			if x < 2 {
+				col = 0xFFFF0000
+			} else if x >= 6 {
+				col = 0xFF0000FF
+			}
+			src[y * 8 + x] = col
+		}
+	}
+	dst: [4 * 4]graphics.Color
+	canvas := graphics.Canvas{pixels = raw_data(dst[:]), width = 4, height = 4, stride = 4}
+	state := Wallpaper_State{
+		kind         = .Image,
+		image_pixels = src[:],
+		image_width  = 8,
+		image_height = 2,
+		image_stride = 8,
+	}
+
+	wallpaper_render(&canvas, &state)
+
+	for p in dst {
+		testing.expect_value(t, p, graphics.Color(0x0000FF00))
+	}
+
+	// Out-of-bounds image buffer falls back cleanly to gradient instead of crashing.
+	bad := Wallpaper_State{
+		kind         = .Image,
+		image_pixels = src[:4],
+		image_width  = 8,
+		image_height = 2,
+		image_stride = 8,
+	}
+	wallpaper_render(&canvas, &bad)
+	testing.expect(t, dst[0] != graphics.Color(0x0000FF00))
+}
+
+@(test)
+wallpaper_zero_size_and_nil_safety :: proc(t: ^testing.T) {
+	pixels: [4]graphics.Color = {0x112233, 0x112233, 0x112233, 0x112233}
+	state := wallpaper_default_state(false)
+
+	wallpaper_render(nil, &state)
+	zero_w := graphics.Canvas{pixels = raw_data(pixels[:]), width = 0, height = 2, stride = 2}
+	wallpaper_render(&zero_w, &state)
+	zero_h := graphics.Canvas{pixels = raw_data(pixels[:]), width = 2, height = 0, stride = 2}
+	wallpaper_render(&zero_h, &state)
+	bad_stride := graphics.Canvas{pixels = raw_data(pixels[:]), width = 4, height = 1, stride = 2}
+	wallpaper_render(&bad_stride, &state)
+	nil_pixels := graphics.Canvas{pixels = nil, width = 2, height = 2, stride = 2}
+	wallpaper_render(&nil_pixels, &state)
+
+	for p in pixels {
+		testing.expect_value(t, p, graphics.Color(0x112233))
+	}
+}
+
+run_wallpaper_test :: proc() -> int {
+	state: _ft_wp.T
+	wallpaper_gradient_non_uniform_and_bounds(&state)
+	wallpaper_solid_fill(&state)
+	wallpaper_image_cover_scale_and_aspect_crop(&state)
+	wallpaper_zero_size_and_nil_safety(&state)
+	return state.failed
+}

@@ -1,0 +1,388 @@
+// FreeDesktop `.desktop` entry parser, bounded app catalog, and WSL-style
+// background/on-demand launcher for the Linux workstation guest
+// (src/md/features/linux_workstation_guest.md).
+//
+// Zero heap allocation, zero host imports. Parses standard [Desktop Entry]
+// files into up to 64 catalog entries and dispatches launched apps either to a
+// composited ghostty_vt terminal window (Terminal=true) or to a composited
+// Linux_Gui_Window surface (Terminal=false).
+#module linux_shell
+
+// Plan value: bounded catalog capacity for discovered Linux .desktop apps.
+LINUX_DESKTOP_MAX_APPS :: 64
+LINUX_DESKTOP_NAME_BYTES :: 64
+LINUX_DESKTOP_EXEC_BYTES :: 192
+LINUX_DESKTOP_COMMENT_BYTES :: 128
+
+Linux_Guest_Mode :: enum u8 {
+	Terminal   = 0, // Interactive ghostty_vt terminal window attached at start.
+	Background = 1, // WSL-style silent background VM; windows open on demand.
+}
+
+Linux_Launch_Target :: enum u8 {
+	None            = 0,
+	Gui_Window      = 1,
+	Terminal_Window = 2,
+}
+
+Linux_Desktop_Entry :: struct {
+	name:        [LINUX_DESKTOP_NAME_BYTES]u8,
+	name_len:    int,
+	exec:        [LINUX_DESKTOP_EXEC_BYTES]u8,
+	exec_len:    int,
+	comment:     [LINUX_DESKTOP_COMMENT_BYTES]u8,
+	comment_len: int,
+	terminal:    bool,
+}
+
+Linux_Desktop_Catalog :: struct {
+	entries: [LINUX_DESKTOP_MAX_APPS]Linux_Desktop_Entry,
+	count:   int,
+}
+
+Linux_Runtime_Session :: struct {
+	mode:               Linux_Guest_Mode,
+	terminal_attached:  bool,
+	terminal_requested: bool,
+	gui_requested:      bool,
+	catalog:            Linux_Desktop_Catalog,
+	launches:           u64,
+}
+
+desktop_entry_name :: proc "contextless" (entry: ^Linux_Desktop_Entry) -> string {
+	if entry == nil || entry.name_len <= 0 {
+		return ""
+	}
+	return string(entry.name[:entry.name_len])
+}
+
+desktop_entry_exec :: proc "contextless" (entry: ^Linux_Desktop_Entry) -> string {
+	if entry == nil || entry.exec_len <= 0 {
+		return ""
+	}
+	return string(entry.exec[:entry.exec_len])
+}
+
+desktop_entry_comment :: proc "contextless" (entry: ^Linux_Desktop_Entry) -> string {
+	if entry == nil || entry.comment_len <= 0 {
+		return ""
+	}
+	return string(entry.comment[:entry.comment_len])
+}
+
+@(private = "file")
+ascii_lower_byte :: proc "contextless" (b: u8) -> u8 {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+@(private = "file")
+ascii_equal_fold :: proc "contextless" (a, b: string) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		if ascii_lower_byte(a[i]) != ascii_lower_byte(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+ascii_contains_fold :: proc "contextless" (haystack, needle: string) -> bool {
+	if len(needle) == 0 {
+		return true
+	}
+	if len(needle) > len(haystack) {
+		return false
+	}
+	limit := len(haystack) - len(needle)
+	for start := 0; start <= limit; start += 1 {
+		matched := true
+		for j in 0 ..< len(needle) {
+			if ascii_lower_byte(haystack[start + j]) != ascii_lower_byte(needle[j]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+trim_spaces :: proc "contextless" (s: []u8) -> []u8 {
+	lo := 0
+	hi := len(s)
+	for lo < hi && (s[lo] == ' ' || s[lo] == '\t' || s[lo] == '\r') {
+		lo += 1
+	}
+	for hi > lo && (s[hi - 1] == ' ' || s[hi - 1] == '\t' || s[hi - 1] == '\r') {
+		hi -= 1
+	}
+	return s[lo:hi]
+}
+
+@(private = "file")
+is_exec_field_code :: proc "contextless" (b: u8) -> bool {
+	switch b {
+	case 'u', 'U', 'f', 'F', 'i', 'c', 'k', 'd', 'D', 'n', 'N', 'v', 'm':
+		return true
+	}
+	return false
+}
+
+// desktop_strip_exec_field_codes removes FreeDesktop Exec field codes
+// (%u, %U, %f, %F, %i, %c, %k, etc.), unescapes %%, and collapses extra spaces.
+desktop_strip_exec_field_codes :: proc "contextless" (raw: []u8, out: []u8) -> int {
+	written := 0
+	pending_space := false
+	i := 0
+	for i < len(raw) {
+		b := raw[i]
+		if b == '%' && i + 1 < len(raw) {
+			next := raw[i + 1]
+			if next == '%' {
+				if pending_space && written > 0 && written < len(out) {
+					out[written] = ' '
+					written += 1
+				}
+				pending_space = false
+				if written < len(out) {
+					out[written] = '%'
+					written += 1
+				}
+				i += 2
+				continue
+			}
+			if is_exec_field_code(next) {
+				i += 2
+				continue
+			}
+		}
+		if b == ' ' || b == '\t' {
+			if written > 0 {
+				pending_space = true
+			}
+			i += 1
+			continue
+		}
+		if pending_space && written < len(out) {
+			out[written] = ' '
+			written += 1
+		}
+		pending_space = false
+		if written < len(out) {
+			out[written] = b
+			written += 1
+		}
+		i += 1
+	}
+	return written
+}
+
+// desktop_entry_parse parses a single FreeDesktop `.desktop` file into out.
+// Returns ok = false for non-Application entries, NoDisplay=true, Hidden=true,
+// or entries missing Name or Exec.
+desktop_entry_parse :: proc "contextless" (content: []u8, out: ^Linux_Desktop_Entry) -> bool {
+	if out == nil || len(content) == 0 {
+		return false
+	}
+	out^ = {}
+	in_desktop_entry := false
+	is_application := false
+	no_display := false
+	hidden := false
+
+	pos := 0
+	for pos < len(content) {
+		line_start := pos
+		for pos < len(content) && content[pos] != '\n' {
+			pos += 1
+		}
+		line := trim_spaces(content[line_start:pos])
+		if pos < len(content) && content[pos] == '\n' {
+			pos += 1
+		}
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		if line[0] == '[' && line[len(line) - 1] == ']' {
+			section := string(line[1:len(line) - 1])
+			in_desktop_entry = section == "Desktop Entry"
+			continue
+		}
+		if !in_desktop_entry {
+			continue
+		}
+		eq := -1
+		for idx in 0 ..< len(line) {
+			if line[idx] == '=' {
+				eq = idx
+				break
+			}
+		}
+		if eq <= 0 {
+			continue
+		}
+		key := string(trim_spaces(line[:eq]))
+		val := trim_spaces(line[eq + 1:])
+		val_str := string(val)
+
+		switch key {
+		case "Type":
+			is_application = val_str == "Application"
+		case "NoDisplay":
+			no_display = ascii_equal_fold(val_str, "true")
+		case "Hidden":
+			hidden = ascii_equal_fold(val_str, "true")
+		case "Terminal":
+			out.terminal = ascii_equal_fold(val_str, "true")
+		case "Name":
+			if out.name_len == 0 {
+				out.name_len = copy(out.name[:], val)
+			}
+		case "Comment":
+			if out.comment_len == 0 {
+				out.comment_len = copy(out.comment[:], val)
+			}
+		case "Exec":
+			if out.exec_len == 0 {
+				out.exec_len = desktop_strip_exec_field_codes(val, out.exec[:])
+			}
+		}
+	}
+
+	if !is_application || no_display || hidden || out.name_len == 0 || out.exec_len == 0 {
+		out^ = {}
+		return false
+	}
+	return true
+}
+
+// desktop_catalog_add parses content and stores it in cat (updating an existing
+// entry with the same Name in place). Returns false if ignored or full.
+desktop_catalog_add :: proc "contextless" (cat: ^Linux_Desktop_Catalog, content: []u8) -> bool {
+	if cat == nil {
+		return false
+	}
+	parsed: Linux_Desktop_Entry
+	if !desktop_entry_parse(content, &parsed) {
+		return false
+	}
+	parsed_name := desktop_entry_name(&parsed)
+	for i in 0 ..< cat.count {
+		if ascii_equal_fold(desktop_entry_name(&cat.entries[i]), parsed_name) {
+			cat.entries[i] = parsed
+			return true
+		}
+	}
+	if cat.count >= LINUX_DESKTOP_MAX_APPS {
+		return false
+	}
+	cat.entries[cat.count] = parsed
+	cat.count += 1
+	return true
+}
+
+// desktop_catalog_find performs an ASCII case-insensitive lookup by app Name.
+desktop_catalog_find :: proc "contextless" (cat: ^Linux_Desktop_Catalog, name: string) -> (entry: ^Linux_Desktop_Entry, ok: bool) {
+	if cat == nil || len(name) == 0 {
+		return nil, false
+	}
+	for i in 0 ..< cat.count {
+		if ascii_equal_fold(desktop_entry_name(&cat.entries[i]), name) {
+			return &cat.entries[i], true
+		}
+	}
+	return nil, false
+}
+
+// desktop_catalog_filter writes matching entry indices (case-insensitive
+// substring match against Name or Comment) into out_indices.
+desktop_catalog_filter :: proc "contextless" (cat: ^Linux_Desktop_Catalog, query: string, out_indices: []int) -> (matched: int) {
+	if cat == nil || len(out_indices) == 0 {
+		return 0
+	}
+	for i in 0 ..< cat.count {
+		if matched >= len(out_indices) {
+			break
+		}
+		entry := &cat.entries[i]
+		if ascii_contains_fold(desktop_entry_name(entry), query) || ascii_contains_fold(desktop_entry_comment(entry), query) {
+			out_indices[matched] = i
+			matched += 1
+		}
+	}
+	return matched
+}
+
+// linux_session_init selects Terminal mode when a terminal grant is attached
+// or WSL-style Background mode when running headless with zero terminal window.
+linux_session_init :: proc "contextless" (session: ^Linux_Runtime_Session, has_terminal_grant: bool) {
+	if session == nil {
+		return
+	}
+	session^ = {
+		mode              = has_terminal_grant ? .Terminal : .Background,
+		terminal_attached = has_terminal_grant,
+	}
+}
+
+// linux_open_terminal requests attaching a composited ghostty_vt terminal
+// window to a running Linux guest (including one started in Background mode).
+linux_open_terminal :: proc "contextless" (session: ^Linux_Runtime_Session) -> bool {
+	if session == nil {
+		return false
+	}
+	session.terminal_requested = true
+	return true
+}
+
+// linux_launch_app resolves name in session.catalog, marks the appropriate
+// composited window target (Terminal_Window for Terminal=true, Gui_Window for
+// Terminal=false), and queues the launch command atomically into pending.
+linux_launch_app :: proc "contextless" (
+	session: ^Linux_Runtime_Session,
+	pending: ^Pending_Input,
+	name: string,
+) -> (target: Linux_Launch_Target, ok: bool) {
+	if session == nil || pending == nil {
+		return .None, false
+	}
+	entry, found := desktop_catalog_find(&session.catalog, name)
+	if !found {
+		return .None, false
+	}
+	exec_cmd := desktop_entry_exec(entry)
+	cmd_buf: [LINUX_DESKTOP_EXEC_BYTES + 48]u8
+	pos := 0
+	if entry.terminal {
+		pos += copy(cmd_buf[pos:], exec_cmd)
+		cmd_buf[pos] = '\n'
+		pos += 1
+		if !pending_push(pending, cmd_buf[:pos]) {
+			return .None, false
+		}
+		session.terminal_requested = true
+		session.launches += 1
+		return .Terminal_Window, true
+	}
+
+	PREFIX :: "nohup "
+	SUFFIX :: " >/dev/null 2>&1 &\n"
+	pos += copy(cmd_buf[pos:], PREFIX)
+	pos += copy(cmd_buf[pos:], exec_cmd)
+	pos += copy(cmd_buf[pos:], SUFFIX)
+	if !pending_push(pending, cmd_buf[:pos]) {
+		return .None, false
+	}
+	session.gui_requested = true
+	session.launches += 1
+	return .Gui_Window, true
+}

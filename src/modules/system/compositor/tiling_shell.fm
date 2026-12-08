@@ -18,6 +18,11 @@ layout_controller: Layout_Controller
 tiling_shell_ready: bool
 layout_applying: bool
 
+// Well-known Act_Names hashes sent by the unlock window to choose the session
+// layout mode (i3 tiling vs floating desktop) before unlocking.
+UNLOCK_SESSION_I3_HASH       :: u32(0x53455331)
+UNLOCK_SESSION_FLOATING_HASH :: u32(0x53455332)
+
 // Classic i3 / sway default visual palette for tiled frames, tabs, and bar pills.
 I3_FOCUSED_BG       :: graphics.Color(0x285577) // #285577 steel-blue fill
 I3_FOCUSED_BORDER   :: graphics.Color(0x4C7899) // #4c7899 crisp border & accent
@@ -72,6 +77,10 @@ tiling_notify_window_opened :: proc "contextless" (index: int) {
 	if !tiling_shell_ready || index < 0 || index >= CLIENT_CAPACITY {
 		return
 	}
+	// Keep the modal unlock dialog floating at its own centered size.
+	if system.name_of(clients[index].title[:]) == "unlock" {
+		return
+	}
 	cmds: Layout_Command_List
 	layout_controller_dispatch(&layout_controller, {
 		kind      = .Window_Opened,
@@ -84,6 +93,9 @@ tiling_notify_window_opened :: proc "contextless" (index: int) {
 
 tiling_notify_window_closed :: proc "contextless" (index: int) {
 	if !tiling_shell_ready || index < 0 || index >= CLIENT_CAPACITY {
+		return
+	}
+	if system.name_of(clients[index].title[:]) == "unlock" {
 		return
 	}
 	cmds: Layout_Command_List
@@ -139,6 +151,46 @@ tiling_window_is_tiled :: proc "contextless" (index: int) -> bool {
 		return false
 	}
 	return tiling_is_window_tiled(&tiling_controller_state.manager, index)
+}
+
+// tiling_window_is_tiled_client resolves a ^Client into clients[] and reports
+// whether it is currently tiled on its workspace.
+tiling_window_is_tiled_client :: proc "contextless" (client: ^Client) -> bool {
+	if !tiling_shell_ready || client == nil {
+		return false
+	}
+	base := uintptr(&clients[0])
+	addr := uintptr(client)
+	if addr < base {
+		return false
+	}
+	offset := addr - base
+	if offset % size_of(Client) != 0 {
+		return false
+	}
+	return tiling_window_is_tiled(int(offset / size_of(Client)))
+}
+
+// tiling_session_mode_apply configures the compositor's session layout mode
+// chosen on the unlock screen (i3 tiling vs floating desktop).
+tiling_session_mode_apply :: proc "contextless" (floating_desktop: bool) {
+	if !tiling_shell_ready {
+		return
+	}
+	m := &tiling_controller_state.manager
+	target := floating_desktop ? Tiling_Mode.Floating : Tiling_Mode.Tiling
+	for ws in 0 ..< TILING_WORKSPACE_COUNT {
+		if floating_desktop {
+			m.workspaces[ws].mode = .Floating
+		} else {
+			m.workspaces[ws].mode = ws == 0 ? .Tiling : .Floating
+		}
+	}
+	cmds: Layout_Command_List
+	tiling_controller_set_mode(&tiling_controller_state, target, &cmds)
+	layout_commands_apply(&cmds)
+	damage_bar()
+	damage_whole_screen()
 }
 
 // tiling_window_is_focused_inactive reports whether client index is its

@@ -9,6 +9,7 @@ gb :: #import "modus:contract/guest_builder"
 op :: #import "modus:contract/operation"
 vgpu :: #import "modus:contract/virtio_gpu"
 #import "modus:display"
+#import "modus:graphics"
 #import "modus:system"
 terminal :: #import "modus:terminal"
 
@@ -664,6 +665,359 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_gpu_surface_pixels[off2 + 3], u8(0xFF)) // A
 }
 
+@(private = "file")
+Mock_Vt_Sink :: struct {
+	clears:    int,
+	row_count: int,
+	rows:      [16]Vt_Row_Frame,
+}
+
+@(private = "file")
+mock_vt_on_clear :: proc "contextless" (ctx: rawptr) {
+	sink := (^Mock_Vt_Sink)(ctx)
+	sink.clears += 1
+	sink.row_count = 0
+}
+
+@(private = "file")
+mock_vt_on_row :: proc "contextless" (ctx: rawptr, row: u16, frame: ^Vt_Row_Frame) {
+	sink := (^Mock_Vt_Sink)(ctx)
+	if int(row) < len(sink.rows) {
+		sink.rows[row] = frame^
+		if int(row) + 1 > sink.row_count {
+			sink.row_count = int(row) + 1
+		}
+	}
+}
+
+@(private = "file")
+test_vt_sink: Mock_Vt_Sink
+@(private = "file")
+test_gui_window: Linux_Gui_Window
+@(private = "file")
+test_mock_canvas_pixels: [8 * 8]graphics.Color
+@(private = "file")
+test_session: Linux_Runtime_Session
+
+// End-to-end ghostty_vt ANSI/256-color/truecolor/cursor/alt-screen rendering
+// through Linux_Vt_Bridge into Modus terminal frame runs + resize round-trip.
+@(private = "file")
+vt_bridge_renders_ansi_colors_cursor_alt_screen_and_resize :: proc(t: ^testing.T) {
+	test_vt_bridge = {}
+	bridge := &test_vt_bridge
+	testing.expect_value(t, vt_bridge_init(bridge, 20, 6), ghostty_vt.Vt_Refusal.None)
+	testing.expect(t, vt_bridge_needs_render(bridge))
+
+	// Feed 256-color red (196 -> 0xFF0000), 24-bit RGB (0x10B4F0), bold, and cursor move.
+	seq := "\x1b[38;5;196mRED\x1b[38;2;16;180;240mRGB\x1b[0;1mBOLD\r\n\x1b[7mINV\x1b[0m"
+	vt_bridge_feed(bridge, transmute([]u8)string(seq))
+
+	test_vt_sink = {}
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect(t, !vt_bridge_needs_render(bridge))
+	testing.expect_value(t, test_vt_sink.clears, 1)
+	testing.expect_value(t, test_vt_sink.row_count, 2)
+
+	// Row 0: 3 styled runs ("RED" in 0xFF0000, "RGB" in 0x10B4F0, "BOLD" in Tone.Strong).
+	r0 := &test_vt_sink.rows[0]
+	testing.expect_value(t, string(r0.text[:r0.text_len]), "REDRGBBOLD")
+	testing.expect_value(t, r0.run_count, 3)
+	testing.expect(t, .Color in r0.runs[0].style.flags)
+	testing.expect_value(t, r0.runs[0].style.color, u32(0xFF0000))
+	testing.expect(t, .Color in r0.runs[1].style.flags)
+	testing.expect_value(t, r0.runs[1].style.color, u32(0x10B4F0))
+	testing.expect_value(t, r0.runs[2].style.tone, u8(terminal.Tone.Strong))
+
+	// Row 1: "INV" with Reverse, followed by the visible cursor cell (also Reverse).
+	r1 := &test_vt_sink.rows[1]
+	testing.expect(t, r1.run_count >= 1)
+	testing.expect(t, .Reverse in r1.runs[0].style.flags)
+	testing.expect_value(t, string(r1.text[:3]), "INV")
+
+	// Enter alt-screen (?1049h) -> full 6-row grid rendered cleanly; exit restores primary.
+	alt_on := "\x1b[?1049h\x1b[2;3HALT"
+	vt_bridge_feed(bridge, transmute([]u8)string(alt_on))
+	testing.expect(t, bridge.emu.using_alt_screen)
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, test_vt_sink.row_count, 6)
+	testing.expect_value(t, string(test_vt_sink.rows[1].text[2:5]), "ALT")
+
+	alt_off := "\x1b[?1049l"
+	vt_bridge_feed(bridge, transmute([]u8)string(alt_off))
+	testing.expect(t, !bridge.emu.using_alt_screen)
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:10]), "REDRGBBOLD")
+
+	// Resize round-trip updates emulator grid and marks dirty for re-render.
+	testing.expect(t, vt_bridge_resize(bridge, nil, 32, 10))
+	testing.expect_value(t, bridge.emu.cols, u16(32))
+	testing.expect_value(t, bridge.emu.rows, u16(10))
+	testing.expect(t, vt_bridge_needs_render(bridge))
+	testing.expect(t, vt_bridge_render_with(bridge, &test_vt_sink, mock_vt_on_clear, mock_vt_on_row))
+	testing.expect_value(t, string(test_vt_sink.rows[0].text[:10]), "REDRGBBOLD")
+}
+
+// VirtIO-GPU RESOURCE_FLUSH -> Linux_Gui_Surface -> Linux_Gui_Window dirty-rect
+// blit into a mock compositor pixel buffer + keyboard/pointer input queueing.
+@(private = "file")
+gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu :: proc(t: ^testing.T) {
+	test_workstation_bus = {}
+	bus := &test_workstation_bus
+	memory.bytes_zero(test_guest_ram[:])
+	memory.bytes_zero(test_gpu_surface_pixels[:])
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+
+	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 8, 8, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
+
+	DESC :: u64(0x1000)
+	AVAIL :: u64(0x2000)
+	USED :: u64(0x3000)
+	REQ :: u64(0x4000)
+	RESP :: u64(0x5000)
+	BACKING :: u64(0x10000)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_GPU_BASE, vgpu.CONTROL_QUEUE_INDEX, 16, DESC, AVAIL, USED)
+
+	submit_gpu :: proc(bus: ^Linux_Workstation_Bus, mem: guest_os.Guest_Memory, ram: []u8, req_len: u32, resp_len: u32) -> u32 {
+		test_vq_set_desc(ram, DESC, 0, REQ, req_len, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+		test_vq_set_desc(ram, DESC, 1, RESP, resp_len, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+		test_vq_push_avail(ram, AVAIL, 16, 0)
+		_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+		return byte_order.read_u32_little_endian(ram, int(RESP))
+	}
+
+	// Create 8x8 RGBA resource, attach backing, set scanout 0.
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Create_2D))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 8)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 8)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_CREATE_2D_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Attach_Backing))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, 1)
+	byte_order.write_u64_little_endian(ram, int(REQ) + 32, BACKING)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 256)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + vgpu.MEM_ENTRY_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Set_Scanout))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 8)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 8)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 0)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 44, 1)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.SET_SCANOUT_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	// Paint a 2x2 damage rect at (x=3, y=2) with R=0xDE, G=0xAD, B=0xBE.
+	for dy in 0 ..< 2 {
+		for dx in 0 ..< 2 {
+			off := BACKING + u64((2 + dy) * 8 + (3 + dx)) * 4
+			copy(ram[off:off + 4], []u8{0xDE, 0xAD, 0xBE, 0xFF})
+		}
+	}
+
+	// TRANSFER_TO_HOST_2D + RESOURCE_FLUSH for (x=3, y=2, w=2, h=2).
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Transfer_To_Host_2D))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 3)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, 2)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 2)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 2)
+	byte_order.write_u64_little_endian(ram, int(REQ) + 40, u64(2 * 8 + 3) * 4)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 48, 1)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.TRANSFER_TO_HOST_2D_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Flush))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 3)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, 2)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 2)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 2)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 1)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_FLUSH_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	test_gui_window = {}
+	testing.expect(t, gui_window_should_present(&test_gui_window, &bus.gpu))
+
+	// Fill mock compositor pixel buffer with sentinel color and blit ONLY the dirty rect.
+	SENTINEL :: graphics.Color(0x00123456)
+	for &px in test_mock_canvas_pixels {
+		px = SENTINEL
+	}
+	mock_canvas := graphics.Canvas{
+		pixels = raw_data(test_mock_canvas_pixels[:]),
+		width  = 8,
+		height = 8,
+		stride = 8,
+	}
+	clamped, blitted, ok := gui_window_blit_damage(mock_canvas, &bus.gpu.surface, bus.gpu.surface_pixels, bus.gpu.last_present_damage)
+	testing.expect(t, ok)
+	testing.expect_value(t, clamped, Gui_Damage_Rect{x = 3, y = 2, width = 2, height = 2})
+	testing.expect_value(t, blitted, u64(4))
+
+	// Inside damage rect: exact RGB 0x00DEADBE. Outside: untouched SENTINEL!
+	for y in 0 ..< 8 {
+		for x in 0 ..< 8 {
+			px := test_mock_canvas_pixels[y * 8 + x]
+			if x >= 3 && x < 5 && y >= 2 && y < 4 {
+				testing.expect_value(t, px, graphics.rgb(0xDE, 0xAD, 0xBE))
+			} else {
+				testing.expect_value(t, px, SENTINEL)
+			}
+		}
+	}
+
+	// Keyboard + pointer + wheel + relative delta event translation into Linux_Gui_Input_Queue.
+	prev_buttons: u32 = 0
+	testing.expect_value(t, gui_input_translate_display_event(&test_gui_window.input, {
+		kind      = .Key,
+		code      = display.KEY_ENTER,
+		character = '\n',
+		pressed   = true,
+		modifiers = display.MODIFIER_SHIFT,
+	}, &prev_buttons), 1)
+	testing.expect_value(t, gui_input_translate_display_event(&test_gui_window.input, {
+		kind    = .Pointer,
+		x       = 120,
+		y       = 84,
+		buttons = display.BUTTON_LEFT,
+		wheel   = -2,
+	}, &prev_buttons), 3) // Move + Button + Wheel
+	testing.expect_value(t, gui_input_translate_display_event(&test_gui_window.input, {
+		kind    = .Pointer_Delta,
+		dx      = 5,
+		dy      = -3,
+		buttons = display.BUTTON_LEFT,
+	}, &prev_buttons), 1)
+
+	ev1, ok1 := gui_input_pop(&test_gui_window.input)
+	testing.expect(t, ok1 && ev1.kind == .Key && ev1.code == display.KEY_ENTER && ev1.pressed)
+	ev2, ok2 := gui_input_pop(&test_gui_window.input)
+	testing.expect(t, ok2 && ev2.kind == .Pointer_Move && ev2.x == 120 && ev2.y == 84)
+	ev3, ok3 := gui_input_pop(&test_gui_window.input)
+	testing.expect(t, ok3 && ev3.kind == .Pointer_Button && ev3.code == display.BUTTON_LEFT && ev3.pressed)
+	ev4, ok4 := gui_input_pop(&test_gui_window.input)
+	testing.expect(t, ok4 && ev4.kind == .Pointer_Wheel && ev4.wheel == -2)
+	ev5, ok5 := gui_input_pop(&test_gui_window.input)
+	testing.expect(t, ok5 && ev5.kind == .Pointer_Delta && ev5.dx == 5 && ev5.dy == -3)
+	_, ok6 := gui_input_pop(&test_gui_window.input)
+	testing.expect(t, !ok6)
+
+	// Full queue refuses without corrupting existing events and counts dropped.
+	for _ in 0 ..< LINUX_GUI_INPUT_CAPACITY {
+		testing.expect(t, gui_input_push(&test_gui_window.input, {kind = .Key, code = 0x1E, pressed = true}))
+	}
+	testing.expect(t, !gui_input_push(&test_gui_window.input, {kind = .Key, code = 0x1F, pressed = true}))
+	testing.expect_value(t, test_gui_window.input.dropped, u64(1))
+}
+
+// FreeDesktop .desktop parser & Linux_Desktop_Catalog: Chromium, htop,
+// NoDisplay=true filtering, Exec field-code stripping, lookup, and filtering.
+@(private = "file")
+desktop_entries_parser_catalog_and_field_code_stripping :: proc(t: ^testing.T) {
+	cat: Linux_Desktop_Catalog
+
+	chromium_desktop :=
+		"# Chromium browser\n" +
+		"[Desktop Entry]\n" +
+		"Type=Application\n" +
+		"Name=Chromium\n" +
+		"Comment=Access the Internet\n" +
+		"Exec=chromium --ozone-platform=wayland %U --flag=%%100 %F %i %c %k\n" +
+		"Terminal=false\n" +
+		"NoDisplay=false\n" +
+		"[Desktop Action new-window]\n" +
+		"Name=New Window\n" +
+		"Exec=chromium --new-window\n"
+
+	htop_desktop :=
+		"[Desktop Entry]\n" +
+		"Type=Application\n" +
+		"Name=htop\n" +
+		"Comment=Interactive process viewer\n" +
+		"Exec=htop %f\n" +
+		"Terminal=true\n"
+
+	hidden_desktop :=
+		"[Desktop Entry]\n" +
+		"Type=Application\n" +
+		"Name=InternalHelper\n" +
+		"Exec=/usr/libexec/helper %u\n" +
+		"NoDisplay=true\n"
+
+	link_desktop :=
+		"[Desktop Entry]\n" +
+		"Type=Link\n" +
+		"Name=Docs\n" +
+		"Exec=xdg-open https://example.com\n"
+
+	testing.expect(t, desktop_catalog_add(&cat, transmute([]u8)string(chromium_desktop)))
+	testing.expect(t, desktop_catalog_add(&cat, transmute([]u8)string(htop_desktop)))
+	testing.expect(t, !desktop_catalog_add(&cat, transmute([]u8)string(hidden_desktop)))
+	testing.expect(t, !desktop_catalog_add(&cat, transmute([]u8)string(link_desktop)))
+	testing.expect_value(t, cat.count, 2)
+
+	chr, chr_ok := desktop_catalog_find(&cat, "chromium")
+	testing.expect(t, chr_ok)
+	testing.expect_value(t, desktop_entry_name(chr), "Chromium")
+	testing.expect_value(t, desktop_entry_exec(chr), "chromium --ozone-platform=wayland --flag=%100")
+	testing.expect_value(t, desktop_entry_comment(chr), "Access the Internet")
+	testing.expect(t, !chr.terminal)
+
+	htop, htop_ok := desktop_catalog_find(&cat, "HTOP")
+	testing.expect(t, htop_ok)
+	testing.expect_value(t, desktop_entry_exec(htop), "htop")
+	testing.expect(t, htop.terminal)
+
+	matches: [8]int
+	n := desktop_catalog_filter(&cat, "process", matches[:])
+	testing.expect_value(t, n, 1)
+	testing.expect_value(t, desktop_entry_name(&cat.entries[matches[0]]), "htop")
+}
+
+// WSL-style headless Background mode and on-demand terminal / app launching.
+@(private = "file")
+wsl_background_mode_and_on_demand_app_launch :: proc(t: ^testing.T) {
+	test_session = {}
+	test_pending_input = {}
+
+	linux_session_init(&test_session, false)
+	testing.expect_value(t, test_session.mode, Linux_Guest_Mode.Background)
+	testing.expect(t, !test_session.terminal_attached)
+	testing.expect(t, !test_session.terminal_requested)
+	testing.expect(t, !test_session.gui_requested)
+
+	chromium := "[Desktop Entry]\nType=Application\nName=Chromium\nExec=chromium %U\nTerminal=false\n"
+	htop := "[Desktop Entry]\nType=Application\nName=htop\nExec=htop\nTerminal=true\n"
+	testing.expect(t, desktop_catalog_add(&test_session.catalog, transmute([]u8)string(chromium)))
+	testing.expect(t, desktop_catalog_add(&test_session.catalog, transmute([]u8)string(htop)))
+
+	// Launching GUI app from Background mode targets Linux_Gui_Window without forcing a terminal window.
+	target1, ok1 := linux_launch_app(&test_session, &test_pending_input, "Chromium")
+	testing.expect(t, ok1)
+	testing.expect_value(t, target1, Linux_Launch_Target.Gui_Window)
+	testing.expect(t, test_session.gui_requested)
+	testing.expect(t, !test_session.terminal_requested)
+
+	// Launching TUI app requests a ghostty_vt terminal window and queues its command.
+	target2, ok2 := linux_launch_app(&test_session, &test_pending_input, "htop")
+	testing.expect(t, ok2)
+	testing.expect_value(t, target2, Linux_Launch_Target.Terminal_Window)
+	testing.expect(t, test_session.terminal_requested)
+	testing.expect_value(t, test_session.launches, u64(2))
+
+	// Verify queued guest hvc0 shell commands.
+	testing.expect_value(t, string(test_pending_input.bytes[:test_pending_input.count]), "nohup chromium >/dev/null 2>&1 &\nhtop\n")
+
+	// On-demand linux_open_terminal sets terminal_requested cleanly.
+	linux_session_init(&test_session, false)
+	testing.expect(t, linux_open_terminal(&test_session))
+	testing.expect(t, test_session.terminal_requested)
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -678,5 +1032,9 @@ run_linux_tests :: proc() -> int {
 	virtio_blk_mmio_read_write_flush_and_bounds(&t)
 	virtio_net_mmio_tx_rx_frames_and_headers(&t)
 	virtio_gpu_2d_lifecycle_and_gui_surface_pixels(&t)
+	vt_bridge_renders_ansi_colors_cursor_alt_screen_and_resize(&t)
+	gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu(&t)
+	desktop_entries_parser_catalog_and_field_code_stripping(&t)
+	wsl_background_mode_and_on_demand_app_launch(&t)
 	return t.failed
 }

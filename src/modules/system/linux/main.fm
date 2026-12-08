@@ -87,7 +87,10 @@ machine: guest_os.Linux_Machine
 smp_runtime: Guest_Smp_Runtime
 vt_bridge: Linux_Vt_Bridge
 workstation_bus: Linux_Workstation_Bus
-console: guest_os.Console_Line // The lines of hvc0, the shell: the window shows them.
+gui_window: Linux_Gui_Window
+session: Linux_Runtime_Session
+process_ctx: ^system.Context
+console: guest_os.Console_Line // The lines of hvc0, the shell: kept for Shell_Line system logs.
 kernel_log: guest_os.Console_Line // The lines of the serial port, the log of the kernel: the log of the system takes them.
 guest_memory_pages: u64
 guest_memory_bytes: u64
@@ -158,16 +161,21 @@ key_bytes :: proc "contextless" (pressed: terminal.Key) -> (bytes: [4]u8, count:
 // guest what its buffers hold. A key that does not fit stays in the
 // terminal ring until the guest reads: no character of a paste is lost.
 input_forward :: proc "contextless" () {
+	if gui_window.opened {
+		_ = gui_window_poll_events(&gui_window)
+	}
 	pending_feed(&pending, &machine)
-	for pending_room(&pending) >= KEY_BYTES_MOST {
-		given := terminal.input(&output) or_break
-		switch given.kind {
-		case .None, .List_First:
-		case .Key:
-			bytes, count := key_bytes(given.key)
-			_ = pending_push(&pending, bytes[:count])
-		case .Resized:
-			window_resize(given.columns, given.rows)
+	if session.terminal_attached {
+		for pending_room(&pending) >= KEY_BYTES_MOST {
+			given := terminal.input(&output) or_break
+			switch given.kind {
+			case .None, .List_First:
+			case .Key:
+				bytes, count := key_bytes(given.key)
+				_ = pending_push(&pending, bytes[:count])
+			case .Resized:
+				window_resize(given.columns, given.rows)
+			}
 		}
 	}
 	pending_feed(&pending, &machine)
@@ -181,13 +189,16 @@ input_forward :: proc "contextless" () {
 window_resize :: proc "contextless" (columns, rows: int) {
 	wraps := guest_os.console_line_set_columns(&console, min(columns, guest_os.CONSOLE_LINE_BYTES))
 	sized := vt_bridge_resize(&vt_bridge, &machine, columns, rows)
+	if started && session.terminal_attached {
+		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
+	}
 	system.log_fact(.Info, Window_Resized{columns = u64(columns), rows = u64(rows), taken = wraps && sized ? 1 : 0})
 }
 
-// console_drain gives the lines of the guest to their places: the lines of
-// hvc0 to the terminal, each line that ended then the line that the shell
-// writes now as the edit line, and to the log; the lines of the serial
-// port, the log of the kernel, to the log only.
+// console_drain gives the lines of the guest to their places: hvc0 bytes feed
+// ghostty_vt (preserving ANSI/256-color/truecolor SGR, cursor, and alt-screen)
+// and render into the composited terminal window when attached; completed lines
+// also go to the system log. The serial port (kernel log) goes to the log only.
 console_drain :: proc "contextless" () {
 	buffer: [OUTPUT_BYTES_AT_ONCE]u8
 	for {
@@ -203,7 +214,6 @@ console_drain :: proc "contextless" () {
 			}
 		}
 	}
-	changed := false
 	for {
 		count := guest_os.linux_machine_console_output_take(&machine, buffer[:])
 		if count == 0 {
@@ -211,26 +221,21 @@ console_drain :: proc "contextless" () {
 		}
 		if !started {
 			started = true
-			terminal.status(&output, "", 0, 0)
+			if session.terminal_attached {
+				terminal.status(&output, "", 0, 0)
+			}
 		}
 		vt_bridge_feed(&vt_bridge, buffer[:count])
 		for value in buffer[:count] {
-			switch guest_os.console_line_put(&console, value) {
-			case .None:
-			case .Changed:
-				changed = true
-			case .Ended:
+			if guest_os.console_line_put(&console, value) == .Ended {
 				text, _ := guest_os.console_line_text(&console)
-				terminal.line(&output, {text = string(text)})
 				system.log_fact(.Info, Shell_Line{text = value_kinds.text_field(string(text), 128)})
 				guest_os.console_line_next(&console)
-				changed = true
 			}
 		}
 	}
-	if changed {
-		text, cursor := guest_os.console_line_text(&console)
-		terminal.edit(&output, string(text), u64(cursor))
+	if started && session.terminal_attached && vt_bridge_needs_render(&vt_bridge) {
+		_ = vt_bridge_render_to_terminal(&vt_bridge, &output)
 	}
 }
 
@@ -259,7 +264,12 @@ guest_wait :: proc "contextless" (registers: ^op.Guest_Registers) {
 		deadline = system.time() + max(ticks_as_milliseconds(ticks), 1)
 	}
 	wait := system.wait_begin()
-	system.wait_records(&wait, &output.ring.completions)
+	if session.terminal_attached {
+		system.wait_records(&wait, &output.ring.completions)
+	}
+	if gui_window.opened {
+		display.wait_events(&wait, &gui_window.window)
+	}
 	system.wait_end(&wait, deadline)
 	input_forward()
 	guest_os.linux_machine_resume(&machine, registers, nanoseconds_as_ticks(system.nanoseconds() - start))
@@ -289,9 +299,11 @@ object_read :: proc "contextless" (client: ^storage.Client, name: string, bytes:
 	return count, true
 }
 
-// refuse writes the cause of a refusal on the terminal and stops.
+// refuse writes the cause of a refusal on the terminal (when attached) and stops.
 refuse :: proc "contextless" (text: string) -> ! {
-	terminal.line(&output, {text = text, style = {tone = u8(terminal.Tone.Bad)}})
+	if session.terminal_attached {
+		terminal.line(&output, {text = text, style = {tone = u8(terminal.Tone.Bad)}})
+	}
 	system.stop(.Refused)
 }
 
@@ -303,7 +315,9 @@ fail :: proc "contextless" (text: string) -> ! {
 	if line, _ := guest_os.console_line_text(&kernel_log); len(line) > 0 {
 		system.log_fact(.Info, Guest_Line{text = value_kinds.text_field(string(line), 128)})
 	}
-	terminal.line(&output, {text = text, style = {tone = u8(terminal.Tone.Bad)}})
+	if session.terminal_attached {
+		terminal.line(&output, {text = text, style = {tone = u8(terminal.Tone.Bad)}})
+	}
 	system.stop(.Failed)
 }
 
@@ -316,10 +330,14 @@ step_failed :: proc "contextless" (status: call_outcome.Call_Outcome, step: stri
 
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
+	process_ctx = ctx
 	opened: bool
-	if output, opened = terminal.open(ctx); !opened {
+	output, opened = terminal.open(ctx)
+	linux_session_init(&session, opened)
+	if !opened {
+		// WSL-style background mode: run the Linux guest silently with zero
+		// terminal window; composited GUI or terminal windows open on demand.
 		system.log_fact(.Info, No_Terminal{})
-		system.stop(.Refused)
 	}
 	client, store_opened := storage.open(ctx)
 	if !store_opened {
@@ -427,17 +445,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	// The status line says what a principal waits for, until the guest
 	// waits for its first key.
-	terminal.status(&output, "Linux starts", 0, 1)
+	if session.terminal_attached {
+		terminal.status(&output, "Linux starts", 0, 1)
+	}
 	for {
 		input_forward()
 		vcpu_idx, has_ready := guest_smp_select_next(&smp_runtime)
 		if !has_ready {
 			if !guest_smp_has_live_vcpu(&smp_runtime) {
 				system.log_fact(.Info, Guest_Halted{exits = exits, own_page_writes = machine.own_page_writes})
-				if started {
-					terminal.line(&output, {text = "Linux halted. The guest ended.", style = {tone = u8(terminal.Tone.Good)}})
-				} else {
-					terminal.line(&output, {text = "Linux halted before its shell started. The log of the system holds the messages of the kernel.", style = {tone = u8(terminal.Tone.Bad)}})
+				if session.terminal_attached {
+					if started {
+						terminal.line(&output, {text = "Linux halted. The guest ended.", style = {tone = u8(terminal.Tone.Good)}})
+					} else {
+						terminal.line(&output, {text = "Linux halted before its shell started. The log of the system holds the messages of the kernel.", style = {tone = u8(terminal.Tone.Bad)}})
+					}
 				}
 				_ = system.process_stop(guest)
 				system.stop(.Done)
@@ -479,6 +501,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			step = guest_os.linux_machine_handle_exit(&machine, &vcpu.registers, machine_exit)
 			workstation_bus_sync_irqs(&workstation_bus, &machine)
 		}
+		_ = gui_window_present_from_gpu(&gui_window, process_ctx, &workstation_bus.gpu)
 		console_drain()
 		switch step {
 		case .Continue:
@@ -499,12 +522,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			vcpu.state = .Halted
 			if !guest_smp_has_live_vcpu(&smp_runtime) {
 				system.log_fact(.Info, Guest_Halted{exits = exits, own_page_writes = machine.own_page_writes})
-				if started {
-					terminal.line(&output, {text = "Linux halted. The guest ended.", style = {tone = u8(terminal.Tone.Good)}})
-				} else {
-					// The shell never wrote on hvc0: the log of the kernel, on
-					// the serial port, says why.
-					terminal.line(&output, {text = "Linux halted before its shell started. The log of the system holds the messages of the kernel.", style = {tone = u8(terminal.Tone.Bad)}})
+				if session.terminal_attached {
+					if started {
+						terminal.line(&output, {text = "Linux halted. The guest ended.", style = {tone = u8(terminal.Tone.Good)}})
+					} else {
+						// The shell never wrote on hvc0: the log of the kernel, on
+						// the serial port, says why.
+						terminal.line(&output, {text = "Linux halted before its shell started. The log of the system holds the messages of the kernel.", style = {tone = u8(terminal.Tone.Bad)}})
+					}
 				}
 				_ = system.process_stop(guest)
 				system.stop(.Done)

@@ -5,6 +5,7 @@
 
 #import "modus:contract/ghostty_vt"
 #import "modus:contract/guest_os"
+terminal :: #import "modus:terminal"
 
 // Plan value: fixed arena backing primary + alt grids + scrollback + resize
 // headroom for one interactive Linux terminal session (256 KiB).
@@ -14,10 +15,33 @@ LINUX_VT_SCROLLBACK_ROWS :: u64(64)
 // Plan value: staging buffer for one bracketed-paste sequence pushed atomically
 // into Pending_Input.
 LINUX_VT_PASTE_STAGING_BYTES :: PENDING_INPUT_BYTES
+// Plan value: bounded per-row styled run and UTF-8 staging capacities for
+// rendering ghostty_vt cells into Modus's composited terminal window.
+LINUX_VT_ROW_MAX_RUNS :: 64
+LINUX_VT_ROW_TEXT_BYTES :: 512
+
+// Format property: default foreground/background RGB used when resolving
+// non-default indexed/truecolor attributes.
+LINUX_VT_DEFAULT_FG_RGB :: [3]u8{0xC8, 0xD0, 0xD8}
+LINUX_VT_DEFAULT_BG_RGB :: [3]u8{0x12, 0x16, 0x1C}
+
+Vt_Styled_Run :: struct {
+	offset: u16,
+	length: u16,
+	style:  terminal.Style,
+}
+
+Vt_Row_Frame :: struct {
+	text:      [LINUX_VT_ROW_TEXT_BYTES]u8,
+	text_len:  int,
+	runs:      [LINUX_VT_ROW_MAX_RUNS]Vt_Styled_Run,
+	run_count: int,
+}
 
 Linux_Vt_Bridge :: struct {
-	emu:     ghostty_vt.Vt_Emulator,
-	backing: [LINUX_VT_ARENA_BYTES]u8,
+	emu:               ghostty_vt.Vt_Emulator,
+	backing:           [LINUX_VT_ARENA_BYTES]u8,
+	last_rendered_gen: u64,
 }
 
 // vt_bridge_init initializes bridge with (cols, rows) and bounded scrollback.
@@ -25,6 +49,7 @@ vt_bridge_init :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, rows: u16)
 	if bridge == nil {
 		return .Nil_Input
 	}
+	bridge.last_rendered_gen = 0
 	scrollback_bytes := u64(cols) * u64(size_of(ghostty_vt.Vt_Cell)) * LINUX_VT_SCROLLBACK_ROWS
 	opts := ghostty_vt.Terminal_Options{
 		cols                 = cols,
@@ -41,6 +66,242 @@ vt_bridge_feed :: proc "contextless" (bridge: ^Linux_Vt_Bridge, data: []u8) {
 		return
 	}
 	ghostty_vt.vt_feed_bytes(&bridge.emu, data)
+}
+
+// vt_bridge_needs_render reports whether the emulator grid changed since the
+// last frame rendered to Modus's terminal window.
+vt_bridge_needs_render :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> bool {
+	if bridge == nil || !bridge.emu.initialized {
+		return false
+	}
+	return bridge.emu.dirty_generation != bridge.last_rendered_gen
+}
+
+// vt_cell_to_terminal_style converts a ghostty_vt cell (including 256-color,
+// 24-bit RGB SGR, bold/dim/inverse attributes, and optional cursor highlight)
+// into a Modus terminal.Style record.
+vt_cell_to_terminal_style :: proc "contextless" (cell: ghostty_vt.Vt_Cell, is_cursor: bool) -> terminal.Style {
+	style: terminal.Style
+	inverse := (.Inverse in cell.attrs) != is_cursor
+
+	if cell.fg.kind != .Default {
+		rgb := ghostty_vt.vt_color_to_rgb(cell.fg, LINUX_VT_DEFAULT_FG_RGB)
+		style.flags += {.Color}
+		style.color = u32(rgb[0]) << 16 | u32(rgb[1]) << 8 | u32(rgb[2])
+		if inverse {
+			style.flags += {.Reverse}
+		}
+	} else if cell.bg.kind != .Default {
+		rgb := ghostty_vt.vt_color_to_rgb(cell.bg, LINUX_VT_DEFAULT_BG_RGB)
+		style.flags += {.Color}
+		style.color = u32(rgb[0]) << 16 | u32(rgb[1]) << 8 | u32(rgb[2])
+		if !inverse {
+			style.flags += {.Reverse}
+		}
+	} else {
+		if .Bold in cell.attrs {
+			style.tone = u8(terminal.Tone.Strong)
+		} else if .Dim in cell.attrs {
+			style.tone = u8(terminal.Tone.Dim)
+		} else {
+			style.tone = u8(terminal.Tone.Default)
+		}
+		if inverse {
+			style.flags += {.Reverse}
+		}
+	}
+	return style
+}
+
+@(private = "file")
+vt_encode_utf8 :: proc "contextless" (cp: rune, out: []u8) -> int {
+	c := u32(cp)
+	if c == 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
+		c = 0xFFFD
+	}
+	if c < 0x80 {
+		if len(out) < 1 {
+			return 0
+		}
+		out[0] = u8(c)
+		return 1
+	}
+	if c < 0x800 {
+		if len(out) < 2 {
+			return 0
+		}
+		out[0] = u8(0xC0 | (c >> 6))
+		out[1] = u8(0x80 | (c & 0x3F))
+		return 2
+	}
+	if c < 0x10000 {
+		if len(out) < 3 {
+			return 0
+		}
+		out[0] = u8(0xE0 | (c >> 12))
+		out[1] = u8(0x80 | ((c >> 6) & 0x3F))
+		out[2] = u8(0x80 | (c & 0x3F))
+		return 3
+	}
+	if len(out) < 4 {
+		return 0
+	}
+	out[0] = u8(0xF0 | (c >> 18))
+	out[1] = u8(0x80 | ((c >> 12) & 0x3F))
+	out[2] = u8(0x80 | ((c >> 6) & 0x3F))
+	out[3] = u8(0x80 | (c & 0x3F))
+	return 4
+}
+
+@(private = "file")
+vt_cell_is_blank_default :: proc "contextless" (cell: ghostty_vt.Vt_Cell) -> bool {
+	return (cell.codepoint == ' ' || cell.codepoint == 0) &&
+		cell.fg.kind == .Default &&
+		cell.bg.kind == .Default &&
+		cell.attrs == {}
+}
+
+// vt_bridge_extract_row extracts one row from the active ghostty_vt screen
+// buffer into coalesced styled UTF-8 runs, trimming trailing default blanks.
+vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16, include_cursor: bool, out: ^Vt_Row_Frame) -> bool {
+	if bridge == nil || !bridge.emu.initialized || out == nil || row >= bridge.emu.rows {
+		return false
+	}
+	out.text_len = 0
+	out.run_count = 0
+
+	cursor_on_row := include_cursor && bridge.emu.cursor_visible && bridge.emu.cursor.row == row
+	last_col := -1
+	for c in 0 ..< int(bridge.emu.cols) {
+		cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c))
+		if !ok {
+			break
+		}
+		is_cursor := cursor_on_row && u16(c) == bridge.emu.cursor.col
+		if is_cursor || !vt_cell_is_blank_default(cell) {
+			last_col = c
+		}
+	}
+	if last_col < 0 {
+		return true
+	}
+
+	for c in 0 ..= last_col {
+		cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c))
+		if !ok {
+			break
+		}
+		is_cursor := cursor_on_row && u16(c) == bridge.emu.cursor.col
+		style := vt_cell_to_terminal_style(cell, is_cursor)
+		cp := cell.codepoint == 0 ? ' ' : cell.codepoint
+		encoded: [4]u8
+		n := vt_encode_utf8(cp, encoded[:])
+		if n == 0 || out.text_len + n > LINUX_VT_ROW_TEXT_BYTES {
+			break
+		}
+		start := out.text_len
+		copy(out.text[start:start + n], encoded[:n])
+		out.text_len += n
+
+		if out.run_count > 0 && out.runs[out.run_count - 1].style == style {
+			out.runs[out.run_count - 1].length += u16(n)
+		} else if out.run_count < LINUX_VT_ROW_MAX_RUNS {
+			out.runs[out.run_count] = {
+				offset = u16(start),
+				length = u16(n),
+				style  = style,
+			}
+			out.run_count += 1
+		} else {
+			out.runs[out.run_count - 1].length += u16(n)
+		}
+	}
+	return true
+}
+
+// vt_bridge_visible_row_count returns how many active rows should be rendered:
+// all rows in alternate screen mode, or up through the lowest non-empty/cursor
+// row in primary screen mode.
+vt_bridge_visible_row_count :: proc "contextless" (bridge: ^Linux_Vt_Bridge) -> u16 {
+	if bridge == nil || !bridge.emu.initialized || bridge.emu.rows == 0 {
+		return 0
+	}
+	if bridge.emu.using_alt_screen {
+		return bridge.emu.rows
+	}
+	highest := bridge.emu.cursor.row
+	for r := int(bridge.emu.rows) - 1; r > int(highest); r -= 1 {
+		for c in 0 ..< int(bridge.emu.cols) {
+			cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, u16(r), u16(c))
+			if ok && !vt_cell_is_blank_default(cell) {
+				highest = u16(r)
+				return highest + 1
+			}
+		}
+	}
+	return min(highest + 1, bridge.emu.rows)
+}
+
+Vt_Clear_Callback :: #type proc "contextless" (ctx: rawptr)
+Vt_Row_Callback :: #type proc "contextless" (ctx: rawptr, row: u16, frame: ^Vt_Row_Frame)
+
+// vt_bridge_render_with emits the current ghostty_vt screen through caller
+// callbacks when dirty_generation advanced, then marks the frame rendered.
+vt_bridge_render_with :: proc "contextless" (
+	bridge: ^Linux_Vt_Bridge,
+	ctx: rawptr,
+	on_clear: Vt_Clear_Callback,
+	on_row: Vt_Row_Callback,
+) -> bool {
+	if !vt_bridge_needs_render(bridge) {
+		return false
+	}
+	if on_clear != nil {
+		on_clear(ctx)
+	}
+	row_count := vt_bridge_visible_row_count(bridge)
+	row_frame: Vt_Row_Frame
+	for r in u16(0) ..< row_count {
+		if vt_bridge_extract_row(bridge, r, true, &row_frame) && on_row != nil {
+			on_row(ctx, r, &row_frame)
+		}
+	}
+	bridge.last_rendered_gen = bridge.emu.dirty_generation
+	return true
+}
+
+@(private = "file")
+vt_terminal_on_clear :: proc "contextless" (ctx: rawptr) {
+	term := (^terminal.Terminal)(ctx)
+	terminal.clear(term)
+	terminal.edit(term, "")
+}
+
+@(private = "file")
+vt_terminal_on_row :: proc "contextless" (ctx: rawptr, _: u16, frame: ^Vt_Row_Frame) {
+	term := (^terminal.Terminal)(ctx)
+	if frame.run_count == 0 {
+		terminal.line(term)
+		return
+	}
+	runs: [LINUX_VT_ROW_MAX_RUNS]terminal.Run
+	for i in 0 ..< frame.run_count {
+		r := frame.runs[i]
+		runs[i] = {
+			text  = string(frame.text[int(r.offset):int(r.offset) + int(r.length)]),
+			style = r.style,
+		}
+	}
+	terminal.line(term, ..runs[:frame.run_count])
+}
+
+// vt_bridge_render_to_terminal renders the ghostty_vt grid (colors, attributes,
+// alt-screen, and cursor) into Modus's composited terminal window.
+vt_bridge_render_to_terminal :: proc "contextless" (bridge: ^Linux_Vt_Bridge, term: ^terminal.Terminal) -> bool {
+	if term == nil {
+		return false
+	}
+	return vt_bridge_render_with(bridge, term, vt_terminal_on_clear, vt_terminal_on_row)
 }
 
 // vt_bridge_resize updates the VT emulator grid and the guest virtio-console
