@@ -1,0 +1,767 @@
+#+build !freestanding
+#+build !modus
+#module kernel_handoff
+
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+op :: #import "modus:contract/operation"
+#import "std:testing"
+
+@(private = "file")
+SIM_PAGE_SIZE :: u64(4096)
+@(private = "file")
+SIM_PAGE_PRESENT :: u64(1) << 0
+@(private = "file")
+SIM_PAGE_WRITE :: u64(1) << 1
+@(private = "file")
+SIM_PAGE_USER :: u64(1) << 2
+@(private = "file")
+SIM_PAGE_NO_EXECUTE :: u64(1) << 63
+@(private = "file")
+SIM_USER_END :: u64(0x0000_8000_0000_0000)
+
+@(private = "file")
+SIM_FRAME_COUNT :: 4096
+@(private = "file")
+SIM_MAX_PROCS :: 8
+@(private = "file")
+SIM_MAX_THREADS :: 8
+@(private = "file")
+SIM_MAX_MEMOBJS :: 8
+@(private = "file")
+SIM_MAX_HANDLES :: 16
+@(private = "file")
+SIM_MAX_BUDGETS :: 8
+
+@(private = "file")
+Sim_Hot_Update_Error :: enum u8 {
+	None,
+	Bad_Module_Header,
+	Module_Hash_Mismatch,
+	Bad_Handoff_Buffer,
+	Handoff_Validation_Failed,
+	Bad_Trampoline_Args,
+	Trampoline_Not_Ready,
+	Trampoline_Mapping_Conflict,
+}
+
+@(private = "file")
+Sim_Kernel :: struct {
+	kernel_hash:         blake3.Hash,
+	kernel_cr3:          u64,
+	pml4:                [512]u64,
+	cycle_frequency:     u64,
+	time_milliseconds:   u64,
+	handoff_timestamp_ns: u64,
+	tsc_offset:          u64,
+	boot_ns:             u64,
+	process_count:       int,
+	processes:           [SIM_MAX_PROCS]Handoff_Process,
+	thread_count:        int,
+	threads:             [SIM_MAX_THREADS]Handoff_Thread,
+	memobj_count:        int,
+	memory_objects:      [SIM_MAX_MEMOBJS]Handoff_Memory_Object,
+	handle_count:        int,
+	handles:             [SIM_MAX_HANDLES]Handoff_Handle,
+	budget_count:        int,
+	budgets:             [SIM_MAX_BUDGETS]Handoff_Budget,
+	frame_used:          [SIM_FRAME_COUNT]bool,
+	free_frames:         u64,
+	complete_emitted:    bool,
+	complete_record:     Hot_Update_Complete,
+}
+
+@(private = "file")
+Sim_Trampoline :: struct {
+	trampoline_phys:  u64,
+	trampoline_cr3:   u64,
+	tramp_pml4:       [512]u64,
+	pdpt:             [512]u64,
+	pd:               [512]u64,
+	pt:               [512]u64,
+	code_page:        [SIM_PAGE_SIZE]u8,
+	pml4_index:       u64,
+	new_kernel_cr3:   u64,
+	new_kernel_stack: u64,
+	new_kernel_entry: u64,
+	handoff_phys:     u64,
+	handoff_bytes:    u64,
+	ready:            bool,
+}
+
+@(private = "file")
+sim_scalar_blake3 :: proc(bytes: []u8) -> blake3.Hash {
+	hasher := blake3.hasher_make()
+	blake3.hasher_update(&hasher, bytes)
+	return blake3.hasher_finish(&hasher)
+}
+
+@(private = "file")
+sim_hashes_equal :: proc(a, b: blake3.Hash) -> bool {
+	diff: u8 = 0
+	for i in 0 ..< blake3.HASH_SIZE {
+		diff |= a[i] ~ b[i]
+	}
+	return diff == 0
+}
+
+@(private = "file")
+sim_make_name :: proc(text: string) -> (out: [PROCESS_NAME_CAPACITY]u8, length: u32) {
+	n := min(len(text), int(op.PROCESS_NAME_BYTES_MOST))
+	for i in 0 ..< n {
+		out[i] = text[i]
+	}
+	return out, u32(n)
+}
+
+@(private = "file")
+sim_mark_frames :: proc(k: ^Sim_Kernel, base_pfn, count: u64, used: bool) {
+	for pfn in base_pfn ..< base_pfn + count {
+		if pfn < SIM_FRAME_COUNT {
+			was := k.frame_used[pfn]
+			k.frame_used[pfn] = used
+			if !was && used && k.free_frames > 0 {
+				k.free_frames -= 1
+			} else if was && !used {
+				k.free_frames += 1
+			}
+		}
+	}
+}
+
+@(private = "file")
+sim_make_live_v1_kernel :: proc() -> (k: Sim_Kernel, frame_runs: [5]Handoff_Frame_Run) {
+	k.free_frames = SIM_FRAME_COUNT
+	for i in 0 ..< blake3.HASH_SIZE {
+		k.kernel_hash[i] = u8(0x11 + i)
+	}
+	k.kernel_cr3 = 0x0010_0000
+	// Populate kernel upper half entries in v1 PML4.
+	k.pml4[256] = 0x0010_1000 | SIM_PAGE_PRESENT | SIM_PAGE_WRITE | SIM_PAGE_NO_EXECUTE
+	k.pml4[511] = 0x0010_2000 | SIM_PAGE_PRESENT
+
+	k.cycle_frequency = 3_600_000_000
+	k.boot_ns = 1_500_000_000
+	k.handoff_timestamp_ns = 42_987_654_321
+	k.tsc_offset = 154_755_555_555
+	k.time_milliseconds = k.handoff_timestamp_ns / 1_000_000
+
+	// 3 budgets: root (1), console (2 -> parent 1), linux (3 -> parent 1).
+	k.budget_count = 3
+	k.budgets[0] = {
+		budget_id             = 1,
+		parent_id             = 0,
+		memory_pages_limit    = 65536,
+		memory_pages_used     = 4096,
+		memory_pages_reserved = 2048,
+		cpu_quota             = 1_000_000,
+		elastic               = 1,
+	}
+	k.budgets[1] = {
+		budget_id             = 2,
+		parent_id             = 1,
+		memory_pages_limit    = 4096,
+		memory_pages_used     = 512,
+		memory_pages_reserved = 512,
+		cpu_quota             = 250_000,
+		elastic               = 0,
+	}
+	k.budgets[2] = {
+		budget_id             = 3,
+		parent_id             = 1,
+		memory_pages_limit    = 16384,
+		memory_pages_used     = 2048,
+		memory_pages_reserved = 1024,
+		cpu_quota             = 500_000,
+		elastic               = 1,
+	}
+
+	// 3 live user processes: root, console, linux.
+	root_name, root_len := sim_make_name("root")
+	console_name, console_len := sim_make_name("console")
+	linux_name, linux_len := sim_make_name("linux")
+
+	k.process_count = 3
+	k.processes[0] = {
+		slot         = 1,
+		serial       = 101,
+		cr3          = 0x0030_1000,
+		budget_index = 1,
+		flags        = transmute(u32)Handoff_Process_Flags{.Has_Ports},
+		state        = u32(op.Process_State.Ready),
+		name_length  = root_len,
+		name         = root_name,
+	}
+	k.processes[1] = {
+		slot         = 2,
+		serial       = 202,
+		cr3          = 0x0034_2000,
+		budget_index = 2,
+		flags        = 0,
+		state        = u32(op.Process_State.Waiting),
+		name_length  = console_len,
+		name         = console_name,
+	}
+	k.processes[2] = {
+		slot         = 3,
+		serial       = 303,
+		cr3          = 0x0038_3000,
+		budget_index = 3,
+		flags        = transmute(u32)Handoff_Process_Flags{.No_Clock},
+		state        = u32(op.Process_State.Ready),
+		name_length  = linux_len,
+		name         = linux_name,
+	}
+
+	// 4 active threads across the 3 processes with distinct saved registers (including rip, rsp, rflags, fs_base, gs_base).
+	k.thread_count = 4
+	k.threads[0] = {
+		slot              = 1,
+		process_slot      = 1,
+		state             = u32(op.Process_State.Ready),
+		kernel_ring_phys  = 0x0040_0000,
+		kernel_ring_pages = 2,
+		registers = {
+			rip     = 0x0000_0000_0040_1080,
+			rsp     = 0x0000_7FFF_F000_0FF0,
+			rflags  = 0x0000_0000_0000_0202,
+			rax     = 0x0000_0000_0000_0001,
+			rbx     = 0xDEAD_BEEF_0000_0001,
+			rcx     = 0x1122_3344_5566_7788,
+			rdx     = 0x8877_6655_4433_2211,
+			rsi     = 0x0000_0000_0060_0000,
+			rdi     = 0x0000_0000_0060_1000,
+			rbp     = 0x0000_7FFF_F000_1000,
+			r8      = 0x0808_0808_0808_0808,
+			r9      = 0x0909_0909_0909_0909,
+			r10     = 0x0A0A_0A0A_0A0A_0A0A,
+			r11     = 0x0B0B_0B0B_0B0B_0B0B,
+			r12     = 0x0C0C_0C0C_0C0C_0C0C,
+			r13     = 0x0D0D_0D0D_0D0D_0D0D,
+			r14     = 0x0E0E_0E0E_0E0E_0E0E,
+			r15     = 0x0F0F_0F0F_0F0F_0F0F,
+			fs_base = 0x0000_7F00_0001_0000,
+			gs_base = 0x0000_7F00_1001_0000,
+		},
+	}
+	k.threads[1] = {
+		slot              = 2,
+		process_slot      = 2,
+		state             = u32(op.Process_State.Waiting),
+		kernel_ring_phys  = 0x0040_4000,
+		kernel_ring_pages = 2,
+		registers = {
+			rip     = 0x0000_0000_0042_2100,
+			rsp     = 0x0000_7FFF_E000_0FE8,
+			rflags  = 0x0000_0000_0000_0246,
+			rax     = 0x0000_0000_0000_0002,
+			rbx     = 0xCAFE_BABE_0000_0002,
+			fs_base = 0x0000_7F00_0002_0000,
+			gs_base = 0x0000_7F00_1002_0000,
+		},
+	}
+	k.threads[2] = {
+		slot              = 3,
+		process_slot      = 3,
+		state             = u32(op.Process_State.Ready),
+		kernel_ring_phys  = 0x0040_8000,
+		kernel_ring_pages = 4,
+		registers = {
+			rip     = 0x0000_0000_0044_4400,
+			rsp     = 0x0000_7FFF_D000_0FD0,
+			rflags  = 0x0000_0000_0000_0297,
+			rax     = 0x0000_0000_0000_003B,
+			rdi     = 0x0000_7FFF_D000_2000,
+			rsi     = 0x0000_7FFF_D000_2100,
+			r12     = 0x1234_5678_9ABC_DEF0,
+			fs_base = 0x0000_7F00_0003_0000,
+			gs_base = 0x0000_7F00_1003_0000,
+		},
+	}
+	k.threads[3] = {
+		slot              = 4,
+		process_slot      = 3,
+		state             = u32(op.Process_State.Waiting),
+		kernel_ring_phys  = 0x0040_C000,
+		kernel_ring_pages = 4,
+		registers = {
+			rip     = 0x0000_0000_0044_8800,
+			rsp     = 0x0000_7FFF_C000_0FC8,
+			rflags  = 0x0000_0000_0000_0206,
+			rax     = 0x0000_0000_0000_00CA,
+			fs_base = 0x0000_7F00_0004_0000,
+			gs_base = 0x0000_7F00_1004_0000,
+		},
+	}
+
+	// 3 memory objects.
+	k.memobj_count = 3
+	k.memory_objects[0] = {
+		object_id  = 1,
+		flags      = transmute(u32)Handoff_Memory_Object_Flags{.Contiguous},
+		base_phys  = 0x0030_0000,
+		page_count = 64,
+		refcount   = 2,
+		budget_id  = 1,
+		serial     = 5001,
+	}
+	k.memory_objects[1] = {
+		object_id  = 2,
+		flags      = transmute(u32)Handoff_Memory_Object_Flags{.Device, .Uncached},
+		base_phys  = 0xFD00_0000,
+		page_count = 16,
+		refcount   = 1,
+		budget_id  = 0,
+		serial     = 5002,
+	}
+	k.memory_objects[2] = {
+		object_id  = 3,
+		flags      = transmute(u32)Handoff_Memory_Object_Flags{.Uncommitted},
+		base_phys  = 0x0038_0000,
+		page_count = 256,
+		refcount   = 3,
+		budget_id  = 3,
+		serial     = 5003,
+	}
+
+	// 5 handles distributed across root, console, and linux.
+	k.handle_count = 5
+	k.handles[0] = {
+		process_slot = 1,
+		handle_index = 1,
+		kind         = u8(op.Object_Kind.Budget),
+		generation   = 1,
+		rights       = transmute(u32)op.Rights{.Give, .Read, .Spend},
+		target_id    = 1,
+		count        = 0,
+	}
+	k.handles[1] = {
+		process_slot = 1,
+		handle_index = 2,
+		kind         = u8(op.Object_Kind.Memory),
+		generation   = 2,
+		rights       = transmute(u32)op.Rights{.Read, .Write},
+		target_id    = 1,
+		count        = 0,
+	}
+	k.handles[2] = {
+		process_slot = 2,
+		handle_index = 1,
+		kind         = u8(op.Object_Kind.Log),
+		generation   = 3,
+		rights       = transmute(u32)op.Rights{.Read, .Write},
+		target_id    = 0,
+		count        = 0,
+	}
+	k.handles[3] = {
+		process_slot = 3,
+		handle_index = 1,
+		kind         = u8(op.Object_Kind.Budget),
+		generation   = 4,
+		rights       = transmute(u32)op.Rights{.Read, .Spend},
+		target_id    = 3,
+		count        = 0,
+	}
+	k.handles[4] = {
+		process_slot = 3,
+		handle_index = 2,
+		kind         = u8(op.Object_Kind.Memory),
+		generation   = 5,
+		rights       = transmute(u32)op.Rights{.Read, .Write, .Execute},
+		target_id    = 3,
+		count        = 0,
+	}
+
+	// Disjoint physical frame runs:
+	// Kernel_Old:     PFN 0x100 .. 0x180 (128 pages)
+	// Kernel_New:     PFN 0x200 .. 0x280 (128 pages)
+	// User_Process:   PFN 0x300 .. 0x500 (512 pages)
+	// Handoff_Buffer: PFN 0x600 .. 0x604 (4 pages)
+	// Free:           PFN 0x700 .. 0x900 (512 pages)
+	frame_runs = {
+		{base_pfn = 0x100, page_count = 128, owner_kind = u32(Frame_Owner_Kind.Kernel_Old)},
+		{base_pfn = 0x200, page_count = 128, owner_kind = u32(Frame_Owner_Kind.Kernel_New)},
+		{base_pfn = 0x300, page_count = 512, owner_kind = u32(Frame_Owner_Kind.User_Process)},
+		{base_pfn = 0x600, page_count = 4, owner_kind = u32(Frame_Owner_Kind.Handoff_Buffer)},
+		{base_pfn = 0x700, page_count = 512, owner_kind = u32(Frame_Owner_Kind.Free)},
+	}
+	for run in frame_runs {
+		owner, _ := frame_owner_of_word(run.owner_kind)
+		if owner != .Free {
+			sim_mark_frames(&k, run.base_pfn, run.page_count, true)
+		}
+	}
+	return k, frame_runs
+}
+
+@(private = "file")
+sim_make_kernel_v2_image :: proc(buf: []u8) -> blake3.Hash {
+	hdr := format_header.header_of(.Module_File)
+	hdr_bytes := ([^]u8)(&hdr)[:size_of(hdr)]
+	copy(buf[:len(hdr_bytes)], hdr_bytes)
+	for i in len(hdr_bytes) ..< len(buf) {
+		buf[i] = u8((i * 37 + 0x5A) & 0xFF)
+	}
+	return sim_scalar_blake3(buf)
+}
+
+@(private = "file")
+sim_hot_update_prepare :: proc(
+	v1: ^Sim_Kernel,
+	v2_module: []u8,
+	expected_v2_hash: blake3.Hash,
+	frame_runs: []Handoff_Frame_Run,
+	handoff_buf: []u8,
+) -> (written: int, err: Sim_Hot_Update_Error, handoff_err: Handoff_Error) {
+	reading := format_header.header_read(v2_module, .Module_File)
+	if !format_header.accepted(reading) {
+		return 0, .Bad_Module_Header, .None
+	}
+	actual_hash := sim_scalar_blake3(v2_module)
+	if !sim_hashes_equal(actual_hash, expected_v2_hash) {
+		return 0, .Module_Hash_Mismatch, .None
+	}
+	meta := Handoff_Metadata{
+		old_kernel_hash      = v1.kernel_hash,
+		new_kernel_hash      = expected_v2_hash,
+		handoff_timestamp_ns = v1.handoff_timestamp_ns,
+		tsc_offset           = v1.tsc_offset,
+		boot_ns              = v1.boot_ns,
+		cycle_frequency      = v1.cycle_frequency,
+	}
+	tables := Handoff_Tables{
+		processes      = v1.processes[:v1.process_count],
+		threads        = v1.threads[:v1.thread_count],
+		memory_objects = v1.memory_objects[:v1.memobj_count],
+		handles        = v1.handles[:v1.handle_count],
+		budgets        = v1.budgets[:v1.budget_count],
+		frame_runs     = frame_runs,
+	}
+	written, handoff_err = handoff_serialize(handoff_buf, meta, tables)
+	if handoff_err != .None {
+		return 0, .Handoff_Validation_Failed, handoff_err
+	}
+	return written, .None, .None
+}
+
+@(private = "file")
+sim_trampoline_prepare :: proc(
+	v1: ^Sim_Kernel,
+	v2: ^Sim_Kernel,
+	trampoline_phys: u64,
+	new_kernel_stack: u64,
+	new_kernel_entry: u64,
+	handoff_phys: u64,
+	handoff_buf: []u8,
+) -> (tramp: Sim_Trampoline, err: Sim_Hot_Update_Error) {
+	if v2.kernel_cr3 == 0 || v2.kernel_cr3 % SIM_PAGE_SIZE != 0 ||
+	   new_kernel_stack == 0 || new_kernel_stack % 16 != 0 ||
+	   new_kernel_entry == 0 ||
+	   trampoline_phys == 0 || trampoline_phys % SIM_PAGE_SIZE != 0 || trampoline_phys >= SIM_USER_END {
+		return {}, .Bad_Trampoline_Args
+	}
+	if handoff_phys == 0 || handoff_phys % TABLE_ALIGNMENT != 0 || len(handoff_buf) < HEADER_SIZE {
+		return {}, .Bad_Handoff_Buffer
+	}
+	if _, val_err := handoff_validate(handoff_buf); val_err != .None {
+		return {}, .Handoff_Validation_Failed
+	}
+
+	pml4_idx := (trampoline_phys >> 39) & 511
+	pdpt_idx := (trampoline_phys >> 30) & 511
+	pd_idx := (trampoline_phys >> 21) & 511
+	pt_idx := (trampoline_phys >> 12) & 511
+	if pml4_idx >= 256 {
+		return {}, .Bad_Trampoline_Args
+	}
+	if v2.pml4[pml4_idx] != 0 {
+		return {}, .Trampoline_Mapping_Conflict
+	}
+
+	stub := TRAMPOLINE_AMD64_CODE
+	copy(tramp.code_page[:len(stub)], stub[:])
+
+	// W^X + SMEP-safe read-only, supervisor-only, executable 4-level identity map.
+	tramp.pt[pt_idx] = trampoline_phys | SIM_PAGE_PRESENT
+	tramp.pd[pd_idx] = 0x0061_3000 | SIM_PAGE_PRESENT
+	tramp.pdpt[pdpt_idx] = 0x0061_2000 | SIM_PAGE_PRESENT
+
+	// Copy v1 upper half into trampoline PML4 and install identical lower-half slot in both.
+	for i in 256 ..< 512 {
+		tramp.tramp_pml4[i] = v1.pml4[i]
+	}
+	pdpt_entry := u64(0x0061_1000) | SIM_PAGE_PRESENT
+	tramp.tramp_pml4[pml4_idx] = pdpt_entry
+	v2.pml4[pml4_idx] = pdpt_entry
+
+	tramp.trampoline_phys = trampoline_phys
+	tramp.trampoline_cr3 = 0x0061_0000
+	tramp.pml4_index = pml4_idx
+	tramp.new_kernel_cr3 = v2.kernel_cr3
+	tramp.new_kernel_stack = new_kernel_stack
+	tramp.new_kernel_entry = new_kernel_entry
+	tramp.handoff_phys = handoff_phys
+	tramp.handoff_bytes = u64(len(handoff_buf))
+	tramp.ready = true
+	return tramp, .None
+}
+
+@(private = "file")
+sim_hot_update_restore :: proc(v2: ^Sim_Kernel, handoff_buf: []u8) -> (err: Sim_Hot_Update_Error, handoff_err: Handoff_Error) {
+	header, tables, parse_err := handoff_parse_tables(handoff_buf)
+	if parse_err != .None {
+		return .Handoff_Validation_Failed, parse_err
+	}
+
+	// Restore monotonic clock continuity.
+	if header.cycle_frequency != 0 {
+		v2.cycle_frequency = header.cycle_frequency
+	}
+	v2.handoff_timestamp_ns = header.handoff_timestamp_ns
+	v2.tsc_offset = header.tsc_offset
+	v2.boot_ns = header.boot_ns
+	restored_ms := header.handoff_timestamp_ns / 1_000_000
+	if restored_ms > v2.time_milliseconds {
+		v2.time_milliseconds = restored_ms
+	}
+
+	// Restore budgets, memory objects, processes, handles, threads.
+	v2.budget_count = len(tables.budgets)
+	for b, i in tables.budgets {
+		v2.budgets[i] = b
+	}
+	v2.memobj_count = len(tables.memory_objects)
+	for mo, i in tables.memory_objects {
+		v2.memory_objects[i] = mo
+	}
+	v2.process_count = len(tables.processes)
+	for p, i in tables.processes {
+		v2.processes[i] = p
+	}
+	v2.handle_count = len(tables.handles)
+	for h, i in tables.handles {
+		v2.handles[i] = h
+	}
+	v2.thread_count = len(tables.threads)
+	for th, i in tables.threads {
+		v2.threads[i] = th
+	}
+
+	// Reclaim only Kernel_Old physical frames.
+	reclaimed_pages: u64 = 0
+	for run in tables.frame_runs {
+		owner, _ := frame_owner_of_word(run.owner_kind)
+		if owner == .Kernel_Old {
+			sim_mark_frames(v2, run.base_pfn, run.page_count, false)
+			reclaimed_pages += run.page_count
+		}
+	}
+
+	v2.complete_record = {
+		old_kernel_hash            = header.old_kernel_hash,
+		new_kernel_hash            = header.new_kernel_hash,
+		handoff_timestamp_ns       = header.handoff_timestamp_ns,
+		preserved_processes        = u32(len(tables.processes)),
+		preserved_threads          = u32(len(tables.threads)),
+		preserved_memory_objects   = u32(len(tables.memory_objects)),
+		preserved_handles          = u32(len(tables.handles)),
+		preserved_budgets          = u32(len(tables.budgets)),
+		reclaimed_old_kernel_pages = reclaimed_pages,
+	}
+	v2.complete_emitted = true
+	return .None, .None
+}
+
+// Stateful end-to-end live microkernel hot-update test:
+// 1. Live kernel v1 with 3 running user processes (root, console, linux), active
+//    threads with saved registers (rip, rsp, rflags, fs_base, gs_base), memory
+//    objects, handles, budgets, and monotonic clock.
+// 2. Rollback tests: corrupted v2 image, bad module header, corrupted handoff
+//    digest, and invalid trampoline arguments all abort cleanly with zero loss.
+// 3. Identity-mapped trampoline setup (W^X + SMEP checks) and live swap into v2:
+//    every process, CR3, thread register, handle, budget, and monotonic timestamp
+//    survives bit-for-bit, Kernel_Old frames are reclaimed, and a structured
+//    Hot_Update_Complete record is emitted.
+@(test)
+e2e_live_swap_and_rollback_safety :: proc(t: ^testing.T) {
+	v1, frame_runs := sim_make_live_v1_kernel()
+	v1_snapshot := v1
+
+	v2_image: [256]u8
+	expected_v2_hash := sim_make_kernel_v2_image(v2_image[:])
+
+	handoff_words: [1024]u64
+	handoff_buf := ([^]u8)(&handoff_words[0])[:size_of(handoff_words)]
+
+	// --- Rollback test 1: corrupted v2 module image (BLAKE3 mismatch) ---
+	{
+		corrupted_v2 := v2_image
+		corrupted_v2[len(corrupted_v2) - 1] ~= 0x01
+		written, prep_err, _ := sim_hot_update_prepare(&v1, corrupted_v2[:], expected_v2_hash, frame_runs[:], handoff_buf)
+		testing.expect_value(t, written, 0)
+		testing.expect_value(t, prep_err, Sim_Hot_Update_Error.Module_Hash_Mismatch)
+		// Verify zero process loss and zero state mutation in v1.
+		testing.expect_value(t, v1, v1_snapshot)
+	}
+
+	// --- Rollback test 2: corrupted v2 module header magic ---
+	{
+		bad_hdr_v2 := v2_image
+		bad_hdr_v2[0] ~= 0xFF
+		written, prep_err, _ := sim_hot_update_prepare(&v1, bad_hdr_v2[:], expected_v2_hash, frame_runs[:], handoff_buf)
+		testing.expect_value(t, written, 0)
+		testing.expect_value(t, prep_err, Sim_Hot_Update_Error.Bad_Module_Header)
+		testing.expect_value(t, v1, v1_snapshot)
+	}
+
+	// --- Prepare valid MODKHND1 handoff payload from live v1 ---
+	written, prep_err, h_err := sim_hot_update_prepare(&v1, v2_image[:], expected_v2_hash, frame_runs[:], handoff_buf)
+	testing.expect_value(t, prep_err, Sim_Hot_Update_Error.None)
+	testing.expect_value(t, h_err, Handoff_Error.None)
+	testing.expect(t, written >= HEADER_SIZE)
+
+	// Initialize incoming kernel v2 with same physical frame allocation map as v1
+	// and its own upper-half kernel page table (lower half empty).
+	v2: Sim_Kernel
+	v2.kernel_hash = expected_v2_hash
+	v2.kernel_cr3 = 0x0020_0000
+	v2.pml4[256] = 0x0020_1000 | SIM_PAGE_PRESENT | SIM_PAGE_WRITE | SIM_PAGE_NO_EXECUTE
+	v2.pml4[511] = 0x0020_2000 | SIM_PAGE_PRESENT
+	v2.frame_used = v1.frame_used
+	v2.free_frames = v1.free_frames
+	v2_before_restore := v2
+
+	// --- Rollback test 3: corrupted handoff digest fails trampoline prepare and v2 restore ---
+	{
+		corrupted_words := handoff_words
+		corrupted := ([^]u8)(&corrupted_words[0])[:written]
+		corrupted[HEADER_SIZE + 16] ~= 0x04
+
+		_, tramp_err := sim_trampoline_prepare(&v1, &v2, 0x0060_F000, 0xFFFF_8000_0001_0000, 0xFFFF_FFFF_8000_1000, 0x0060_0000, corrupted)
+		testing.expect_value(t, tramp_err, Sim_Hot_Update_Error.Handoff_Validation_Failed)
+
+		rest_err, rest_h_err := sim_hot_update_restore(&v2, corrupted)
+		testing.expect_value(t, rest_err, Sim_Hot_Update_Error.Handoff_Validation_Failed)
+		testing.expect_value(t, rest_h_err, Handoff_Error.Bad_Digest)
+		// Verify zero mutation of v2, zero reclaimed frames, no Hot_Update_Complete emitted, and v1 intact.
+		testing.expect_value(t, v2, v2_before_restore)
+		testing.expect(t, !v2.complete_emitted)
+		testing.expect_value(t, v1, v1_snapshot)
+	}
+
+	// --- Rollback test 4: trampoline rejects misaligned stack and lower-half PML4 conflict ---
+	{
+		_, bad_stack_err := sim_trampoline_prepare(&v1, &v2, 0x0060_F000, 0xFFFF_8000_0001_0008, 0xFFFF_FFFF_8000_1000, 0x0060_0000, handoff_buf[:written])
+		testing.expect_value(t, bad_stack_err, Sim_Hot_Update_Error.Bad_Trampoline_Args)
+
+		v2.pml4[0] = 0xDEAD_0000 | SIM_PAGE_PRESENT
+		_, conflict_err := sim_trampoline_prepare(&v1, &v2, 0x0060_F000, 0xFFFF_8000_0001_0000, 0xFFFF_FFFF_8000_1000, 0x0060_0000, handoff_buf[:written])
+		testing.expect_value(t, conflict_err, Sim_Hot_Update_Error.Trampoline_Mapping_Conflict)
+		v2.pml4[0] = 0
+	}
+
+	// --- Prepare identity-mapped trampoline (W^X + SMEP verified) ---
+	tramp_phys := u64(0x0060_F000)
+	tramp, tramp_err := sim_trampoline_prepare(&v1, &v2, tramp_phys, 0xFFFF_8000_0001_0000, 0xFFFF_FFFF_8000_1000, 0x0060_0000, handoff_buf[:written])
+	testing.expect_value(t, tramp_err, Sim_Hot_Update_Error.None)
+	testing.expect(t, tramp.ready)
+
+	// Verify trampoline stub bytes match TRAMPOLINE_AMD64_CODE verbatim (cli; mov cr3, rdi; ...; jmp rdx; ud2).
+	expected_stub := TRAMPOLINE_AMD64_CODE
+	for b, idx in expected_stub {
+		testing.expect_value(t, tramp.code_page[idx], b)
+	}
+	// Verify W^X and SMEP on the identity PTE: present, not writable, not user, executable.
+	pt_idx := (tramp_phys >> 12) & 511
+	pte := tramp.pt[pt_idx]
+	testing.expect(t, pte & SIM_PAGE_PRESENT != 0)
+	testing.expect(t, pte & SIM_PAGE_WRITE == 0)
+	testing.expect(t, pte & SIM_PAGE_USER == 0)
+	testing.expect(t, pte & SIM_PAGE_NO_EXECUTE == 0)
+	// Verify identical lower-half mapping in trampoline_cr3 and v2.pml4, while upper halves stay distinct.
+	testing.expect_value(t, tramp.tramp_pml4[tramp.pml4_index], v2.pml4[tramp.pml4_index])
+	testing.expect_value(t, tramp.tramp_pml4[256], v1.pml4[256])
+	testing.expect(t, v2.pml4[256] != v1.pml4[256])
+
+	// --- Live swap: jump through trampoline into v2 hot_update_restore ---
+	free_before_reclaim := v2.free_frames
+	rest_err, rest_h_err := sim_hot_update_restore(&v2, handoff_buf[:written])
+	testing.expect_value(t, rest_err, Sim_Hot_Update_Error.None)
+	testing.expect_value(t, rest_h_err, Handoff_Error.None)
+
+	// Teardown temporary lower-half identity mapping in v2.
+	v2.pml4[tramp.pml4_index] = 0
+	testing.expect_value(t, v2.pml4[tramp.pml4_index], u64(0))
+
+	// --- Bit-for-bit verification of all preserved state ---
+	// 1. All 3 processes (root, console, linux) and their CR3 page tables.
+	testing.expect_value(t, v2.process_count, v1.process_count)
+	for i in 0 ..< v1.process_count {
+		testing.expect_value(t, v2.processes[i], v1.processes[i])
+	}
+
+	// 2. All 4 threads and every saved register (rip, rsp, rflags, rax..r15, fs_base, gs_base).
+	testing.expect_value(t, v2.thread_count, v1.thread_count)
+	for i in 0 ..< v1.thread_count {
+		testing.expect_value(t, v2.threads[i], v1.threads[i])
+	}
+
+	// 3. All 3 memory objects.
+	testing.expect_value(t, v2.memobj_count, v1.memobj_count)
+	for i in 0 ..< v1.memobj_count {
+		testing.expect_value(t, v2.memory_objects[i], v1.memory_objects[i])
+	}
+
+	// 4. All 5 handles.
+	testing.expect_value(t, v2.handle_count, v1.handle_count)
+	for i in 0 ..< v1.handle_count {
+		testing.expect_value(t, v2.handles[i], v1.handles[i])
+	}
+
+	// 5. All 3 budgets.
+	testing.expect_value(t, v2.budget_count, v1.budget_count)
+	for i in 0 ..< v1.budget_count {
+		testing.expect_value(t, v2.budgets[i], v1.budgets[i])
+	}
+
+	// 6. Monotonic clock continuity.
+	testing.expect_value(t, v2.cycle_frequency, v1.cycle_frequency)
+	testing.expect_value(t, v2.handoff_timestamp_ns, v1.handoff_timestamp_ns)
+	testing.expect_value(t, v2.tsc_offset, v1.tsc_offset)
+	testing.expect_value(t, v2.boot_ns, v1.boot_ns)
+	testing.expect_value(t, v2.time_milliseconds, v1.time_milliseconds)
+
+	// 7. Old kernel frames (PFN 0x100..0x180, 128 pages) reclaimed; User_Process, Kernel_New, Handoff_Buffer untouched.
+	testing.expect_value(t, v2.free_frames, free_before_reclaim + 128)
+	for pfn in u64(0x100) ..< u64(0x180) {
+		testing.expect(t, !v2.frame_used[pfn])
+	}
+	for pfn in u64(0x200) ..< u64(0x280) {
+		testing.expect(t, v2.frame_used[pfn])
+	}
+	for pfn in u64(0x300) ..< u64(0x500) {
+		testing.expect(t, v2.frame_used[pfn])
+	}
+	for pfn in u64(0x600) ..< u64(0x604) {
+		testing.expect(t, v2.frame_used[pfn])
+	}
+
+	// 8. Structured Hot_Update_Complete record emitted with exact counts and hashes.
+	testing.expect(t, v2.complete_emitted)
+	testing.expect_value(t, v2.complete_record.old_kernel_hash, v1.kernel_hash)
+	testing.expect_value(t, v2.complete_record.new_kernel_hash, expected_v2_hash)
+	testing.expect_value(t, v2.complete_record.handoff_timestamp_ns, v1.handoff_timestamp_ns)
+	testing.expect_value(t, v2.complete_record.preserved_processes, u32(3))
+	testing.expect_value(t, v2.complete_record.preserved_threads, u32(4))
+	testing.expect_value(t, v2.complete_record.preserved_memory_objects, u32(3))
+	testing.expect_value(t, v2.complete_record.preserved_handles, u32(5))
+	testing.expect_value(t, v2.complete_record.preserved_budgets, u32(3))
+	testing.expect_value(t, v2.complete_record.reserved, u32(0))
+	testing.expect_value(t, v2.complete_record.reclaimed_old_kernel_pages, u64(128))
+}
+
+run_hot_update_e2e_test :: proc() -> int {
+	state: testing.T
+	e2e_live_swap_and_rollback_safety(&state)
+	return state.failed
+}

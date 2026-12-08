@@ -1,5 +1,6 @@
 #module kernel
 
+build_target :: #import "base:target"
 #import "base:intrinsics"
 #import "modus:contract/blake3"
 #import "modus:contract/format_header"
@@ -13,21 +14,35 @@ op :: #import "modus:contract/operation"
 // BLAKE3-256 digest before quiescing processors and snapshotting live kernel
 // tables into a contiguous physical MODKHND1 handoff buffer.
 //
+// hot_update_trampoline_prepare allocates an isolated 4 KiB physical trampoline
+// page and 4-level read-only-executable identity page tables (W^X and SMEP
+// compliant), installs the 20-byte x86-64 CR3/stack/entry transfer stub, and
+// maps that single page identically in both trampoline_cr3 and new_kernel_cr3.
+//
+// hot_update_execute re-verifies all invariants and the handoff digest
+// fail-closed, quiesces other processors, switches CR3 to trampoline_cr3, and
+// transfers control through the identity-mapped trampoline into the new kernel.
+//
 // hot_update_restore validates the MODKHND1 handoff buffer fail-closed and
 // checks all table capacities before mutating any live kernel state. On any
 // error it aborts cleanly without killing user processes or modifying user
 // physical pages. On success it restores live tables, preserves user CR3 page
-// tables untouched, reclaims Kernel_Old physical frame runs, and records a
-// structured boot_log entry.
+// tables untouched, reclaims Kernel_Old physical frame runs, populates a
+// structured Hot_Update_Complete record, and logs a boot_log entry.
 
 Hot_Update_Error :: enum u8 {
-	None                      = 0,
-	Bad_Module_Header         = 1,
-	Module_Hash_Mismatch      = 2,
-	Bad_Handoff_Buffer        = 3,
-	Buffer_Too_Small          = 4,
-	Handoff_Validation_Failed = 5,
-	Capacity_Exceeded         = 6,
+	None                        = 0,
+	Bad_Module_Header           = 1,
+	Module_Hash_Mismatch        = 2,
+	Bad_Handoff_Buffer          = 3,
+	Buffer_Too_Small            = 4,
+	Handoff_Validation_Failed   = 5,
+	Capacity_Exceeded           = 6,
+	Bad_Trampoline_Args         = 7,
+	Out_Of_Memory               = 8,
+	Trampoline_Not_Ready        = 9,
+	Trampoline_Mapping_Conflict = 10,
+	Unsupported_Architecture    = 11,
 }
 
 Hot_Update_Prepare_Args :: struct {
@@ -42,6 +57,29 @@ Hot_Update_Prepare_Args :: struct {
 	new_kernel_pages:         u64,
 }
 
+Hot_Update_Trampoline_Args :: struct {
+	new_kernel_cr3:   u64,
+	new_kernel_stack: u64,
+	new_kernel_entry: u64,
+	handoff_phys:     u64,
+	handoff_bytes:    u64,
+}
+
+Hot_Update_Trampoline :: struct {
+	trampoline_phys:  u64,
+	trampoline_cr3:   u64,
+	pdpt_phys:        u64,
+	pd_phys:          u64,
+	pt_phys:          u64,
+	pml4_index:       u64,
+	new_kernel_cr3:   u64,
+	new_kernel_stack: u64,
+	new_kernel_entry: u64,
+	handoff_phys:     u64,
+	handoff_bytes:    u64,
+	ready:            bool,
+}
+
 Hot_Update_Restore_Result :: struct {
 	old_kernel_hash:            blake3.Hash,
 	new_kernel_hash:            blake3.Hash,
@@ -52,6 +90,7 @@ Hot_Update_Restore_Result :: struct {
 	preserved_budgets:          u32,
 	reclaimed_old_kernel_pages: u64,
 	handoff_error:              kh.Handoff_Error,
+	complete:                   kh.Hot_Update_Complete,
 }
 
 @(private = "file")
@@ -568,16 +607,29 @@ hot_update_restore :: proc "contextless" (handoff_phys: u64, handoff_bytes: u64)
 	}
 	lock_free(&frame_lock, .Frame)
 
-	result = {
+	complete := kh.Hot_Update_Complete{
 		old_kernel_hash            = header.old_kernel_hash,
 		new_kernel_hash            = header.new_kernel_hash,
+		handoff_timestamp_ns       = header.handoff_timestamp_ns,
 		preserved_processes        = u32(len(tables.processes)),
 		preserved_threads          = u32(len(tables.threads)),
 		preserved_memory_objects   = u32(len(tables.memory_objects)),
 		preserved_handles          = u32(len(tables.handles)),
 		preserved_budgets          = u32(len(tables.budgets)),
 		reclaimed_old_kernel_pages = reclaimed_pages,
+	}
+
+	result = {
+		old_kernel_hash            = header.old_kernel_hash,
+		new_kernel_hash            = header.new_kernel_hash,
+		preserved_processes        = complete.preserved_processes,
+		preserved_threads          = complete.preserved_threads,
+		preserved_memory_objects   = complete.preserved_memory_objects,
+		preserved_handles          = complete.preserved_handles,
+		preserved_budgets          = complete.preserved_budgets,
+		reclaimed_old_kernel_pages = reclaimed_pages,
 		handoff_error              = .None,
+		complete                   = complete,
 	}
 
 	old_hash := result.old_kernel_hash
@@ -593,7 +645,177 @@ hot_update_restore :: proc "contextless" (handoff_phys: u64, handoff_bytes: u64)
 		u64(result.preserved_processes),
 		" procs, ",
 		u64(result.preserved_threads),
-		" threads)",
+		" threads, ",
+		result.reclaimed_old_kernel_pages,
+		" reclaimed)",
 	)
 	return result, .None
+}
+
+// hot_update_trampoline_cleanup releases all frames allocated by
+// hot_update_trampoline_prepare and clears the lower-half trampoline PML4 slot
+// in new_kernel_cr3 on pre-jump rollback.
+hot_update_trampoline_cleanup :: proc "contextless" (tramp: ^Hot_Update_Trampoline) {
+	if tramp == nil {
+		return
+	}
+	if tramp.ready && tramp.new_kernel_cr3 != 0 && tramp.pml4_index < 256 {
+		direct(tramp.new_kernel_cr3, [512]u64)[tramp.pml4_index] = 0
+	}
+	if tramp.pt_phys != 0 {
+		frames_free(tramp.pt_phys, 1)
+	}
+	if tramp.pd_phys != 0 {
+		frames_free(tramp.pd_phys, 1)
+	}
+	if tramp.pdpt_phys != 0 {
+		frames_free(tramp.pdpt_phys, 1)
+	}
+	if tramp.trampoline_cr3 != 0 {
+		frames_free(tramp.trampoline_cr3, 1)
+	}
+	if tramp.trampoline_phys != 0 {
+		frames_free(tramp.trampoline_phys, 1)
+	}
+	tramp^ = {}
+}
+
+// hot_update_trampoline_prepare builds an identity-mapped, W^X-compliant,
+// SMEP-safe 4 KiB trampoline page and installs its read-only-executable
+// mapping in both trampoline_cr3 and new_kernel_cr3. On any error, it frees
+// all temporary frames and leaves live kernel state untouched.
+hot_update_trampoline_prepare :: proc "contextless" (args: Hot_Update_Trampoline_Args) -> (tramp: Hot_Update_Trampoline, err: Hot_Update_Error) {
+	if args.new_kernel_cr3 == 0 || args.new_kernel_cr3 % PAGE_SIZE != 0 ||
+	   args.new_kernel_stack == 0 || args.new_kernel_stack % 16 != 0 ||
+	   args.new_kernel_entry == 0 {
+		return {}, .Bad_Trampoline_Args
+	}
+	if args.handoff_phys == 0 || args.handoff_phys % kh.TABLE_ALIGNMENT != 0 || args.handoff_bytes < kh.HEADER_SIZE {
+		return {}, .Bad_Handoff_Buffer
+	}
+
+	handoff_buf := ([^]u8)(direct(args.handoff_phys, u8))[:args.handoff_bytes]
+	if _, val_err := kh.handoff_validate(handoff_buf); val_err != .None {
+		return {}, .Handoff_Validation_Failed
+	}
+
+	tramp.trampoline_phys = frames_allocate(1)
+	tramp.trampoline_cr3 = frames_allocate(1)
+	tramp.pdpt_phys = frames_allocate(1)
+	tramp.pd_phys = frames_allocate(1)
+	tramp.pt_phys = frames_allocate(1)
+	if tramp.trampoline_phys == 0 || tramp.trampoline_cr3 == 0 || tramp.pdpt_phys == 0 || tramp.pd_phys == 0 || tramp.pt_phys == 0 {
+		hot_update_trampoline_cleanup(&tramp)
+		return {}, .Out_Of_Memory
+	}
+
+	if tramp.trampoline_phys >= USER_END {
+		hot_update_trampoline_cleanup(&tramp)
+		return {}, .Bad_Trampoline_Args
+	}
+
+	pml4_idx := (tramp.trampoline_phys >> 39) & 511
+	pdpt_idx := (tramp.trampoline_phys >> 30) & 511
+	pd_idx := (tramp.trampoline_phys >> 21) & 511
+	pt_idx := (tramp.trampoline_phys >> 12) & 511
+
+	if pml4_idx >= 256 {
+		hot_update_trampoline_cleanup(&tramp)
+		return {}, .Bad_Trampoline_Args
+	}
+	new_pml4 := direct(args.new_kernel_cr3, [512]u64)
+	if new_pml4[pml4_idx] != 0 {
+		hot_update_trampoline_cleanup(&tramp)
+		return {}, .Trampoline_Mapping_Conflict
+	}
+
+	// Copy the 20-byte position-independent x86-64 transfer stub into the
+	// physical trampoline page through the non-executable direct map.
+	stub := kh.TRAMPOLINE_AMD64_CODE
+	dst := ([^]u8)(direct(tramp.trampoline_phys, u8))[:len(stub)]
+	copy(dst, stub[:])
+
+	// Build a single read-only, supervisor-only, executable 4 KiB identity
+	// mapping (PAGE_PRESENT only: no PAGE_WRITE for W^X, no PAGE_USER for SMEP,
+	// no PAGE_NO_EXECUTE so the CPU can fetch trampoline instructions).
+	direct(tramp.pt_phys, [512]u64)[pt_idx] = tramp.trampoline_phys | PAGE_PRESENT
+	direct(tramp.pd_phys, [512]u64)[pd_idx] = tramp.pt_phys | PAGE_PRESENT
+	direct(tramp.pdpt_phys, [512]u64)[pdpt_idx] = tramp.pd_phys | PAGE_PRESENT
+
+	// Copy the active kernel upper half into trampoline_cr3 so the caller can
+	// switch CR3 and immediately jump to trampoline_phys.
+	tramp_pml4 := direct(tramp.trampoline_cr3, [512]u64)
+	cur_pml4 := direct(kernel_table, [512]u64)
+	for i in 256 ..< 512 {
+		tramp_pml4[i] = cur_pml4[i]
+	}
+
+	// Install the identical lower-half mapping in both trampoline_cr3 and
+	// new_kernel_cr3 so mov cr3, new_kernel_cr3 stays mapped at RIP.
+	tramp_pml4[pml4_idx] = tramp.pdpt_phys | PAGE_PRESENT
+	new_pml4[pml4_idx] = tramp.pdpt_phys | PAGE_PRESENT
+
+	tramp.pml4_index = pml4_idx
+	tramp.new_kernel_cr3 = args.new_kernel_cr3
+	tramp.new_kernel_stack = args.new_kernel_stack
+	tramp.new_kernel_entry = args.new_kernel_entry
+	tramp.handoff_phys = args.handoff_phys
+	tramp.handoff_bytes = args.handoff_bytes
+	tramp.ready = true
+	return tramp, .None
+}
+
+// hot_update_execute validates the prepared trampoline and handoff payload one
+// final time fail-closed, quiesces other processors, switches to trampoline_cr3,
+// and jumps into the identity-mapped trampoline to enter the new kernel.
+// Returns an error only if pre-jump validation fails (with zero state mutation).
+hot_update_execute :: proc "contextless" (tramp: ^Hot_Update_Trampoline) -> Hot_Update_Error {
+	if tramp == nil || !tramp.ready {
+		return .Trampoline_Not_Ready
+	}
+	if tramp.trampoline_phys == 0 || tramp.trampoline_phys % PAGE_SIZE != 0 || tramp.trampoline_phys >= USER_END ||
+	   tramp.trampoline_cr3 == 0 || tramp.trampoline_cr3 % PAGE_SIZE != 0 ||
+	   tramp.new_kernel_cr3 == 0 || tramp.new_kernel_cr3 % PAGE_SIZE != 0 ||
+	   tramp.new_kernel_stack == 0 || tramp.new_kernel_stack % 16 != 0 ||
+	   tramp.new_kernel_entry == 0 {
+		return .Bad_Trampoline_Args
+	}
+	if tramp.handoff_phys == 0 || tramp.handoff_phys % kh.TABLE_ALIGNMENT != 0 || tramp.handoff_bytes < kh.HEADER_SIZE {
+		return .Bad_Handoff_Buffer
+	}
+
+	handoff_buf := ([^]u8)(direct(tramp.handoff_phys, u8))[:tramp.handoff_bytes]
+	if _, val_err := kh.handoff_validate(handoff_buf); val_err != .None {
+		return .Handoff_Validation_Failed
+	}
+
+	#if build_target.ARCH == .wasm32 || build_target.ARCH == .wasm64p32 {
+		return .Unsupported_Architecture
+	} else {
+		processor_sync(other_processors_mask())
+		control_register_3_write(tramp.trampoline_cr3)
+		Trampoline_Entry :: proc "c" (new_cr3: u64, new_stack: u64, new_entry: u64, handoff_phys: u64, handoff_bytes: u64) -> !
+		entry_fn := transmute(Trampoline_Entry)(uintptr(tramp.trampoline_phys))
+		entry_fn(
+			tramp.new_kernel_cr3,
+			tramp.new_kernel_stack,
+			tramp.new_kernel_entry,
+			tramp.handoff_phys,
+			tramp.handoff_bytes,
+		)
+	}
+}
+
+// hot_update_trampoline_teardown clears the temporary lower-half identity
+// mapping from the new kernel's page table after hot_update_restore completes.
+hot_update_trampoline_teardown :: proc "contextless" (trampoline_phys: u64) {
+	if trampoline_phys == 0 || trampoline_phys % PAGE_SIZE != 0 || trampoline_phys >= USER_END {
+		return
+	}
+	pml4_idx := (trampoline_phys >> 39) & 511
+	if pml4_idx >= 256 {
+		return
+	}
+	direct(kernel_table, [512]u64)[pml4_idx] = 0
+	page_flush(trampoline_phys)
 }

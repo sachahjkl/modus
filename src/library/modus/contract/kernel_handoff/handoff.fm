@@ -22,6 +22,36 @@ TABLE_ALIGNMENT :: 8
 PROCESS_NAME_CAPACITY :: 32
 PAYLOAD_DIGEST_OFFSET :: 224
 
+// Format property: position-independent x86-64 identity-mapped trampoline stub
+// copied into one read-only, supervisor-only, executable 4 KiB page.
+//
+// System V AMD64 entry contract:
+//   rdi = new_kernel_cr3   (physical PML4 of incoming kernel)
+//   rsi = new_kernel_stack (16-byte aligned stack top in incoming kernel)
+//   rdx = new_kernel_entry (virtual entry point of incoming kernel restore)
+//   rcx = handoff_phys     (physical address of sealed MODKHND1 buffer)
+//   r8  = handoff_bytes    (byte length of sealed MODKHND1 buffer)
+//
+// Disassembly (verified with nasm + llvm-objdump, zero SIMD):
+//   0x00: fa          cli
+//   0x01: 0f 22 df    mov cr3, rdi
+//   0x04: 48 89 f4    mov rsp, rsi
+//   0x07: 48 89 cf    mov rdi, rcx
+//   0x0a: 4c 89 c6    mov rsi, r8
+//   0x0d: 48 31 ed    xor rbp, rbp
+//   0x10: ff e2       jmp rdx
+//   0x12: 0f 0b       ud2
+TRAMPOLINE_AMD64_CODE :: [20]u8{
+	0xFA,
+	0x0F, 0x22, 0xDF,
+	0x48, 0x89, 0xF4,
+	0x48, 0x89, 0xCF,
+	0x4C, 0x89, 0xC6,
+	0x48, 0x31, 0xED,
+	0xFF, 0xE2,
+	0x0F, 0x0B,
+}
+
 // Refusal reasons returned by handoff_serialize, handoff_validate, and
 // handoff_parse_tables. None is the only accepted outcome.
 Handoff_Error :: enum u8 {
@@ -275,6 +305,32 @@ Handoff_Frame_Run :: struct {
 #assert(offset_of(Handoff_Frame_Run, page_count) == 8)
 #assert(offset_of(Handoff_Frame_Run, owner_kind) == 16)
 #assert(offset_of(Handoff_Frame_Run, reserved) == 20)
+
+// Structured completion record emitted once the incoming kernel validates the
+// handoff buffer, restores all live tables, and reclaims Kernel_Old frames.
+Hot_Update_Complete :: struct {
+	old_kernel_hash:            blake3.Hash,
+	new_kernel_hash:            blake3.Hash,
+	handoff_timestamp_ns:       u64,
+	preserved_processes:        u32,
+	preserved_threads:          u32,
+	preserved_memory_objects:   u32,
+	preserved_handles:          u32,
+	preserved_budgets:          u32,
+	reserved:                   u32,
+	reclaimed_old_kernel_pages: u64,
+}
+#assert(size_of(Hot_Update_Complete) == 104)
+#assert(offset_of(Hot_Update_Complete, old_kernel_hash) == 0)
+#assert(offset_of(Hot_Update_Complete, new_kernel_hash) == 32)
+#assert(offset_of(Hot_Update_Complete, handoff_timestamp_ns) == 64)
+#assert(offset_of(Hot_Update_Complete, preserved_processes) == 72)
+#assert(offset_of(Hot_Update_Complete, preserved_threads) == 76)
+#assert(offset_of(Hot_Update_Complete, preserved_memory_objects) == 80)
+#assert(offset_of(Hot_Update_Complete, preserved_handles) == 84)
+#assert(offset_of(Hot_Update_Complete, preserved_budgets) == 88)
+#assert(offset_of(Hot_Update_Complete, reserved) == 92)
+#assert(offset_of(Hot_Update_Complete, reclaimed_old_kernel_pages) == 96)
 
 // Header metadata passed to handoff_serialize.
 Handoff_Metadata :: struct {
