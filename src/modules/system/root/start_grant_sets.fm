@@ -56,6 +56,8 @@ Start_Grant_Set_Terms :: struct {
 	terminal_measure: bool, // Its terminal shows the rates of the process.
 	on_demand:        bool, // A service that starts at the first connection to it.
 	asks_acts:        bool, // With the grant Connect to the holder of Display: it may ask the principal to decide one act of an agent (plans_recipes.DISPLAY_AMOUNT_ACT_ASKER), and nothing else that serves the principal.
+	display_window:   bool, // With the grant Terminal: also give a compositor display ring (GRANT_DISPLAY) for on-demand GUI windows.
+	guest_disk:       bool, // With the grant Terminal: also attach Scratch_Disk (block ring on slot 11, service on slot 10) when present.
 }
 
 STORE_BLOCKS_DEFAULT :: 64
@@ -125,7 +127,11 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// - **Store**: its private store holds the guest image: a kernel of
 	//   13 MB and an initial archive. The blocks hold both, with room for a
 	//   newer kernel beside them.
-	{name = "linux", scope = .Session, grants = {.Terminal, .Store}, terms = {store_blocks = 8192}},
+	// - **display_window**: compositor display ring for on-demand VirtIO-GPU
+	//   graphical windows tiled alongside the terminal.
+	// - **guest_disk**: optional Scratch_Disk block ring for booting and
+	//   mounting a persistent Linux workstation rootfs.
+	{name = "linux", scope = .Session, grants = {.Terminal, .Store}, terms = {store_blocks = 8192, display_window = true, guest_disk = true}},
 	// A developer tool: it reads the reports of the machine and the names
 	// of the modules, and serves the same facts (docs/TOOLS.md).
 	{name = "inspect", scope = .Session, grants = {.Inspect, .Image, .Serve, .Debug_Image}},

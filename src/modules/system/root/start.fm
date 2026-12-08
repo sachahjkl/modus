@@ -68,6 +68,7 @@ Start_Work :: struct {
 	endpoint_ring:  system.Handle,
 	endpoint_region: system.Handle,
 	clock_ports:    system.Handle,
+	display_ring:   system.Handle, // Extra compositor ring when display_window is set alongside Terminal.
 	shared:         [2]system.Handle, // The ring to the compositor; or the terminal ring and the text region.
 	// The wiring of the child before its first instruction, and what the
 	// start gives back: its wiring ring and a handle of its budget.
@@ -288,6 +289,14 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	if .Data_Disk in grants || .Scratch_Disk in grants {
 		place := .Data_Disk in grants ? pci.Place{device = pci.DATA_DISK_DEVICE} : scratch_disk_place()
 		work.driver, work.device_ring, status = driver_start(place, name == "iommu" ? DRIVER_IOMMU_DEVICE : DRIVER_BLOCK)
+	} else if work.start_grant_set.guest_disk && .Scratch_Disk in machine_parts {
+		work.driver, work.device_ring, status = driver_start(scratch_disk_place(), DRIVER_BLOCK)
+		if status == .Nothing_Has_That_Name {
+			// Optional workstation guest disk absent on this machine: run from Store only.
+			work.driver = nil
+			work.device_ring = 0
+			status = .Succeeded
+		}
 	} else if .Network_Device in grants {
 		work.driver, work.device_ring, status = driver_start(network_device_place(), DRIVER_FRAME)
 	} else if .Sound_Device in grants {
@@ -405,7 +414,7 @@ start_abandon :: proc "contextless" (work: ^Start_Work) {
 // start_handles_close closes the handles of this service that the start
 // made for the process and does not keep.
 start_handles_close :: proc "contextless" (work: ^Start_Work) {
-	handles := [?]system.Handle{work.device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.clock_ports, work.shared[0], work.shared[1]}
+	handles := [?]system.Handle{work.device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
 	for handle in handles {
 		if handle != 0 {
 			system.close(handle)
@@ -444,13 +453,21 @@ start_mapping_add :: proc "contextless" (work: ^Start_Work, what: string, mappin
 // each step writes the handles, the values and the mappings of one part.
 start_context_build :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outcome {
 	if work.device_ring != 0 {
-		start_grant_put(work, .Device_Ring, {work.device_ring, {.Read, .Write}})
+		if work.start_grant_set.guest_disk {
+			system.grant_put(&work.grants, system.GRANT_DATAGRAM_RING, {work.device_ring, {.Read, .Write}})
+		} else {
+			start_grant_put(work, .Device_Ring, {work.device_ring, {.Read, .Write}})
+		}
 	}
 	// The device service with Read: its stop is an event of the client, so
 	// a client that waits for its answer learns of the stop at once
 	// (src/md/features/missing_hardware.md).
 	if work.driver != nil && work.driver.process != 0 {
-		start_grant_put(work, .Device_Service, {work.driver.process, {.Read}})
+		if work.start_grant_set.guest_disk {
+			system.grant_put(&work.grants, system.GRANT_DEVICE_SERVICE, {work.driver.process, {.Read}})
+		} else {
+			start_grant_put(work, .Device_Service, {work.driver.process, {.Read}})
+		}
 	}
 	start_values_of_the_name(work)
 	if .Tpm in work.start_grant_set.grants {
@@ -521,7 +538,12 @@ start_gives_window :: proc "contextless" (work: ^Start_Work) -> bool {
 	if desktop_absent() || console_renderer != .Desktop_Terminal {
 		return false
 	}
-	if .Terminal in grants || .Start_Policy in grants || unlock_without_window(work.name) || plan_at_start_without_window() || work.hold == .For_Replay {
+	if .Terminal in grants {
+		if !work.start_grant_set.display_window {
+			return false
+		}
+	}
+	if .Start_Policy in grants || unlock_without_window(work.name) || plan_at_start_without_window() || work.hold == .For_Replay {
 		return false
 	}
 	return true
@@ -639,7 +661,9 @@ start_view_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_O
 		}
 		start_grant_put(work, .Terminal_Ring, {work.shared[0], {.Read, .Write}})
 		start_grant_put(work, .Terminal_Text, {work.shared[1], {.Read, .Write}})
-		return .Succeeded
+		if !work.start_grant_set.display_window {
+			return .Succeeded
+		}
 	}
 	// The start policy has no window (root_ring.start_grant_set_handles), and neither
 	// have the run of `unlock` and the holder of Plans before it, as no
@@ -651,10 +675,16 @@ start_view_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_O
 	if console_renderer != .Desktop_Terminal {
 		return .Succeeded
 	}
-	if work.shared[0], status = system.memory_create(ring.PAGE_COUNT); status != .Succeeded {
+	display_mem: system.Handle
+	if display_mem, status = system.memory_create(ring.PAGE_COUNT); status != .Succeeded {
 		return start_kernel_refused(work, status)
 	}
-	if work.slot.client, status = system.give(display_holder, work.shared[0], {.Read, .Write}); status != .Succeeded {
+	if terminal_wanted {
+		work.display_ring = display_mem
+	} else {
+		work.shared[0] = display_mem
+	}
+	if work.slot.client, status = system.give(display_holder, display_mem, {.Read, .Write}); status != .Succeeded {
 		return start_kernel_refused(work, status)
 	}
 	// The capture face and the input face ride this ring: the compositor
@@ -668,7 +698,11 @@ start_view_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_O
 	// boot image.
 	name := disk_process.name_pack(work.name)
 	system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), tag = client_generation_next(work.slot), values = {0 = u64(work.slot.client), 1 = name[0], 2 = name[1], 3 = name[2], display.CLIENT_ADD_CAPTURE = capture, display.CLIENT_ADD_LOCAL_INPUT_ONLY = client_flags}})
-	start_grant_put(work, .Display, {work.shared[0], {.Read, .Write}})
+	if terminal_wanted {
+		system.grant_put(&work.grants, system.GRANT_DISPLAY, {display_mem, {.Read, .Write}})
+	} else {
+		start_grant_put(work, .Display, {display_mem, {.Read, .Write}})
+	}
 	return .Succeeded
 }
 

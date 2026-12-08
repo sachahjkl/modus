@@ -2856,7 +2856,6 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		// Full-screen dark Login Manager backdrop behind the centered unlock card.
 		backdrop_first := table.record_count
 		interface.draw_rectangle(table, 0, 0, desktop_width, desktop_height, graphics.Color(0x0B0F17))
-		interface.draw_rectangle(table, 0, 0, desktop_width, 3, graphics.Color(0x285577))
 		screen_part_end(backdrop_first, nil, {0, 0, screen.width, screen.height}, true, true)
 	}
 	for position in 0 ..< order_count {

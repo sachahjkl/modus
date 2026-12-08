@@ -48,9 +48,10 @@ terminal :: #import "modus:terminal"
 // place at 16 MiB, and the initial archive and the copy of the image wait
 // above it.
 GUEST_MEMORY_PAGES_LEAST :: u64(32_768) // 128 MiB.
-// The pages that this process keeps for itself: its buffers, and the
+// The pages that this process keeps for itself: its buffers, the on-demand
+// composited GUI window surfaces (up to 1080p double-buffered), and the
 // records that the kernel makes for the guest process.
-PROCESS_RESERVE_PAGES :: u64(1_920)
+PROCESS_RESERVE_PAGES :: u64(8_192)
 // The least free pages after ready that start a 128 MiB Linux guest: the guest
 // RAM, its nested page table and the reserve of this process.
 LEAST_GUEST_BUDGET_PAGES :: GUEST_MEMORY_PAGES_LEAST + GUEST_MEMORY_PAGES_LEAST / 512 + 64 + PROCESS_RESERVE_PAGES
@@ -73,13 +74,21 @@ guest_memory_pages_of :: proc "contextless" (free_pages: u64) -> u64 {
 	for pages + pages / 512 > room {
 		pages -= 1
 	}
-	pages = min(pages, gb.MAX_GUEST_MEMORY_PAGES) &~ 255
+	pages = min(pages, min(gb.MAX_GUEST_MEMORY_PAGES, op.MEMORY_PAGE_LIMIT)) &~ 255
 	return pages >= GUEST_MEMORY_PAGES_LEAST ? pages : 0
 }
 
 GUEST_PROCESS_NAME :: "linux guest"
 KERNEL_OBJECT :: "kernel"
 INITIAL_ARCHIVE_OBJECT :: "initial_archive"
+
+// Default VirtIO-GPU 2D scanout geometry: 640x960 fits 1:1 in a 3-column i3
+// tile on a 1920x1080 desktop and is an exact multiple of 4 KiB pages
+// (640 * 960 * 4 = 2,457,600 B = 600 pages; double-buffered = 1200 pages).
+LINUX_GPU_WIDTH :: u32(640)
+LINUX_GPU_HEIGHT :: u32(960)
+LINUX_GPU_BACKING_BYTES :: u64(LINUX_GPU_WIDTH) * u64(LINUX_GPU_HEIGHT) * GUI_BYTES_PER_PIXEL * 2
+LINUX_EXTRA_CMDLINE_MAX :: 512
 
 // The bytes that one look at a console of the guest takes.
 OUTPUT_BYTES_AT_ONCE :: 512
@@ -89,6 +98,8 @@ smp_runtime: Guest_Smp_Runtime
 vt_bridge: Linux_Vt_Bridge
 workstation_bus: Linux_Workstation_Bus
 gui_window: Linux_Gui_Window
+guest_disk: Linux_Guest_Disk
+gpu_ram: guest_regions.Owned_Memory
 session: Linux_Runtime_Session
 process_ctx: ^system.Context
 console: guest_os.Console_Line // The lines of hvc0, the shell: kept for Shell_Line system logs.
@@ -380,13 +391,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_fact(.Info, No_Terminal{})
 	}
 	client, store_opened := storage.open(ctx)
-	if !store_opened {
+	disk_opened := guest_disk_open(&guest_disk, ctx)
+	if !store_opened && !(disk_opened && guest_disk.has_pack) {
 		system.log_fact(.Info, No_Store{})
 		refuse("The guest did not start: this window has no private store, which holds the kernel and the initial archive of the guest.")
 	}
 	// Wait for root to read the startup peak before allocating guest memory
 	// that grows into the granted headroom beyond the minimum floor.
 	system.ready_at_end()
+	// Allocate the double-buffered VirtIO-GPU 2D framebuffer before sizing
+	// guest RAM so the GPU surface comes out of the process budget cleanly.
+	gpu_status: call_outcome.Call_Outcome
+	if gpu_ram, gpu_status = guest_regions.owned_memory_make(LINUX_GPU_BACKING_BYTES); gpu_status == .Succeeded {
+		_ = virtio_gpu_init(&workstation_bus.gpu, LINUX_GPU_WIDTH, LINUX_GPU_HEIGHT, .Bgra_8888, gpu_ram.bytes[:LINUX_GPU_BACKING_BYTES])
+	}
 	// The pages that the granted budget holds before this process makes the
 	// guest: the reserve pays the terminal, the store client and the guest
 	// process, and the rest is the memory of the guest.
@@ -404,53 +422,119 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	ram := guest_ram.bytes[:guest_memory_bytes]
 
-	// The kernel goes to the top of the memory, below its page-aligned
-	// size, and loads below it; the archive goes below the copy.
-	kernel_size, size_status := storage.size(&client, storage.ROOT, KERNEL_OBJECT)
-	if size_status != .Ok || kernel_size <= 0 {
-		system.log_fact(.Info, Object_Missing{status = u64(size_status), name = value_kinds.text_field(KERNEL_OBJECT, 16)})
-		refuse("The guest did not start: the store linux holds no object kernel. Put a kernel of Linux there under that name.")
-	}
-	staging_bytes, staging_fits := guest_regions.kernel_staging_bytes(u64(kernel_size), guest_memory_bytes)
-	if !staging_fits {
-		system.log_fact(.Info, Object_Too_Large{bytes = u64(kernel_size), most = guest_memory_bytes - system.PAGE_SIZE, name = value_kinds.text_field(KERNEL_OBJECT, 16)})
-		refuse("The guest did not start: the kernel of the store linux is larger than the memory of the guest.")
-	}
-	staging := guest_memory_bytes - staging_bytes
-	kernel_count, kernel_read := object_read(&client, KERNEL_OBJECT, ram[staging:])
-	if !kernel_read {
-		refuse("The guest did not start: the store linux did not give the object kernel whole.")
+	// Load kernel, initial_archive, and optional extra kernel cmdline: prefer
+	// a MODUSLNX boot pack on Scratch_Disk when present, otherwise read from
+	// the private store `linux`.
+	kernel_count: u64
+	archive_count: u64
+	staging: u64
+	parsed: guest_os.Linux_Image
+	extra_cmdline_buf: [LINUX_EXTRA_CMDLINE_MAX]u8
+	extra_cmdline_len := 0
+	if guest_disk.has_pack {
+		kernel_size := guest_disk.pack.kernel_size
+		staging_bytes, staging_fits := guest_regions.kernel_staging_bytes(kernel_size, guest_memory_bytes)
+		if !staging_fits {
+			system.log_fact(.Info, Object_Too_Large{bytes = kernel_size, most = guest_memory_bytes - system.PAGE_SIZE, name = value_kinds.text_field(KERNEL_OBJECT, 16)})
+			refuse("The guest did not start: the packed Linux kernel is larger than the memory of the guest.")
+		}
+		staging = guest_memory_bytes - staging_bytes
+		if !guest_disk_read_bytes(&guest_disk, guest_disk.pack.kernel_offset, ram[staging:staging + kernel_size]) {
+			refuse("The guest did not start: reading the packed Linux kernel from the guest disk failed.")
+		}
+		kernel_count = kernel_size
+		kernel := ram[staging:][:kernel_count]
+		parse_refusal: guest_os.Linux_Boot_Refusal
+		parsed, parse_refusal = guest_os.linux_image_parse(kernel, guest_memory_bytes)
+		if parse_refusal == .None && parsed.load_end > staging {
+			parse_refusal = .Memory_Too_Small
+		}
+		if parse_refusal != .None {
+			system.log_fact(.Info, Kernel_Refused{refusal = u64(parse_refusal)})
+			refuse("The guest did not start: the packed kernel is not a kernel that the boot protocol of Linux loads.")
+		}
+		archive_size := guest_disk.pack.initrd_size
+		if archive_size > 0 {
+			archive_place, place_refusal := guest_os.linux_initial_archive_place(parsed, archive_size, staging)
+			if place_refusal != .None {
+				system.log_fact(.Info, Object_Too_Large{bytes = archive_size, most = staging - parsed.load_end, name = value_kinds.text_field(INITIAL_ARCHIVE_OBJECT, 16)})
+				refuse("The guest did not start: the packed initial archive does not fit the memory of the guest beside the kernel.")
+			}
+			if !guest_disk_read_bytes(&guest_disk, guest_disk.pack.initrd_offset, ram[archive_place:archive_place + archive_size]) {
+				refuse("The guest did not start: reading the packed initial archive from the guest disk failed.")
+			}
+			archive_count = archive_size
+		}
+		if guest_disk.pack.cmdline_size > 0 {
+			clen := min(int(guest_disk.pack.cmdline_size), LINUX_EXTRA_CMDLINE_MAX)
+			if guest_disk_read_bytes(&guest_disk, guest_disk.pack.cmdline_offset, extra_cmdline_buf[:clen]) {
+				// Trim trailing newlines/spaces.
+				for clen > 0 && (extra_cmdline_buf[clen - 1] == '\n' || extra_cmdline_buf[clen - 1] == '\r' || extra_cmdline_buf[clen - 1] == ' ' || extra_cmdline_buf[clen - 1] == 0) {
+					clen -= 1
+				}
+				extra_cmdline_len = clen
+			}
+		}
+	} else {
+		// The kernel goes to the top of the memory, below its page-aligned
+		// size, and loads below it; the archive goes below the copy.
+		kernel_size, size_status := storage.size(&client, storage.ROOT, KERNEL_OBJECT)
+		if size_status != .Ok || kernel_size <= 0 {
+			system.log_fact(.Info, Object_Missing{status = u64(size_status), name = value_kinds.text_field(KERNEL_OBJECT, 16)})
+			refuse("The guest did not start: the store linux holds no object kernel. Put a kernel of Linux there under that name.")
+		}
+		staging_bytes, staging_fits := guest_regions.kernel_staging_bytes(u64(kernel_size), guest_memory_bytes)
+		if !staging_fits {
+			system.log_fact(.Info, Object_Too_Large{bytes = u64(kernel_size), most = guest_memory_bytes - system.PAGE_SIZE, name = value_kinds.text_field(KERNEL_OBJECT, 16)})
+			refuse("The guest did not start: the kernel of the store linux is larger than the memory of the guest.")
+		}
+		staging = guest_memory_bytes - staging_bytes
+		kernel_read: bool
+		kernel_count, kernel_read = object_read(&client, KERNEL_OBJECT, ram[staging:])
+		if !kernel_read {
+			refuse("The guest did not start: the store linux did not give the object kernel whole.")
+		}
+		kernel := ram[staging:][:kernel_count]
+		parse_refusal: guest_os.Linux_Boot_Refusal
+		parsed, parse_refusal = guest_os.linux_image_parse(kernel, guest_memory_bytes)
+		if parse_refusal == .None && parsed.load_end > staging {
+			parse_refusal = .Memory_Too_Small
+		}
+		if parse_refusal != .None {
+			system.log_fact(.Info, Kernel_Refused{refusal = u64(parse_refusal)})
+			refuse("The guest did not start: the object kernel of the store linux is not a kernel that the boot protocol of Linux loads.")
+		}
+		archive_size, archive_status := storage.size(&client, storage.ROOT, INITIAL_ARCHIVE_OBJECT)
+		if archive_status != .Ok || archive_size <= 0 {
+			system.log_fact(.Info, Object_Missing{status = u64(archive_status), name = value_kinds.text_field(INITIAL_ARCHIVE_OBJECT, 16)})
+			refuse("The guest did not start: the store linux holds no object initial_archive. Put a cpio archive of the form newc there under that name.")
+		}
+		archive_place, place_refusal := guest_os.linux_initial_archive_place(parsed, u64(archive_size), staging)
+		if place_refusal != .None {
+			system.log_fact(.Info, Object_Too_Large{bytes = u64(archive_size), most = staging - parsed.load_end, name = value_kinds.text_field(INITIAL_ARCHIVE_OBJECT, 16)})
+			refuse("The guest did not start: the initial archive of the store linux does not fit the memory of the guest beside the kernel.")
+		}
+		archive_read: bool
+		archive_count, archive_read = object_read(&client, INITIAL_ARCHIVE_OBJECT, ram[archive_place:staging])
+		if !archive_read {
+			refuse("The guest did not start: the store linux did not give the object initial_archive whole.")
+		}
 	}
 	kernel := ram[staging:][:kernel_count]
-	parsed, parse_refusal := guest_os.linux_image_parse(kernel, guest_memory_bytes)
-	if parse_refusal == .None && parsed.load_end > staging {
-		parse_refusal = .Memory_Too_Small
+	archive: []u8
+	if archive_count > 0 {
+		archive_place, _ := guest_os.linux_initial_archive_place(parsed, archive_count, staging)
+		archive = ram[archive_place:][:archive_count]
 	}
-	if parse_refusal != .None {
-		system.log_fact(.Info, Kernel_Refused{refusal = u64(parse_refusal)})
-		refuse("The guest did not start: the object kernel of the store linux is not a kernel that the boot protocol of Linux loads.")
-	}
-	archive_size, archive_status := storage.size(&client, storage.ROOT, INITIAL_ARCHIVE_OBJECT)
-	if archive_status != .Ok || archive_size <= 0 {
-		system.log_fact(.Info, Object_Missing{status = u64(archive_status), name = value_kinds.text_field(INITIAL_ARCHIVE_OBJECT, 16)})
-		refuse("The guest did not start: the store linux holds no object initial_archive. Put a cpio archive of the form newc there under that name.")
-	}
-	archive_place, place_refusal := guest_os.linux_initial_archive_place(parsed, u64(archive_size), staging)
-	if place_refusal != .None {
-		system.log_fact(.Info, Object_Too_Large{bytes = u64(archive_size), most = staging - parsed.load_end, name = value_kinds.text_field(INITIAL_ARCHIVE_OBJECT, 16)})
-		refuse("The guest did not start: the initial archive of the store linux does not fit the memory of the guest beside the kernel.")
-	}
-	archive_count, archive_read := object_read(&client, INITIAL_ARCHIVE_OBJECT, ram[archive_place:staging])
-	if !archive_read {
-		refuse("The guest did not start: the store linux did not give the object initial_archive whole.")
-	}
-	archive := ram[archive_place:][:archive_count]
 
 	guest_memory := guest_os.Guest_Memory{ram}
 	guest_os.linux_machine_start(&machine, guest_memory, nil, nil)
 	machine.waits_for_input = true
 	_ = vt_bridge_init(&vt_bridge, guest_os.VIRTIO_CONSOLE_DEFAULT_COLUMNS, guest_os.VIRTIO_CONSOLE_DEFAULT_ROWS)
 	workstation_bus_configure_pic_lines(&machine)
+	if guest_disk.opened {
+		virtio_blk_init_backend(&workstation_bus.blk, guest_disk_virtio_backend(&guest_disk), false, "modus-linux-rootfs")
+	}
 	virtio_net_init(&workstation_bus.net)
 	base_places := guest_os.linux_machine_places()
 	all_places: [WORKSTATION_MAX_PLACES]guest_os.Machine_Device_Place
@@ -459,6 +543,23 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if boot_refusal != .None {
 		system.log_fact(.Info, Kernel_Refused{refusal = u64(boot_refusal)})
 		refuse("The guest did not start: the object kernel of the store linux is not a kernel that the boot protocol of Linux loads.")
+	}
+	// Append kernel boot parameters from the MODUSLNX pack (e.g. root=LABEL=modus-root
+	// rw init=/nix/store/.../init console=hvc0) directly onto the kernel command line
+	// (before any "--") so Linux and NixOS stage-1 parse them as kernel parameters.
+	if extra_cmdline_len > 0 {
+		if cmdline_mem, ok := guest_os.guest_memory_range(guest_memory, guest_os.LINUX_COMMAND_LINE_ADDRESS, guest_os.LINUX_COMMAND_LINE_BYTES_MOST); ok {
+			cur := 0
+			for cur < len(cmdline_mem) - 1 && cmdline_mem[cur] != 0 {
+				cur += 1
+			}
+			limit := min(u64(len(cmdline_mem) - 1), parsed.command_line_bytes_most)
+			if u64(cur) + 1 + u64(extra_cmdline_len) <= limit {
+				cmdline_mem[cur] = ' '
+				copy(cmdline_mem[cur + 1:cur + 1 + extra_cmdline_len], extra_cmdline_buf[:extra_cmdline_len])
+				cmdline_mem[cur + 1 + extra_cmdline_len] = 0
+			}
+		}
 	}
 	// Validate the store-backed image descriptor and build the budget-capped
 	// ACPI MADT table before clearing the staged kernel copy.

@@ -139,6 +139,10 @@ mmio_transport_read :: proc "contextless" (t: ^Mmio_Transport, features: u64, of
 		return t.interrupt_status
 	case u64(guest_os.Virtio_Register.Status):
 		return t.status
+	case 0x0B0, 0x0B4:
+		// VirtIO-MMIO v2 SHMLenLow / SHMLenHigh: ~0ULL reports no shared memory
+		// region so Linux virtio_gpu does not attempt to reserve GPA 0.
+		return 0xFFFF_FFFF
 	case u64(guest_os.Virtio_Register.Configuration_Generation):
 		return t.configuration_generation
 	}
@@ -379,10 +383,21 @@ mmio_chain_totals :: proc "contextless" (chain: []Mmio_Chain_Buffer) -> (readabl
 // VirtIO-Blk MMIO Device (VIRTIO_ID_BLOCK = 2)
 // ============================================================================
 
+VIRTIO_BLK_IO_CHUNK_BYTES :: 65536
+
+Virtio_Blk_Backend :: struct {
+	read_bytes:  proc "contextless" (user: rawptr, byte_offset: u64, out: []u8) -> bool,
+	write_bytes: proc "contextless" (user: rawptr, byte_offset: u64, data: []u8) -> bool,
+	flush:       proc "contextless" (user: rawptr) -> bool,
+	user:        rawptr,
+	size_bytes:  u64,
+}
+
 Linux_Virtio_Blk :: struct {
 	attached:        bool,
 	transport:       Mmio_Transport,
 	disk:            []u8,
+	backend:         Virtio_Blk_Backend,
 	read_only:       bool,
 	identifier:      [VIRTIO_BLK_ID_BYTES]u8,
 	requests:        u64,
@@ -390,6 +405,7 @@ Linux_Virtio_Blk :: struct {
 	writes_refused:  u64,
 	oob_refused:     u64,
 	chain:           [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
+	io_buf:          [VIRTIO_BLK_IO_CHUNK_BYTES]u8,
 }
 
 // virtio_blk_init attaches a read-only or read-write backing disk slice.
@@ -405,9 +421,26 @@ virtio_blk_init :: proc "contextless" (dev: ^Linux_Virtio_Blk, disk: []u8, read_
 	copy(dev.identifier[:], id)
 }
 
+// virtio_blk_init_backend attaches a streaming block-I/O backend (such as a
+// Modus block-ring DMA driver) without holding the disk image in RAM.
+virtio_blk_init_backend :: proc "contextless" (dev: ^Linux_Virtio_Blk, backend: Virtio_Blk_Backend, read_only: bool, id: string) {
+	if dev == nil {
+		return
+	}
+	dev^ = {}
+	mmio_transport_init(&dev.transport, VIRTIO_ID_BLOCK, 1)
+	dev.attached = backend.read_bytes != nil && backend.size_bytes >= VIRTIO_BLK_SECTOR_BYTES
+	dev.backend = backend
+	dev.read_only = read_only
+	copy(dev.identifier[:], id)
+}
+
 virtio_blk_capacity_sectors :: proc "contextless" (dev: ^Linux_Virtio_Blk) -> u64 {
 	if dev == nil || !dev.attached {
 		return 0
+	}
+	if dev.backend.read_bytes != nil {
+		return dev.backend.size_bytes / VIRTIO_BLK_SECTOR_BYTES
 	}
 	return u64(len(dev.disk)) / VIRTIO_BLK_SECTOR_BYTES
 }
@@ -477,6 +510,29 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 			if !blk_sector_range_valid(cap, sector, data_len) {
 				dev.oob_refused += 1
 				status = VIRTIO_BLK_S_IOERR
+			} else if dev.backend.read_bytes != nil {
+				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
+				done := u64(0)
+				io_ok := true
+				for done < data_len {
+					chunk := min(data_len - done, u64(VIRTIO_BLK_IO_CHUNK_BYTES))
+					if !dev.backend.read_bytes(dev.backend.user, byte_off + done, dev.io_buf[:chunk]) {
+						io_ok = false
+						break
+					}
+					w := mmio_chain_write_bytes(memory, chain, done, dev.io_buf[:chunk])
+					if u64(w) != chunk {
+						io_ok = false
+						break
+					}
+					done += chunk
+				}
+				if io_ok {
+					status = VIRTIO_BLK_S_OK
+					used_written = u32(data_len + 1)
+				} else {
+					status = VIRTIO_BLK_S_IOERR
+				}
 			} else {
 				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
 				w := mmio_chain_write_bytes(memory, chain, 0, dev.disk[byte_off:byte_off + data_len])
@@ -496,6 +552,20 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 			} else if !blk_sector_range_valid(cap, sector, data_len) {
 				dev.oob_refused += 1
 				status = VIRTIO_BLK_S_IOERR
+			} else if dev.backend.write_bytes != nil {
+				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
+				done := u64(0)
+				io_ok := true
+				for done < data_len {
+					chunk := min(data_len - done, u64(VIRTIO_BLK_IO_CHUNK_BYTES))
+					r := mmio_chain_read_bytes(memory, chain, VIRTIO_BLK_HEADER_BYTES + done, dev.io_buf[:chunk])
+					if u64(r) != chunk || !dev.backend.write_bytes(dev.backend.user, byte_off + done, dev.io_buf[:chunk]) {
+						io_ok = false
+						break
+					}
+					done += chunk
+				}
+				status = io_ok ? VIRTIO_BLK_S_OK : VIRTIO_BLK_S_IOERR
 			} else {
 				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
 				r := mmio_chain_read_bytes(memory, chain, VIRTIO_BLK_HEADER_BYTES, dev.disk[byte_off:byte_off + data_len])
@@ -504,7 +574,11 @@ virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: gu
 
 		case VIRTIO_BLK_T_FLUSH:
 			dev.flushes += 1
-			status = VIRTIO_BLK_S_OK
+			if dev.backend.flush != nil && !dev.backend.flush(dev.backend.user) {
+				status = VIRTIO_BLK_S_IOERR
+			} else {
+				status = VIRTIO_BLK_S_OK
+			}
 
 		case VIRTIO_BLK_T_GET_ID:
 			data_len := min(writable - 1, u64(VIRTIO_BLK_ID_BYTES))

@@ -95,7 +95,7 @@ guest_memory_follows_the_budget :: proc(t: ^testing.T) {
 	larger := guest_memory_pages_of(4 * least)
 	testing.expect(t, larger > GUEST_MEMORY_PAGES_LEAST && larger % 256 == 0, "a larger budget gives a larger guest in whole MiB")
 	testing.expect(t, larger + larger / 512 + 64 + PROCESS_RESERVE_PAGES <= 4 * least, "the guest and its table fit the budget")
-	testing.expect_value(t, guest_memory_pages_of(max(u64)), gb.MAX_GUEST_MEMORY_PAGES)
+	testing.expect_value(t, guest_memory_pages_of(max(u64)), min(gb.MAX_GUEST_MEMORY_PAGES, op.MEMORY_PAGE_LIMIT))
 	// This process and its guest process; guest memory comes from the plan row, not the floor.
 	testing.expect_value(t, MODULE_BUDGET, system.Stated_Budget{processes = 2, threads = 1})
 }

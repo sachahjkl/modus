@@ -1,0 +1,312 @@
+// Modus block-ring DMA client and MODUSLNX boot-pack loader for the Linux
+// workstation guest (src/md/features/linux_workstation_guest.md).
+//
+// Connects to the optional Scratch_Disk block service (granted on slot 11 when
+// root starts `linux` with `guest_disk = true`), streams arbitrary byte ranges
+// across 4 KiB DMA blocks with read-modify-write for unaligned 512-byte sector
+// writes, and parses the optional 72-byte MODUSLNX header at block 0 so a
+// single disk image can carry bzImage, initrd, kernel cmdline, and ext4 rootfs.
+#module linux_shell
+
+#import "modus:contract/block"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:system"
+
+GUEST_DISK_DMA_PAGES :: u64(64) // 256 KiB DMA transfer window (matches block REQUEST_BLOCKS_LIMIT).
+GUEST_DISK_DMA_BYTES :: GUEST_DISK_DMA_PAGES * block.BLOCK_SIZE
+
+MODUSLNX_MAGIC :: "MODUSLNX"
+MODUSLNX_HEADER_BYTES :: 72
+
+Linux_Boot_Pack :: struct {
+	kernel_offset:  u64,
+	kernel_size:    u64,
+	initrd_offset:  u64,
+	initrd_size:    u64,
+	cmdline_offset: u64,
+	cmdline_size:   u64,
+	rootfs_offset:  u64,
+	rootfs_size:    u64,
+}
+
+Linux_Guest_Disk :: struct {
+	opened:             bool,
+	has_pack:           bool,
+	blocks_ring:        ring.Ring,
+	service:            system.Handle,
+	dma_handle:         system.Handle,
+	dma_bytes:          []u8,
+	disk_blocks:        u64,
+	max_blocks_per_req: u64,
+	next_tag:           u32,
+	pack:               Linux_Boot_Pack,
+}
+
+// moduslnx_header_parse decodes and bounds-checks a 72-byte MODUSLNX boot-pack
+// header against total disk_bytes.
+moduslnx_header_parse :: proc "contextless" (header: []u8, disk_bytes: u64) -> (pack: Linux_Boot_Pack, ok: bool) {
+	if len(header) < MODUSLNX_HEADER_BYTES {
+		return {}, false
+	}
+	if string(header[:8]) != MODUSLNX_MAGIC {
+		return {}, false
+	}
+	pack = {
+		kernel_offset  = byte_order.read_u64_little_endian(header, 8),
+		kernel_size    = byte_order.read_u64_little_endian(header, 16),
+		initrd_offset  = byte_order.read_u64_little_endian(header, 24),
+		initrd_size    = byte_order.read_u64_little_endian(header, 32),
+		cmdline_offset = byte_order.read_u64_little_endian(header, 40),
+		cmdline_size   = byte_order.read_u64_little_endian(header, 48),
+		rootfs_offset  = byte_order.read_u64_little_endian(header, 56),
+		rootfs_size    = byte_order.read_u64_little_endian(header, 64),
+	}
+	span_ok :: proc "contextless" (off, sz, limit: u64) -> bool {
+		return off <= limit && sz <= limit - off
+	}
+	if pack.kernel_size == 0 || !span_ok(pack.kernel_offset, pack.kernel_size, disk_bytes) {
+		return {}, false
+	}
+	if !span_ok(pack.initrd_offset, pack.initrd_size, disk_bytes) {
+		return {}, false
+	}
+	if !span_ok(pack.cmdline_offset, pack.cmdline_size, disk_bytes) {
+		return {}, false
+	}
+	if !span_ok(pack.rootfs_offset, pack.rootfs_size, disk_bytes) {
+		return {}, false
+	}
+	return pack, true
+}
+
+@(private = "file")
+guest_disk_call :: proc "contextless" (disk: ^Linux_Guest_Disk, command: block.Command, values: [7]u64 = {}) -> (rec: ring.Record, ok: bool) {
+	if disk == nil || !disk.opened {
+		return {}, false
+	}
+	disk.next_tag += 1
+	tag := disk.next_tag
+	req := ring.Record{kind = u32(command), tag = tag, values = values}
+	for !system.send(&disk.blocks_ring.commands, req) {
+		wait := system.wait_begin()
+		system.wait_room(&wait, &disk.blocks_ring.commands)
+		system.wait_end(&wait)
+	}
+	for {
+		if ans, got := system.receive(&disk.blocks_ring.completions); got {
+			if ans.tag == tag {
+				return ans, ans.kind == u32(call_outcome.Call_Outcome.Succeeded)
+			}
+			continue
+		}
+		wait := system.wait_begin()
+		system.wait_records(&wait, &disk.blocks_ring.completions)
+		if !system.wait_spin(&wait) {
+			system.wait_end(&wait)
+		}
+	}
+}
+
+@(private = "file")
+guest_disk_transfer_blocks :: proc "contextless" (disk: ^Linux_Guest_Disk, command: block.Command, first_block, count: u64) -> bool {
+	if disk == nil || !disk.opened || count == 0 || count > disk.max_blocks_per_req || first_block > disk.disk_blocks || count > disk.disk_blocks - first_block {
+		return false
+	}
+	_, ok := guest_disk_call(disk, command, {0 = first_block, 1 = count, 2 = 0})
+	return ok
+}
+
+// guest_disk_read_bytes reads an arbitrary byte span from the block device
+// through the 256 KiB DMA transfer window.
+guest_disk_read_bytes :: proc "contextless" (disk: ^Linux_Guest_Disk, byte_offset: u64, out: []u8) -> bool {
+	if disk == nil || !disk.opened {
+		return false
+	}
+	disk_bytes := disk.disk_blocks * block.BLOCK_SIZE
+	total := u64(len(out))
+	if total == 0 {
+		return true
+	}
+	if byte_offset > disk_bytes || total > disk_bytes - byte_offset {
+		return false
+	}
+	done := u64(0)
+	for done < total {
+		cur := byte_offset + done
+		first_blk := cur / block.BLOCK_SIZE
+		in_blk := cur % block.BLOCK_SIZE
+		rem := total - done
+		need_blks := (in_blk + rem + block.BLOCK_SIZE - 1) / block.BLOCK_SIZE
+		blks := min(need_blks, disk.max_blocks_per_req)
+		if !guest_disk_transfer_blocks(disk, .Read, first_blk, blks) {
+			return false
+		}
+		avail := blks * block.BLOCK_SIZE - in_blk
+		take := min(rem, avail)
+		copy(out[done:done + take], disk.dma_bytes[in_blk:in_blk + take])
+		done += take
+	}
+	return true
+}
+
+// guest_disk_write_bytes writes an arbitrary byte span to the block device,
+// performing read-modify-write on unaligned leading/trailing 4 KiB blocks.
+guest_disk_write_bytes :: proc "contextless" (disk: ^Linux_Guest_Disk, byte_offset: u64, data: []u8) -> bool {
+	if disk == nil || !disk.opened {
+		return false
+	}
+	disk_bytes := disk.disk_blocks * block.BLOCK_SIZE
+	total := u64(len(data))
+	if total == 0 {
+		return true
+	}
+	if byte_offset > disk_bytes || total > disk_bytes - byte_offset {
+		return false
+	}
+	done := u64(0)
+	for done < total {
+		cur := byte_offset + done
+		first_blk := cur / block.BLOCK_SIZE
+		in_blk := cur % block.BLOCK_SIZE
+		rem := total - done
+		if in_blk != 0 || rem < block.BLOCK_SIZE {
+			take := min(rem, block.BLOCK_SIZE - in_blk)
+			if !guest_disk_transfer_blocks(disk, .Read, first_blk, 1) {
+				return false
+			}
+			copy(disk.dma_bytes[in_blk:in_blk + take], data[done:done + take])
+			if !guest_disk_transfer_blocks(disk, .Write, first_blk, 1) {
+				return false
+			}
+			done += take
+		} else {
+			full_blks := min(rem / block.BLOCK_SIZE, disk.max_blocks_per_req)
+			take := full_blks * block.BLOCK_SIZE
+			copy(disk.dma_bytes[:take], data[done:done + take])
+			if !guest_disk_transfer_blocks(disk, .Write, first_blk, full_blks) {
+				return false
+			}
+			done += take
+		}
+	}
+	return true
+}
+
+guest_disk_flush :: proc "contextless" (disk: ^Linux_Guest_Disk) -> bool {
+	if disk == nil || !disk.opened {
+		return false
+	}
+	_, ok := guest_disk_call(disk, .Flush)
+	return ok
+}
+
+// guest_disk_open opens the optional Scratch_Disk block ring granted on slot 11
+// and probes block 0 for a MODUSLNX boot-pack header.
+guest_disk_open :: proc "contextless" (disk: ^Linux_Guest_Disk, ctx: ^system.Context) -> bool {
+	if disk == nil || ctx == nil {
+		return false
+	}
+	disk^ = {}
+	ring_handle := ctx.handles[system.GRANT_DATAGRAM_RING]
+	if ring_handle == 0 {
+		return false
+	}
+	blocks_ring, ring_status := system.ring_open(ring_handle)
+	if ring_status != .Succeeded {
+		return false
+	}
+	dma_handle, mem_status := system.memory_create(GUEST_DISK_DMA_PAGES, 0, {.Contiguous})
+	if mem_status != .Succeeded {
+		return false
+	}
+	dma_addr, map_status := system.memory_map(dma_handle, {.Write})
+	if map_status != .Succeeded {
+		system.close(dma_handle)
+		return false
+	}
+	disk.opened = true
+	disk.blocks_ring = blocks_ring
+	disk.service = ctx.handles[system.GRANT_DEVICE_SERVICE]
+	disk.dma_handle = dma_handle
+	disk.dma_bytes = ([^]u8)(dma_addr)[:GUEST_DISK_DMA_BYTES]
+	disk.max_blocks_per_req = GUEST_DISK_DMA_PAGES
+
+	// Lend the contiguous DMA region to the block service through the block ring.
+	// Wait briefly if the block service is still mapping its side of the ring.
+	attach_handle: system.Handle
+	give_status := call_outcome.Call_Outcome.Argument_Refused
+	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; give_status != .Succeeded && system.time() < deadline; {
+		if attach_handle, give_status = system.give(ring_handle, dma_handle, {.Read, .Write}); give_status != .Succeeded {
+			system.sleep(system.time() + 1)
+		}
+	}
+	if give_status != .Succeeded {
+		disk.opened = false
+		return false
+	}
+	if _, ok := guest_disk_call(disk, .Attach, {0 = u64(attach_handle)}); !ok {
+		disk.opened = false
+		return false
+	}
+	info, info_ok := guest_disk_call(disk, .Info)
+	if !info_ok || info.values[0] == 0 {
+		disk.opened = false
+		return false
+	}
+	disk.disk_blocks = info.values[0]
+	if info.values[1] > 0 && info.values[1] < disk.max_blocks_per_req {
+		disk.max_blocks_per_req = info.values[1]
+	}
+
+	header: [MODUSLNX_HEADER_BYTES]u8
+	if guest_disk_read_bytes(disk, 0, header[:]) {
+		if pack, valid := moduslnx_header_parse(header[:], disk.disk_blocks * block.BLOCK_SIZE); valid {
+			disk.pack = pack
+			disk.has_pack = true
+		}
+	}
+	return true
+}
+
+@(private = "file")
+guest_disk_blk_read :: proc "contextless" (user: rawptr, byte_offset: u64, out: []u8) -> bool {
+	disk := (^Linux_Guest_Disk)(user)
+	if disk == nil || !disk.opened {
+		return false
+	}
+	base := disk.has_pack ? disk.pack.rootfs_offset : 0
+	return guest_disk_read_bytes(disk, base + byte_offset, out)
+}
+
+@(private = "file")
+guest_disk_blk_write :: proc "contextless" (user: rawptr, byte_offset: u64, data: []u8) -> bool {
+	disk := (^Linux_Guest_Disk)(user)
+	if disk == nil || !disk.opened {
+		return false
+	}
+	base := disk.has_pack ? disk.pack.rootfs_offset : 0
+	return guest_disk_write_bytes(disk, base + byte_offset, data)
+}
+
+@(private = "file")
+guest_disk_blk_flush :: proc "contextless" (user: rawptr) -> bool {
+	return guest_disk_flush((^Linux_Guest_Disk)(user))
+}
+
+// guest_disk_virtio_backend returns a Virtio_Blk_Backend targeting the rootfs
+// region of a MODUSLNX pack (or the full disk when no pack header is present).
+guest_disk_virtio_backend :: proc "contextless" (disk: ^Linux_Guest_Disk) -> Virtio_Blk_Backend {
+	if disk == nil || !disk.opened {
+		return {}
+	}
+	size := disk.has_pack ? disk.pack.rootfs_size : disk.disk_blocks * block.BLOCK_SIZE
+	return {
+		read_bytes  = guest_disk_blk_read,
+		write_bytes = guest_disk_blk_write,
+		flush       = guest_disk_blk_flush,
+		user        = disk,
+		size_bytes  = size,
+	}
+}

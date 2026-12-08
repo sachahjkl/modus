@@ -159,7 +159,44 @@ workstation_bus_handle_exit :: proc "contextless" (
 	registers: ^op.Guest_Registers,
 	exit: guest_os.Machine_Exit,
 ) -> (handled: bool, step: guest_os.Machine_Step) {
-	if bus == nil || machine == nil || registers == nil || exit.kind != .Memory {
+	if bus == nil || machine == nil || registers == nil {
+		return false, .Continue
+	}
+	// Present an AuthenticAMD x86-64-v2 CPUID profile so glibc 2.44+ (which
+	// requires a recognized vendor in cpu-features.c to populate x86_isa_level)
+	// and Chromium run natively inside Modus's AMD SVM guest without XSAVE/AVX.
+	if exit.kind == .Cpuid {
+		leaf := u32(registers.rax)
+		AMD_EBX :: u32(0x6874_7541) // "Auth"
+		AMD_EDX :: u32(0x6974_6E65) // "enti"
+		AMD_ECX :: u32(0x444D_4163) // "cAMD"
+		switch leaf {
+		case 0:
+			registers.rax = 7
+			registers.rbx = u64(AMD_EBX)
+			registers.rcx = u64(AMD_ECX)
+			registers.rdx = u64(AMD_EDX)
+			registers.rip = exit.next
+			return true, .Continue
+		case 1:
+			a, b, c, d := guest_os.linux_cpuid(1, u32(registers.rcx))
+			c |= 0x0018_0200 // SSSE3 (bit 9), SSE4.1 (bit 19), SSE4.2 (bit 20).
+			registers.rax = u64(a)
+			registers.rbx = u64(b)
+			registers.rcx = u64(c)
+			registers.rdx = u64(d)
+			registers.rip = exit.next
+			return true, .Continue
+		case 0x8000_0000:
+			registers.rax = 0x8000_0008
+			registers.rbx = u64(AMD_EBX)
+			registers.rcx = u64(AMD_ECX)
+			registers.rdx = u64(AMD_EDX)
+			registers.rip = exit.next
+			return true, .Continue
+		}
+	}
+	if exit.kind != .Memory {
 		return false, .Continue
 	}
 	address := exit.a
