@@ -460,24 +460,19 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	out_str("modustool: === Phase A: Stage 0 -> Stage 5 (hex0..cc_amd64 + Modus hex0.module) ===\n")
 	if !verify_stage0_to_stage5(arena, tc, WORK_BOOTSTRAP_DIR) do return EXIT_FAILURE
 
-	out_str("modustool: === Phase B: Stage 6 -> Stage 7 (clang vs chibicc Formula v0.4.0 + self-host fixed point) ===\n")
+	out_str("modustool: === Phase B: Stage 6 -> Stage 7 (Zero-C Trusting-Trust Formula seed + self-host fixed point) ===\n")
 	t_fm := os.monotonic_nanoseconds()
-	clang_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "formula_clang")
-	chibicc_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "formula_chibicc")
-	clang_formula, cl_ok := build_formula_stage0(arena, tc, clang_dir, false)
-	if !cl_ok do return EXIT_FAILURE
-	chibicc_formula, ch_ok := build_formula_stage0(arena, tc, chibicc_dir, true)
-	if !ch_ok do return EXIT_FAILURE
-
-	h_s0_cl, sz_s0_cl, _ := file_blake3_full(arena, clang_formula)
-	h_s0_ch, sz_s0_ch, _ := file_blake3_full(arena, chibicc_formula)
-	out_fmt(arena, "  [Stage 6] Formula stage0 (clang)   : {:>7} B  blake3={}...\n", sz_s0_cl, h_s0_cl[:16])
-	out_fmt(arena, "  [Stage 6] Formula stage0 (chibicc) : {:>7} B  blake3={}...\n", sz_s0_ch, h_s0_ch[:16])
-
-	// Formula v0.4.0 self-hosting fixed point: stage0 -> stage1 -> stage2 == stage3!
 	sh_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "formula_selfhost")
 	if os.make_directory_all(sh_dir) != .None do return EXIT_FAILURE
-	src_build_fm, _ := join_path(arena, tc.formula_source, "src/build.fm")
+	cwd_sh_b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&cwd_sh_b, "OUT=\"$(pwd)/")
+	_ = sb_append_str(&cwd_sh_b, sh_dir)
+	_ = sb_append_str(&cwd_sh_b, "\" && cd \"")
+	_ = sb_append_str(&cwd_sh_b, tc.formula_source)
+	_ = sb_append_str(&cwd_sh_b, "\" && sh bootstrap/seed/linux/bootstrap.sh \"$OUT\"")
+	seed_args := [2]string{"-c", strings.to_string(&cwd_sh_b)}
+	if !run_stage_tool(arena, "sh", seed_args[:], "Formula zero-C seed -> stage1") do return EXIT_FAILURE
+
 	src_driver_dir, _ := join_path(arena, tc.formula_source, "src/driver")
 	fm_lib_dir, _ := join_path(arena, tc.formula_source, "library")
 	fm_lib_coll_b := strings.builder_make(0, memory.arena_allocator(arena))
@@ -486,30 +481,32 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	fm_lib_coll := strings.to_string(&fm_lib_coll_b)
 
 	stage1_bin, _ := join_path(arena, sh_dir, "stage1")
-	stage2_bin, _ := join_path(arena, sh_dir, "stage2_release")
+	stage2_bin, _ := join_path(arena, sh_dir, "stage2")
 	stage3_bin, _ := join_path(arena, sh_dir, "stage3_release")
+	stage4_bin, _ := join_path(arena, sh_dir, "stage4_release")
 
-	s1_args := [6]string{"--collection", fm_lib_coll, "--out", sh_dir, "build", src_build_fm}
-	if !run_stage_tool(arena, clang_formula, s1_args[:], "Formula stage0 -> stage1") do return EXIT_FAILURE
-	s2_args := [7]string{"--collection", fm_lib_coll, "--release", "build", src_driver_dir, "-o", stage2_bin}
-	if !run_stage_tool(arena, stage1_bin, s2_args[:], "Formula stage1 -> stage2_release") do return EXIT_FAILURE
+	s2_args := [8]string{"--threads", "1", "--collection", fm_lib_coll, "build", src_driver_dir, "-o", stage2_bin}
+	if !run_stage_tool(arena, stage1_bin, s2_args[:], "Formula stage1 -> stage2") do return EXIT_FAILURE
 	s3_args := [7]string{"--collection", fm_lib_coll, "--release", "build", src_driver_dir, "-o", stage3_bin}
 	if !run_stage_tool(arena, stage2_bin, s3_args[:], "Formula stage2 -> stage3_release") do return EXIT_FAILURE
+	s4_args := [7]string{"--collection", fm_lib_coll, "--release", "build", src_driver_dir, "-o", stage4_bin}
+	if !run_stage_tool(arena, stage3_bin, s4_args[:], "Formula stage3 -> stage4_release") do return EXIT_FAILURE
 
-	h_s2, sz_s2, ok_s2 := file_blake3_full(arena, stage2_bin)
+	h_s1, sz_s1, _ := file_blake3_full(arena, stage1_bin)
 	h_s3, sz_s3, ok_s3 := file_blake3_full(arena, stage3_bin)
-	if !ok_s2 || !ok_s3 || h_s2 != h_s3 || sz_s2 != sz_s3 {
-		err_str("modustool: [BOOTSTRAP FAIL] Formula stage2_release != stage3_release\n")
+	h_s4, sz_s4, ok_s4 := file_blake3_full(arena, stage4_bin)
+	if !ok_s3 || !ok_s4 || h_s3 != h_s4 || sz_s3 != sz_s4 {
+		err_str("modustool: [BOOTSTRAP FAIL] Formula stage3_release != stage4_release\n")
 		return EXIT_FAILURE
 	}
-	out_fmt(arena, "  [Stage 6] Formula stage2 == stage3 : {:>7} B  blake3={} (FIXED POINT)\n", sz_s2, h_s2)
+	out_fmt(arena, "  [Stage 6] Formula stage1 (zero-C)  : {:>7} B  blake3={}...\n", sz_s1, h_s1[:16])
+	out_fmt(arena, "  [Stage 6] Formula stage3 == stage4 : {:>7} B  blake3={} (FIXED POINT)\n", sz_s3, h_s3)
 
-	// Compile Modus targets with BOTH `stage0_clang` and `stage0_chibicc` and prove byte-for-byte BLAKE3 identity!
+	// Compile Modus targets with BOTH `tc.formula_bin` and zero-C bootstrapped `stage3_release` and prove byte-for-byte BLAKE3 identity!
 	tc_clang := tc
-	tc_clang.formula_bin = clang_formula
 	tc_clang.formula_library = fm_lib_dir
 	tc_chibicc := tc
-	tc_chibicc.formula_bin = chibicc_formula
+	tc_chibicc.formula_bin = stage3_bin
 	tc_chibicc.formula_library = fm_lib_dir
 
 	cl_kern_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_clang/kernel")
@@ -594,7 +591,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	out_str("modustool: === Phase C: Pure-Formula Lex & Content-Addressed Lex Object Cache ===\n")
 	lib_hash := compute_library_tree_hash(arena)
-	if !verify_lex_and_cache(arena, tc_chibicc, WORK_BOOTSTRAP_DIR, lib_hash, h_s0_ch) do return EXIT_FAILURE
+	if !verify_lex_and_cache(arena, tc_chibicc, WORK_BOOTSTRAP_DIR, lib_hash, h_s3) do return EXIT_FAILURE
 
 	out_str("modustool: === Phase D: Live Headless QEMU/OVMF Boot of chibicc-Formula Modus Image ===\n")
 	efi_bytes, eok := read_file_bytes(arena, b_ch.efi_path)
