@@ -2,7 +2,7 @@
 #+build !modus
 #module hardware_keys
 
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/byte_order"
@@ -15,11 +15,11 @@ test_challenge_bytes :: proc(seed: u8) -> [HARDWARE_KEY_CHALLENGE_SIZE]u8 {
 }
 
 @(private = "file")
-test_keypair :: proc(seed_byte: u8) -> (priv: crypto.Ed25519_Seed, pub: [HARDWARE_KEY_PUBLIC_KEY_SIZE]u8) {
+test_keypair :: proc(seed_byte: u8) -> (priv: ed25519.Seed, pub: [HARDWARE_KEY_PUBLIC_KEY_SIZE]u8) {
 	for index in 0 ..< len(priv) {
 		priv[index] = seed_byte + u8(index * 19 + 11)
 	}
-	pub = crypto.ed25519_public_key(priv)
+	pub = ed25519.public_key(priv)
 	return priv, pub
 }
 
@@ -30,12 +30,12 @@ ed25519_verify_callback :: proc "contextless" (
 	signature: [HARDWARE_KEY_SIGNATURE_SIZE]u8,
 	_: rawptr,
 ) -> bool {
-	return crypto.ed25519_verify(pub_key, message, signature)
+	return ed25519.verify(pub_key, message, signature)
 }
 
 @(private = "file")
 make_signed_assertion :: proc(
-	priv: crypto.Ed25519_Seed,
+	priv: ed25519.Seed,
 	pub: [HARDWARE_KEY_PUBLIC_KEY_SIZE]u8,
 	protocol: Hardware_Key_Protocol,
 	purpose: Hardware_Key_Purpose,
@@ -58,7 +58,7 @@ make_signed_assertion :: proc(
 	signing_buf: [HARDWARE_KEY_SIGNING_LIMIT]u8
 	written, build_ref := hardware_key_signing_bytes(&assertion, &signing_buf)
 	assert(build_ref == .None && written > len(HARDWARE_KEY_DOMAIN))
-	assertion.signature = crypto.ed25519_sign(priv, signing_buf[:written])
+	assertion.signature = ed25519.sign(priv, signing_buf[:written])
 	return assertion
 }
 

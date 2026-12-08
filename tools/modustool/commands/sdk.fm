@@ -16,6 +16,7 @@
 
 #import "std:collections"
 #import "std:crypto"
+#import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
@@ -32,7 +33,7 @@ Debug_Object_Info :: struct {
 	procedure_count: u32,
 	file_count:      u32,
 	string_size:     u32,
-	module_hash:     crypto.Digest_256,
+	module_hash:     blake3.Digest,
 }
 
 Outside_Build_Result :: struct {
@@ -44,7 +45,7 @@ Outside_Build_Result :: struct {
 	debug_bytes:  int,
 	proc_count:   u32,
 	file_count:   u32,
-	module_hash:  crypto.Digest_256,
+	module_hash:  blake3.Digest,
 	elapsed_ns:   i64,
 	error_text:   string,
 }
@@ -53,7 +54,7 @@ Outside_Build_Result :: struct {
 // expected module BLAKE3 hash.
 validate_debug_object_v2 :: proc(
 	data: []u8,
-	expected_module_hash: ^crypto.Digest_256 = nil,
+	expected_module_hash: ^blake3.Digest = nil,
 ) -> (info: Debug_Object_Info, err: string) {
 	if len(data) < DEBUG_OBJECT_HEADER_SIZE do return {}, "debug object truncated before 88-byte header"
 	if string(data[0:8]) != DEBUG_OBJECT_MAGIC do return {}, "debug object has wrong magic (expected DEBUGOBJ)"
@@ -144,7 +145,7 @@ Debug_Proc_Record :: struct {
 
 Debug_File_Record :: struct {
 	rel_path: string,
-	hash:     crypto.Digest_256,
+	hash:     blake3.Digest,
 }
 
 @(private = "file")
@@ -184,8 +185,8 @@ collect_outside_source_files :: proc(
 		} else if is_non_test_fm(name) {
 			mark := memory.arena_mark(arena)
 			bytes, rok := read_file_bytes(arena, full)
-			digest: crypto.Digest_256
-			if rok do digest = crypto.blake3_hash(bytes)
+			digest: blake3.Digest
+			if rok do digest = blake3.hash(bytes)
 			memory.arena_reset(arena, mark)
 			if rok {
 				cl_rel, _ := memory.arena_clone_string(arena, rel)
@@ -212,7 +213,7 @@ sort_debug_procs :: proc(procs: []Debug_Proc_Record) {
 // procedure ranges (emitted during Formula compile) and hashed source files.
 encode_debug_object_v2 :: proc(
 	arena: ^memory.Arena,
-	module_hash: crypto.Digest_256,
+	module_hash: blake3.Digest,
 	procs_in: []Debug_Proc_Record,
 	files: []Debug_File_Record,
 ) -> (bytes: []u8, ok: bool) {
@@ -525,7 +526,7 @@ build_outside_module :: proc(
 			}
 			dep_ptr := (^Module_Compile_Result)(raw_data(slot_bytes))
 			dep_ptr.ok = true
-			dep_ptr.hash = crypto.blake3_hash(imp_bytes)
+			dep_ptr.hash = blake3.hash(imp_bytes)
 			dep_ptr.exports = scan_module_exports(arena, imp_src_dir)
 			_ = collections.append(&dep_results, dep_ptr)
 		}
@@ -603,7 +604,7 @@ build_outside_module :: proc(
 		res.error_text = "emitted outside .module failed Modus v9 validation"
 		return res
 	}
-	mod_hash := crypto.blake3_hash(mod_bytes)
+	mod_hash := blake3.hash(mod_bytes)
 
 	// Read procedure table and hash all `.fm` source files in `module_dir` for `.debug` (DEBUGOBJ v2).
 	procs_path_b := strings.builder_make(0, memory.arena_allocator(arena))

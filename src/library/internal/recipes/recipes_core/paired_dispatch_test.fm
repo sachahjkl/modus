@@ -2,7 +2,7 @@
 #module recipes_core
 
 _rt :: #import "base:runtime"
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/call_outcome"
@@ -13,11 +13,11 @@ pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/tree_hash"
 
 @(private = "file")
-pd_keypair :: proc "contextless" (seed_byte: u8) -> (seed: crypto.Ed25519_Seed, pub: [machine_mesh.PUBLIC_KEY_SIZE]u8) {
+pd_keypair :: proc "contextless" (seed_byte: u8) -> (seed: ed25519.Seed, pub: [machine_mesh.PUBLIC_KEY_SIZE]u8) {
 	for idx in 0 ..< len(seed) {
 		seed[idx] = seed_byte + u8(idx * 17 + 9)
 	}
-	pub = crypto.ed25519_public_key(seed)
+	pub = ed25519.public_key(seed)
 	return seed, pub
 }
 
@@ -28,7 +28,7 @@ pd_verify_ed25519 :: proc "contextless" (
 	signature: [object_cache.SIGNATURE_SIZE]u8,
 	_: rawptr,
 ) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 @(private = "file")
@@ -36,7 +36,7 @@ pd_sign_record :: proc "contextless" (
 	recipe_hash: blake3.Hash,
 	output_hash: blake3.Hash,
 	output_kind: object_cache.Cache_Object_Kind,
-	seed: crypto.Ed25519_Seed,
+	seed: ed25519.Seed,
 	pub: [object_cache.PUBLIC_KEY_SIZE]u8,
 ) -> object_cache.Realisation_Record {
 	record := object_cache.Realisation_Record{
@@ -46,7 +46,7 @@ pd_sign_record :: proc "contextless" (
 		signer_public_key = pub,
 	}
 	sign_bytes, _ := object_cache.realisation_signing_bytes(&record)
-	record.signature = crypto.ed25519_sign(seed, sign_bytes[:])
+	record.signature = ed25519.sign(seed, sign_bytes[:])
 	return record
 }
 
@@ -87,9 +87,9 @@ Mock_Peer_Mode :: enum u8 {
 Mock_Mesh :: struct {
 	peer_ids:       [4][machine_mesh.PUBLIC_KEY_SIZE]u8,
 	peer_modes:     [4]Mock_Peer_Mode,
-	trusted_priv:   crypto.Ed25519_Seed,
+	trusted_priv:   ed25519.Seed,
 	trusted_pub:    [object_cache.PUBLIC_KEY_SIZE]u8,
-	untrusted_priv: crypto.Ed25519_Seed,
+	untrusted_priv: ed25519.Seed,
 	untrusted_pub:  [object_cache.PUBLIC_KEY_SIZE]u8,
 	local_tag:      string,
 	remote_calls:   int,

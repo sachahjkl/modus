@@ -2,7 +2,7 @@
 #+build !modus
 #module machine_wire
 
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:memory"
 #import "std:os"
 #import "std:testing"
@@ -16,17 +16,17 @@
 // ---- Helpers of the outbound side ----
 
 @(private = "file")
-client_key_pair :: proc(seed_byte: u8) -> (private_key: crypto.Ed25519_Seed, public_key: [32]u8) {
+client_key_pair :: proc(seed_byte: u8) -> (private_key: ed25519.Seed, public_key: [32]u8) {
 	for index in 0 ..< len(private_key) {
 		private_key[index] = seed_byte + u8(index * 11 + 3)
 	}
-	public_key = crypto.ed25519_public_key(private_key)
+	public_key = ed25519.public_key(private_key)
 	return private_key, public_key
 }
 
 @(private = "file")
 client_verify :: proc "contextless" (public_key: [32]u8, message: []u8, signature: [64]u8, _: rawptr) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 @(private = "file")

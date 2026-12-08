@@ -2,17 +2,17 @@
 #+build !modus
 #module object_cache
 
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/byte_order"
 
 @(private = "file")
-pointer_key :: proc() -> (seed: crypto.Ed25519_Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
+pointer_key :: proc() -> (seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
 	for index in 0 ..< len(seed) {
 		seed[index] = u8(index * 3 + 1)
 	}
-	public_bytes = crypto.ed25519_public_key(seed)
+	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
 
@@ -23,7 +23,7 @@ pointer_signed :: proc(name: string, number: u64) -> Release_Pointer {
 	assert(refusal == .None)
 	signing_bytes, ok := release_pointer_signing_bytes(&pointer)
 	assert(ok)
-	pointer.signature = crypto.ed25519_sign(seed, signing_bytes[:])
+	pointer.signature = ed25519.sign(seed, signing_bytes[:])
 	return pointer
 }
 
@@ -128,7 +128,7 @@ release_pointer_signature_binds_each_field :: proc(t: ^testing.T) {
 		if !ok {
 			return false
 		}
-		return crypto.ed25519_verify(public_bytes, signing_bytes[:], pointer.signature)
+		return ed25519.verify(public_bytes, signing_bytes[:], pointer.signature)
 	}
 	testing.expect(t, verify(&pointer, public_bytes))
 	changed := pointer

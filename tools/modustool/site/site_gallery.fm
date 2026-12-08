@@ -10,7 +10,7 @@
 
 #import "build"
 #import "checks"
-#import "std:media/image"
+#import "std:media/image/png"
 #import "std:strings"
 #import "foundation"
 #import "modus:contract/reference_screen"
@@ -492,7 +492,7 @@ site_thumbnail_pixels :: proc(pixels: []u8, width, height, channels: int) -> (th
 // rt.png_decode, halves via site_thumbnail_pixels, and encodes via
 // rt.png_encode.
 site_thumbnail_encode :: proc(data: []u8) -> (file: []u8, ok: bool) {
-	header, hdr_err := image.png_decode_header(data)
+	header, hdr_err := png.decode_header(data)
 	if hdr_err != .None || header.bit_depth != 8 {
 		return nil, false
 	}

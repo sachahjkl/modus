@@ -3,28 +3,28 @@
 #module object_cache
 
 _rt :: #import "base:runtime"
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:memory"
 #import "std:testing"
 #import "modus:contract/blake3"
 
 @(private = "file")
-browser_keypair :: proc(seed_byte: u8) -> (seed: crypto.Ed25519_Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
+browser_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
 	for index in 0 ..< len(seed) {
 		seed[index] = seed_byte + u8(index * 3)
 	}
-	public_bytes = crypto.ed25519_public_key(seed)
+	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
 
 @(private = "file")
 browser_ed25519_verify :: proc "contextless" (public_key: [PUBLIC_KEY_SIZE]u8, message: []u8, signature: [SIGNATURE_SIZE]u8, _: rawptr) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 // The wire bytes of a realisation of recipe_hash, signed by private_key.
 @(private = "file")
-browser_signed_realisation :: proc(recipe_hash: blake3.Hash, seed: crypto.Ed25519_Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) -> [REALISATION_WIRE_SIZE]u8 {
+browser_signed_realisation :: proc(recipe_hash: blake3.Hash, seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) -> [REALISATION_WIRE_SIZE]u8 {
 	payload := "the output of the recipe"
 	record := Realisation_Record{
 		recipe_hash       = recipe_hash,
@@ -34,7 +34,7 @@ browser_signed_realisation :: proc(recipe_hash: blake3.Hash, seed: crypto.Ed2551
 	}
 	signing_bytes, ok := realisation_signing_bytes(&record)
 	assert(ok)
-	record.signature = crypto.ed25519_sign(seed, signing_bytes[:])
+	record.signature = ed25519.sign(seed, signing_bytes[:])
 	wire: [REALISATION_WIRE_SIZE]u8
 	written, refusal := encode_realisation_record(&record, wire[:])
 	assert(written == REALISATION_WIRE_SIZE && refusal == .None)

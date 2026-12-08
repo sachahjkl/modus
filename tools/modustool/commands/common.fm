@@ -5,7 +5,7 @@
 
 #import "base:intrinsics"
 #import "std:collections"
-#import "std:crypto"
+#import "std:hash/blake3"
 #import "std:format"
 #import "std:sys/linux"
 #import "std:memory"
@@ -139,7 +139,7 @@ format_duration_ms :: proc(arena: ^memory.Arena, elapsed_ns: i64) -> string {
 }
 
 // Formats a 32-byte BLAKE3 digest into 64 lowercase hexadecimal ASCII characters.
-blake3_hex :: proc(arena: ^memory.Arena, digest: crypto.Digest_256) -> (hex: string, ok: bool) {
+blake3_hex :: proc(arena: ^memory.Arena, digest: blake3.Digest) -> (hex: string, ok: bool) {
 	alphabet := "0123456789abcdef"
 	buf, alloc_ok := memory.arena_allocate_bytes(arena, 64, 1)
 	if !alloc_ok do return "", false
@@ -153,7 +153,7 @@ blake3_hex :: proc(arena: ^memory.Arena, digest: crypto.Digest_256) -> (hex: str
 
 // Returns the first 16 hex characters of a BLAKE3 digest for concise logs.
 blake3_short_hex :: proc(arena: ^memory.Arena, data: []u8) -> string {
-	digest := crypto.blake3_hash(data)
+	digest := blake3.hash(data)
 	full, ok := blake3_hex(arena, digest)
 	if !ok || len(full) < 16 do return "0000000000000000"
 	return full[:16]

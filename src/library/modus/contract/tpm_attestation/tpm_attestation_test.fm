@@ -2,7 +2,9 @@
 #+build !modus
 #module tpm_attestation
 
-#import "std:crypto"
+#import "std:crypto/aes"
+#import "std:crypto/hmac"
+#import "std:crypto/sha256"
 #import "std:testing"
 #import "modus:contract/byte_order"
 
@@ -34,7 +36,7 @@ fill_bytes :: proc(buf: []u8, v: u8) {
 sha256_and_hmac_match_standard_vectors :: proc(t: ^testing.T) {
 	// Empty input FIPS 180-4 SHA-256 vector.
 	empty_got := sha256_sum(nil)
-	empty_ref := crypto.sha256_hash_bytes(nil)
+	empty_ref := sha256.hash_bytes(nil)
 	testing.expect_value(t, empty_got, Digest(empty_ref))
 
 	// Exact block boundary (64 bytes), 55 bytes, 56 bytes, 128 bytes, and streaming chunks.
@@ -45,7 +47,7 @@ sha256_and_hmac_match_standard_vectors :: proc(t: ^testing.T) {
 			buf[i] = u8((i * 37 + 11) & 0xFF)
 		}
 		got := sha256_sum(buf[:n])
-		ref := crypto.sha256_hash_bytes(buf[:n])
+		ref := sha256.hash_bytes(buf[:n])
 		testing.expect_value(t, got, Digest(ref))
 
 		// Streaming 7-byte chunks must match single-shot.
@@ -64,7 +66,7 @@ sha256_and_hmac_match_standard_vectors :: proc(t: ^testing.T) {
 	key_short := transmute([]u8)string("Jefe")
 	msg_short := transmute([]u8)string("what do ya want for nothing?")
 	mac_got := hmac_sha256(key_short, msg_short)
-	mac_ref := crypto.hmac_sha256(key_short, msg_short)
+	mac_ref := hmac.mac(key_short, msg_short)
 	testing.expect_value(t, mac_got, Digest(mac_ref))
 
 	key_long: [131]u8
@@ -72,7 +74,7 @@ sha256_and_hmac_match_standard_vectors :: proc(t: ^testing.T) {
 		key_long[i] = 0xAA
 	}
 	mac_long_got := hmac_sha256(key_long[:], msg_short)
-	mac_long_ref := crypto.hmac_sha256(key_long[:], msg_short)
+	mac_long_ref := hmac.mac(key_long[:], msg_short)
 	testing.expect_value(t, mac_long_got, Digest(mac_long_ref))
 }
 
@@ -96,8 +98,8 @@ aes128_and_cfb_match_fips197_and_sp800_38a :: proc(t: ^testing.T) {
 	testing.expect_value(t, got, expected)
 
 	// Cross-check against formula:crypto AES-128 block encryption.
-	sched := crypto.aes128_expand_key(crypto.Key_128(key))
-	ref_out := crypto.aes128_encrypt_block(&sched, plain)
+	sched := aes.expand_key_128(aes.Key_128(key))
+	ref_out := aes.encrypt_block_128(&sched, plain)
 	testing.expect_value(t, got, ref_out)
 
 	// NIST SP 800-38A F.3.13 CFB128-AES128.Encrypt first 32 bytes.

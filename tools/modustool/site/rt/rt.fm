@@ -4,10 +4,11 @@
 
 #import "base:intrinsics"
 #import "std:collections"
-#import "std:crypto"
+#import "std:hash/blake3"
 encoding :: #import "std:encoding/base"
 #import "std:format"
 #import "std:media/image"
+#import "std:media/image/png"
 #import "std:encoding/json"
 #import "std:sys/linux"
 #import "std:math"
@@ -823,18 +824,18 @@ err_str :: proc(text: string) {
 // ============================================================================
 
 png_decode :: proc(data: []u8) -> (img: image.Image, ok: bool) {
-	decoded, err := image.png_decode(site_arena, data)
+	decoded, err := png.decode(data, site_alloc())
 	return decoded, err == .None
 }
 
 png_encode :: proc(width, height: int, rgba_pixels: []u8) -> (bytes: []u8, ok: bool) {
 	img := image.Image{width = width, height = height, pixels = rgba_pixels}
-	encoded, err := image.png_encode(site_arena, img)
+	encoded, err := png.encode(img, site_alloc())
 	return encoded, err == .None
 }
 
 png_dimensions :: proc(data: []u8) -> (width, height: int, ok: bool) {
-	hdr, err := image.png_decode_header(data)
+	hdr, err := png.decode_header(data)
 	if err != .None do return 0, 0, false
 	return hdr.width, hdr.height, true
 }
@@ -852,7 +853,7 @@ base64_decode :: proc(text: string) -> ([]u8, bool) {
 }
 
 blake3_hex :: proc(data: []u8) -> string {
-	digest := crypto.blake3_hash(data)
+	digest := blake3.hash(data)
 	alphabet :: "0123456789abcdef"
 	buf := alloc_bytes(64, 1)
 	for i in 0 ..< 32 {

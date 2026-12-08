@@ -5,7 +5,7 @@
 // asks for the rows of its table of the uses.
 #module site
 
-#import "std:media/image"
+#import "std:media/image/png"
 #import "resources"
 #import "rt"
 
@@ -18,7 +18,7 @@
 // compiler. Only 8 bits a channel: the pictures of the repository have no
 // other depth.
 site_png_compress :: proc(data: []u8) -> (compressed: []u8, ok: bool) {
-	header, hdr_err := image.png_decode_header(data)
+	header, hdr_err := png.decode_header(data)
 	if hdr_err != .None || header.bit_depth != 8 {
 		return nil, false
 	}

@@ -2,7 +2,7 @@
 #+build !modus
 #module object_cache
 
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/byte_order"
@@ -16,11 +16,11 @@ closure_test_hash :: proc(tag: u8) -> blake3.Hash {
 }
 
 @(private = "file")
-closure_test_keypair :: proc(seed_byte: u8) -> (seed: crypto.Ed25519_Seed, pub: [PUBLIC_KEY_SIZE]u8) {
+closure_test_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, pub: [PUBLIC_KEY_SIZE]u8) {
 	for i in 0 ..< len(seed) {
 		seed[i] = seed_byte + u8(i * 13)
 	}
-	pub = crypto.ed25519_public_key(seed)
+	pub = ed25519.public_key(seed)
 	return seed, pub
 }
 
@@ -31,7 +31,7 @@ closure_test_verify_ed25519 :: proc "contextless" (
 	signature: [SIGNATURE_SIZE]u8,
 	_: rawptr,
 ) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 @(private = "file")
@@ -211,7 +211,7 @@ closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals
 	}
 	sign_bytes, sign_ok := realisation_signing_bytes(&real)
 	testing.expect(t, sign_ok)
-	real.signature = crypto.ed25519_sign(priv, sign_bytes[:])
+	real.signature = ed25519.sign(priv, sign_bytes[:])
 
 	// Assemble complete bottom-up closure stream in memory: [leaf, sub_tree, root_tree] + realisation.
 	stream: Stream_Buffer

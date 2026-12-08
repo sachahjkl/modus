@@ -28,7 +28,7 @@
 
 #import "std:collections"
 #import "std:format"
-#import "std:media/image"
+#import "std:media/image/png"
 #import "std:strings"
 #import "foundation"
 #import "modus:mark"
@@ -207,7 +207,7 @@ site_mark_animation_problems :: proc(files: collections.Map(string, []u8)) -> []
 			rt.arr_push(&problems, rt.fmt1("{} is not written", path))
 			continue
 		}
-		header, hdr_err := image.png_decode_header(data)
+		header, hdr_err := png.decode_header(data)
 		decoded, dec_ok := rt.png_decode(data)
 		if hdr_err != .None || !dec_ok {
 			rt.arr_push(&problems, rt.fmt1("{} does not decode", path))

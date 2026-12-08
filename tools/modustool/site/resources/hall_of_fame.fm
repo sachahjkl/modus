@@ -6,7 +6,7 @@
 // and a host test read it.
 #module resources
 
-#import "std:media/image"
+#import "std:media/image/png"
 foundation :: #import "../foundation"
 rt :: #import "../rt"
 
@@ -137,7 +137,7 @@ run_portraits :: proc(args: []string) -> int {
 		if !ok {
 			return foundation.EXIT_FAILURE
 		}
-		header, hdr_err := image.png_decode_header(source)
+		header, hdr_err := png.decode_header(source)
 		if hdr_err != .None {
 			rt.err_str(foundation.join("modustool: cannot decode ", source_path, "\n"))
 			return foundation.EXIT_FAILURE

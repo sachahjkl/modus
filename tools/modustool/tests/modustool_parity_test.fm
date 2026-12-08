@@ -7,7 +7,7 @@
 
 #import "../commands"
 #import "std:collections"
-#import "std:crypto"
+#import "std:hash/blake3"
 #import "std:net/http"
 #import "std:encoding/json"
 #import "std:memory"
@@ -199,8 +199,8 @@ test_sbom_helpers_and_cyclonedx :: proc(t: ^testing.T, arena: ^memory.Arena) {
 }
 
 test_sdk_debug_object_v2 :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	mod_hash := crypto.blake3_hash(transmute([]u8)string("sample-module-bytes"))
-	src_hash := crypto.blake3_hash(transmute([]u8)string("module sample\nentry :: proc() {}\n"))
+	mod_hash := blake3.hash(transmute([]u8)string("sample-module-bytes"))
+	src_hash := blake3.hash(transmute([]u8)string("module sample\nentry :: proc() {}\n"))
 
 	procs := [2]commands.Debug_Proc_Record{
 		{start = 0x100, size = 32, name = "helper"},
@@ -219,7 +219,7 @@ test_sdk_debug_object_v2 :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, info.file_count, u32(2)) // file 0 sentinel + main.fm
 
 	// Wrong expected module hash must be refused.
-	wrong_hash := crypto.blake3_hash(transmute([]u8)string("other-module"))
+	wrong_hash := blake3.hash(transmute([]u8)string("other-module"))
 	_, herr := commands.validate_debug_object_v2(dbg, &wrong_hash)
 	testing.expect(t, len(herr) > 0)
 
@@ -259,7 +259,7 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, server.bound_address.port > 0)
 
 	payload := transmute([]u8)string("MODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
-	key_hex, hok := commands.blake3_hex(arena, crypto.blake3_hash(payload))
+	key_hex, hok := commands.blake3_hex(arena, blake3.hash(payload))
 	testing.expect(t, hok)
 
 	// 1. Cold HEAD & GET miss -> 404 Not Found.
@@ -272,7 +272,7 @@ test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, g0.status, http.Status.Not_Found)
 
 	// 2. Corrupt upload (wrong BLAKE3 hash for body) -> 400 Bad Request!
-	wrong_key, _ := commands.blake3_hex(arena, crypto.blake3_hash(transmute([]u8)string("DIFFERENT_DATA")))
+	wrong_key, _ := commands.blake3_hex(arena, blake3.hash(transmute([]u8)string("DIFFERENT_DATA")))
 	p_bad := commands.cache_client_put(arena, server.bound_address, wrong_key, payload)
 	testing.expect(t, p_bad.ok)
 	testing.expect_value(t, p_bad.status, http.Status.Bad_Request)

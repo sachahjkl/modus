@@ -10,7 +10,8 @@
 #module commands
 
 #import "std:collections"
-#import "std:crypto"
+#import "std:crypto/sha256"
+#import "std:hash/blake3"
 encoding :: #import "std:encoding/base"
 #import "std:encoding/json"
 #import "std:memory"
@@ -1226,8 +1227,8 @@ place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: s
 		}
 		fslice := collections.to_slice(&files)
 		sort_strings(fslice)
-		sha_state := crypto.sha256_init()
-		b3_state := crypto.blake3_init()
+		sha_state := sha256.init()
+		b3_state := blake3.init()
 		for rel in fslice {
 			full, _ := join_path(arena, place, rel)
 			mark := memory.arena_mark(arena)
@@ -1239,21 +1240,21 @@ place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: s
 			// Canonical listing frame: `<rel>\0<decimal-len>\0<bytes>`.
 			size_str, _ := fmt_arena(arena, "{}", len(data))
 			zero := [1]u8{0}
-			crypto.sha256_update(&sha_state, transmute([]u8)rel)
-			crypto.sha256_update(&sha_state, zero[:])
-			crypto.sha256_update(&sha_state, transmute([]u8)size_str)
-			crypto.sha256_update(&sha_state, zero[:])
-			crypto.sha256_update(&sha_state, data)
+			sha256.update(&sha_state, transmute([]u8)rel)
+			sha256.update(&sha_state, zero[:])
+			sha256.update(&sha_state, transmute([]u8)size_str)
+			sha256.update(&sha_state, zero[:])
+			sha256.update(&sha_state, data)
 
-			crypto.blake3_update(&b3_state, transmute([]u8)rel)
-			crypto.blake3_update(&b3_state, zero[:])
-			crypto.blake3_update(&b3_state, transmute([]u8)size_str)
-			crypto.blake3_update(&b3_state, zero[:])
-			crypto.blake3_update(&b3_state, data)
+			blake3.update(&b3_state, transmute([]u8)rel)
+			blake3.update(&b3_state, zero[:])
+			blake3.update(&b3_state, transmute([]u8)size_str)
+			blake3.update(&b3_state, zero[:])
+			blake3.update(&b3_state, data)
 			memory.arena_reset(arena, mark)
 		}
-		sd := crypto.sha256_final(&sha_state)
-		bd := crypto.blake3_final(&b3_state)
+		sd := sha256.final(&sha_state)
+		bd := blake3.final(&b3_state)
 		sh, ok1 := bytes_to_hex_arena(arena, sd[:])
 		bh, ok2 := blake3_hex(arena, bd)
 		if !ok1 || !ok2 do return "", "", "", "out of memory encoding hash"
@@ -1265,8 +1266,8 @@ place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: s
 		memory.arena_reset(arena, mark)
 		return "", "", "", "cannot read file"
 	}
-	sd := crypto.sha256_hash(data)
-	bd := crypto.blake3_hash(data)
+	sd := sha256.hash(data)
+	bd := blake3.hash(data)
 	memory.arena_reset(arena, mark)
 	sh, ok1 := bytes_to_hex_arena(arena, sd[:])
 	bh, ok2 := blake3_hex(arena, bd)
@@ -1789,7 +1790,7 @@ sbom_render_cyclonedx_inner :: proc(arena: ^memory.Arena, doc: Sbom_Document, se
 // deterministic BLAKE3-derived UUIDv8 `serialNumber`.
 sbom_write_cyclonedx :: proc(arena: ^memory.Arena, doc: Sbom_Document) -> string {
 	unnumbered := sbom_render_cyclonedx_inner(arena, doc, "")
-	digest := crypto.blake3_hash(transmute([]u8)unnumbered)
+	digest := blake3.hash(transmute([]u8)unnumbered)
 	digest[6] = (digest[6] & 0x0F) | 0x80
 	digest[8] = (digest[8] & 0x3F) | 0x80
 	h, ok := bytes_to_hex_arena(arena, digest[:16])

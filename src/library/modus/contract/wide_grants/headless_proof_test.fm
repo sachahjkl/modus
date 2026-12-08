@@ -2,7 +2,7 @@
 #+build !modus
 #module wide_grants
 
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/format_header"
@@ -19,7 +19,7 @@ test_ed25519_verify :: proc "contextless" (
 	message: []u8,
 	signature: [HEADLESS_PROOF_SIGNATURE_BYTES]u8,
 ) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 @(private = "file")
@@ -34,7 +34,7 @@ test_sign_headless_proof :: proc(
 	duration_ms: u64,
 	issued_at_ms: u64,
 ) -> (proof: Headless_Wide_Grant_Proof, host_pub: [32]u8) {
-	host_pub = crypto.ed25519_public_key(seed)
+	host_pub = ed25519.public_key(seed)
 
 	proof = Headless_Wide_Grant_Proof {
 		version          = format_header.identity(.Headless_Proof).version,
@@ -51,7 +51,7 @@ test_sign_headless_proof :: proc(
 	written, refusal := headless_proof_signing_bytes(&proof, signing_buf[:])
 	testing.expect_value(t, refusal, Headless_Proof_Refusal.None)
 	testing.expect_value(t, written, HEADLESS_PROOF_SIGNING_BYTES)
-	proof.signature = crypto.ed25519_sign(seed, signing_buf[:written])
+	proof.signature = ed25519.sign(seed, signing_buf[:written])
 	return proof, host_pub
 }
 

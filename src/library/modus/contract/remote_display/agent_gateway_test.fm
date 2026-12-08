@@ -2,17 +2,17 @@
 #+build !modus
 #module remote_display
 
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/byte_order"
 #import "modus:contract/format_header"
 
 @(private = "file")
-make_test_keypair :: proc(seed_byte: u8) -> (seed: crypto.Ed25519_Seed, public_bytes: [DISPLAY_TOKEN_PUBLIC_KEY_SIZE]u8) {
+make_test_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, public_bytes: [DISPLAY_TOKEN_PUBLIC_KEY_SIZE]u8) {
 	for i in 0 ..< len(seed) {
 		seed[i] = seed_byte + u8(i * 13 + 7)
 	}
-	public_bytes = crypto.ed25519_public_key(seed)
+	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
 
@@ -23,14 +23,14 @@ ed25519_verify_cb :: proc "contextless" (
 	signature: [DISPLAY_TOKEN_SIGNATURE_SIZE]u8,
 	_: rawptr,
 ) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 @(private = "file")
-sign_display_token :: proc(token: ^Display_Token, seed: crypto.Ed25519_Seed) {
+sign_display_token :: proc(token: ^Display_Token, seed: ed25519.Seed) {
 	signing_bytes, status := display_token_signing_bytes(token)
 	assert(status == .Valid)
-	token.signature = crypto.ed25519_sign(seed, signing_bytes[:])
+	token.signature = ed25519.sign(seed, signing_bytes[:])
 }
 
 // Every closed enum and bit-set border converter in agent_gateway refuses all

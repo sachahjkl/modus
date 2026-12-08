@@ -13,7 +13,7 @@
 #module commands
 
 #import "std:collections"
-#import "std:crypto"
+#import "std:hash/blake3"
 #import "std:format"
 #import "std:memory"
 #import "std:os"
@@ -1137,7 +1137,7 @@ build_boot_formula :: proc(
 		return stats
 	}
 	efi_len := len(efi_bytes)
-	efi_digest := crypto.blake3_hash(efi_bytes)
+	efi_digest := blake3.hash(efi_bytes)
 	memory.arena_reset(arena, efi_mark)
 
 	stats.total_ns = os.monotonic_nanoseconds() - t0
@@ -1169,7 +1169,7 @@ Module_Compile_Result :: struct {
 	skipped:       bool,
 	module_bytes:  int,
 	compile_ns:    i64,
-	hash:          crypto.Digest_256,
+	hash:          blake3.Digest,
 	exports:       []Discovered_Export,
 	error_text:    string,
 }
@@ -1951,9 +1951,9 @@ hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.Builder, dir_path:
 		}
 		mark := memory.arena_mark(arena)
 		bytes, rok := read_file_bytes(arena, full)
-		digest: crypto.Digest_256
+		digest: blake3.Digest
 		if rok {
-			digest = crypto.blake3_hash(bytes)
+			digest = blake3.hash(bytes)
 		}
 		memory.arena_reset(arena, mark)
 		if rok {
@@ -1986,17 +1986,17 @@ compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> st
 		stamp_append_field(&b, "version", "unknown")
 	}
 	if bin_bytes, bok := read_file_bytes(arena, tc.formula_bin); bok {
-		if hex, hok := blake3_hex(arena, crypto.blake3_hash(bin_bytes)); hok {
+		if hex, hok := blake3_hex(arena, blake3.hash(bin_bytes)); hok {
 			stamp_append_field(&b, "compiler_blake3", hex)
 		}
 	}
 	if len(tc.formula_library) > 0 && os.is_dir(tc.formula_library) {
 		lib_b := strings.builder_make(0, memory.arena_allocator(arena))
 		hash_dir_files_into(arena, &lib_b, tc.formula_library, "", true)
-		lib_hex, hok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&lib_b)))
+		lib_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&lib_b)))
 		if hok do stamp_append_field(&b, "formula_lib_blake3", lib_hex)
 	}
-	fp_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
+	fp_hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return fp_hex
 }
@@ -2006,7 +2006,7 @@ compute_library_tree_hash :: proc(arena: ^memory.Arena) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/library", "library", true)
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/modulus", "modulus", true)
-	hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
+	hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return hex
 }
@@ -2073,7 +2073,7 @@ compute_module_stamp_key :: proc(
 		stamp_append_field(&b, "def_k", def.key)
 		stamp_append_field(&b, "def_v", def.value)
 	}
-	if bf_hex, hok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)build_fm_src)); hok {
+	if bf_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8)build_fm_src)); hok {
 		stamp_append_field(&b, "build_fm", bf_hex)
 	}
 	// Hash module's repository folder (includes native `.fm` sources and `module.lex`).
@@ -2082,7 +2082,7 @@ compute_module_stamp_key :: proc(
 	if src_dir != desc.source {
 		hash_dir_files_into(arena, &b, src_dir, "work", false)
 	}
-	key_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
+	key_hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return key_hex
 }
@@ -2159,7 +2159,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 			s_key, s_out_hex, s_out_path, parsed := parse_formula_stamp(worker_arena, stamp_txt)
 			if parsed && s_key == stamp_key && s_out_path == mod_file_path {
 				if cached_bytes, rok := read_file_bytes(worker_arena, mod_file_path); rok {
-					cached_hash := crypto.blake3_hash(cached_bytes)
+					cached_hash := blake3.hash(cached_bytes)
 					if cached_hex, hok := blake3_hex(worker_arena, cached_hash); hok && cached_hex == s_out_hex {
 						_, verr := validate_v9_module(cached_bytes)
 						if verr == .None {
@@ -2239,7 +2239,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		return
 	}
 
-	out_hash := crypto.blake3_hash(mod_bytes)
+	out_hash := blake3.hash(mod_bytes)
 	if len(stamp_key) == 64 {
 		if out_hex, hok := blake3_hex(worker_arena, out_hash); hok {
 			stamp_text := format_formula_stamp(worker_arena, stamp_key, out_hex, mod_file_path)

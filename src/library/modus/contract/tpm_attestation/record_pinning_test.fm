@@ -6,7 +6,7 @@
 // and the settle around a write of the disk
 // (src/md/features/tpm_sealed_machine_key.md, "The pin of the record").
 
-#import "std:crypto"
+#import "std:crypto/sha256"
 #import "std:testing"
 #import "modus:contract/byte_order"
 #import "modus:contract/format_header"
@@ -30,7 +30,7 @@ reference_pin_checksum :: proc(domain: string, covered: []u8) -> (out: Digest) {
 	joined: [256]u8
 	copy(joined[:], domain)
 	copy(joined[len(domain):], covered)
-	reference := crypto.sha256_hash_bytes(joined[:len(domain) + len(covered)])
+	reference := sha256.hash_bytes(joined[:len(domain) + len(covered)])
 	return Digest(reference)
 }
 
@@ -403,7 +403,7 @@ principal_file_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 principal_file_pin_refuses_rollback_and_mismatch :: proc(t: ^testing.T) {
 	file_three := transmute([]u8)string("PRINCIPT the file of generation three")
 	file_two := transmute([]u8)string("PRINCIPT the file of generation two")
-	reference := crypto.sha256_hash_bytes(file_three)
+	reference := sha256.hash_bytes(file_three)
 	testing.expect_value(t, principal_file_digest(file_three), Digest(reference))
 
 	current := Principal_File_Pin{identifier = TEST_IDENTIFIER, principal = 7, generation = 3, file_digest = principal_file_digest(file_three)}

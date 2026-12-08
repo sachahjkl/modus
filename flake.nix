@@ -13,14 +13,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/v0.8.0";
+      url = "github:sachahjkl/formula/v0.14.1";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         git-hooks.follows = "git-hooks";
       };
     };
     lex = {
-      url = "github:sachahjkl/lex/b5cd53ea2b5eeda16296b162626d24f97b680b0d";
+      url = "github:sachahjkl/lex/c4aab1ed22ed72ea0a517f8302278dc4bd1809b0";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         git-hooks.follows = "git-hooks";
@@ -35,7 +35,7 @@
     pkgs = inputs.nixpkgs.legacyPackages.${system};
     lib = inputs.nixpkgs.lib;
 
-    # Formula v0.8.0 self-hosted compiler and `std:` standard library
+    # Formula v0.14.1 self-hosted compiler and `std:` standard library
     # (`share/formula/library`) from the pinned flake input.
     formulaSrc = inputs.formula;
     formula = inputs.formula.packages.${system}.default;

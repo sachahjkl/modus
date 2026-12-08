@@ -8,7 +8,8 @@
 
 #import "base:intrinsics"
 #import "std:collections"
-#import "std:crypto"
+#import "std:crypto/ed25519"
+#import "std:hash/blake3"
 #import "std:sys/linux"
 #import "std:memory"
 #import "std:os"
@@ -340,7 +341,7 @@ boot_image_encode :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module
 	for i in 0 ..< len(files) {
 		entry_off := BOOT_IMAGE_HEADER_SIZE + i * BOOT_IMAGE_ENTRY_SIZE
 		write_name_32(buf, entry_off, files[i].name)
-		digest := crypto.blake3_hash(files[i].data)
+		digest := blake3.hash(files[i].data)
 		for b_idx in 0 ..< 32 {
 			buf[entry_off + 32 + b_idx] = digest[b_idx]
 		}
@@ -380,7 +381,7 @@ system_description_encode :: proc(
 	write_u32_le(buf, k_off + 32, SYS_DESC_KIND_KERNEL)
 	write_u32_le(buf, k_off + 36, 0)
 	write_u64_le(buf, k_off + 40, u64(len(kernel_bytes)))
-	k_hash := crypto.blake3_hash(kernel_bytes)
+	k_hash := blake3.hash(kernel_bytes)
 	for i in 0 ..< 32 {
 		buf[k_off + 48 + i] = k_hash[i]
 	}
@@ -393,7 +394,7 @@ system_description_encode :: proc(
 		write_u32_le(buf, e_off + 32, kind)
 		write_u32_le(buf, e_off + 36, 0)
 		write_u64_le(buf, e_off + 40, u64(len(files[i].data)))
-		h := crypto.blake3_hash(files[i].data)
+		h := blake3.hash(files[i].data)
 		for j in 0 ..< 32 {
 			buf[e_off + 48 + j] = h[j]
 		}
@@ -408,7 +409,7 @@ signed_boot_image_encode :: proc(
 	kernel_bytes:    []u8,
 	modules:         []Boot_Image_File,
 	extra_resources: []Boot_Image_File,
-	seed:            crypto.Ed25519_Seed,
+	seed:            ed25519.Seed,
 ) -> (image: []u8, ok: bool) {
 	if arena == nil do return nil, false
 	base_files := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
@@ -427,14 +428,14 @@ signed_boot_image_encode :: proc(
 	for i in 0 ..< len(label) {
 		signed_msg[i] = label[i]
 	}
-	desc_hash := crypto.blake3_hash(desc)
+	desc_hash := blake3.hash(desc)
 	for i in 0 ..< 32 {
 		signed_msg[32 + i] = desc_hash[i]
 	}
 
-	sig := crypto.ed25519_sign(seed, signed_msg[:])
-	pub := crypto.ed25519_public_key(seed)
-	if !crypto.ed25519_verify(pub, signed_msg[:], sig) {
+	sig := ed25519.sign(seed, signed_msg[:])
+	pub := ed25519.public_key(seed)
+	if !ed25519.verify(pub, signed_msg[:], sig) {
 		return nil, false
 	}
 
@@ -450,7 +451,7 @@ signed_boot_image_encode :: proc(
 }
 
 // Reads a 32-byte hex-encoded Ed25519 seed from `key_path`.
-read_ed25519_seed_hex :: proc(arena: ^memory.Arena, key_path: string) -> (seed: crypto.Ed25519_Seed, ok: bool) {
+read_ed25519_seed_hex :: proc(arena: ^memory.Arena, key_path: string) -> (seed: ed25519.Seed, ok: bool) {
 	text, rok := read_text_file(arena, key_path)
 	if !rok do return seed, false
 	trimmed := strings.trim_space(text)

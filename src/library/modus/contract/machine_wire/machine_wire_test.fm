@@ -2,7 +2,8 @@
 #+build !modus
 #module machine_wire
 
-#import "std:crypto"
+#import "std:crypto/chacha20poly1305"
+#import "std:crypto/ed25519"
 #import "std:memory"
 #import "std:os"
 #import "std:testing"
@@ -19,17 +20,17 @@
 // ---- Helpers ----
 
 @(private = "file")
-key_pair :: proc(seed_byte: u8) -> (private_key: crypto.Ed25519_Seed, public_key: [32]u8) {
+key_pair :: proc(seed_byte: u8) -> (private_key: ed25519.Seed, public_key: [32]u8) {
 	for index in 0 ..< len(private_key) {
 		private_key[index] = seed_byte + u8(index * 7 + 1)
 	}
-	public_key = crypto.ed25519_public_key(private_key)
+	public_key = ed25519.public_key(private_key)
 	return private_key, public_key
 }
 
 @(private = "file")
 verify_ed25519 :: proc "contextless" (public_key: [32]u8, message: []u8, signature: [64]u8, _: rawptr) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 // Deterministic random bytes: a counter hashed with the identity of the peer.
@@ -81,7 +82,7 @@ test_role_holder :: proc "contextless" (role: role_contract.Role, export: u32, a
 Machine :: struct {
 	peer:        Peer,
 	random:      Test_Random,
-	private_key: crypto.Ed25519_Seed,
+	private_key: ed25519.Seed,
 	output:      [FRAME_LIMIT]u8,
 	backing:     []u8,
 }
@@ -956,10 +957,10 @@ role_call_answers_and_a_broken_link_gives_no_false_refusal :: proc(t: ^testing.T
 // ---- Signed grants ----
 
 @(private = "file")
-sign_grant :: proc(grant: ^machine_mesh.Signed_Grant, signing_key: crypto.Ed25519_Seed) {
+sign_grant :: proc(grant: ^machine_mesh.Signed_Grant, signing_key: ed25519.Seed) {
 	bytes, status := machine_mesh.signed_grant_signing_bytes(grant)
 	assert(status == .Accepted)
-	grant.signature = crypto.ed25519_sign(signing_key, bytes[:])
+	grant.signature = ed25519.sign(signing_key, bytes[:])
 }
 
 @(test)
@@ -1006,7 +1007,7 @@ signed_grant_holds_for_a_day_and_refuses_expired_revoked_and_forged :: proc(t: ^
 	list.entries[0] = machine_mesh.Machine_Entry{machine_id = identity_of(home), signing_public_key = signing_public, transport_public_key = transport_public, uses = {.Calls}, tpm_attested = true, state = .Active, added_at_ms = 1}
 	list_bytes: [machine_mesh.MAX_MACHINE_LIST_SIGNING_BYTES]u8
 	written, _ := machine_mesh.machine_list_signing_bytes(&list, list_bytes[:])
-	list.signature = crypto.ed25519_sign(root_key, list_bytes[:written])
+	list.signature = ed25519.sign(root_key, list_bytes[:written])
 	testing.expect(t, machine_mesh.machine_list_holder_init(&home.peer.machine_list, root_public))
 	list_status, _, _, _ := machine_mesh.machine_list_holder_update(&home.peer.machine_list, &home.peer.paired, identity_of(home), &list, {}, verify_ed25519, now)
 	testing.expect_value(t, list_status, machine_mesh.Machine_List_Status.Accepted)
@@ -1038,7 +1039,7 @@ signed_grant_holds_for_a_day_and_refuses_expired_revoked_and_forged :: proc(t: ^
 	revocations := machine_mesh.Revocation_List{grantor_root_public_key = root_public, signer_public_key = signing_public, epoch = 1}
 	revocation_bytes: [machine_mesh.INLINE_REVOCATION_LIST_SIGNING_BYTES]u8
 	revocation_written, _ := machine_mesh.revocation_list_signing_bytes(&revocations, revocation_bytes[:])
-	revocations.signature = crypto.ed25519_sign(signing_key, revocation_bytes[:revocation_written])
+	revocations.signature = ed25519.sign(signing_key, revocation_bytes[:revocation_written])
 	testing.expect_value(t, machine_mesh.revocation_list_apply_update(&home.peer.machine_list.list, &home.peer.revocations, false, &revocations, verify_ed25519), machine_mesh.Revocation_List_Status.Accepted)
 	home.peer.has_revocations = true
 	present, _ = grant_present_write(request[:], &long)
@@ -1047,7 +1048,7 @@ signed_grant_holds_for_a_day_and_refuses_expired_revoked_and_forged :: proc(t: ^
 	revoked := machine_mesh.Revocation_List{grantor_root_public_key = root_public, signer_public_key = signing_public, epoch = 2, revoked_count = 1}
 	revoked.revoked_serials[0] = 8
 	revocation_written, _ = machine_mesh.revocation_list_signing_bytes(&revoked, revocation_bytes[:])
-	revoked.signature = crypto.ed25519_sign(signing_key, revocation_bytes[:revocation_written])
+	revoked.signature = ed25519.sign(signing_key, revocation_bytes[:revocation_written])
 	testing.expect_value(t, machine_mesh.revocation_list_apply_update(&home.peer.machine_list.list, &home.peer.revocations, true, &revoked, verify_ed25519), machine_mesh.Revocation_List_Status.Accepted)
 	expect_refusal(t, exchange(home, identity_of(presenter), present, now, receiver_root), .Grant_Refused, u32(machine_mesh.Grant_Check_Status.Refused_Revoked))
 
@@ -1080,13 +1081,13 @@ signed_grant_holds_for_a_day_and_refuses_expired_revoked_and_forged :: proc(t: ^
 @(private = "file")
 seal :: proc(key: [32]u8, token: Routing_Token, nonce_seed: u8, plaintext: []u8, output: []u8) -> []u8 {
 	token_copy := token
-	nonce: crypto.Nonce_96
+	nonce: chacha20poly1305.Nonce
 	for index in 0 ..< RELAY_NONCE_SIZE {
 		nonce[index] = nonce_seed + u8(index)
 	}
 	copy(output[:RELAY_NONCE_SIZE], nonce[:])
 	ciphertext := output[RELAY_NONCE_SIZE:][:len(plaintext)]
-	tag, err := crypto.aead_seal(ciphertext, key, nonce, token_copy[:], plaintext)
+	tag, err := chacha20poly1305.seal(ciphertext, key, nonce, token_copy[:], plaintext)
 	assert(err == .None)
 	copy(output[RELAY_NONCE_SIZE + len(plaintext):][:RELAY_TAG_SIZE], tag[:])
 	return output[:RELAY_NONCE_SIZE + len(plaintext) + RELAY_TAG_SIZE]
@@ -1096,11 +1097,11 @@ seal :: proc(key: [32]u8, token: Routing_Token, nonce_seed: u8, plaintext: []u8,
 open :: proc(key: [32]u8, token: Routing_Token, sealed: []u8, output: []u8) -> (plaintext: []u8, ok: bool) {
 	token_copy := token
 	count := len(sealed) - RELAY_NONCE_SIZE - RELAY_TAG_SIZE
-	nonce: crypto.Nonce_96
+	nonce: chacha20poly1305.Nonce
 	copy(nonce[:], sealed[:RELAY_NONCE_SIZE])
-	tag: crypto.Auth_Tag
+	tag: chacha20poly1305.Tag
 	copy(tag[:], sealed[RELAY_NONCE_SIZE + count:][:RELAY_TAG_SIZE])
-	err := crypto.aead_open(output[:count], key, nonce, token_copy[:], sealed[RELAY_NONCE_SIZE:][:count], tag)
+	err := chacha20poly1305.open(output[:count], key, nonce, token_copy[:], sealed[RELAY_NONCE_SIZE:][:count], tag)
 	return output[:count], err == .None
 }
 

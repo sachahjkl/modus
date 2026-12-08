@@ -3,7 +3,7 @@
 #module object_cache
 
 _rt :: #import "base:runtime"
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/byte_order"
@@ -17,11 +17,11 @@ make_sample_hash :: proc(seed: u8) -> blake3.Hash {
 }
 
 @(private = "file")
-make_keypair :: proc(seed_byte: u8) -> (seed: crypto.Ed25519_Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
+make_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {
 	for index in 0 ..< len(seed) {
 		seed[index] = seed_byte + u8(index * 7)
 	}
-	public_bytes = crypto.ed25519_public_key(seed)
+	public_bytes = ed25519.public_key(seed)
 	return seed, public_bytes
 }
 
@@ -32,7 +32,7 @@ ed25519_verify_callback :: proc "contextless" (
 	signature: [SIGNATURE_SIZE]u8,
 	_: rawptr,
 ) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 @(private = "file")
@@ -40,7 +40,7 @@ make_signed_realisation :: proc(
 	recipe_hash: blake3.Hash,
 	output_hash: blake3.Hash,
 	output_kind: Cache_Object_Kind,
-	seed: crypto.Ed25519_Seed,
+	seed: ed25519.Seed,
 	public_bytes: [PUBLIC_KEY_SIZE]u8,
 ) -> Realisation_Record {
 	record := Realisation_Record{
@@ -51,7 +51,7 @@ make_signed_realisation :: proc(
 	}
 	signing_bytes, ok := realisation_signing_bytes(&record)
 	assert(ok)
-	record.signature = crypto.ed25519_sign(seed, signing_bytes[:])
+	record.signature = ed25519.sign(seed, signing_bytes[:])
 	return record
 }
 
@@ -352,7 +352,7 @@ request_and_response_roundtrips :: proc(t: ^testing.T) {
 	}
 	put_sign_bytes, put_sign_ok := put_object_signing_bytes(.Blob, put_obj.object_hash, u64(len(blob_bytes)), public_bytes)
 	testing.expect(t, put_sign_ok)
-	put_obj.uploader_signature = crypto.ed25519_sign(private_key, put_sign_bytes[:])
+	put_obj.uploader_signature = ed25519.sign(private_key, put_sign_bytes[:])
 	n_po, r_po := encode_request(&put_obj, buffer[:])
 	testing.expect_value(t, r_po, Wire_Refusal.None)
 	got_po, d_po := decode_request(buffer[:n_po])

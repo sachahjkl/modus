@@ -4,7 +4,7 @@
 #module build
 
 #import "std:collections"
-#import "std:crypto"
+#import "std:hash/blake3"
 encoding :: #import "std:encoding/base"
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
@@ -447,7 +447,7 @@ fact_catalog_of_build :: proc() -> (catalog: Fact_Catalog, problem: string) {
 			rt.scratch_leave(prev)
 			continue
 		}
-		hash := crypto.blake3_hash(file)
+		hash := blake3.hash(file)
 		rt.scratch_leave(prev)
 		if problem = fact_catalog_add(&catalog, hash, p, nil); problem != "" {
 			return catalog, problem
@@ -465,7 +465,7 @@ fact_catalog_file :: proc(catalog: ^Fact_Catalog, tag: [FACT_LINE_MODULE_TAG_BYT
 		}
 		if len(item.file) == 0 && item.path != "" {
 			file, readable := rt.read_file(item.path)
-			if !readable || !hashes_equal(crypto.blake3_hash(file), item.hash) || module.validate(file) != .None {
+			if !readable || !hashes_equal(blake3.hash(file), item.hash) || module.validate(file) != .None {
 				return nil
 			}
 			item.file = file

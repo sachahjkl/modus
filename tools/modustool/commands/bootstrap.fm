@@ -14,7 +14,7 @@
 #module commands
 
 #import "std:collections"
-#import "std:crypto"
+#import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
@@ -70,7 +70,7 @@ file_blake3_full :: proc(arena: ^memory.Arena, file_path: string) -> (hex: strin
 		memory.arena_reset(arena, mark)
 		return "", 0, false
 	}
-	digest := crypto.blake3_hash(bytes)
+	digest := blake3.hash(bytes)
 	sz := len(bytes)
 	memory.arena_reset(arena, mark)
 	h, hok := blake3_hex(arena, digest)
@@ -117,7 +117,7 @@ verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: st
 	}
 	modus_hex0_out, _ := join_path(arena, s0_dir, "modus_hex0.module")
 	if os.write_entire_file(modus_hex0_out, modus_hex0_bytes) != .None do return false
-	mh_hex, _ := blake3_hex(arena, crypto.blake3_hash(modus_hex0_bytes))
+	mh_hex, _ := blake3_hex(arena, blake3.hash(modus_hex0_bytes))
 	out_fmt(arena, "  [Stage 0] modus hex0.module   : {:>7} B  blake3={} (v9-valid)\n", len(modus_hex0_bytes), mh_hex)
 
 	// Hash Modus bootstrap stage sources (`hex1.hex0`, `hex2.hex1`, `M0.hex2`).
@@ -287,7 +287,7 @@ compute_lex_cache_key :: proc(
 	stamp_append_field(&b, "library_tree", lib_tree_hash)
 	stamp_append_field(&b, "compiler", compiler_hash)
 	hash_dir_files_into(arena, &b, module_dir, "mod", false)
-	hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.to_string(&b)))
+	hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
 	if !ok do return ""
 	return hex
 }
@@ -318,7 +318,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			if len(eres.stderr_bytes) > 0 do err_str(transmute(string)eres.stderr_bytes)
 			return false
 		}
-		h, _ := blake3_hex(arena, crypto.blake3_hash(eres.stdout_bytes))
+		h, _ := blake3_hex(arena, blake3.hash(eres.stdout_bytes))
 		out_fmt(arena, "  [Lex] eval --json {:<24} {:>5} B  blake3={}...\n", pf, len(eres.stdout_bytes), h[:16])
 	}
 
@@ -382,7 +382,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			if !rok do return false
 			if _, verr := validate_v9_module(bytes); verr != .None do return false
 			if os.write_entire_file(cache_obj, bytes) != .None do return false
-			h, _ := blake3_hex(arena, crypto.blake3_hash(bytes))
+			h, _ := blake3_hex(arena, blake3.hash(bytes))
 			cold_hashes[idx] = h
 		}
 	}
@@ -414,7 +414,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 		bytes, rok := read_file_bytes(arena, cache_obj)
 		if !rok do return false
 		if _, verr := validate_v9_module(bytes); verr != .None do return false
-		warm_h, _ := blake3_hex(arena, crypto.blake3_hash(bytes))
+		warm_h, _ := blake3_hex(arena, blake3.hash(bytes))
 		if warm_h != cold_hashes[idx] {
 			err_str("modustool: [BOOTSTRAP FAIL] warm Lex cache BLAKE3 mismatch\n")
 			return false

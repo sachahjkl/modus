@@ -8,6 +8,8 @@
 
 #import "../commands"
 #import "std:crypto"
+#import "std:crypto/ed25519"
+#import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
 #import "std:testing"
@@ -340,7 +342,7 @@ test_simd_vector_verifier :: proc(t: ^testing.T, arena: ^memory.Arena) {
 @(private)
 Parallel_Test_Ctx :: struct {
 	hits:    [64]int,
-	digests: [64]crypto.Digest_256,
+	digests: [64]blake3.Digest,
 }
 
 @(private)
@@ -351,7 +353,7 @@ parallel_hash_task :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ctx
 	for i in 0 ..< 64 {
 		buf[i] = u8((task_index * 31 + i) & 0xFF)
 	}
-	ctx.digests[task_index] = crypto.blake3_hash(buf)
+	ctx.digests[task_index] = blake3.hash(buf)
 	ctx.hits[task_index] += 1
 }
 
@@ -368,7 +370,7 @@ test_parallel_worker_pool :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		for j in 0 ..< 64 {
 			expected_buf[j] = u8((i * 31 + j) & 0xFF)
 		}
-		expected := crypto.blake3_hash(expected_buf[:])
+		expected := blake3.hash(expected_buf[:])
 		testing.expect(t, crypto.constant_time_equal(ctx.digests[i][:], expected[:]))
 	}
 }
@@ -383,8 +385,8 @@ test_formula_stamp_roundtrip_and_refusals :: proc(t: ^testing.T, arena: ^memory.
 	testing.expect(t, !ok2)
 
 	// Valid round-trip.
-	k_hex, kh_ok := commands.blake3_hex(arena, crypto.blake3_hash(transmute([]u8)string("inputs-v1")))
-	o_hex, oh_ok := commands.blake3_hex(arena, crypto.blake3_hash(transmute([]u8)string("module-bytes-v1")))
+	k_hex, kh_ok := commands.blake3_hex(arena, blake3.hash(transmute([]u8)string("inputs-v1")))
+	o_hex, oh_ok := commands.blake3_hex(arena, blake3.hash(transmute([]u8)string("module-bytes-v1")))
 	testing.expect(t, kh_ok && oh_ok)
 	txt := commands.format_formula_stamp(arena, k_hex, o_hex, "build/tool_fm/work/modules/math/math.module")
 	pk, po, pp, parsed := commands.parse_formula_stamp(arena, txt)
@@ -465,13 +467,13 @@ test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Aren
 
 test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// RFC 8032 test vector 1 seed (same seed as resources/keys/test_signing_key).
-	seed := crypto.Ed25519_Seed{
+	seed := ed25519.Seed{
 		0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
 		0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4,
 		0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19,
 		0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60,
 	}
-	pub := crypto.ed25519_public_key(seed)
+	pub := ed25519.public_key(seed)
 	// First 4 bytes of RFC 8032 test vector 1 public key: d7 5a 98 01.
 	testing.expect_value(t, pub[0], u8(0xd7))
 	testing.expect_value(t, pub[1], u8(0x5a))
@@ -509,11 +511,11 @@ test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^
 	msg: [64]u8
 	label := transmute([]u8)string(commands.SYS_DESC_SIGNATURE_LABEL)
 	for i in 0 ..< len(label) do msg[i] = label[i]
-	dh := crypto.blake3_hash(desc)
+	dh := blake3.hash(desc)
 	for i in 0 ..< 32 do msg[32 + i] = dh[i]
-	sig: crypto.Ed25519_Signature
+	sig: ed25519.Signature
 	for i in 0 ..< 64 do sig[i] = img[sig_off + i]
-	testing.expect(t, crypto.ed25519_verify(pub, msg[:], sig))
+	testing.expect(t, ed25519.verify(pub, msg[:], sig))
 }
 
 test_test_cli_and_discovery :: proc(t: ^testing.T, arena: ^memory.Arena) {

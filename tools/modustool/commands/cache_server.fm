@@ -15,7 +15,7 @@
 //       GET  /health                   returns 200 JSON status + object count.
 #module commands
 
-#import "std:crypto"
+#import "std:hash/blake3"
 #import "std:net/http"
 #import "std:memory"
 net :: #import "std:net/address"
@@ -192,7 +192,7 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 			send_http_reply(stream, req_arena, .Content_Too_Large, h[:], transmute([]u8)string("object exceeds 32 MiB limit\n"))
 			return
 		}
-		actual_hex, hok := blake3_hex(req_arena, crypto.blake3_hash(req.body))
+		actual_hex, hok := blake3_hex(req_arena, blake3.hash(req.body))
 		if !hok || actual_hex != hash_hex {
 			h := [1]http.Header{{name = "Connection", value = "close"}}
 			send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8)string("BLAKE3 content hash mismatch\n"))
@@ -238,7 +238,7 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 			return
 		}
 		// Re-verify on-disk BLAKE3 integrity before serving.
-		disk_hex, hok := blake3_hex(req_arena, crypto.blake3_hash(data))
+		disk_hex, hok := blake3_hex(req_arena, blake3.hash(data))
 		if !hok || disk_hex != hash_hex {
 			h := [1]http.Header{{name = "Connection", value = "close"}}
 			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], transmute([]u8)string("stored object failed BLAKE3 integrity check\n"), req.method == .Head)
@@ -474,7 +474,7 @@ cache_client_get :: proc(arena: ^memory.Arena, addr: net.Socket_Address, key_hex
 	resp := cache_client_exchange(arena, addr, .Get, strings.to_string(&tb), nil)
 	if resp.ok && resp.status == .Ok {
 		// Verify BLAKE3 integrity on the client side as well!
-		actual, hok := blake3_hex(arena, crypto.blake3_hash(resp.body))
+		actual, hok := blake3_hex(arena, blake3.hash(resp.body))
 		if !hok || actual != key_hex {
 			resp.ok = false
 		}

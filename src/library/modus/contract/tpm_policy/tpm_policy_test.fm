@@ -2,7 +2,7 @@
 #+build !modus
 #module tpm_policy
 
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/byte_order"
@@ -15,11 +15,11 @@ test_digest :: proc(seed: u8) -> blake3.Hash {
 }
 
 @(private = "file")
-test_keypair :: proc(seed_byte: u8) -> (seed: crypto.Ed25519_Seed, pub: [PUBLISHER_KEY_TAG_SIZE]u8) {
+test_keypair :: proc(seed_byte: u8) -> (seed: ed25519.Seed, pub: [PUBLISHER_KEY_TAG_SIZE]u8) {
 	for index in 0 ..< len(seed) {
 		seed[index] = seed_byte + u8(index * 17 + 5)
 	}
-	pub = crypto.ed25519_public_key(seed)
+	pub = ed25519.public_key(seed)
 	return seed, pub
 }
 
@@ -30,12 +30,12 @@ ed25519_verify_callback :: proc "contextless" (
 	signature: [TPM_POLICY_SIGNATURE_SIZE]u8,
 	_: rawptr,
 ) -> bool {
-	return crypto.ed25519_verify(pub_key, message, signature)
+	return ed25519.verify(pub_key, message, signature)
 }
 
 @(private = "file")
 make_signed_policy :: proc(
-	seed: crypto.Ed25519_Seed,
+	seed: ed25519.Seed,
 	pub: [PUBLISHER_KEY_TAG_SIZE]u8,
 	kind: Tpm_Policy_Kind,
 	key_number: u32,
@@ -55,7 +55,7 @@ make_signed_policy :: proc(
 	signing_buf: [AUTHORIZED_POLICY_SIGNING_SIZE]u8
 	written, ref := authorized_policy_signing_bytes(&env, &signing_buf)
 	assert(ref == .None && written == AUTHORIZED_POLICY_SIGNING_SIZE)
-	env.signature = crypto.ed25519_sign(seed, signing_buf[:written])
+	env.signature = ed25519.sign(seed, signing_buf[:written])
 	return env
 }
 

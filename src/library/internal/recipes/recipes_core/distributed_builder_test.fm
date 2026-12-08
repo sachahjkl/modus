@@ -2,7 +2,7 @@
 #module recipes_core
 
 _rt :: #import "base:runtime"
-#import "std:crypto"
+#import "std:crypto/ed25519"
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/byte_order"
@@ -31,8 +31,8 @@ Sim_Machine :: struct {
 	peer:          machine_wire.Peer,
 	object_rows:   [16]machine_sync.Stored_Object,
 	object_bytes:  [4 * machine_wire.OBJECT_CHUNK_BYTES]u8,
-	private_key:   crypto.Ed25519_Seed,
-	signer_key:    crypto.Ed25519_Seed, // The key that signs its realisations.
+	private_key:   ed25519.Seed,
+	signer_key:    ed25519.Seed, // The key that signs its realisations.
 	signer_public: [32]u8,
 	seed:          u8,
 	counter:       u64,
@@ -46,17 +46,17 @@ Sim_Machine :: struct {
 }
 
 @(private = "file")
-sim_key :: proc "contextless" (seed_byte: u8) -> (private_key: crypto.Ed25519_Seed, public_key: [32]u8) {
+sim_key :: proc "contextless" (seed_byte: u8) -> (private_key: ed25519.Seed, public_key: [32]u8) {
 	for index in 0 ..< len(private_key) {
 		private_key[index] = seed_byte ~ u8(index * 13 + 5)
 	}
-	public_key = crypto.ed25519_public_key(private_key)
+	public_key = ed25519.public_key(private_key)
 	return private_key, public_key
 }
 
 @(private = "file")
 sim_verify :: proc "contextless" (public_key: [32]u8, message: []u8, signature: [64]u8, _: rawptr) -> bool {
-	return crypto.ed25519_verify(public_key, message, signature)
+	return ed25519.verify(public_key, message, signature)
 }
 
 @(private = "file")
@@ -113,7 +113,7 @@ sim_build :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, output: []u8
 sim_sign :: proc "contextless" (signing_bytes: []u8, public_key: ^[object_cache.PUBLIC_KEY_SIZE]u8, signature: ^[object_cache.SIGNATURE_SIZE]u8, user_data: rawptr) -> bool {
 	machine := (^Sim_Machine)(user_data)
 	public_key^ = machine.signer_public
-	signature^ = crypto.ed25519_sign(machine.signer_key, signing_bytes)
+	signature^ = ed25519.sign(machine.signer_key, signing_bytes)
 	return true
 }
 
@@ -392,7 +392,7 @@ cache_prepare_on :: proc(cache: ^Sim_Machine, spec: ^pr.Recipe_Spec, signer: ^Si
 		signer_public_key = signer.signer_public,
 	}
 	signing_bytes, _ := object_cache.realisation_signing_bytes(&cache.cache_record)
-	cache.cache_record.signature = crypto.ed25519_sign(signer.signer_key, signing_bytes[:])
+	cache.cache_record.signature = ed25519.sign(signer.signer_key, signing_bytes[:])
 	cache.has_cache = true
 }
 

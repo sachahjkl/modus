@@ -21,7 +21,7 @@
 
 #import "base:intrinsics"
 #import "std:collections"
-#import "std:crypto"
+#import "std:hash/blake3"
 #import "std:sys/linux"
 #import "std:memory"
 net :: #import "std:net/address"
@@ -1132,7 +1132,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 
 	kbytes, kok := read_file_bytes(arena, kres.module_path)
 	if !kok do return false
-	khash, _ := blake3_hex(arena, crypto.blake3_hash(kbytes))
+	khash, _ := blake3_hex(arena, blake3.hash(kbytes))
 	kput := cache_client_put(arena, server.bound_address, khash, kbytes)
 	if !kput.ok || (kput.status != .Created && kput.status != .Ok) {
 		err_str("modustool: [FAIL] machine bootstrap_chain: PUT kernel.module to cache failed\n")
@@ -1182,7 +1182,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 			_ = sb_append_str(&mp_b, name); _ = sb_append_str(&mp_b, ".module")
 			mbytes, mok := read_file_bytes(arena, strings.to_string(&mp_b))
 			if !mok do continue
-			mh, _ := blake3_hex(arena, crypto.blake3_hash(mbytes))
+			mh, _ := blake3_hex(arena, blake3.hash(mbytes))
 			put_r := cache_client_put(arena, server.bound_address, mh, mbytes)
 			if !put_r.ok || (put_r.status != .Created && put_r.status != .Ok) {
 				err_str("modustool: [FAIL] machine bootstrap_chain: PUT module to cache failed\n")

@@ -1,8 +1,11 @@
 #module resources
 
 #import "std:collections"
-#import "std:archive/compress"
+#import "std:compress/deflate"
+#import "std:compress/zlib"
+#import "std:hash"
 #import "std:media/image"
+#import "std:media/image/png"
 #import "std:memory"
 foundation :: #import "../foundation"
 rt :: #import "../rt"
@@ -96,14 +99,14 @@ png_write_raw_chunk :: proc "contextless" (dst: []u8, pos: ^int, a, b, c, d: u8,
 	if len(payload) > 0 {
 		_ = memory.bytes_copy(dst[type_off + 4:type_off + 4 + len(payload)], payload)
 	}
-	crc := compress.crc32(dst[type_off:type_off + 4 + len(payload)])
+	crc := hash.crc32(dst[type_off:type_off + 4 + len(payload)])
 	png_put_u32_be(dst, type_off + 4 + len(payload), crc)
 	pos^ += 12 + len(payload)
 }
 
 // png_encode_with encodes 8-bit 3-channel RGB (color type 2) or 4-channel RGBA
 // (color type 6) pixels using the requested row filter strategy and deflate mode.
-png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_Filter_Strategy = .Adaptive, deflate_mode: compress.Deflate_Mode = .Auto) -> (file: []u8, encode_error: image.Image_Error) {
+png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_Filter_Strategy = .Adaptive, deflate_mode: deflate.Mode = .Auto) -> (file: []u8, encode_error: image.Image_Error) {
 	if width <= 0 || height <= 0 || (channels != 3 && channels != 4) {
 		return nil, .Invalid_Argument
 	}
@@ -164,8 +167,8 @@ png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_
 		}
 	}
 
-	zlib_opts := compress.Deflate_Options{mode = deflate_mode}
-	compressed, zlib_err := compress.zlib_compress(rt.site_arena, filtered, zlib_opts)
+	zlib_opts := deflate.Options{mode = deflate_mode}
+	compressed, zlib_err := zlib.compress(filtered, zlib_opts, memory.arena_allocator(rt.site_arena))
 	if zlib_err != .None {
 		return nil, .Invalid_Data
 	}
@@ -206,7 +209,7 @@ png_encode :: proc(width, height, channels: int, pixels: []u8) -> (file: []u8, e
 // pixels: the same width, height and channels, 8 bits for each channel, and
 // each byte.
 png_has_pixels :: proc(file: []u8, width, height, channels: int, pixels: []u8) -> bool {
-	header, hdr_err := image.png_decode_header(file)
+	header, hdr_err := png.decode_header(file)
 	if hdr_err != .None {
 		return false
 	}
@@ -338,7 +341,7 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 	if !stored {
 		return true
 	}
-	header, hdr_err := image.png_decode_header(before)
+	header, hdr_err := png.decode_header(before)
 	if hdr_err != .None {
 		rt.err_str(foundation.join("modustool: cannot decode ", p, "\n"))
 		return false

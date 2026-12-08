@@ -4,7 +4,7 @@
 // binary sizes, and live headless QEMU boot time.
 #module commands
 
-#import "std:crypto"
+#import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
 
@@ -43,7 +43,7 @@ cmd_bench :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			buf[i] = u8(i & 0xFF)
 		}
 		t_b3 := os.monotonic_nanoseconds()
-		_ = crypto.blake3_hash(buf)
+		_ = blake3.hash(buf)
 		b3_ns = os.monotonic_nanoseconds() - t_b3
 	}
 
