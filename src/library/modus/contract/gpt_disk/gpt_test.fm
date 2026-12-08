@@ -1,0 +1,271 @@
+#+build !freestanding
+#+build !modus
+#module gpt_disk
+
+_ft :: #import "std:testing"
+#import "modus:contract/byte_order"
+#import "std:testing"
+
+@(private = "file")
+test_disk_buf_4m: [8192 * GPT_SECTOR_SIZE]u8
+
+@(private = "file")
+test_disk_buf_8m: [16384 * GPT_SECTOR_SIZE]u8
+
+@(private = "file")
+test_disk_guid :: proc() -> Gpt_Guid {
+	return gpt_guid_make(0x11223344, 0x5566, 0x7788, [8]u8{0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01})
+}
+
+@(private = "file")
+test_part_guid :: proc(id: u8) -> Gpt_Guid {
+	return gpt_guid_make(0xA0B0C0D0, 0x1234, 0x5678, [8]u8{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, id})
+}
+
+// Rewrites both GPT header and array CRCs on an already-written disk so tests
+// can inject semantic faults (overlap, misalignment) past the CRC layer.
+@(private = "file")
+recompute_disk_crcs :: proc(disk: []u8) {
+	head := disk[:GPT_HEAD_BYTES]
+	tail := disk[len(disk) - GPT_TAIL_BYTES:]
+
+	primary_arr := head[2 * GPT_SECTOR_SIZE : GPT_HEAD_BYTES]
+	backup_arr := tail[0:GPT_ARRAY_BYTES]
+	for i in 0 ..< GPT_ARRAY_BYTES {
+		backup_arr[i] = primary_arr[i]
+	}
+	arr_crc := crc32_ieee(primary_arr)
+
+	// Primary header at LBA 1
+	ph := head[GPT_SECTOR_SIZE : 2 * GPT_SECTOR_SIZE]
+	byte_order.write_u32_little_endian(ph, 88, arr_crc)
+	byte_order.write_u32_little_endian(ph, 16, 0)
+	byte_order.write_u32_little_endian(ph, 16, crc32_ieee(ph[:GPT_HEADER_SIZE]))
+
+	// Backup header at last LBA
+	bh := tail[GPT_ARRAY_BYTES:GPT_TAIL_BYTES]
+	byte_order.write_u32_little_endian(bh, 88, arr_crc)
+	byte_order.write_u32_little_endian(bh, 16, 0)
+	byte_order.write_u32_little_endian(bh, 16, crc32_ieee(bh[:GPT_HEADER_SIZE]))
+}
+
+@(test)
+crc32_and_standard_guids_match_specs :: proc(t: ^testing.T) {
+	testing.expect_value(t, crc32_ieee(nil), u32(0x0000_0000))
+	testing.expect_value(t, crc32_ieee(transmute([]u8)string("123456789")), u32(0xCBF4_3926))
+
+	efi := gpt_guid_make(0xC12A7328, 0xF81F, 0x11D2, [8]u8{0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xB9, 0x3B})
+	testing.expect(t, gpt_guid_equal(efi, GUID_EFI_SYSTEM))
+
+	store := gpt_guid_make(0x4D4F4455, 0x5353, 0x544F, [8]u8{0x52, 0x45, 0x44, 0x49, 0x53, 0x4B, 0x00, 0x01})
+	testing.expect(t, gpt_guid_equal(store, GUID_MODUS_STORE))
+
+	linux_fs := gpt_guid_make(0x0FC63DAF, 0x8483, 0x4772, [8]u8{0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4})
+	testing.expect(t, gpt_guid_equal(linux_fs, GUID_LINUX_FILESYSTEM))
+}
+
+@(test)
+valid_two_partition_disk_round_trips :: proc(t: ^testing.T) {
+	// 4 MiB = 8192 sectors (2048 ESP + remaining Modus Store).
+	disk_buf := test_disk_buf_4m[:]
+	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
+	specs := [2]Gpt_Partition_Spec{
+		{
+			type_guid   = GUID_EFI_SYSTEM,
+			unique_guid = test_part_guid(1),
+			sectors     = 2048,
+			name        = "MODUS_ESP",
+		},
+		{
+			type_guid   = GUID_MODUS_STORE,
+			unique_guid = test_part_guid(2),
+			sectors     = 0,
+			name        = "MODUS_STORE",
+		},
+	}
+
+	layout, plan_err := gpt_plan_layout(8192, test_disk_guid(), specs[:])
+	testing.expect_value(t, plan_err, Gpt_Problem.None)
+	testing.expect_value(t, layout.partition_count, 2)
+	testing.expect_value(t, layout.partitions[0].first_lba, u64(2048))
+	testing.expect_value(t, layout.partitions[0].last_lba, u64(4095))
+	testing.expect_value(t, layout.partitions[1].first_lba, u64(4096))
+	testing.expect_value(t, layout.partitions[1].last_lba, u64(8192 - 34))
+
+	write_err := gpt_write_tables(disk_buf, layout)
+	testing.expect_value(t, write_err, Gpt_Problem.None)
+
+	parsed, val_err := gpt_validate(disk_buf)
+	testing.expect_value(t, val_err, Gpt_Problem.None)
+	testing.expect_value(t, parsed.total_sectors, u64(8192))
+	testing.expect_value(t, parsed.partition_count, 2)
+	testing.expect(t, gpt_guid_equal(parsed.disk_guid, test_disk_guid()))
+	testing.expect(t, gpt_guid_equal(parsed.partitions[0].type_guid, GUID_EFI_SYSTEM))
+	testing.expect(t, gpt_guid_equal(parsed.partitions[1].type_guid, GUID_MODUS_STORE))
+	testing.expect_value(t, parsed.partitions[0].first_lba, u64(2048))
+	testing.expect_value(t, parsed.partitions[0].last_lba, u64(4095))
+	testing.expect_value(t, parsed.partitions[1].first_lba, u64(4096))
+	testing.expect_value(t, parsed.partitions[1].last_lba, u64(8192 - 34))
+	testing.expect_value(t, parsed.partitions[0].name_len, u8(9))
+	testing.expect_value(t, parsed.partitions[1].name_len, u8(11))
+}
+
+@(test)
+valid_three_partition_disk_round_trips :: proc(t: ^testing.T) {
+	// 8 MiB = 16384 sectors: ESP (2048) + Modus Store (flexible) + Linux (2048).
+	disk_buf := test_disk_buf_8m[:]
+	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
+	specs := [3]Gpt_Partition_Spec{
+		{
+			type_guid   = GUID_EFI_SYSTEM,
+			unique_guid = test_part_guid(1),
+			sectors     = 2048,
+			name        = "MODUS_ESP",
+		},
+		{
+			type_guid   = GUID_MODUS_STORE,
+			unique_guid = test_part_guid(2),
+			sectors     = 0,
+			name        = "MODUS_STORE",
+		},
+		{
+			type_guid   = GUID_LINUX_FILESYSTEM,
+			unique_guid = test_part_guid(3),
+			sectors     = 2048,
+			name        = "MODUS_LINUX",
+		},
+	}
+
+	layout, plan_err := gpt_plan_layout(16384, test_disk_guid(), specs[:])
+	testing.expect_value(t, plan_err, Gpt_Problem.None)
+	testing.expect_value(t, layout.partition_count, 3)
+	testing.expect_value(t, layout.partitions[0].first_lba, u64(2048))
+	testing.expect_value(t, layout.partitions[1].first_lba, u64(4096))
+	testing.expect_value(t, layout.partitions[2].first_lba % GPT_ALIGN_SECTORS, u64(0))
+	testing.expect_value(t, layout.partitions[2].last_lba - layout.partitions[2].first_lba + 1, u64(2048))
+	testing.expect_value(t, layout.partitions[1].last_lba + 1, layout.partitions[2].first_lba)
+
+	testing.expect_value(t, gpt_write_tables(disk_buf, layout), Gpt_Problem.None)
+	parsed, val_err := gpt_validate(disk_buf)
+	testing.expect_value(t, val_err, Gpt_Problem.None)
+	testing.expect_value(t, parsed.partition_count, 3)
+	testing.expect(t, gpt_guid_equal(parsed.partitions[2].type_guid, GUID_LINUX_FILESYSTEM))
+	testing.expect_value(t, parsed.partitions[2].name_len, u8(11))
+}
+
+@(test)
+corruption_detection_catches_header_array_and_mbr_faults :: proc(t: ^testing.T) {
+	disk_buf := test_disk_buf_4m[:]
+	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
+	specs := [2]Gpt_Partition_Spec{
+		{type_guid = GUID_EFI_SYSTEM, unique_guid = test_part_guid(1), sectors = 2048, name = "ESP"},
+		{type_guid = GUID_MODUS_STORE, unique_guid = test_part_guid(2), sectors = 0, name = "STORE"},
+	}
+	layout, plan_err := gpt_plan_layout(8192, test_disk_guid(), specs[:])
+	testing.expect_value(t, plan_err, Gpt_Problem.None)
+	testing.expect_value(t, gpt_write_tables(disk_buf, layout), Gpt_Problem.None)
+
+	// 1. Corrupt Protective MBR boot signature.
+	disk_buf[510] ~= 0x01
+	_, err_mbr := gpt_validate(disk_buf)
+	testing.expect_value(t, err_mbr, Gpt_Problem.Invalid_Protective_Mbr)
+	disk_buf[510] ~= 0x01
+
+	// 2. Corrupt Primary GPT Header (flip bit in DiskGUID).
+	disk_buf[GPT_SECTOR_SIZE + 56] ~= 0x80
+	_, err_ph := gpt_validate(disk_buf)
+	testing.expect_value(t, err_ph, Gpt_Problem.Primary_Header_Crc_Mismatch)
+	disk_buf[GPT_SECTOR_SIZE + 56] ~= 0x80
+
+	// 3. Corrupt Backup GPT Header (flip bit in DiskGUID).
+	backup_hdr_off := len(disk_buf) - GPT_SECTOR_SIZE
+	disk_buf[backup_hdr_off + 56] ~= 0x80
+	_, err_bh := gpt_validate(disk_buf)
+	testing.expect_value(t, err_bh, Gpt_Problem.Backup_Header_Crc_Mismatch)
+	disk_buf[backup_hdr_off + 56] ~= 0x80
+
+	// 4. Corrupt Primary Partition Entry Array.
+	disk_buf[2 * GPT_SECTOR_SIZE + 60] ~= 0x01
+	_, err_pa := gpt_validate(disk_buf)
+	testing.expect_value(t, err_pa, Gpt_Problem.Primary_Array_Crc_Mismatch)
+	disk_buf[2 * GPT_SECTOR_SIZE + 60] ~= 0x01
+
+	// 5. Corrupt Backup Partition Entry Array.
+	backup_arr_off := len(disk_buf) - GPT_TAIL_BYTES
+	disk_buf[backup_arr_off + 60] ~= 0x01
+	_, err_ba := gpt_validate(disk_buf)
+	testing.expect_value(t, err_ba, Gpt_Problem.Backup_Array_Crc_Mismatch)
+
+	// 6. Update Backup Header CRCs so Backup Array passes CRC but differs from Primary Array.
+	new_ba_crc := crc32_ieee(disk_buf[backup_arr_off : backup_arr_off + GPT_ARRAY_BYTES])
+	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off : backup_hdr_off + GPT_SECTOR_SIZE], 88, new_ba_crc)
+	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off : backup_hdr_off + GPT_SECTOR_SIZE], 16, 0)
+	new_bh_crc := crc32_ieee(disk_buf[backup_hdr_off : backup_hdr_off + int(GPT_HEADER_SIZE)])
+	byte_order.write_u32_little_endian(disk_buf[backup_hdr_off : backup_hdr_off + GPT_SECTOR_SIZE], 16, new_bh_crc)
+	_, err_diff := gpt_validate(disk_buf)
+	testing.expect_value(t, err_diff, Gpt_Problem.Backup_Array_Content_Mismatch)
+}
+
+@(test)
+overlap_misalignment_and_undersized_disks_are_rejected :: proc(t: ^testing.T) {
+	specs := [2]Gpt_Partition_Spec{
+		{type_guid = GUID_EFI_SYSTEM, unique_guid = test_part_guid(1), sectors = 2048, name = "ESP"},
+		{type_guid = GUID_MODUS_STORE, unique_guid = test_part_guid(2), sectors = 0, name = "STORE"},
+	}
+
+	// Undersized disk (< GPT_MIN_DISK_SECTORS and too small for ESP + Store).
+	_, small_err1 := gpt_plan_layout(1024, test_disk_guid(), specs[:])
+	testing.expect_value(t, small_err1, Gpt_Problem.Disk_Too_Small)
+	_, small_err2 := gpt_plan_layout(4096, test_disk_guid(), specs[:])
+	testing.expect_value(t, small_err2, Gpt_Problem.Disk_Too_Small)
+
+	// Multiple flexible partitions refused.
+	two_flex := [2]Gpt_Partition_Spec{
+		{type_guid = GUID_EFI_SYSTEM, unique_guid = test_part_guid(1), sectors = 0, name = "A"},
+		{type_guid = GUID_MODUS_STORE, unique_guid = test_part_guid(2), sectors = 0, name = "B"},
+	}
+	_, flex_err := gpt_plan_layout(8192, test_disk_guid(), two_flex[:])
+	testing.expect_value(t, flex_err, Gpt_Problem.Multiple_Flexible_Partitions)
+
+	// Non-sector-multiple disk slice refused.
+	odd_buf: [513]u8
+	_, odd_err := gpt_validate(odd_buf[:])
+	testing.expect_value(t, odd_err, Gpt_Problem.Disk_Not_Sector_Multiple)
+
+	// Build a valid disk, then inject an overlapping partition with valid CRCs.
+	disk_buf := test_disk_buf_4m[:]
+	for i in 0 ..< len(disk_buf) do disk_buf[i] = 0
+	layout, plan_err := gpt_plan_layout(8192, test_disk_guid(), specs[:])
+	testing.expect_value(t, plan_err, Gpt_Problem.None)
+	testing.expect_value(t, gpt_write_tables(disk_buf, layout), Gpt_Problem.None)
+
+	// Set partition 1 first_lba = 2048 (overlaps partition 0 at 2048..4095).
+	p1_off := 2 * GPT_SECTOR_SIZE + int(GPT_ENTRY_SIZE)
+	byte_order.write_u64_little_endian(disk_buf, p1_off + 32, 2048)
+	recompute_disk_crcs(disk_buf)
+	_, overlap_err := gpt_validate(disk_buf)
+	testing.expect_value(t, overlap_err, Gpt_Problem.Partition_Overlap)
+
+	// Set partition 1 first_lba = 4097 (unaligned: not divisible by 2048).
+	byte_order.write_u64_little_endian(disk_buf, p1_off + 32, 4097)
+	recompute_disk_crcs(disk_buf)
+	_, align_err := gpt_validate(disk_buf)
+	testing.expect_value(t, align_err, Gpt_Problem.Partition_Unaligned)
+
+	// Also ensure `gpt_write_tables` rejects overlapping/unaligned layouts up front.
+	bad_layout := layout
+	bad_layout.partitions[1].first_lba = 4097
+	testing.expect_value(t, gpt_write_tables(disk_buf, bad_layout), Gpt_Problem.Partition_Unaligned)
+	bad_layout.partitions[1].first_lba = 2048
+	testing.expect_value(t, gpt_write_tables(disk_buf, bad_layout), Gpt_Problem.Partition_Overlap)
+}
+
+run_gpt_disk_test :: proc() -> int {
+	state: _ft.T
+	crc32_and_standard_guids_match_specs(&state)
+	valid_two_partition_disk_round_trips(&state)
+	valid_three_partition_disk_round_trips(&state)
+	corruption_detection_catches_header_array_and_mbr_faults(&state)
+	overlap_misalignment_and_undersized_disks_are_rejected(&state)
+	return state.failed
+}

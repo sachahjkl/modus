@@ -5,6 +5,8 @@
 //   - `machine`: CLI parsing for all new commands and `STARTLST` v6 / `IMGTREEF` v2 encoders.
 #module modustool_test
 
+#collection modus "../../../src/library/modus"
+
 #import "../commands"
 #import "std:collections"
 #import "std:hash/blake3"

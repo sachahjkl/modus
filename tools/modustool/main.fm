@@ -14,8 +14,8 @@ site_rt :: #import "site/rt"
 MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 
 // Command summary table shown in the site's reference page for modustool.
-site_tool_commands :: proc() -> [21]site_foundation.Command {
-	return [21]site_foundation.Command{
+site_tool_commands :: proc() -> [22]site_foundation.Command {
+	return [22]site_foundation.Command{
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},
 		{name = "check", about = "run static repository checks"},
@@ -26,6 +26,7 @@ site_tool_commands :: proc() -> [21]site_foundation.Command {
 		{name = "cache-server", about = "run the BLAKE3 HTTP Lex object cache server"},
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
 		{name = "browser-machine", about = "build and boot the WebAssembly browser machine"},
+		{name = "install", about = "write a bootable GPT + FAT32 ESP + Modus Store disk image"},
 		{name = "build", about = "build kernel.module, modules, signed boot.image, and BOOTX64.EFI"},
 		{name = "boot", about = "build the UEFI boot program BOOTX64.EFI"},
 		{name = "kernel", about = "build kernel.module and verify zero SIMD instructions"},
@@ -86,6 +87,8 @@ print_help :: proc() {
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
 	commands.out_str("  browser-machine [build|console|boot [IMG]|console-boot [IMG]]\n")
 	commands.out_str("                                       Build and boot the WebAssembly browser machine\n")
+	commands.out_str("  install --out=PATH [--size-mib=512] [--boot-image=PATH] [--efi=PATH] [--linux-rootfs=PATH]\n")
+	commands.out_str("                                       Write a bootable GPT + FAT32 ESP + Modus Store disk image\n")
 	commands.out_str("  build [--release|--debug] [--clean] [--jobs N] [--modules=a,b]\n")
 	commands.out_str("                                       Build kernel.module, modules, signed boot.image, BOOTX64.EFI\n")
 	commands.out_str("  boot [--release|--debug] [--clean]   Build Formula BOOTX64.EFI via formula:pe\n")
@@ -168,6 +171,8 @@ main :: proc() -> int {
 		return commands.cmd_machine(&arena, opts)
 	case .Browser_Machine:
 		return commands.cmd_browser_machine(&arena, opts)
+	case .Install:
+		return commands.cmd_install(&arena, opts)
 	case .Self_Test:
 		commands.out_str("modustool: run unit tests with `formula test tools/modustool/tests`\n")
 		return commands.EXIT_OK

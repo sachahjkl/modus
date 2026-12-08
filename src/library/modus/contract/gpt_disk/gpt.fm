@@ -1,0 +1,653 @@
+// Pure, freestanding, zero-heap Protective MBR and GUID Partition Table (GPT)
+// encoder, planner, and fail-closed validator shared by Modus and `modustool`.
+#module gpt_disk
+
+#import "modus:contract/byte_order"
+
+GPT_SECTOR_SIZE      :: 512
+GPT_ALIGN_SECTORS    :: u64(2048) // 1 MiB alignment boundary
+GPT_HEADER_SIZE      :: u32(92)
+GPT_REVISION_1_0     :: u32(0x0001_0000)
+GPT_ENTRY_COUNT      :: u32(128)
+GPT_ENTRY_SIZE       :: u32(128)
+GPT_ARRAY_SECTORS    :: u64(32) // 128 * 128 / 512
+GPT_ARRAY_BYTES      :: int(GPT_ENTRY_COUNT * GPT_ENTRY_SIZE)
+GPT_FIRST_USABLE_LBA :: u64(34) // LBA 0 MBR + LBA 1 Header + LBAs 2..33 Array
+GPT_HEAD_SECTORS     :: u64(34)
+GPT_TAIL_SECTORS     :: u64(33) // 32 backup array sectors + 1 backup header sector
+GPT_HEAD_BYTES       :: int(GPT_HEAD_SECTORS) * GPT_SECTOR_SIZE
+GPT_TAIL_BYTES       :: int(GPT_TAIL_SECTORS) * GPT_SECTOR_SIZE
+GPT_MIN_DISK_SECTORS :: GPT_ALIGN_SECTORS + 1 + GPT_TAIL_SECTORS
+GPT_MAX_PARTITIONS   :: 16
+GPT_NAME_MAX_UNITS   :: 36
+
+// 16-byte UEFI GUID stored in Microsoft/UEFI mixed-endian binary order.
+Gpt_Guid :: [16]u8
+
+// Standard GPT Partition Type GUIDs (UEFI mixed-endian binary layout).
+// EFI System Partition: C12A7328-F81F-11D2-BA4B-00A0C93EB93B
+GUID_EFI_SYSTEM :: Gpt_Guid{
+	0x28, 0x73, 0x2A, 0xC1,
+	0x1F, 0xF8,
+	0xD2, 0x11,
+	0xBA, 0x4B,
+	0x00, 0xA0, 0xC9, 0x3E, 0xB9, 0x3B,
+}
+
+// Dedicated Modus Store Partition: 4D4F4455-5353-544F-5245-4449534B0001
+GUID_MODUS_STORE :: Gpt_Guid{
+	0x55, 0x44, 0x4F, 0x4D,
+	0x53, 0x53,
+	0x4F, 0x54,
+	0x52, 0x45,
+	0x44, 0x49, 0x53, 0x4B, 0x00, 0x01,
+}
+
+// Linux Filesystem Data: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
+GUID_LINUX_FILESYSTEM :: Gpt_Guid{
+	0xAF, 0x3D, 0xC6, 0x0F,
+	0x83, 0x84,
+	0x72, 0x47,
+	0x8E, 0x79,
+	0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4,
+}
+
+// Validation and planning failure codes.
+Gpt_Problem :: enum u8 {
+	None = 0,
+	Disk_Too_Small,
+	Disk_Not_Sector_Multiple,
+	Buffer_Too_Small,
+	No_Partitions,
+	Too_Many_Partitions,
+	Multiple_Flexible_Partitions,
+	Zero_Disk_Guid,
+	Zero_Type_Guid,
+	Zero_Unique_Guid,
+	Name_Too_Long,
+	Partition_Out_Of_Bounds,
+	Partition_Unaligned,
+	Partition_Overlap,
+	Invalid_Protective_Mbr,
+	Invalid_Primary_Header,
+	Primary_Header_Crc_Mismatch,
+	Primary_Array_Crc_Mismatch,
+	Invalid_Backup_Header,
+	Backup_Header_Crc_Mismatch,
+	Backup_Array_Crc_Mismatch,
+	Backup_Array_Content_Mismatch,
+	Header_Geometry_Mismatch,
+}
+
+// Input specification for one partition passed to `gpt_plan_layout`.
+// Set `sectors = 0` on at most one entry to claim remaining usable disk space.
+Gpt_Partition_Spec :: struct {
+	type_guid:   Gpt_Guid,
+	unique_guid: Gpt_Guid,
+	sectors:     u64,
+	attributes:  u64,
+	name:        string,
+}
+
+// Planned or parsed GPT partition entry.
+Gpt_Partition :: struct {
+	type_guid:   Gpt_Guid,
+	unique_guid: Gpt_Guid,
+	first_lba:   u64,
+	last_lba:    u64,
+	attributes:  u64,
+	name_utf16:  [GPT_NAME_MAX_UNITS]u16,
+	name_len:    u8,
+}
+
+// Complete GPT disk geometry and active partition list.
+Gpt_Layout :: struct {
+	total_sectors:    u64,
+	first_usable_lba: u64,
+	last_usable_lba:  u64,
+	disk_guid:        Gpt_Guid,
+	partition_count:  int,
+	partitions:       [GPT_MAX_PARTITIONS]Gpt_Partition,
+}
+
+// Packs a standard UEFI GUID from its four canonical components.
+gpt_guid_make :: proc "contextless" (d1: u32, d2: u16, d3: u16, d4: [8]u8) -> Gpt_Guid {
+	g: Gpt_Guid
+	g[0] = u8(d1)
+	g[1] = u8(d1 >> 8)
+	g[2] = u8(d1 >> 16)
+	g[3] = u8(d1 >> 24)
+	g[4] = u8(d2)
+	g[5] = u8(d2 >> 8)
+	g[6] = u8(d3)
+	g[7] = u8(d3 >> 8)
+	for i in 0 ..< 8 {
+		g[8 + i] = d4[i]
+	}
+	return g
+}
+
+gpt_guid_is_zero :: proc "contextless" (g: Gpt_Guid) -> bool {
+	acc: u8 = 0
+	for b in g {
+		acc |= b
+	}
+	return acc == 0
+}
+
+gpt_guid_equal :: proc "contextless" (a: Gpt_Guid, b: Gpt_Guid) -> bool {
+	diff: u8 = 0
+	for i in 0 ..< 16 {
+		diff |= a[i] ~ b[i]
+	}
+	return diff == 0
+}
+
+// Computes the standard IEEE 802.3 CRC32 (reflected polynomial 0xEDB88320).
+crc32_ieee :: proc "contextless" (data: []u8) -> u32 {
+	crc: u32 = 0xFFFF_FFFF
+	for b in data {
+		crc ~= u32(b)
+		for _ in 0 ..< 8 {
+			if (crc & 1) != 0 {
+				crc = (crc >> 1) ~ 0xEDB8_8320
+			} else {
+				crc >>= 1
+			}
+		}
+	}
+	return ~crc
+}
+
+@(private = "file")
+align_up_u64 :: proc "contextless" (value: u64, align: u64) -> (aligned: u64, ok: bool) {
+	rem := value % align
+	if rem == 0 do return value, true
+	add := align - rem
+	if value > max(u64) - add do return 0, false
+	return value + add, true
+}
+
+@(private = "file")
+align_down_u64 :: proc "contextless" (value: u64, align: u64) -> u64 {
+	return value - (value % align)
+}
+
+@(private = "file")
+encode_ascii_name :: proc "contextless" (name: string) -> (out: [GPT_NAME_MAX_UNITS]u16, length: u8, ok: bool) {
+	raw := transmute([]u8)name
+	if len(raw) > GPT_NAME_MAX_UNITS do return out, 0, false
+	for i in 0 ..< len(raw) {
+		ch := raw[i]
+		if ch == 0 || ch >= 0x80 do return out, 0, false
+		out[i] = u16(ch)
+	}
+	return out, u8(len(raw)), true
+}
+
+@(private = "file")
+validate_layout_invariants :: proc "contextless" (layout: Gpt_Layout) -> Gpt_Problem {
+	if layout.total_sectors < GPT_MIN_DISK_SECTORS do return .Disk_Too_Small
+	expected_last_usable := layout.total_sectors - GPT_TAIL_SECTORS - 1
+	if layout.first_usable_lba != GPT_FIRST_USABLE_LBA || layout.last_usable_lba != expected_last_usable {
+		return .Header_Geometry_Mismatch
+	}
+	if gpt_guid_is_zero(layout.disk_guid) do return .Zero_Disk_Guid
+	if layout.partition_count <= 0 do return .No_Partitions
+	if layout.partition_count > GPT_MAX_PARTITIONS do return .Too_Many_Partitions
+
+	for i in 0 ..< layout.partition_count {
+		p := layout.partitions[i]
+		if gpt_guid_is_zero(p.type_guid) do return .Zero_Type_Guid
+		if gpt_guid_is_zero(p.unique_guid) do return .Zero_Unique_Guid
+		if p.first_lba > p.last_lba || p.first_lba < layout.first_usable_lba || p.last_lba > layout.last_usable_lba {
+			return .Partition_Out_Of_Bounds
+		}
+		if (p.first_lba % GPT_ALIGN_SECTORS) != 0 do return .Partition_Unaligned
+		for j in 0 ..< i {
+			q := layout.partitions[j]
+			if p.first_lba <= q.last_lba && q.first_lba <= p.last_lba {
+				return .Partition_Overlap
+			}
+		}
+	}
+	return .None
+}
+
+// Plans a 1 MiB-aligned GPT layout for `total_sectors` from `specs`.
+gpt_plan_layout :: proc "contextless" (
+	total_sectors: u64,
+	disk_guid: Gpt_Guid,
+	specs: []Gpt_Partition_Spec,
+) -> (layout: Gpt_Layout, problem: Gpt_Problem) {
+	if total_sectors < GPT_MIN_DISK_SECTORS do return layout, .Disk_Too_Small
+	if gpt_guid_is_zero(disk_guid) do return layout, .Zero_Disk_Guid
+	if len(specs) == 0 do return layout, .No_Partitions
+	if len(specs) > GPT_MAX_PARTITIONS do return layout, .Too_Many_Partitions
+
+	flex_idx := -1
+	for s, idx in specs {
+		if gpt_guid_is_zero(s.type_guid) do return layout, .Zero_Type_Guid
+		if gpt_guid_is_zero(s.unique_guid) do return layout, .Zero_Unique_Guid
+		if len(s.name) > GPT_NAME_MAX_UNITS do return layout, .Name_Too_Long
+		if _, _, name_ok := encode_ascii_name(s.name); !name_ok do return layout, .Name_Too_Long
+		if s.sectors == 0 {
+			if flex_idx >= 0 do return layout, .Multiple_Flexible_Partitions
+			flex_idx = idx
+		}
+	}
+
+	layout.total_sectors = total_sectors
+	layout.first_usable_lba = GPT_FIRST_USABLE_LBA
+	layout.last_usable_lba = total_sectors - GPT_TAIL_SECTORS - 1
+	layout.disk_guid = disk_guid
+	layout.partition_count = len(specs)
+
+	// Place fixed partitions before `flex_idx` (or all partitions when `flex_idx < 0`).
+	prefix_end := flex_idx if flex_idx >= 0 else len(specs)
+	cursor := GPT_ALIGN_SECTORS
+	for i in 0 ..< prefix_end {
+		s := specs[i]
+		if cursor > layout.last_usable_lba do return Gpt_Layout{}, .Disk_Too_Small
+		avail := layout.last_usable_lba - cursor + 1
+		if s.sectors > avail do return Gpt_Layout{}, .Disk_Too_Small
+		last_lba := cursor + s.sectors - 1
+		name_u16, name_len, _ := encode_ascii_name(s.name)
+		layout.partitions[i] = Gpt_Partition{
+			type_guid   = s.type_guid,
+			unique_guid = s.unique_guid,
+			first_lba   = cursor,
+			last_lba    = last_lba,
+			attributes  = s.attributes,
+			name_utf16  = name_u16,
+			name_len    = name_len,
+		}
+		if i + 1 < len(specs) {
+			next_cursor, align_ok := align_up_u64(last_lba + 1, GPT_ALIGN_SECTORS)
+			if !align_ok do return Gpt_Layout{}, .Disk_Too_Small
+			cursor = next_cursor
+		}
+	}
+
+	if flex_idx >= 0 {
+		// Place fixed suffix partitions from the end of usable space backwards,
+		// keeping every partition start aligned to 2048 sectors.
+		tail_limit := layout.last_usable_lba
+		for j := len(specs) - 1; j > flex_idx; j -= 1 {
+			s := specs[j]
+			if tail_limit < GPT_ALIGN_SECTORS || s.sectors > tail_limit + 1 {
+				return Gpt_Layout{}, .Disk_Too_Small
+			}
+			raw_start := tail_limit + 1 - s.sectors
+			aligned_start := align_down_u64(raw_start, GPT_ALIGN_SECTORS)
+			if aligned_start < GPT_ALIGN_SECTORS do return Gpt_Layout{}, .Disk_Too_Small
+			last_lba := aligned_start + s.sectors - 1
+			if last_lba > tail_limit do return Gpt_Layout{}, .Disk_Too_Small
+			name_u16, name_len, _ := encode_ascii_name(s.name)
+			layout.partitions[j] = Gpt_Partition{
+				type_guid   = s.type_guid,
+				unique_guid = s.unique_guid,
+				first_lba   = aligned_start,
+				last_lba    = last_lba,
+				attributes  = s.attributes,
+				name_utf16  = name_u16,
+				name_len    = name_len,
+			}
+			if aligned_start == 0 do return Gpt_Layout{}, .Disk_Too_Small
+			tail_limit = aligned_start - 1
+		}
+
+		// Flexible partition claims `cursor .. tail_limit`.
+		if cursor > tail_limit do return Gpt_Layout{}, .Disk_Too_Small
+		fs := specs[flex_idx]
+		name_u16, name_len, _ := encode_ascii_name(fs.name)
+		layout.partitions[flex_idx] = Gpt_Partition{
+			type_guid   = fs.type_guid,
+			unique_guid = fs.unique_guid,
+			first_lba   = cursor,
+			last_lba    = tail_limit,
+			attributes  = fs.attributes,
+			name_utf16  = name_u16,
+			name_len    = name_len,
+		}
+	}
+
+	if p := validate_layout_invariants(layout); p != .None {
+		return Gpt_Layout{}, p
+	}
+	return layout, .None
+}
+
+@(private = "file")
+zero_slice :: proc "contextless" (buf: []u8) {
+	for i in 0 ..< len(buf) {
+		buf[i] = 0
+	}
+}
+
+@(private = "file")
+copy_guid :: proc "contextless" (dst: []u8, offset: int, g: Gpt_Guid) {
+	for i in 0 ..< 16 {
+		dst[offset + i] = g[i]
+	}
+}
+
+@(private = "file")
+read_guid :: proc "contextless" (src: []u8, offset: int) -> Gpt_Guid {
+	g: Gpt_Guid
+	for i in 0 ..< 16 {
+		g[i] = src[offset + i]
+	}
+	return g
+}
+
+@(private = "file")
+expected_protective_mbr_sectors :: proc "contextless" (total_sectors: u64) -> u32 {
+	span := total_sectors - 1
+	if span > u64(0xFFFF_FFFF) do return 0xFFFF_FFFF
+	return u32(span)
+}
+
+@(private = "file")
+write_gpt_header :: proc "contextless" (
+	sector: []u8,
+	my_lba: u64,
+	alternate_lba: u64,
+	part_lba: u64,
+	layout: Gpt_Layout,
+	array_crc: u32,
+) {
+	zero_slice(sector[:GPT_SECTOR_SIZE])
+	// Signature "EFI PART"
+	sector[0] = 'E'; sector[1] = 'F'; sector[2] = 'I'; sector[3] = ' '
+	sector[4] = 'P'; sector[5] = 'A'; sector[6] = 'R'; sector[7] = 'T'
+	byte_order.write_u32_little_endian(sector, 8, GPT_REVISION_1_0)
+	byte_order.write_u32_little_endian(sector, 12, GPT_HEADER_SIZE)
+	byte_order.write_u32_little_endian(sector, 16, 0) // HeaderCRC32 placeholder
+	byte_order.write_u32_little_endian(sector, 20, 0) // Reserved
+	byte_order.write_u64_little_endian(sector, 24, my_lba)
+	byte_order.write_u64_little_endian(sector, 32, alternate_lba)
+	byte_order.write_u64_little_endian(sector, 40, layout.first_usable_lba)
+	byte_order.write_u64_little_endian(sector, 48, layout.last_usable_lba)
+	copy_guid(sector, 56, layout.disk_guid)
+	byte_order.write_u64_little_endian(sector, 72, part_lba)
+	byte_order.write_u32_little_endian(sector, 80, GPT_ENTRY_COUNT)
+	byte_order.write_u32_little_endian(sector, 84, GPT_ENTRY_SIZE)
+	byte_order.write_u32_little_endian(sector, 88, array_crc)
+
+	hdr_crc := crc32_ieee(sector[:GPT_HEADER_SIZE])
+	byte_order.write_u32_little_endian(sector, 16, hdr_crc)
+}
+
+// Encodes the Protective MBR + Primary GPT into `head` (first 34 LBAs) and the
+// Backup GPT array + header into `tail` (last 33 LBAs).
+gpt_write_table_regions :: proc "contextless" (head: []u8, tail: []u8, layout: Gpt_Layout) -> Gpt_Problem {
+	if len(head) < GPT_HEAD_BYTES || len(tail) < GPT_TAIL_BYTES {
+		return .Buffer_Too_Small
+	}
+	if p := validate_layout_invariants(layout); p != .None {
+		return p
+	}
+
+	zero_slice(head[:GPT_HEAD_BYTES])
+	zero_slice(tail[:GPT_TAIL_BYTES])
+
+	// LBA 0: Protective MBR
+	mbr := head[0:GPT_SECTOR_SIZE]
+	mbr[446 + 0] = 0x00 // Non-bootable
+	mbr[446 + 1] = 0x00 // Starting head
+	mbr[446 + 2] = 0x02 // Starting sector 2 (LBA 1)
+	mbr[446 + 3] = 0x00 // Starting cylinder
+	mbr[446 + 4] = 0xEE // GPT Protective OS type
+	mbr[446 + 5] = 0xFF // Ending CHS (saturated)
+	mbr[446 + 6] = 0xFF
+	mbr[446 + 7] = 0xFF
+	byte_order.write_u32_little_endian(mbr, 446 + 8, 1)
+	byte_order.write_u32_little_endian(mbr, 446 + 12, expected_protective_mbr_sectors(layout.total_sectors))
+	byte_order.write_u16_little_endian(mbr, 510, 0xAA55)
+
+	// LBAs 2..33: Primary Partition Entry Array
+	primary_array := head[2 * GPT_SECTOR_SIZE : GPT_HEAD_BYTES]
+	for i in 0 ..< layout.partition_count {
+		p := layout.partitions[i]
+		off := i * int(GPT_ENTRY_SIZE)
+		copy_guid(primary_array, off + 0, p.type_guid)
+		copy_guid(primary_array, off + 16, p.unique_guid)
+		byte_order.write_u64_little_endian(primary_array, off + 32, p.first_lba)
+		byte_order.write_u64_little_endian(primary_array, off + 40, p.last_lba)
+		byte_order.write_u64_little_endian(primary_array, off + 48, p.attributes)
+		for k in 0 ..< GPT_NAME_MAX_UNITS {
+			byte_order.write_u16_little_endian(primary_array, off + 56 + k * 2, p.name_utf16[k])
+		}
+	}
+	array_crc := crc32_ieee(primary_array)
+
+	// Copy Partition Entry Array verbatim to Backup Partition Entry Array.
+	backup_array := tail[0:GPT_ARRAY_BYTES]
+	for i in 0 ..< GPT_ARRAY_BYTES {
+		backup_array[i] = primary_array[i]
+	}
+
+	// LBA 1: Primary GPT Header
+	write_gpt_header(
+		head[GPT_SECTOR_SIZE : 2 * GPT_SECTOR_SIZE],
+		1,
+		layout.total_sectors - 1,
+		2,
+		layout,
+		array_crc,
+	)
+
+	// LBA total_sectors - 1: Backup GPT Header
+	write_gpt_header(
+		tail[GPT_ARRAY_BYTES:GPT_TAIL_BYTES],
+		layout.total_sectors - 1,
+		1,
+		layout.total_sectors - GPT_TAIL_SECTORS,
+		layout,
+		array_crc,
+	)
+
+	return .None
+}
+
+// Encodes Protective MBR, Primary GPT, and Backup GPT into a full disk buffer.
+gpt_write_tables :: proc "contextless" (disk: []u8, layout: Gpt_Layout) -> Gpt_Problem {
+	if (len(disk) % GPT_SECTOR_SIZE) != 0 do return .Disk_Not_Sector_Multiple
+	disk_sectors := u64(len(disk) / GPT_SECTOR_SIZE)
+	if disk_sectors < GPT_MIN_DISK_SECTORS || disk_sectors != layout.total_sectors {
+		return .Disk_Too_Small
+	}
+	head := disk[:GPT_HEAD_BYTES]
+	tail := disk[len(disk) - GPT_TAIL_BYTES:]
+	return gpt_write_table_regions(head, tail, layout)
+}
+
+@(private = "file")
+Parsed_Header :: struct {
+	my_lba:           u64,
+	alternate_lba:    u64,
+	first_usable_lba: u64,
+	last_usable_lba:  u64,
+	disk_guid:        Gpt_Guid,
+	part_lba:         u64,
+	entry_count:      u32,
+	entry_size:       u32,
+	array_crc:        u32,
+}
+
+@(private = "file")
+parse_and_check_header :: proc "contextless" (
+	sector: []u8,
+	invalid_err: Gpt_Problem,
+	crc_err: Gpt_Problem,
+) -> (hdr: Parsed_Header, problem: Gpt_Problem) {
+	if len(sector) < GPT_SECTOR_SIZE do return hdr, invalid_err
+	if sector[0] != 'E' || sector[1] != 'F' || sector[2] != 'I' || sector[3] != ' ' ||
+	   sector[4] != 'P' || sector[5] != 'A' || sector[6] != 'R' || sector[7] != 'T' {
+		return hdr, invalid_err
+	}
+	rev := byte_order.read_u32_little_endian(sector, 8)
+	hdr_size := byte_order.read_u32_little_endian(sector, 12)
+	stored_crc := byte_order.read_u32_little_endian(sector, 16)
+	reserved := byte_order.read_u32_little_endian(sector, 20)
+	if rev != GPT_REVISION_1_0 || hdr_size != GPT_HEADER_SIZE || reserved != 0 {
+		return hdr, invalid_err
+	}
+
+	// Recompute CRC32 with bytes 16..20 zeroed.
+	hdr_copy: [GPT_HEADER_SIZE]u8
+	for i in 0 ..< int(GPT_HEADER_SIZE) {
+		hdr_copy[i] = sector[i]
+	}
+	hdr_copy[16] = 0; hdr_copy[17] = 0; hdr_copy[18] = 0; hdr_copy[19] = 0
+	if crc32_ieee(hdr_copy[:]) != stored_crc {
+		return hdr, crc_err
+	}
+
+	hdr.my_lba = byte_order.read_u64_little_endian(sector, 24)
+	hdr.alternate_lba = byte_order.read_u64_little_endian(sector, 32)
+	hdr.first_usable_lba = byte_order.read_u64_little_endian(sector, 40)
+	hdr.last_usable_lba = byte_order.read_u64_little_endian(sector, 48)
+	hdr.disk_guid = read_guid(sector, 56)
+	hdr.part_lba = byte_order.read_u64_little_endian(sector, 72)
+	hdr.entry_count = byte_order.read_u32_little_endian(sector, 80)
+	hdr.entry_size = byte_order.read_u32_little_endian(sector, 84)
+	hdr.array_crc = byte_order.read_u32_little_endian(sector, 88)
+
+	if hdr.entry_count != GPT_ENTRY_COUNT || hdr.entry_size != GPT_ENTRY_SIZE {
+		return hdr, invalid_err
+	}
+	return hdr, .None
+}
+
+// Validates the Protective MBR, Primary GPT, and Backup GPT from head/tail regions.
+gpt_validate_regions :: proc "contextless" (
+	head: []u8,
+	tail: []u8,
+	total_sectors: u64,
+) -> (layout: Gpt_Layout, problem: Gpt_Problem) {
+	if total_sectors < GPT_MIN_DISK_SECTORS do return layout, .Disk_Too_Small
+	if len(head) < GPT_HEAD_BYTES || len(tail) < GPT_TAIL_BYTES {
+		return layout, .Buffer_Too_Small
+	}
+
+	// 1. Validate Protective MBR (LBA 0).
+	mbr := head[0:GPT_SECTOR_SIZE]
+	if byte_order.read_u16_little_endian(mbr, 510) != 0xAA55 {
+		return layout, .Invalid_Protective_Mbr
+	}
+	if mbr[446 + 4] != 0xEE ||
+	   byte_order.read_u32_little_endian(mbr, 446 + 8) != 1 ||
+	   byte_order.read_u32_little_endian(mbr, 446 + 12) != expected_protective_mbr_sectors(total_sectors) {
+		return layout, .Invalid_Protective_Mbr
+	}
+
+	// 2. Validate Primary GPT Header (LBA 1) & Array (LBAs 2..33).
+	primary, p_err := parse_and_check_header(
+		head[GPT_SECTOR_SIZE : 2 * GPT_SECTOR_SIZE],
+		.Invalid_Primary_Header,
+		.Primary_Header_Crc_Mismatch,
+	)
+	if p_err != .None do return layout, p_err
+
+	expected_last_usable := total_sectors - GPT_TAIL_SECTORS - 1
+	if primary.my_lba != 1 ||
+	   primary.alternate_lba != total_sectors - 1 ||
+	   primary.first_usable_lba != GPT_FIRST_USABLE_LBA ||
+	   primary.last_usable_lba != expected_last_usable ||
+	   primary.part_lba != 2 {
+		return layout, .Header_Geometry_Mismatch
+	}
+	if gpt_guid_is_zero(primary.disk_guid) do return layout, .Zero_Disk_Guid
+
+	primary_array := head[2 * GPT_SECTOR_SIZE : GPT_HEAD_BYTES]
+	if crc32_ieee(primary_array) != primary.array_crc {
+		return layout, .Primary_Array_Crc_Mismatch
+	}
+
+	// 3. Validate Backup GPT Header (last LBA) & Array (last 33..2 LBAs).
+	backup, b_err := parse_and_check_header(
+		tail[GPT_ARRAY_BYTES:GPT_TAIL_BYTES],
+		.Invalid_Backup_Header,
+		.Backup_Header_Crc_Mismatch,
+	)
+	if b_err != .None do return layout, b_err
+
+	if backup.my_lba != total_sectors - 1 ||
+	   backup.alternate_lba != 1 ||
+	   backup.first_usable_lba != primary.first_usable_lba ||
+	   backup.last_usable_lba != primary.last_usable_lba ||
+	   backup.part_lba != total_sectors - GPT_TAIL_SECTORS ||
+	   !gpt_guid_equal(backup.disk_guid, primary.disk_guid) {
+		return layout, .Header_Geometry_Mismatch
+	}
+
+	backup_array := tail[0:GPT_ARRAY_BYTES]
+	if crc32_ieee(backup_array) != backup.array_crc {
+		return layout, .Backup_Array_Crc_Mismatch
+	}
+	for i in 0 ..< GPT_ARRAY_BYTES {
+		if primary_array[i] != backup_array[i] {
+			return layout, .Backup_Array_Content_Mismatch
+		}
+	}
+
+	// 4. Parse and validate all non-empty partition entries.
+	layout.total_sectors = total_sectors
+	layout.first_usable_lba = primary.first_usable_lba
+	layout.last_usable_lba = primary.last_usable_lba
+	layout.disk_guid = primary.disk_guid
+
+	for i in 0 ..< int(GPT_ENTRY_COUNT) {
+		off := i * int(GPT_ENTRY_SIZE)
+		type_guid := read_guid(primary_array, off + 0)
+		if gpt_guid_is_zero(type_guid) do continue
+		if layout.partition_count >= GPT_MAX_PARTITIONS {
+			return Gpt_Layout{}, .Too_Many_Partitions
+		}
+		unique_guid := read_guid(primary_array, off + 16)
+		first_lba := byte_order.read_u64_little_endian(primary_array, off + 32)
+		last_lba := byte_order.read_u64_little_endian(primary_array, off + 40)
+		attrs := byte_order.read_u64_little_endian(primary_array, off + 48)
+
+		part := Gpt_Partition{
+			type_guid   = type_guid,
+			unique_guid = unique_guid,
+			first_lba   = first_lba,
+			last_lba    = last_lba,
+			attributes  = attrs,
+		}
+		name_len: u8 = 0
+		ended := false
+		for k in 0 ..< GPT_NAME_MAX_UNITS {
+			u := byte_order.read_u16_little_endian(primary_array, off + 56 + k * 2)
+			part.name_utf16[k] = u
+			if !ended {
+				if u == 0 {
+					ended = true
+				} else {
+					name_len += 1
+				}
+			}
+		}
+		part.name_len = name_len
+		layout.partitions[layout.partition_count] = part
+		layout.partition_count += 1
+	}
+
+	if p := validate_layout_invariants(layout); p != .None {
+		return Gpt_Layout{}, p
+	}
+	return layout, .None
+}
+
+// Validates a complete in-memory GPT disk buffer.
+gpt_validate :: proc "contextless" (disk: []u8) -> (layout: Gpt_Layout, problem: Gpt_Problem) {
+	if (len(disk) % GPT_SECTOR_SIZE) != 0 do return layout, .Disk_Not_Sector_Multiple
+	total_sectors := u64(len(disk) / GPT_SECTOR_SIZE)
+	if total_sectors < GPT_MIN_DISK_SECTORS do return layout, .Disk_Too_Small
+	head := disk[:GPT_HEAD_BYTES]
+	tail := disk[len(disk) - GPT_TAIL_BYTES:]
+	return gpt_validate_regions(head, tail, total_sectors)
+}

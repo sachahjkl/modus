@@ -1,0 +1,673 @@
+// Pure-Formula Modus GPT disk installer (`modustool install`):
+//   - Writes a Protective MBR + Primary/Backup GPT disk image (or target device)
+//     via the freestanding `modus:contract/gpt_disk` contract.
+//   - Partition 1 (EFI System Partition, FAT32, 1 MiB aligned at LBA 2048):
+//     `\EFI\BOOT\BOOTX64.EFI`, `boot.image`, `boot_a.image`, `boot_b.image`,
+//     and `boot_slot.txt` (`A\n`).
+//   - Partition 2 (Modus Store, `GUID_MODUS_STORE`): zero-initialized for first
+//     boot formatting by the storage service.
+//   - Partition 3 (optional `modus-linux`, `GUID_LINUX_FILESYSTEM`): raw ext4
+//     rootfs copied directly when `--linux-rootfs=<path>` is given.
+#module commands
+
+#import "base:intrinsics"
+#import "modus:contract/gpt_disk"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+
+INSTALL_DEFAULT_SIZE_MIB  :: 512
+INSTALL_DEFAULT_ESP_MIB   :: 256
+INSTALL_MIN_ESP_MIB       :: 64
+INSTALL_MIN_DISK_MIB      :: 80
+INSTALL_SECTORS_PER_MIB   :: u64(2048)
+INSTALL_BOOT_SLOT_CONTENT :: "A\n"
+
+@(private = "file")
+SYS_PREAD64 :: uintptr(17)
+@(private = "file")
+SYS_PWRITE64 :: uintptr(18)
+@(private = "file")
+SYS_FSYNC :: uintptr(74)
+
+Install_Config :: struct {
+	out_path:          string,
+	size_mib:          int,
+	efi_path:          string,
+	boot_image_path:   string,
+	linux_rootfs_path: string,
+}
+
+Install_Result :: struct {
+	layout:          gpt_disk.Gpt_Layout,
+	disk_bytes:      u64,
+	efi_bytes:       int,
+	boot_image_size: int,
+	linux_bytes:     int,
+	error_message:   string,
+}
+
+@(private = "file")
+pwrite_all :: proc "contextless" (fd: i32, data: []u8, offset: i64) -> bool {
+	written := 0
+	for written < len(data) {
+		n := i64(intrinsics.syscall(
+			SYS_PWRITE64,
+			uintptr(fd),
+			uintptr(&data[written]),
+			uintptr(len(data) - written),
+			uintptr(offset + i64(written)),
+		))
+		if n == i64(linux.EINTR) do continue
+		if n <= 0 do return false
+		written += int(n)
+	}
+	return true
+}
+
+@(private = "file")
+pread_all :: proc "contextless" (fd: i32, buf: []u8, offset: i64) -> bool {
+	read_so_far := 0
+	for read_so_far < len(buf) {
+		n := i64(intrinsics.syscall(
+			SYS_PREAD64,
+			uintptr(fd),
+			uintptr(&buf[read_so_far]),
+			uintptr(len(buf) - read_so_far),
+			uintptr(offset + i64(read_so_far)),
+		))
+		if n == i64(linux.EINTR) do continue
+		if n <= 0 do return false
+		read_so_far += int(n)
+	}
+	return true
+}
+
+@(private = "file")
+derive_install_guid :: proc "contextless" (label: string, seed: blake3.Digest) -> gpt_disk.Gpt_Guid {
+	input: [64]u8
+	lb := transmute([]u8)label
+	n := len(lb)
+	if n > 32 do n = 32
+	for i in 0 ..< n do input[i] = lb[i]
+	for i in 0 ..< 32 do input[32 + i] = seed[i]
+	digest := blake3.hash(input[:])
+	g: gpt_disk.Gpt_Guid
+	for i in 0 ..< 16 do g[i] = digest[i]
+	// Mark as RFC 4122 version 4, variant 1 (also guarantees non-zero GUID).
+	g[7] = (g[7] & 0x0F) | 0x40
+	g[8] = (g[8] & 0x3F) | 0x80
+	return g
+}
+
+@(private = "file")
+esp_put_le :: proc "contextless" (buf: []u8, offset: int, value: u64, size: int) {
+	for i in 0 ..< size {
+		buf[offset + i] = u8(value >> uint(8 * i))
+	}
+}
+
+@(private = "file")
+esp_copy_str :: proc "contextless" (dst: []u8, offset: int, s: string) {
+	b := transmute([]u8)s
+	for i in 0 ..< len(b) {
+		dst[offset + i] = b[i]
+	}
+}
+
+@(private = "file")
+esp_fat_set :: proc "contextless" (fat: []u8, cluster: u32, value: u32) {
+	esp_put_le(fat, int(cluster) * 4, u64(value), 4)
+}
+
+@(private = "file")
+esp_fat_alloc :: proc "contextless" (fat: []u8, next: ^u32, limit: u32, count: u32) -> (first: u32, ok: bool) {
+	if count == 0 do return 0, true
+	if limit - next^ < count do return 0, false
+	first = next^
+	for i in u32(0) ..< count {
+		val := VOLUME_CHAIN_END if (i + 1 == count) else (first + i + 1)
+		esp_fat_set(fat, first + i, val)
+	}
+	next^ += count
+	return first, true
+}
+
+@(private = "file")
+esp_lfn_checksum :: proc "contextless" (short: [11]u8) -> u8 {
+	sum: u8 = 0
+	for i in 0 ..< 11 {
+		sum = ((sum & 1) << 7) + (sum >> 1) + short[i]
+	}
+	return sum
+}
+
+@(private = "file")
+esp_write_short_entry :: proc "contextless" (
+	dir_sector: []u8,
+	entry_idx: ^int,
+	short: [11]u8,
+	attr: u8,
+	cluster: u32,
+	size: u32,
+) -> bool {
+	if entry_idx^ >= VOLUME_FOLDER_ENTRIES do return false
+	off := entry_idx^ * 32
+	for i in 0 ..< 11 {
+		dir_sector[off + i] = short[i]
+	}
+	dir_sector[off + 11] = attr
+	esp_put_le(dir_sector, off + 16, VOLUME_DATE, 2)
+	esp_put_le(dir_sector, off + 18, VOLUME_DATE, 2)
+	esp_put_le(dir_sector, off + 20, u64(cluster >> 16), 2)
+	esp_put_le(dir_sector, off + 24, VOLUME_DATE, 2)
+	esp_put_le(dir_sector, off + 26, u64(cluster & 0xFFFF), 2)
+	esp_put_le(dir_sector, off + 28, u64(size), 4)
+	entry_idx^ += 1
+	return true
+}
+
+// Writes VFAT Long File Name entries (13 UTF-16LE chars per entry, reverse order)
+// immediately followed by the 32-byte 8.3 short alias entry.
+@(private = "file")
+esp_write_lfn_file_entry :: proc "contextless" (
+	dir_sector: []u8,
+	entry_idx: ^int,
+	long_name: string,
+	short: [11]u8,
+	cluster: u32,
+	size: u32,
+) -> bool {
+	raw := transmute([]u8)long_name
+	if len(raw) == 0 do return false
+	lfn_count := (len(raw) + 12) / 13
+	if entry_idx^ + lfn_count + 1 > VOLUME_FOLDER_ENTRIES do return false
+
+	checksum := esp_lfn_checksum(short)
+	for seq := lfn_count; seq >= 1; seq -= 1 {
+		off := entry_idx^ * 32
+		ord := u8(seq)
+		if seq == lfn_count do ord |= 0x40
+		dir_sector[off + 0] = ord
+		dir_sector[off + 11] = 0x0F // VFAT LFN attribute
+		dir_sector[off + 12] = 0x00
+		dir_sector[off + 13] = checksum
+		dir_sector[off + 26] = 0x00
+		dir_sector[off + 27] = 0x00
+
+		base := (seq - 1) * 13
+		for slot in 0 ..< 13 {
+			idx := base + slot
+			unit: u16
+			if idx < len(raw) {
+				unit = u16(raw[idx])
+			} else if idx == len(raw) {
+				unit = 0x0000
+			} else {
+				unit = 0xFFFF
+			}
+			slot_off: int
+			if slot < 5 {
+				slot_off = off + 1 + slot * 2
+			} else if slot < 11 {
+				slot_off = off + 14 + (slot - 5) * 2
+			} else {
+				slot_off = off + 28 + (slot - 11) * 2
+			}
+			esp_put_le(dir_sector, slot_off, u64(unit), 2)
+		}
+		entry_idx^ += 1
+	}
+	return esp_write_short_entry(dir_sector, entry_idx, short, VOLUME_ATTRIBUTE_FILE, cluster, size)
+}
+
+@(private = "file")
+esp_make_short_alias :: proc "contextless" (s: string) -> [11]u8 {
+	out: [11]u8
+	for i in 0 ..< 11 do out[i] = ' '
+	b := transmute([]u8)s
+	n := len(b)
+	if n > 11 do n = 11
+	for i in 0 ..< n do out[i] = b[i]
+	return out
+}
+
+// Formats Partition 1 as FAT32 sized to the exact GPT partition and writes
+// `\EFI\BOOT\BOOTX64.EFI`, `boot.image`, `boot_a.image`, `boot_b.image`, and
+// `boot_slot.txt` directly to `fd` at `esp_part.first_lba * 512`.
+@(private = "file")
+install_write_esp_fat32 :: proc(
+	fd: i32,
+	esp_part: gpt_disk.Gpt_Partition,
+	efi_bytes: []u8,
+	boot_image_bytes: []u8,
+) -> (err_msg: string, ok: bool) {
+	esp_sectors_u64 := esp_part.last_lba - esp_part.first_lba + 1
+	if esp_sectors_u64 < u64(VOLUME_SECTORS_LEAST) {
+		return "ESP partition is smaller than 64 MiB minimum for FAT32", false
+	}
+	esp_sectors := int(esp_sectors_u64)
+	table_sectors := (esp_sectors + int(VOLUME_FIRST_CLUSTER) + VOLUME_TABLE_ENTRIES_OF_SECTOR - 1) / VOLUME_TABLE_ENTRIES_OF_SECTOR
+	if table_sectors < VOLUME_TABLE_SECTORS_LEAST {
+		table_sectors = VOLUME_TABLE_SECTORS_LEAST
+	}
+	data_clusters := esp_sectors - VOLUME_RESERVED - VOLUME_TABLES * table_sectors
+	if data_clusters < 65525 {
+		return "ESP partition has fewer than 65525 FAT32 data clusters", false
+	}
+
+	fat_bytes := table_sectors * VOLUME_SECTOR
+	fat_buf, fat_ok := os.memory_allocate(fat_bytes)
+	if !fat_ok {
+		return "cannot allocate FAT32 table buffer", false
+	}
+	defer _ = os.memory_free(fat_buf)
+	for i in 0 ..< len(fat_buf) do fat_buf[i] = 0
+
+	esp_fat_set(fat_buf, 0, 0x0FFF_FFF8)
+	esp_fat_set(fat_buf, 1, VOLUME_CHAIN_END)
+
+	next_cl := VOLUME_FIRST_CLUSTER
+	limit_cl := u32(data_clusters) + VOLUME_FIRST_CLUSTER
+
+	root_cl, r_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, 1)
+	efi_dir_cl, ed_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, 1)
+	boot_dir_cl, bd_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, 1)
+	if !r_ok || !ed_ok || !bd_ok {
+		return "cannot allocate FAT32 directory clusters", false
+	}
+
+	efi_clusters := u32((len(efi_bytes) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
+	boot_clusters := u32((len(boot_image_bytes) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
+	slot_bytes := transmute([]u8)string(INSTALL_BOOT_SLOT_CONTENT)
+	slot_clusters := u32((len(slot_bytes) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
+
+	efi_file_cl, ef_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, efi_clusters)
+	boot_img_cl, bi_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, boot_clusters)
+	boot_a_cl, ba_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, boot_clusters)
+	boot_b_cl, bb_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, boot_clusters)
+	slot_cl, sl_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, slot_clusters)
+	if !ef_ok || !bi_ok || !ba_ok || !bb_ok || !sl_ok {
+		return "ESP partition is too small for BOOTX64.EFI and A/B boot images", false
+	}
+
+	// Build Boot Sector + FSInfo (2 sectors, written at sectors 0..1 and backup 6..7).
+	boot_and_info: [2 * VOLUME_SECTOR]u8
+	boot := boot_and_info[0:VOLUME_SECTOR]
+	boot[0] = 0xEB; boot[1] = 0x58; boot[2] = 0x90
+	esp_copy_str(boot, 3, "MODUS   ")
+	esp_put_le(boot, 11, VOLUME_SECTOR, 2)
+	boot[13] = 1
+	esp_put_le(boot, 14, VOLUME_RESERVED, 2)
+	boot[16] = VOLUME_TABLES
+	boot[21] = 0xF8
+	esp_put_le(boot, 24, 63, 2)
+	esp_put_le(boot, 26, 255, 2)
+	esp_put_le(boot, 28, esp_part.first_lba, 4) // BPB_HiddSec
+	esp_put_le(boot, 32, u64(esp_sectors), 4)   // BPB_TotSec32
+	esp_put_le(boot, 36, u64(table_sectors), 4) // BPB_FATSz32
+	esp_put_le(boot, 44, u64(root_cl), 4)       // BPB_RootClus
+	esp_put_le(boot, 48, 1, 2)                  // BPB_FSInfo
+	esp_put_le(boot, 50, 6, 2)                  // BPB_BkBootSec
+	boot[64] = 0x80
+	boot[66] = 0x29
+	esp_put_le(boot, 67, 0x4D4F_4455, 4)
+	esp_copy_str(boot, 71, "MODUS ESP  ")
+	esp_copy_str(boot, 82, "FAT32   ")
+	esp_put_le(boot, 510, 0xAA55, 2)
+
+	info := boot_and_info[VOLUME_SECTOR : 2 * VOLUME_SECTOR]
+	free_clusters := limit_cl - next_cl
+	esp_put_le(info, 0, 0x4161_5252, 4)
+	esp_put_le(info, 484, 0x6141_7272, 4)
+	esp_put_le(info, 488, u64(free_clusters), 4)
+	esp_put_le(info, 492, u64(next_cl), 4)
+	esp_put_le(info, 508, 0xAA55_0000, 4)
+
+	esp_base := i64(esp_part.first_lba) * VOLUME_SECTOR
+	if !pwrite_all(fd, boot_and_info[:], esp_base) ||
+	   !pwrite_all(fd, boot_and_info[:], esp_base + 6 * VOLUME_SECTOR) {
+		return "failed to write FAT32 boot sectors", false
+	}
+
+	// Write both FAT copies.
+	fat1_off := esp_base + i64(VOLUME_RESERVED) * VOLUME_SECTOR
+	fat2_off := esp_base + i64(VOLUME_RESERVED + table_sectors) * VOLUME_SECTOR
+	if !pwrite_all(fd, fat_buf, fat1_off) || !pwrite_all(fd, fat_buf, fat2_off) {
+		return "failed to write FAT32 allocation tables", false
+	}
+
+	cluster_file_off :: proc "contextless" (base: i64, tbl_sec: int, cl: u32) -> i64 {
+		return base + i64(VOLUME_RESERVED + VOLUME_TABLES * tbl_sec + int(cl) - int(VOLUME_FIRST_CLUSTER)) * VOLUME_SECTOR
+	}
+
+	// Build Root Directory sector: EFI/, boot.image, boot_a.image, boot_b.image, boot_slot.txt.
+	root_sec: [VOLUME_SECTOR]u8
+	root_cnt := 0
+	efi_short, efi_name_ok := volume_name("EFI")
+	if !efi_name_ok do return "invalid EFI directory name", false
+	if !esp_write_short_entry(root_sec[:], &root_cnt, efi_short, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) {
+		return "failed to add EFI directory entry", false
+	}
+	if !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot.image", esp_make_short_alias("BOOT~1  IMA"), boot_img_cl, u32(len(boot_image_bytes))) ||
+	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_a.image", esp_make_short_alias("BOOT_A~1IMA"), boot_a_cl, u32(len(boot_image_bytes))) ||
+	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_b.image", esp_make_short_alias("BOOT_B~1IMA"), boot_b_cl, u32(len(boot_image_bytes))) ||
+	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_slot.txt", esp_make_short_alias("BOOT_S~1TXT"), slot_cl, u32(len(slot_bytes))) {
+		return "failed to add root ESP file entries", false
+	}
+
+	// Build EFI/ directory sector: ., .., BOOT/
+	efi_sec: [VOLUME_SECTOR]u8
+	efi_cnt := 0
+	dot := esp_make_short_alias(".")
+	dotdot := esp_make_short_alias("..")
+	boot_short, boot_name_ok := volume_name("BOOT")
+	if !boot_name_ok do return "invalid BOOT directory name", false
+	if !esp_write_short_entry(efi_sec[:], &efi_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) ||
+	   !esp_write_short_entry(efi_sec[:], &efi_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, 0, 0) ||
+	   !esp_write_short_entry(efi_sec[:], &efi_cnt, boot_short, VOLUME_ATTRIBUTE_FOLDER, boot_dir_cl, 0) {
+		return "failed to populate EFI directory", false
+	}
+
+	// Build EFI/BOOT/ directory sector: ., .., BOOTX64.EFI
+	boot_sec: [VOLUME_SECTOR]u8
+	boot_cnt := 0
+	efi_file_short, efi_f_ok := volume_name("BOOTX64.EFI")
+	if !efi_f_ok do return "invalid BOOTX64.EFI name", false
+	if !esp_write_short_entry(boot_sec[:], &boot_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, boot_dir_cl, 0) ||
+	   !esp_write_short_entry(boot_sec[:], &boot_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) ||
+	   !esp_write_short_entry(boot_sec[:], &boot_cnt, efi_file_short, VOLUME_ATTRIBUTE_FILE, efi_file_cl, u32(len(efi_bytes))) {
+		return "failed to populate EFI/BOOT directory", false
+	}
+
+	// Write directories and file payloads.
+	if !pwrite_all(fd, root_sec[:], cluster_file_off(esp_base, table_sectors, root_cl)) ||
+	   !pwrite_all(fd, efi_sec[:], cluster_file_off(esp_base, table_sectors, efi_dir_cl)) ||
+	   !pwrite_all(fd, boot_sec[:], cluster_file_off(esp_base, table_sectors, boot_dir_cl)) {
+		return "failed to write FAT32 directory clusters", false
+	}
+	if len(efi_bytes) > 0 && !pwrite_all(fd, efi_bytes, cluster_file_off(esp_base, table_sectors, efi_file_cl)) {
+		return "failed to write BOOTX64.EFI to ESP", false
+	}
+	if len(boot_image_bytes) > 0 {
+		if !pwrite_all(fd, boot_image_bytes, cluster_file_off(esp_base, table_sectors, boot_img_cl)) ||
+		   !pwrite_all(fd, boot_image_bytes, cluster_file_off(esp_base, table_sectors, boot_a_cl)) ||
+		   !pwrite_all(fd, boot_image_bytes, cluster_file_off(esp_base, table_sectors, boot_b_cl)) {
+			return "failed to write boot.image / A/B slots to ESP", false
+		}
+	}
+	if !pwrite_all(fd, slot_bytes, cluster_file_off(esp_base, table_sectors, slot_cl)) {
+		return "failed to write boot_slot.txt to ESP", false
+	}
+
+	return "", true
+}
+
+// Writes a complete, GPT-partitioned Modus disk image according to `cfg`, then
+// reads back and validates its GPT tables via `gpt_disk.gpt_validate_regions`.
+install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: Install_Result, ok: bool) {
+	if len(cfg.out_path) == 0 || len(cfg.out_path) >= 1024 {
+		res.error_message = "`--out` path is empty or too long"
+		return res, false
+	}
+	size_mib := cfg.size_mib
+	if size_mib <= 0 do size_mib = INSTALL_DEFAULT_SIZE_MIB
+	if size_mib < INSTALL_MIN_DISK_MIB {
+		res.error_message = "disk size must be at least 80 MiB"
+		return res, false
+	}
+
+	efi_bytes, efi_ok := read_file_bytes(arena, cfg.efi_path)
+	if !efi_ok || len(efi_bytes) == 0 {
+		res.error_message = "cannot read UEFI boot program (`--efi`)"
+		return res, false
+	}
+	boot_bytes, boot_ok := read_file_bytes(arena, cfg.boot_image_path)
+	if !boot_ok || len(boot_bytes) == 0 {
+		res.error_message = "cannot read Modus boot image (`--boot-image`)"
+		return res, false
+	}
+
+	linux_bytes: []u8
+	has_linux := len(cfg.linux_rootfs_path) > 0
+	if has_linux {
+		lb, lok := read_file_bytes(arena, cfg.linux_rootfs_path)
+		if !lok || len(lb) == 0 {
+			res.error_message = "cannot read Linux rootfs image (`--linux-rootfs`)"
+			return res, false
+		}
+		linux_bytes = lb
+	}
+
+	// Size ESP: 256 MiB for standard disks (>= 320 MiB), 64 MiB for compact test disks.
+	esp_mib := INSTALL_DEFAULT_ESP_MIB if size_mib >= 320 else INSTALL_MIN_ESP_MIB
+	esp_sectors := u64(esp_mib) * INSTALL_SECTORS_PER_MIB
+	total_sectors := u64(size_mib) * INSTALL_SECTORS_PER_MIB
+
+	seed_hash := blake3.hash(boot_bytes)
+	disk_guid := derive_install_guid("modus-disk-guid", seed_hash)
+	esp_guid := derive_install_guid("modus-part-esp", seed_hash)
+	store_guid := derive_install_guid("modus-part-store", seed_hash)
+	linux_guid := derive_install_guid("modus-part-linux", seed_hash)
+
+	specs_buf: [3]gpt_disk.Gpt_Partition_Spec
+	specs_buf[0] = gpt_disk.Gpt_Partition_Spec{
+		type_guid   = gpt_disk.GUID_EFI_SYSTEM,
+		unique_guid = esp_guid,
+		sectors     = esp_sectors,
+		name        = "MODUS_ESP",
+	}
+	specs_buf[1] = gpt_disk.Gpt_Partition_Spec{
+		type_guid   = gpt_disk.GUID_MODUS_STORE,
+		unique_guid = store_guid,
+		sectors     = 0, // Claim all remaining space between ESP and optional Linux partition.
+		name        = "MODUS_STORE",
+	}
+	spec_count := 2
+	if has_linux {
+		linux_sectors := (u64(len(linux_bytes)) + gpt_disk.GPT_SECTOR_SIZE - 1) / gpt_disk.GPT_SECTOR_SIZE
+		if linux_sectors < gpt_disk.GPT_ALIGN_SECTORS {
+			linux_sectors = gpt_disk.GPT_ALIGN_SECTORS
+		}
+		specs_buf[2] = gpt_disk.Gpt_Partition_Spec{
+			type_guid   = gpt_disk.GUID_LINUX_FILESYSTEM,
+			unique_guid = linux_guid,
+			sectors     = linux_sectors,
+			name        = "MODUS_LINUX",
+		}
+		spec_count = 3
+	}
+
+	layout, plan_err := gpt_disk.gpt_plan_layout(total_sectors, disk_guid, specs_buf[:spec_count])
+	if plan_err != .None {
+		res.error_message = "cannot plan GPT partition layout for requested disk size"
+		return res, false
+	}
+
+	// Open/create target file and size it cleanly.
+	cpath: [1024]u8
+	for i in 0 ..< len(cfg.out_path) do cpath[i] = cfg.out_path[i]
+	cpath[len(cfg.out_path)] = 0
+
+	fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
+	if fd_raw < 0 {
+		res.error_message = "cannot open output disk path for writing"
+		return res, false
+	}
+	fd := i32(fd_raw)
+	defer _ = linux.file_close(fd)
+
+	disk_bytes := total_sectors * gpt_disk.GPT_SECTOR_SIZE
+	if linux.file_truncate(fd, i64(disk_bytes)) != 0 {
+		res.error_message = "cannot size output disk image"
+		return res, false
+	}
+
+	// 1. Encode and write Protective MBR + Primary GPT (head) + Backup GPT (tail).
+	head_buf: [gpt_disk.GPT_HEAD_BYTES]u8
+	tail_buf: [gpt_disk.GPT_TAIL_BYTES]u8
+	if werr := gpt_disk.gpt_write_table_regions(head_buf[:], tail_buf[:], layout); werr != .None {
+		res.error_message = "failed to encode GPT tables"
+		return res, false
+	}
+	tail_offset := i64(disk_bytes) - i64(gpt_disk.GPT_TAIL_BYTES)
+	if !pwrite_all(fd, head_buf[:], 0) || !pwrite_all(fd, tail_buf[:], tail_offset) {
+		res.error_message = "failed to write GPT tables to disk"
+		return res, false
+	}
+
+	// 2. Format Partition 1 (ESP) as FAT32 with BOOTX64.EFI + A/B boot images.
+	esp_err, esp_ok := install_write_esp_fat32(fd, layout.partitions[0], efi_bytes, boot_bytes)
+	if !esp_ok {
+		res.error_message = esp_err
+		return res, false
+	}
+
+	// 3. Zero-initialize the opening 64 KiB of Partition 2 (Modus Store) explicitly
+	//    so overwriting an existing disk leaves no stale superblock behind.
+	zero_block: [64 * 1024]u8
+	store_off := i64(layout.partitions[1].first_lba) * gpt_disk.GPT_SECTOR_SIZE
+	store_bytes := (layout.partitions[1].last_lba - layout.partitions[1].first_lba + 1) * gpt_disk.GPT_SECTOR_SIZE
+	clear_len := len(zero_block)
+	if u64(clear_len) > store_bytes do clear_len = int(store_bytes)
+	if !pwrite_all(fd, zero_block[:clear_len], store_off) {
+		res.error_message = "failed to zero-initialize Modus Store partition"
+		return res, false
+	}
+
+	// 4. Copy optional Linux rootfs directly into Partition 3.
+	if has_linux {
+		linux_off := i64(layout.partitions[2].first_lba) * gpt_disk.GPT_SECTOR_SIZE
+		if !pwrite_all(fd, linux_bytes, linux_off) {
+			res.error_message = "failed to write Linux rootfs to Partition 3"
+			return res, false
+		}
+	}
+
+	_ = intrinsics.syscall(SYS_FSYNC, uintptr(fd))
+
+	// 5. Fail-closed read-back verification of GPT tables from disk.
+	verify_head: [gpt_disk.GPT_HEAD_BYTES]u8
+	verify_tail: [gpt_disk.GPT_TAIL_BYTES]u8
+	if !pread_all(fd, verify_head[:], 0) || !pread_all(fd, verify_tail[:], tail_offset) {
+		res.error_message = "failed to read back GPT tables for verification"
+		return res, false
+	}
+	verified, verr := gpt_disk.gpt_validate_regions(verify_head[:], verify_tail[:], total_sectors)
+	if verr != .None {
+		res.error_message = "read-back GPT validation failed"
+		return res, false
+	}
+
+	res.layout = verified
+	res.disk_bytes = disk_bytes
+	res.efi_bytes = len(efi_bytes)
+	res.boot_image_size = len(boot_bytes)
+	res.linux_bytes = len(linux_bytes)
+	return res, true
+}
+
+@(private = "file")
+resolve_default_efi :: proc() -> string {
+	candidates := [3]string{
+		"build/BOOTX64.EFI",
+		WORK_BOOT_DIR + "/BOOTX64.EFI",
+		"build/boot/main/BOOTX64.EFI",
+	}
+	for c in candidates {
+		if is_regular_file(c) do return c
+	}
+	return ""
+}
+
+@(private = "file")
+resolve_default_boot_image :: proc() -> string {
+	candidates := [3]string{
+		"build/boot.image",
+		"build/boot_desktop.image",
+		WORK_BOOT_RUN_DIR + "/boot_signed.image",
+	}
+	for c in candidates {
+		if is_regular_file(c) do return c
+	}
+	return ""
+}
+
+// ============================================================================
+// CLI Command: `modustool install`
+// ============================================================================
+
+cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	t0 := os.monotonic_nanoseconds()
+	if len(opts.out_path) == 0 {
+		err_str("modustool: install requires `--out=<path>`\n")
+		return EXIT_USAGE
+	}
+
+	efi_path := opts.efi_path
+	if len(efi_path) == 0 do efi_path = resolve_default_efi()
+	if len(efi_path) == 0 {
+		err_str("modustool: install cannot locate BOOTX64.EFI (build first or pass `--efi=<path>`)\n")
+		return EXIT_FAILURE
+	}
+
+	boot_path := opts.boot_image_path
+	if len(boot_path) == 0 do boot_path = resolve_default_boot_image()
+	if len(boot_path) == 0 {
+		err_str("modustool: install cannot locate boot.image (build first or pass `--boot-image=<path>`)\n")
+		return EXIT_FAILURE
+	}
+
+	size_mib := opts.size_mib
+	if size_mib <= 0 do size_mib = INSTALL_DEFAULT_SIZE_MIB
+
+	cfg := Install_Config{
+		out_path          = opts.out_path,
+		size_mib          = size_mib,
+		efi_path          = efi_path,
+		boot_image_path   = boot_path,
+		linux_rootfs_path = opts.linux_rootfs_path,
+	}
+
+	res, ok := install_disk_image(arena, cfg)
+	if !ok {
+		err_fmt(arena, "modustool: install failed: {}\n", res.error_message)
+		return EXIT_FAILURE
+	}
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	out_fmt(
+		arena,
+		"modustool: [INSTALL] wrote GPT disk `{}` ({} MiB, {} partitions, verified in {})\n",
+		cfg.out_path,
+		size_mib,
+		res.layout.partition_count,
+		format_duration_ms(arena, elapsed),
+	)
+	for i in 0 ..< res.layout.partition_count {
+		p := res.layout.partitions[i]
+		sectors := p.last_lba - p.first_lba + 1
+		mib := sectors / INSTALL_SECTORS_PER_MIB
+		label := "MODUS_ESP (FAT32)"
+		if i == 1 do label = "MODUS_STORE (zero-init)"
+		if i == 2 do label = "MODUS_LINUX (ext4)"
+		out_fmt(
+			arena,
+			"  part {}: {}  LBA {}..{} ({} MiB)\n",
+			i + 1,
+			label,
+			p.first_lba,
+			p.last_lba,
+			mib,
+		)
+	}
+	out_fmt(
+		arena,
+		"  ESP files: EFI/BOOT/BOOTX64.EFI ({} B), boot.image + boot_a.image + boot_b.image ({} B each), boot_slot.txt (A)\n",
+		res.efi_bytes,
+		res.boot_image_size,
+	)
+	return EXIT_OK
+}

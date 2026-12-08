@@ -6,7 +6,10 @@
 // `formula:threads` parallel worker scheduling, and hex0/Lex-cache bootstrap helpers.
 #module modustool_test
 
+#collection modus "../../../src/library/modus"
+
 #import "../commands"
+#import "modus:contract/gpt_disk"
 #import "std:crypto"
 #import "std:crypto/ed25519"
 #import "std:hash/blake3"
@@ -793,6 +796,86 @@ test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	}
 }
 
+test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// 1. CLI parsing for `install`.
+	a1 := [6]string{
+		"install",
+		"--out=/tmp/test.img",
+		"--size-mib=384",
+		"--boot-image=build/boot.image",
+		"--efi=build/BOOTX64.EFI",
+		"--linux-rootfs=build/linux.ext4",
+	}
+	o1 := commands.parse_cli_args(arena, a1[:])
+	testing.expect_value(t, o1.command, .Install)
+	testing.expect_value(t, o1.out_path, "/tmp/test.img")
+	testing.expect_value(t, o1.size_mib, 384)
+	testing.expect_value(t, o1.boot_image_path, "build/boot.image")
+	testing.expect_value(t, o1.efi_path, "build/BOOTX64.EFI")
+	testing.expect_value(t, o1.linux_rootfs_path, "build/linux.ext4")
+	testing.expect_value(t, o1.error_message, "")
+
+	a_bad := [2]string{"install", "--size-mib=0"}
+	o_bad := commands.parse_cli_args(arena, a_bad[:])
+	testing.expect(t, len(o_bad.error_message) > 0)
+
+	// 2. Write synthetic EFI, boot.image, and linux rootfs inputs.
+	tmp_efi := "/tmp/modustool_install_test_efi.bin"
+	tmp_boot := "/tmp/modustool_install_test_boot.img"
+	tmp_linux := "/tmp/modustool_install_test_linux.ext4"
+	tmp_disk2 := "/tmp/modustool_install_test_disk2.img"
+	tmp_disk3 := "/tmp/modustool_install_test_disk3.img"
+	defer _ = os.remove(tmp_efi)
+	defer _ = os.remove(tmp_boot)
+	defer _ = os.remove(tmp_linux)
+	defer _ = os.remove(tmp_disk2)
+	defer _ = os.remove(tmp_disk3)
+
+	efi_payload := "MZ-MODUS-TEST-EFI-PAYLOAD"
+	boot_payload := "BOTIMAGE-TEST-SLOT-PAYLOAD"
+	linux_payload := "EXT4-MODUS-LINUX-ROOTFS-MARKER"
+	testing.expect(t, commands.write_text_file(tmp_efi, efi_payload))
+	testing.expect(t, commands.write_text_file(tmp_boot, boot_payload))
+	testing.expect(t, commands.write_text_file(tmp_linux, linux_payload))
+
+	// Undersized disk (< 80 MiB) refused.
+	_, small_ok := commands.install_disk_image(arena, commands.Install_Config{
+		out_path        = tmp_disk2,
+		size_mib        = 32,
+		efi_path        = tmp_efi,
+		boot_image_path = tmp_boot,
+	})
+	testing.expect(t, !small_ok)
+
+	// 3. Install 2-partition disk (96 MiB -> 64 MiB ESP + Modus Store).
+	res2, ok2 := commands.install_disk_image(arena, commands.Install_Config{
+		out_path        = tmp_disk2,
+		size_mib        = 96,
+		efi_path        = tmp_efi,
+		boot_image_path = tmp_boot,
+	})
+	testing.expect(t, ok2)
+	testing.expect_value(t, res2.layout.partition_count, 2)
+	testing.expect(t, gpt_disk.gpt_guid_equal(res2.layout.partitions[0].type_guid, gpt_disk.GUID_EFI_SYSTEM))
+	testing.expect(t, gpt_disk.gpt_guid_equal(res2.layout.partitions[1].type_guid, gpt_disk.GUID_MODUS_STORE))
+	testing.expect_value(t, res2.layout.partitions[0].first_lba, u64(2048))
+	testing.expect_value(t, res2.layout.partitions[1].first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
+
+	// 4. Install 3-partition disk (96 MiB -> ESP + Modus Store + Linux rootfs).
+	res3, ok3 := commands.install_disk_image(arena, commands.Install_Config{
+		out_path          = tmp_disk3,
+		size_mib          = 96,
+		efi_path          = tmp_efi,
+		boot_image_path   = tmp_boot,
+		linux_rootfs_path = tmp_linux,
+	})
+	testing.expect(t, ok3)
+	testing.expect_value(t, res3.layout.partition_count, 3)
+	testing.expect(t, gpt_disk.gpt_guid_equal(res3.layout.partitions[2].type_guid, gpt_disk.GUID_LINUX_FILESYSTEM))
+	testing.expect_value(t, res3.layout.partitions[2].first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
+	testing.expect_value(t, res3.linux_bytes, len(linux_payload))
+}
+
 run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
 	fn(t, arena)
@@ -820,5 +903,6 @@ run_all :: proc() -> int {
 	run_one(&t, &arena, test_signed_boot_image_encode_and_ed25519_verify)
 	run_one(&t, &arena, test_test_cli_and_discovery)
 	run_one(&t, &arena, test_browser_machine)
+	run_one(&t, &arena, test_install_command_and_disk_image)
 	return t.failed
 }

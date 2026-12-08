@@ -1,0 +1,53 @@
+# Modus disk installer
+
+## Purpose
+
+A raw FAT32 volume boots in QEMU, but a real machine or persistent virtual disk needs a standard GUID Partition Table (GPT) layout. A single disk must carry a UEFI System Partition with A/B boot image slots, a dedicated Modus Store partition for persistent storage, and an optional Linux filesystem partition for `modus-linux`.
+
+This feature adds a freestanding GPT layout and validation contract in `src/library/modus/contract/gpt_disk/gpt.fm` and a host disk-image installer command (`modustool install`) in `tools/modustool/commands/install.fm`.
+
+## Constraints
+
+- **Freestanding and zero-heap contract.** `modus:contract/gpt_disk` compiles `"contextless"` with no dynamic allocator and imports only `modus:contract/byte_order`. The kernel, storage service, and host tools share one GPT encoder and validator.
+- **Standard UEFI GPT layout.** Every installed disk contains:
+  - LBA 0: Protective MBR with one `0xEE` partition entry covering LBAs `1 .. min(total_sectors - 1, 0xFFFF_FFFF)` and boot signature `0xAA55`.
+  - LBAs 1..33: Primary GPT Header (`"EFI PART"`, revision `0x00010000`, 92 bytes) and 128-entry Primary Partition Entry Array (128 bytes per entry, 32 sectors).
+  - Partition 1 (EFI System Partition, `GUID_EFI_SYSTEM`, default 256 MiB, starting at LBA 2048): FAT32 filesystem containing `\EFI\BOOT\BOOTX64.EFI`, `boot.image`, `boot_a.image`, `boot_b.image`, and `boot_slot.txt` (`A\n`).
+  - Partition 2 (Modus Store, `GUID_MODUS_STORE`): zero-initialized raw partition ready for the storage service to format on first boot.
+  - Partition 3 (optional `modus-linux`, `GUID_LINUX_FILESYSTEM`): present when `--linux-rootfs=<path>` is given, holding the raw ext4 rootfs image.
+  - Last 33 LBAs (`total_sectors - 33 .. total_sectors - 1`): Backup Partition Entry Array followed by Backup GPT Header at `total_sectors - 1`.
+- **1 MiB alignment.** Every partition starts on a 2048-sector (1 MiB) boundary. Partition 1 starts at LBA 2048.
+- **Strict fail-closed validation.** `gpt_validate` and `gpt_validate_regions` verify the protective MBR, primary and backup GPT signatures, header sizes, LBA cross-links (`my_lba` and `alternate_lba`), usable LBA bounds, IEEE 802.3 CRC32 checksums of both headers and both partition arrays, byte equality between primary and backup partition arrays, partition bounds, alignment, and non-overlap. Any violation returns a specific `Gpt_Problem` enum value.
+- **Bounded memory for large disks.** Writing or validating a multi-gigabyte disk or block device must not map the whole disk into RAM.
+
+## Chosen form
+
+### Freestanding contract (`src/library/modus/contract/gpt_disk/gpt.fm`)
+
+- **Mixed-endian UEFI GUIDs.** `Gpt_Guid` is `[16]u8`. `gpt_guid_make` packs `(data1: u32, data2: u16, data3: u16, data4: [8]u8)` in UEFI mixed-endian order. Standard type constants are `GUID_EFI_SYSTEM` (`C12A7328-F81F-11D2-BA4B-00A0C93EB93B`), `GUID_MODUS_STORE` (`4D4F4455-5353-544F-5245-4449534B0001`), and `GUID_LINUX_FILESYSTEM` (`0FC63DAF-8483-4772-8E79-3D69D8477DE4`).
+- **IEEE 802.3 CRC32.** `crc32_ieee` computes the standard reflected polynomial `0xEDB88320` checksum with no heap and no global mutable state.
+- **Deterministic layout planner.** `gpt_plan_layout` takes total disk sectors, a disk GUID, and up to `GPT_MAX_PARTITIONS` partition specs. A spec with `sectors > 0` gets its exact sector count (rounded up to 2048 sectors for the next partition start). At most one trailing or explicitly sized flexible spec with `sectors == 0` claims the remaining usable sectors up to `last_usable_lba`.
+- **Region-based and full-buffer I/O.** `gpt_write_table_regions` and `gpt_validate_regions` operate on two fixed slices: the 34-sector head (`GPT_HEAD_BYTES = 17408`) and the 33-sector tail (`GPT_TAIL_BYTES = 16896`). `gpt_write_tables` and `gpt_validate` wrap these for in-memory disk slices used by tests.
+
+### Host disk installer (`tools/modustool/commands/install.fm`)
+
+- **CLI interface.** `modustool install --out=<path> [--size-mib=512] [--boot-image=<path>] [--efi=<path>] [--linux-rootfs=<path>]`.
+- **Default inputs.** When `--efi` or `--boot-image` are omitted, the installer locates the built `BOOTX64.EFI` and `boot.image` artifacts under `build/`.
+- **FAT32 ESP with VFAT long file names.** Partition 1 is formatted as FAT32 sized to the exact ESP partition sector count with `HiddenSectors = 2048`. Pure 8.3 paths (`EFI/BOOT/BOOTX64.EFI`) use standard 32-byte directory entries. Long filenames (`boot.image`, `boot_a.image`, `boot_b.image`, `boot_slot.txt`) emit standard VFAT LFN entries paired with unique 8.3 short aliases and valid LFN checksums.
+- **Direct file writes.** The installer creates or opens the target file, sets its size, writes the head and tail GPT regions, writes the FAT32 ESP at byte offset `esp.first_lba * 512`, leaves Partition 2 zeroed, streams `--linux-rootfs` into Partition 3 when given, and re-reads the head and tail regions through `gpt_validate_regions` before returning success.
+
+## Refused forms
+
+- **Shelling out to `sgdisk`, `parted`, or `mkfs.vfat`.** External partitioning tools break hermetic builds and duplicate logic that the OS itself needs in freestanding code.
+- **Allocating the entire disk image in one arena buffer.** A 512 MiB or 4 GiB disk would exhaust or waste host memory and fail on block devices. Writing the GPT regions, ESP, and optional rootfs at their LBA offsets keeps memory usage bounded.
+- **Shortening ESP filenames to 8.3-only names.** Keeping `boot.image`, `boot_a.image`, `boot_b.image`, and `boot_slot.txt` matches the A/B boot slot specification while remaining valid FAT32 for UEFI firmware and Linux mounts.
+
+## Subtle points and hazards
+
+- **FAT32 minimum cluster count.** A FAT32 volume must have at least 65,525 data clusters (about 33 MiB at 1 sector per cluster, or 256 MiB at 4 sectors per cluster). For a 256 MiB ESP, 1 sector per cluster yields ~516,000 clusters with two 4,096-sector FATs (4 MiB total), which keeps cluster addressing simple and matches `boot_volume.fm`.
+- **Inclusive GPT `EndingLBA`.** GPT partition entries store `EndingLBA` inclusively (`sector_count = last_lba - first_lba + 1`), unlike half-open byte slices. Every overlap and size check must account for the `+ 1`.
+- **Backup GPT array precedes Backup GPT header.** At the tail of the disk, LBAs `total_sectors - 33 .. total_sectors - 2` hold the 128 partition entries, and `total_sectors - 1` holds the Backup GPT Header. Swapping their order makes firmware reject the backup table.
+
+## State
+
+Built: freestanding contract `src/library/modus/contract/gpt_disk/gpt.fm` with unit tests in `src/library/modus/contract/gpt_disk/gpt_test.fm`, and `modustool install` in `tools/modustool/commands/install.fm` with unit tests in `tools/modustool/tests/` and end-to-end headless QEMU/OVMF boot verification.

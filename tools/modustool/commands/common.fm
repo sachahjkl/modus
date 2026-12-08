@@ -52,29 +52,34 @@ Cli_Command :: enum u8 {
 	Cache_Server,
 	Machine,
 	Browser_Machine,
+	Install,
 }
 
 // Parsed CLI options shared across subcommands.
 Cli_Options :: struct {
-	command:         Cli_Command,
-	subcommand:      string,
-	release:         bool,
-	formula_all:     bool,
-	clean:           bool,
-	check_only:      bool,
-	jobs:            int,
-	timeout_seconds: int,
-	max_requests:    int,
-	module_filter:   string,
-	test_filter:     string,
-	out_dir:         string,
-	site_address:    string,
-	out_path:        string,
-	system_path:     string,
-	listen_addr:     string,
-	cache_dir:       string,
-	positional:      []string,
-	error_message:   string,
+	command:           Cli_Command,
+	subcommand:        string,
+	release:           bool,
+	formula_all:       bool,
+	clean:             bool,
+	check_only:        bool,
+	jobs:              int,
+	timeout_seconds:   int,
+	max_requests:      int,
+	size_mib:          int,
+	module_filter:     string,
+	test_filter:       string,
+	out_dir:           string,
+	site_address:      string,
+	out_path:          string,
+	system_path:       string,
+	listen_addr:       string,
+	cache_dir:         string,
+	boot_image_path:   string,
+	efi_path:          string,
+	linux_rootfs_path: string,
+	positional:        []string,
+	error_message:     string,
 }
 
 // Resolved host toolchain paths discovered from environment and PATH.
@@ -535,6 +540,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Machine
 	case "browser-machine":
 		opts.command = .Browser_Machine
+	case "install":
+		opts.command = .Install
 	case:
 		msg := format.to_string("unknown command `{}`", cmd, allocator = memory.arena_allocator(arena))
 		if len(msg) > 0 {
@@ -655,6 +662,67 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 				return opts
 			}
 			opts.timeout_seconds = int(parsed)
+		} else if arg == "--size-mib" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--size-mib` requires a positive integer argument"
+				return opts
+			}
+			i += 1
+			parsed, ok := strconv.parse_i64(args[i], 10)
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--size-mib` expects a positive integer"
+				return opts
+			}
+			opts.size_mib = int(parsed)
+		} else if strings.has_prefix(arg, "--size-mib=") {
+			parsed, ok := strconv.parse_i64(arg[len("--size-mib="):], 10)
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--size-mib=` expects a positive integer"
+				return opts
+			}
+			opts.size_mib = int(parsed)
+		} else if arg == "--boot-image" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--boot-image` requires a path argument"
+				return opts
+			}
+			i += 1
+			opts.boot_image_path = args[i]
+		} else if strings.has_prefix(arg, "--boot-image=") {
+			val := arg[len("--boot-image="):]
+			if len(val) == 0 {
+				opts.error_message = "`--boot-image=` requires a non-empty path"
+				return opts
+			}
+			opts.boot_image_path = val
+		} else if arg == "--efi" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--efi` requires a path argument"
+				return opts
+			}
+			i += 1
+			opts.efi_path = args[i]
+		} else if strings.has_prefix(arg, "--efi=") {
+			val := arg[len("--efi="):]
+			if len(val) == 0 {
+				opts.error_message = "`--efi=` requires a non-empty path"
+				return opts
+			}
+			opts.efi_path = val
+		} else if arg == "--linux-rootfs" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--linux-rootfs` requires a path argument"
+				return opts
+			}
+			i += 1
+			opts.linux_rootfs_path = args[i]
+		} else if strings.has_prefix(arg, "--linux-rootfs=") {
+			val := arg[len("--linux-rootfs="):]
+			if len(val) == 0 {
+				opts.error_message = "`--linux-rootfs=` requires a non-empty path"
+				return opts
+			}
+			opts.linux_rootfs_path = val
 		} else if strings.has_prefix(arg, "-") {
 			msg := format.to_string("unknown option `{}`", arg, allocator = memory.arena_allocator(arena))
 			if len(msg) > 0 {
