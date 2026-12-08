@@ -1,0 +1,253 @@
+// VirtIO-Net 1.0 MMIO device model (VIRTIO_ID_NET = 1) with host-side Ethernet
+// frame rings for bridging a Linux guest to Modus's network service
+// (src/md/features/linux_workstation_guest.md).
+//
+// Supports VIRTIO_NET_F_MAC, VIRTIO_NET_F_STATUS, 12-byte virtio_net_hdr_v1,
+// RX queue 0, and TX queue 1 with zero heap allocation and strict bounds checks.
+#module linux_shell
+
+#import "modus:contract/guest_os"
+
+// Format property: VirtIO-Net 1.0 feature bits and status flags (VirtIO 1.2, 5.1).
+VIRTIO_NET_F_MAC :: u64(1) << 5
+VIRTIO_NET_F_STATUS :: u64(1) << 16
+VIRTIO_NET_S_LINK_UP :: u16(1)
+
+// Format property: VirtIO 1.0 virtio_net_hdr_v1 wire size (12 bytes).
+VIRTIO_NET_HDR_BYTES :: 12
+
+// Format property: VirtIO-Net queue indices.
+VIRTIO_NET_QUEUE_RX :: u32(0)
+VIRTIO_NET_QUEUE_TX :: u32(1)
+
+// Plan value: bounded Ethernet frame size (1500 MTU + 18 VLAN/Ethernet header + 4 FCS)
+// and host-side ring depth (32 frames per direction).
+NET_FRAME_MAX_BYTES :: 1522
+NET_FRAME_RING_SLOTS :: 32
+
+Net_Frame_Slot :: struct {
+	length: u16,
+	bytes:  [NET_FRAME_MAX_BYTES]u8,
+}
+
+Net_Frame_Ring :: struct {
+	slots: [NET_FRAME_RING_SLOTS]Net_Frame_Slot,
+	head:  int,
+	count: int,
+}
+
+Linux_Virtio_Net :: struct {
+	enabled:      bool,
+	transport:    Mmio_Transport,
+	mac:          [6]u8,
+	link_up:      bool,
+	tx_ring:      Net_Frame_Ring, // Guest -> Host Ethernet frames.
+	rx_ring:      Net_Frame_Ring, // Host -> Guest Ethernet frames waiting for RX buffers.
+	tx_frames:    u64,
+	tx_dropped:   u64,
+	rx_frames:    u64,
+	rx_dropped:   u64,
+	rx_too_small: u64,
+	chain:        [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
+}
+
+DEFAULT_LINUX_NET_MAC :: [6]u8{0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53}
+
+virtio_net_init :: proc "contextless" (dev: ^Linux_Virtio_Net, mac: [6]u8 = DEFAULT_LINUX_NET_MAC, link_up := true) {
+	if dev == nil {
+		return
+	}
+	dev^ = {}
+	mmio_transport_init(&dev.transport, VIRTIO_ID_NET, 2)
+	dev.enabled = true
+	dev.mac = mac
+	dev.link_up = link_up
+}
+
+virtio_net_features :: proc "contextless" () -> u64 {
+	return guest_os.VIRTIO_FEATURE_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS
+}
+
+@(private = "file")
+virtio_net_config_byte :: proc "contextless" (dev: ^Linux_Virtio_Net, index: u64) -> u8 {
+	if index < 6 {
+		return dev.mac[index]
+	}
+	status := dev.link_up ? VIRTIO_NET_S_LINK_UP : u16(0)
+	if index == 6 {
+		return u8(status & 0xFF)
+	}
+	if index == 7 {
+		return u8(status >> 8)
+	}
+	return 0
+}
+
+virtio_net_mmio_read :: proc "contextless" (dev: ^Linux_Virtio_Net, offset: u64, size: u8 = 4) -> u32 {
+	if dev == nil || !dev.enabled {
+		return 0
+	}
+	if offset < guest_os.VIRTIO_CONFIG_OFFSET {
+		return mmio_transport_read(&dev.transport, virtio_net_features(), offset)
+	}
+	cfg := offset - guest_os.VIRTIO_CONFIG_OFFSET
+	n := min(u64(size), u64(4))
+	val := u32(0)
+	for i in u64(0) ..< n {
+		val |= u32(virtio_net_config_byte(dev, cfg + i)) << (i * 8)
+	}
+	return val
+}
+
+@(private = "file")
+frame_ring_push :: proc "contextless" (ring: ^Net_Frame_Ring, frame: []u8) -> bool {
+	if ring == nil || len(frame) == 0 || len(frame) > NET_FRAME_MAX_BYTES || ring.count >= NET_FRAME_RING_SLOTS {
+		return false
+	}
+	slot := (ring.head + ring.count) % NET_FRAME_RING_SLOTS
+	copy(ring.slots[slot].bytes[:len(frame)], frame)
+	ring.slots[slot].length = u16(len(frame))
+	ring.count += 1
+	return true
+}
+
+@(private = "file")
+frame_ring_pop :: proc "contextless" (ring: ^Net_Frame_Ring, out: []u8) -> (n: int, ok: bool) {
+	if ring == nil || ring.count == 0 {
+		return 0, false
+	}
+	slot := &ring.slots[ring.head]
+	frame_len := int(slot.length)
+	if frame_len > len(out) {
+		return 0, false
+	}
+	copy(out[:frame_len], slot.bytes[:frame_len])
+	ring.head = (ring.head + 1) % NET_FRAME_RING_SLOTS
+	ring.count -= 1
+	return frame_len, true
+}
+
+// linux_net_tx_pop retrieves the next raw Ethernet frame transmitted by the
+// Linux guest (with the 12-byte virtio_net_hdr_v1 already stripped).
+linux_net_tx_pop :: proc "contextless" (dev: ^Linux_Virtio_Net, out: []u8) -> (n: int, ok: bool) {
+	if dev == nil || !dev.enabled {
+		return 0, false
+	}
+	return frame_ring_pop(&dev.tx_ring, out)
+}
+
+// virtio_net_deliver_rx delivers queued host-to-guest Ethernet frames into
+// available guest RX queue 0 buffers, prepending a 12-byte virtio_net_hdr_v1.
+virtio_net_deliver_rx :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: guest_os.Guest_Memory) -> (delivered: int) {
+	if dev == nil || !dev.enabled || !mmio_transport_driver_ok(&dev.transport) {
+		return 0
+	}
+	q := &dev.transport.queues[VIRTIO_NET_QUEUE_RX]
+	if !q.ready {
+		return 0
+	}
+	for dev.rx_ring.count > 0 {
+		head, count, found, malformed := mmio_vq_pop_chain(q, memory, dev.chain[:])
+		if malformed {
+			mmio_transport_fail(&dev.transport)
+			return delivered
+		}
+		if !found {
+			return delivered
+		}
+		chain := dev.chain[:count]
+		_, writable := mmio_chain_totals(chain)
+		slot := &dev.rx_ring.slots[dev.rx_ring.head]
+		frame_len := int(slot.length)
+		total_needed := u64(VIRTIO_NET_HDR_BYTES + frame_len)
+		if writable < total_needed {
+			dev.rx_too_small += 1
+			// Return the undersized buffer unused so the guest ring does not stall.
+			if !mmio_vq_push_used(&dev.transport, q, memory, head, 0) {
+				return delivered
+			}
+			continue
+		}
+		hdr: [VIRTIO_NET_HDR_BYTES]u8
+		_ = mmio_chain_write_bytes(memory, chain, 0, hdr[:])
+		_ = mmio_chain_write_bytes(memory, chain, u64(VIRTIO_NET_HDR_BYTES), slot.bytes[:frame_len])
+		dev.rx_ring.head = (dev.rx_ring.head + 1) % NET_FRAME_RING_SLOTS
+		dev.rx_ring.count -= 1
+		dev.rx_frames += 1
+		delivered += 1
+		if !mmio_vq_push_used(&dev.transport, q, memory, head, u32(total_needed)) {
+			return delivered
+		}
+	}
+	return delivered
+}
+
+// linux_net_rx_push enqueues one raw Ethernet frame from Modus's network
+// service for delivery to the Linux guest and delivers it immediately if an RX
+// descriptor is posted.
+linux_net_rx_push :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: guest_os.Guest_Memory, frame: []u8) -> bool {
+	if dev == nil || !dev.enabled || len(frame) == 0 || len(frame) > NET_FRAME_MAX_BYTES {
+		return false
+	}
+	if !frame_ring_push(&dev.rx_ring, frame) {
+		dev.rx_dropped += 1
+		return false
+	}
+	_ = virtio_net_deliver_rx(dev, memory)
+	return true
+}
+
+@(private = "file")
+virtio_net_serve_tx :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: guest_os.Guest_Memory) {
+	q := &dev.transport.queues[VIRTIO_NET_QUEUE_TX]
+	for _ in u32(0) ..< MMIO_VQ_MAX_SIZE {
+		head, count, found, malformed := mmio_vq_pop_chain(q, memory, dev.chain[:])
+		if malformed {
+			mmio_transport_fail(&dev.transport)
+			return
+		}
+		if !found {
+			return
+		}
+		chain := dev.chain[:count]
+		readable, _ := mmio_chain_totals(chain)
+		if readable < u64(VIRTIO_NET_HDR_BYTES) {
+			mmio_transport_fail(&dev.transport)
+			return
+		}
+		payload_len := readable - u64(VIRTIO_NET_HDR_BYTES)
+		if payload_len > 0 && payload_len <= u64(NET_FRAME_MAX_BYTES) {
+			frame_buf: [NET_FRAME_MAX_BYTES]u8
+			copied := mmio_chain_read_bytes(memory, chain, u64(VIRTIO_NET_HDR_BYTES), frame_buf[:payload_len])
+			if u64(copied) == payload_len {
+				if frame_ring_push(&dev.tx_ring, frame_buf[:payload_len]) {
+					dev.tx_frames += 1
+				} else {
+					dev.tx_dropped += 1
+				}
+			}
+		} else if payload_len > u64(NET_FRAME_MAX_BYTES) {
+			dev.tx_dropped += 1
+		}
+		if !mmio_vq_push_used(&dev.transport, q, memory, head, 0) {
+			return
+		}
+	}
+}
+
+virtio_net_mmio_write :: proc "contextless" (dev: ^Linux_Virtio_Net, memory: guest_os.Guest_Memory, offset: u64, value: u32) {
+	if dev == nil || !dev.enabled {
+		return
+	}
+	if offset < guest_os.VIRTIO_CONFIG_OFFSET {
+		notified, qidx := mmio_transport_write(&dev.transport, virtio_net_features(), offset, value)
+		if notified {
+			switch qidx {
+			case VIRTIO_NET_QUEUE_RX:
+				_ = virtio_net_deliver_rx(dev, memory)
+			case VIRTIO_NET_QUEUE_TX:
+				virtio_net_serve_tx(dev, memory)
+			}
+		}
+	}
+}

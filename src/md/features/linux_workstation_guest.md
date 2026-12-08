@@ -17,9 +17,11 @@ A principal runs interactive Linux terminal tools (`vim`, `htop`, `tmux`, `bash`
    - Loads a 64-bit Linux bzImage and `newc` cpio `initial_archive` from the private store `linux`.
    - Prepares the Linux zero page, initial page tables, GDT, command line, and a budget-capped ACPI MADT (`APIC`) table at guest physical `0x1_0000` with round-robin multi-vCPU scheduling (`Guest_Smp_Runtime`).
    - Emulates legacy COM1 serial (kernel log -> system log), 8259 PIC, 8254 PIT timer, MSRs, debug registers, and self-modifying page writes under `W^X` switching mappings.
-2. **VirtIO-MMIO devices (`src/library/modus/contract/guest_os/virtio_mmio.fm`):**
-   - `virtio-console` (`hvc0`): interactive character I/O and `SIGWINCH` window resize notifications.
-   - `virtio-blk`: read-only input disk and writable output disk (used by `src/modules/system/guest_builder/` and `src/guest/linux_build_init/`).
+2. **VirtIO-MMIO devices (`src/library/modus/contract/guest_os/virtio_mmio.fm`, `src/modules/system/linux/workstation_bus.fm`):**
+   - `virtio-console` (`hvc0`, `0xD000_0000`, IRQ 5): interactive character I/O and `SIGWINCH` window resize notifications.
+   - `virtio-blk` (`src/modules/system/linux/virtio_blk.fm`, `0xD000_3000`, IRQ 9): read-only or read-write 512-byte sector disk (`VIRTIO_ID_BLOCK = 2`, `IN`, `OUT`, `FLUSH`, `GET_ID`) with strict bounds checks and fail-closed descriptor validation.
+   - `virtio-net` (`src/modules/system/linux/virtio_net.fm`, `0xD000_4000`, IRQ 12): VirtIO-Net 1.0 Ethernet device (`VIRTIO_ID_NET = 1`, `VIRTIO_NET_F_MAC`, `VIRTIO_NET_F_STATUS`, 12-byte `virtio_net_hdr_v1`, RX queue 0 + TX queue 1) with bounded host-side Ethernet frame rings (`linux_net_tx_pop` / `linux_net_rx_push`).
+   - `virtio-gpu` 2D (`src/modules/system/linux/virtio_gpu.fm`, `0xD000_5000`, IRQ 14): VirtIO-GPU 2D device (`VIRTIO_ID_GPU = 16`, controlq 0 + cursorq 1) implementing `GET_DISPLAY_INFO`, `RESOURCE_CREATE_2D`, `RESOURCE_ATTACH_BACKING`, `RESOURCE_DETACH_BACKING`, `RESOURCE_UNREF`, `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, and `RESOURCE_FLUSH` wired directly into `Linux_Gui_Surface` with RGBA/BGRA pixel conversion.
 3. **Interactive terminal bridge (`src/modules/system/linux/vt_bridge.fm`):**
    - Bridges raw `hvc0` bytes into `ghostty_vt.Vt_Emulator` ([ghostty_vt.md](ghostty_vt.md)) with 256-color and 24-bit RGB SGR, cursor movement, alternate screen buffer (`?1049h`/`?1049l`), scrollback, bracketed paste (`?2004h`/`?2004l`), UTF-8 decoding, and synchronized `SIGWINCH` resize.
 4. **Shared-framebuffer GUI surface bridge (`src/modules/system/linux/gui_surface.fm`):**
@@ -27,9 +29,9 @@ A principal runs interactive Linux terminal tools (`vim`, `htop`, `tmux`, `bash`
 
 ## Identified gaps for a full Linux workstation
 
-1. **VirtIO-Net (`virtio-net` MMIO/PCI):** `guest_os/virtio_mmio.fm` currently implements only `Block` (2) and `Console` (3). Networking for Chromium or package installs inside the Linux guest requires a bounded `virtio-net` device bridged to the `network` service under an explicit network grant.
-2. **VirtIO-GPU MMIO/PCI inside the guest:** `src/modules/system/gpu_device/` drives host VirtIO-GPU 1.2 + Venus Vulkan ([gpu_access.md](gpu_access.md)), but the guest machine in `guest_os` does not yet expose a virtual `virtio-gpu` device or `virtio-vsock` Wayland proxy to Linux userspace.
-3. **Persistent writable rootfs in `linux`:** `linux` currently boots an ephemeral `initial_archive` initramfs without attaching a persistent `virtio-blk` root disk from the private store.
+1. **Live `network` service pump for `virtio-net`:** `virtio_net.fm` provides the VirtIO-Net 1.0 MMIO device and host Ethernet frame rings (`linux_net_tx_pop` / `linux_net_rx_push`); connecting those rings to Modus's `network` service under an explicit network grant remains to be wired at runtime.
+2. **Compositor window surface pump for `virtio-gpu`:** `virtio_gpu.fm` renders into `Linux_Gui_Surface` and commits damage rectangles; connecting `Linux_Gui_Surface` to a dedicated Modus compositor window surface for graphical Linux tiles remains to be wired at runtime.
+3. **Store-backed persistent disk object in `linux`:** `virtio_blk.fm` supports read-write disk images; attaching a persistent private-store disk object (`rootfs`) at boot in `linux/main.fm` remains to be wired.
 4. **Live PCIe GPU passthrough to Linux guest:** Physical GPU assignment requires VFIO-style BAR/MSI-X validation and AMD-Vi IOMMU DMA domain binding (validated by `gpu_device/passthrough.fm`) wired to kernel nested page table MMIO mappings and interrupt injection.
 
 ## Chosen form
@@ -51,4 +53,4 @@ A principal runs interactive Linux terminal tools (`vim`, `htop`, `tmux`, `bash`
 
 ## State
 
-Built: 64-bit Linux boot, multi-vCPU SMP with ACPI MADT, `virtio-console` (`hvc0`), `virtio-blk` (in `guest_builder`), `Linux_Vt_Bridge` over `ghostty_vt`, and `Linux_Gui_Surface` shared-framebuffer/damage bridge with adversarial host tests. Left: `virtio-net` MMIO device bridged to `network`, persistent store-backed `virtio-blk` root disk for `linux`, guest `virtio-gpu` / `virtio-vsock` Wayland transport, and live kernel-wired PCIe GPU passthrough.
+Built: 64-bit Linux boot, multi-vCPU SMP with ACPI MADT, `virtio-console` (`hvc0`), `virtio-blk` (`virtio_blk.fm`), `virtio-net` 1.0 (`virtio_net.fm`), `virtio-gpu` 2D (`virtio_gpu.fm`), `Linux_Workstation_Bus` MMIO dispatch + IRQ routing + cmdline registration (`workstation_bus.fm`), `Linux_Vt_Bridge` over `ghostty_vt`, and `Linux_Gui_Surface` shared-framebuffer/damage bridge with adversarial host tests. Left: runtime wiring of `linux_net_tx_pop`/`linux_net_rx_push` to Modus's `network` service, runtime binding of `Linux_Gui_Surface` to a compositor tile surface, attaching a store-backed `rootfs` object to `virtio-blk`, and live kernel-wired PCIe GPU passthrough.

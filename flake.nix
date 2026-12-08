@@ -222,6 +222,11 @@
       MODUS_LINUX_GUEST_MODULES = "${linuxGuestModules}";
     };
 
+    modusLinuxGuest = import ./src/guest/modus_linux {
+      inherit (inputs) nixpkgs;
+      inherit pkgs system;
+    };
+
     # The external sources of the system: declared in lexicon.lex, locked
     # in pins.lex, read here by the reader of the canonical form of the lock
     # (src/md/infrastructure/host_pins.md).
@@ -881,6 +886,7 @@
       chibicc-host = chibiccHost;
       toolchain = toolchainClosure;
       try = tryModus;
+      modus-linux-guest = modusLinuxGuest;
     };
 
     apps.${system}.try = {

@@ -1,0 +1,557 @@
+// VirtIO-MMIO v2 split-virtqueue transport helpers and VirtIO-Blk MMIO device
+// model for the Linux workstation guest (src/md/features/linux_workstation_guest.md).
+//
+// Zero heap allocation, zero panics on malformed guest descriptors, copy-then-
+// check validation on every guest ring index, descriptor, and buffer span.
+#module linux_shell
+
+#import "modus:contract/byte_order"
+#import "modus:contract/guest_os"
+
+// Format property: VirtIO-MMIO v2 device identifiers (VirtIO 1.2, section 5).
+VIRTIO_ID_NET :: u32(1)
+VIRTIO_ID_BLOCK :: u32(2)
+VIRTIO_ID_GPU :: u32(16)
+
+// Plan value: maximum descriptors per split virtqueue and per chain.
+MMIO_VQ_MAX_SIZE :: u32(256)
+MMIO_CHAIN_MAX_BUFFERS :: 64
+
+// Format property: VirtIO-Blk request header, status, and feature bits.
+VIRTIO_BLK_T_IN :: u32(0)
+VIRTIO_BLK_T_OUT :: u32(1)
+VIRTIO_BLK_T_FLUSH :: u32(4)
+VIRTIO_BLK_T_GET_ID :: u32(8)
+
+VIRTIO_BLK_S_OK :: u8(0)
+VIRTIO_BLK_S_IOERR :: u8(1)
+VIRTIO_BLK_S_UNSUPP :: u8(2)
+
+VIRTIO_BLK_SECTOR_BYTES :: u64(512)
+VIRTIO_BLK_HEADER_BYTES :: u64(16)
+VIRTIO_BLK_ID_BYTES :: 20
+
+VIRTIO_BLK_F_RO :: u64(1) << 5
+VIRTIO_BLK_F_FLUSH :: u64(1) << 9
+
+Mmio_Chain_Buffer :: struct {
+	address:  u64,
+	length:   u32,
+	writable: bool,
+}
+
+Mmio_Virtqueue :: struct {
+	size:           u32,
+	ready:          bool,
+	descriptors:    u64,
+	driver_ring:    u64,
+	device_ring:    u64,
+	last_available: u16,
+	used_index:     u16,
+}
+
+Mmio_Transport :: struct {
+	device_id:                u32,
+	status:                   u32,
+	device_features_select:   u32,
+	driver_features_select:   u32,
+	driver_features:          u64,
+	queue_select:             u32,
+	queues:                   [2]Mmio_Virtqueue,
+	queue_count:              u32,
+	interrupt_status:         u32,
+	configuration_generation: u32,
+	malformed_chains:         u64,
+}
+
+mmio_transport_init :: proc "contextless" (t: ^Mmio_Transport, device_id: u32, queue_count: u32) {
+	if t == nil {
+		return
+	}
+	t^ = {
+		device_id   = device_id,
+		queue_count = min(queue_count, u32(len(t.queues))),
+	}
+}
+
+mmio_transport_reset :: proc "contextless" (t: ^Mmio_Transport) {
+	if t == nil {
+		return
+	}
+	id := t.device_id
+	qc := t.queue_count
+	t^ = {
+		device_id   = id,
+		queue_count = qc,
+	}
+}
+
+mmio_transport_fail :: proc "contextless" (t: ^Mmio_Transport) {
+	if t == nil {
+		return
+	}
+	t.malformed_chains += 1
+	t.status |= guest_os.VIRTIO_STATUS_NEEDS_RESET
+	t.interrupt_status |= guest_os.VIRTIO_INTERRUPT_CONFIGURATION
+}
+
+mmio_transport_driver_ok :: proc "contextless" (t: ^Mmio_Transport) -> bool {
+	if t == nil {
+		return false
+	}
+	return (t.status & guest_os.VIRTIO_STATUS_NEEDS_RESET) == 0 && (t.status & guest_os.VIRTIO_STATUS_DRIVER_OK) != 0
+}
+
+mmio_transport_irq_pending :: proc "contextless" (t: ^Mmio_Transport) -> bool {
+	return t != nil && t.interrupt_status != 0
+}
+
+// mmio_transport_read services standard VirtIO-MMIO v2 registers below 0x100.
+mmio_transport_read :: proc "contextless" (t: ^Mmio_Transport, features: u64, offset: u64) -> u32 {
+	if t == nil {
+		return 0
+	}
+	switch offset {
+	case u64(guest_os.Virtio_Register.Magic):
+		return guest_os.VIRTIO_MAGIC
+	case u64(guest_os.Virtio_Register.Version):
+		return guest_os.VIRTIO_TRANSPORT_VERSION
+	case u64(guest_os.Virtio_Register.Device_Identifier):
+		return t.device_id
+	case u64(guest_os.Virtio_Register.Vendor_Identifier):
+		return guest_os.VIRTIO_VENDOR
+	case u64(guest_os.Virtio_Register.Device_Features):
+		if t.device_features_select == 0 {
+			return u32(features)
+		}
+		if t.device_features_select == 1 {
+			return u32(features >> 32)
+		}
+		return 0
+	case u64(guest_os.Virtio_Register.Queue_Size_Most):
+		return t.queue_select < t.queue_count ? MMIO_VQ_MAX_SIZE : 0
+	case u64(guest_os.Virtio_Register.Queue_Ready):
+		if t.queue_select < t.queue_count {
+			return t.queues[t.queue_select].ready ? 1 : 0
+		}
+		return 0
+	case u64(guest_os.Virtio_Register.Interrupt_Status):
+		return t.interrupt_status
+	case u64(guest_os.Virtio_Register.Status):
+		return t.status
+	case u64(guest_os.Virtio_Register.Configuration_Generation):
+		return t.configuration_generation
+	}
+	return 0
+}
+
+// mmio_transport_write services standard VirtIO-MMIO v2 registers below 0x100.
+// Returns notified = true and queue_index when the guest writes Queue_Notify.
+mmio_transport_write :: proc "contextless" (t: ^Mmio_Transport, features: u64, offset: u64, value: u32) -> (notified: bool, queue_index: u32) {
+	if t == nil {
+		return false, 0
+	}
+	switch offset {
+	case u64(guest_os.Virtio_Register.Device_Features_Select):
+		t.device_features_select = value
+	case u64(guest_os.Virtio_Register.Driver_Features_Select):
+		t.driver_features_select = value
+	case u64(guest_os.Virtio_Register.Driver_Features):
+		if t.driver_features_select == 0 {
+			t.driver_features = (t.driver_features & 0xFFFF_FFFF_0000_0000) | (u64(value) & features)
+		} else if t.driver_features_select == 1 {
+			t.driver_features = (t.driver_features & 0x0000_0000_FFFF_FFFF) | ((u64(value) << 32) & features)
+		}
+	case u64(guest_os.Virtio_Register.Queue_Select):
+		t.queue_select = value
+	case u64(guest_os.Virtio_Register.Queue_Size):
+		if t.queue_select < t.queue_count && !t.queues[t.queue_select].ready {
+			if value > 0 && value <= MMIO_VQ_MAX_SIZE && (value & (value - 1)) == 0 {
+				t.queues[t.queue_select].size = value
+			}
+		}
+	case u64(guest_os.Virtio_Register.Queue_Ready):
+		if t.queue_select < t.queue_count {
+			q := &t.queues[t.queue_select]
+			q.ready = value == 1 && q.size > 0 && q.descriptors != 0 && q.driver_ring != 0 && q.device_ring != 0
+		}
+	case u64(guest_os.Virtio_Register.Queue_Notify):
+		if value < t.queue_count && mmio_transport_driver_ok(t) {
+			return true, value
+		}
+	case u64(guest_os.Virtio_Register.Interrupt_Acknowledge):
+		t.interrupt_status &= ~value
+	case u64(guest_os.Virtio_Register.Status):
+		if value == 0 {
+			mmio_transport_reset(t)
+		} else {
+			t.status = value
+		}
+	case u64(guest_os.Virtio_Register.Queue_Descriptor_Low):
+		if t.queue_select < t.queue_count {
+			q := &t.queues[t.queue_select]
+			q.descriptors = (q.descriptors & 0xFFFF_FFFF_0000_0000) | u64(value)
+		}
+	case u64(guest_os.Virtio_Register.Queue_Descriptor_High):
+		if t.queue_select < t.queue_count {
+			q := &t.queues[t.queue_select]
+			q.descriptors = (q.descriptors & 0x0000_0000_FFFF_FFFF) | (u64(value) << 32)
+		}
+	case u64(guest_os.Virtio_Register.Queue_Driver_Low):
+		if t.queue_select < t.queue_count {
+			q := &t.queues[t.queue_select]
+			q.driver_ring = (q.driver_ring & 0xFFFF_FFFF_0000_0000) | u64(value)
+		}
+	case u64(guest_os.Virtio_Register.Queue_Driver_High):
+		if t.queue_select < t.queue_count {
+			q := &t.queues[t.queue_select]
+			q.driver_ring = (q.driver_ring & 0x0000_0000_FFFF_FFFF) | (u64(value) << 32)
+		}
+	case u64(guest_os.Virtio_Register.Queue_Device_Low):
+		if t.queue_select < t.queue_count {
+			q := &t.queues[t.queue_select]
+			q.device_ring = (q.device_ring & 0xFFFF_FFFF_0000_0000) | u64(value)
+		}
+	case u64(guest_os.Virtio_Register.Queue_Device_High):
+		if t.queue_select < t.queue_count {
+			q := &t.queues[t.queue_select]
+			q.device_ring = (q.device_ring & 0x0000_0000_FFFF_FFFF) | (u64(value) << 32)
+		}
+	}
+	return false, 0
+}
+
+// mmio_vq_pop_chain pops the next available descriptor chain from queue into out.
+// Refuses indirect descriptors, out-of-range indices, cycles, or out-of-bounds
+// guest physical buffers by returning malformed = true.
+mmio_vq_pop_chain :: proc "contextless" (
+	q: ^Mmio_Virtqueue,
+	memory: guest_os.Guest_Memory,
+	out: []Mmio_Chain_Buffer,
+) -> (head: u16, count: int, found: bool, malformed: bool) {
+	if q == nil || !q.ready || q.size == 0 || q.size > MMIO_VQ_MAX_SIZE {
+		return 0, 0, false, false
+	}
+	avail_bytes := u64(4) + u64(q.size) * 2
+	avail, avail_ok := guest_os.guest_memory_range(memory, q.driver_ring, avail_bytes)
+	if !avail_ok {
+		return 0, 0, false, true
+	}
+	avail_idx := byte_order.read_u16_little_endian(avail, 2)
+	if avail_idx == q.last_available {
+		return 0, 0, false, false
+	}
+	ring_slot := u64(q.last_available % u16(q.size))
+	head = byte_order.read_u16_little_endian(avail, int(4 + ring_slot * 2))
+	q.last_available += 1
+
+	desc_table, desc_ok := guest_os.guest_memory_range(memory, q.descriptors, u64(q.size) * 16)
+	if !desc_ok {
+		return 0, 0, false, true
+	}
+
+	cur := head
+	limit := min(int(q.size), len(out))
+	for step := 0; step < limit; step += 1 {
+		if u32(cur) >= q.size {
+			return 0, 0, false, true
+		}
+		off := int(cur) * 16
+		addr := byte_order.read_u64_little_endian(desc_table, off)
+		length := byte_order.read_u32_little_endian(desc_table, off + 8)
+		flags := byte_order.read_u16_little_endian(desc_table, off + 12)
+		next := byte_order.read_u16_little_endian(desc_table, off + 14)
+
+		if (flags & guest_os.VIRTIO_DESCRIPTOR_INDIRECT) != 0 {
+			return 0, 0, false, true
+		}
+		if length > 0 {
+			if _, ok := guest_os.guest_memory_range(memory, addr, u64(length)); !ok {
+				return 0, 0, false, true
+			}
+		}
+		out[count] = {
+			address  = addr,
+			length   = length,
+			writable = (flags & guest_os.VIRTIO_DESCRIPTOR_WRITE) != 0,
+		}
+		count += 1
+		if (flags & guest_os.VIRTIO_DESCRIPTOR_NEXT) == 0 {
+			return head, count, true, false
+		}
+		cur = next
+	}
+	return 0, 0, false, true // Cycle or chain longer than queue.
+}
+
+// mmio_vq_push_used writes one used ring entry and raises the used-buffer IRQ.
+mmio_vq_push_used :: proc "contextless" (
+	t: ^Mmio_Transport,
+	q: ^Mmio_Virtqueue,
+	memory: guest_os.Guest_Memory,
+	head: u16,
+	written_bytes: u32,
+) -> bool {
+	if t == nil || q == nil || !q.ready || q.size == 0 {
+		return false
+	}
+	used_bytes := u64(4) + u64(q.size) * 8
+	used, ok := guest_os.guest_memory_range(memory, q.device_ring, used_bytes)
+	if !ok {
+		mmio_transport_fail(t)
+		return false
+	}
+	slot := int(q.used_index % u16(q.size))
+	byte_order.write_u32_little_endian(used, 4 + slot * 8, u32(head))
+	byte_order.write_u32_little_endian(used, 4 + slot * 8 + 4, written_bytes)
+	q.used_index += 1
+	byte_order.write_u16_little_endian(used, 2, q.used_index)
+	t.interrupt_status |= guest_os.VIRTIO_INTERRUPT_USED_BUFFER
+	return true
+}
+
+// mmio_chain_read_bytes copies bytes from the readable descriptors of chain
+// starting at byte offset skip into out.
+mmio_chain_read_bytes :: proc "contextless" (
+	memory: guest_os.Guest_Memory,
+	chain: []Mmio_Chain_Buffer,
+	skip: u64,
+	out: []u8,
+) -> (copied: int) {
+	pos := u64(0)
+	for buf in chain {
+		if buf.writable || buf.length == 0 {
+			continue
+		}
+		buf_len := u64(buf.length)
+		if pos + buf_len <= skip {
+			pos += buf_len
+			continue
+		}
+		start_in_buf := skip > pos ? skip - pos : 0
+		avail := buf_len - start_in_buf
+		need := u64(len(out) - copied)
+		take := min(avail, need)
+		if take > 0 {
+			src, ok := guest_os.guest_memory_range(memory, buf.address + start_in_buf, take)
+			if !ok {
+				return copied
+			}
+			copy(out[copied:copied + int(take)], src)
+			copied += int(take)
+		}
+		pos += buf_len
+		if copied >= len(out) {
+			break
+		}
+	}
+	return copied
+}
+
+// mmio_chain_write_bytes copies data into the writable descriptors of chain
+// starting at byte offset skip.
+mmio_chain_write_bytes :: proc "contextless" (
+	memory: guest_os.Guest_Memory,
+	chain: []Mmio_Chain_Buffer,
+	skip: u64,
+	data: []u8,
+) -> (written: int) {
+	pos := u64(0)
+	for buf in chain {
+		if !buf.writable || buf.length == 0 {
+			continue
+		}
+		buf_len := u64(buf.length)
+		if pos + buf_len <= skip {
+			pos += buf_len
+			continue
+		}
+		start_in_buf := skip > pos ? skip - pos : 0
+		avail := buf_len - start_in_buf
+		need := u64(len(data) - written)
+		take := min(avail, need)
+		if take > 0 {
+			dst, ok := guest_os.guest_memory_range(memory, buf.address + start_in_buf, take)
+			if !ok {
+				return written
+			}
+			copy(dst, data[written:written + int(take)])
+			written += int(take)
+		}
+		pos += buf_len
+		if written >= len(data) {
+			break
+		}
+	}
+	return written
+}
+
+mmio_chain_totals :: proc "contextless" (chain: []Mmio_Chain_Buffer) -> (readable: u64, writable: u64) {
+	for buf in chain {
+		if buf.writable {
+			writable += u64(buf.length)
+		} else {
+			readable += u64(buf.length)
+		}
+	}
+	return
+}
+
+// ============================================================================
+// VirtIO-Blk MMIO Device (VIRTIO_ID_BLOCK = 2)
+// ============================================================================
+
+Linux_Virtio_Blk :: struct {
+	attached:        bool,
+	transport:       Mmio_Transport,
+	disk:            []u8,
+	read_only:       bool,
+	identifier:      [VIRTIO_BLK_ID_BYTES]u8,
+	requests:        u64,
+	flushes:         u64,
+	writes_refused:  u64,
+	oob_refused:     u64,
+	chain:           [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
+}
+
+// virtio_blk_init attaches a read-only or read-write backing disk slice.
+virtio_blk_init :: proc "contextless" (dev: ^Linux_Virtio_Blk, disk: []u8, read_only: bool, id: string) {
+	if dev == nil {
+		return
+	}
+	dev^ = {}
+	mmio_transport_init(&dev.transport, VIRTIO_ID_BLOCK, 1)
+	dev.attached = len(disk) >= int(VIRTIO_BLK_SECTOR_BYTES)
+	dev.disk = disk
+	dev.read_only = read_only
+	copy(dev.identifier[:], id)
+}
+
+virtio_blk_capacity_sectors :: proc "contextless" (dev: ^Linux_Virtio_Blk) -> u64 {
+	if dev == nil || !dev.attached {
+		return 0
+	}
+	return u64(len(dev.disk)) / VIRTIO_BLK_SECTOR_BYTES
+}
+
+virtio_blk_features :: proc "contextless" (dev: ^Linux_Virtio_Blk) -> u64 {
+	base := guest_os.VIRTIO_FEATURE_VERSION_1
+	if dev != nil && dev.read_only {
+		return base | VIRTIO_BLK_F_RO
+	}
+	return base | VIRTIO_BLK_F_FLUSH
+}
+
+virtio_blk_mmio_read :: proc "contextless" (dev: ^Linux_Virtio_Blk, offset: u64) -> u32 {
+	if dev == nil || !dev.attached {
+		return 0
+	}
+	if offset < guest_os.VIRTIO_CONFIG_OFFSET {
+		return mmio_transport_read(&dev.transport, virtio_blk_features(dev), offset)
+	}
+	cfg := offset - guest_os.VIRTIO_CONFIG_OFFSET
+	cap := virtio_blk_capacity_sectors(dev)
+	switch cfg {
+	case 0:
+		return u32(cap)
+	case 4:
+		return u32(cap >> 32)
+	}
+	return 0
+}
+
+@(private = "file")
+virtio_blk_serve_queue :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: guest_os.Guest_Memory) {
+	q := &dev.transport.queues[0]
+	for _ in u32(0) ..< MMIO_VQ_MAX_SIZE {
+		head, count, found, malformed := mmio_vq_pop_chain(q, memory, dev.chain[:])
+		if malformed {
+			mmio_transport_fail(&dev.transport)
+			return
+		}
+		if !found {
+			return
+		}
+		chain := dev.chain[:count]
+		readable, writable := mmio_chain_totals(chain)
+		if readable < VIRTIO_BLK_HEADER_BYTES || writable < 1 {
+			mmio_transport_fail(&dev.transport)
+			return
+		}
+		hdr: [VIRTIO_BLK_HEADER_BYTES]u8
+		_ = mmio_chain_read_bytes(memory, chain, 0, hdr[:])
+		req_type := byte_order.read_u32_little_endian(hdr[:], 0)
+		sector := byte_order.read_u64_little_endian(hdr[:], 8)
+
+		status := VIRTIO_BLK_S_UNSUPP
+		used_written := u32(1)
+		status_offset := writable - 1
+
+		switch req_type {
+		case VIRTIO_BLK_T_IN:
+			data_len := writable - 1
+			cap := virtio_blk_capacity_sectors(dev)
+			if data_len == 0 || (data_len % VIRTIO_BLK_SECTOR_BYTES) != 0 || sector > cap || data_len / VIRTIO_BLK_SECTOR_BYTES > cap - sector {
+				dev.oob_refused += 1
+				status = VIRTIO_BLK_S_IOERR
+			} else {
+				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
+				w := mmio_chain_write_bytes(memory, chain, 0, dev.disk[byte_off:byte_off + data_len])
+				if u64(w) == data_len {
+					status = VIRTIO_BLK_S_OK
+					used_written = u32(data_len + 1)
+				} else {
+					status = VIRTIO_BLK_S_IOERR
+				}
+			}
+
+		case VIRTIO_BLK_T_OUT:
+			data_len := readable - VIRTIO_BLK_HEADER_BYTES
+			cap := virtio_blk_capacity_sectors(dev)
+			if dev.read_only {
+				dev.writes_refused += 1
+				status = VIRTIO_BLK_S_IOERR
+			} else if data_len == 0 || (data_len % VIRTIO_BLK_SECTOR_BYTES) != 0 || sector > cap || data_len / VIRTIO_BLK_SECTOR_BYTES > cap - sector {
+				dev.oob_refused += 1
+				status = VIRTIO_BLK_S_IOERR
+			} else {
+				byte_off := sector * VIRTIO_BLK_SECTOR_BYTES
+				r := mmio_chain_read_bytes(memory, chain, VIRTIO_BLK_HEADER_BYTES, dev.disk[byte_off:byte_off + data_len])
+				if u64(r) == data_len {
+					status = VIRTIO_BLK_S_OK
+				} else {
+					status = VIRTIO_BLK_S_IOERR
+				}
+			}
+
+		case VIRTIO_BLK_T_FLUSH:
+			dev.flushes += 1
+			status = VIRTIO_BLK_S_OK
+
+		case VIRTIO_BLK_T_GET_ID:
+			data_len := min(writable - 1, u64(VIRTIO_BLK_ID_BYTES))
+			_ = mmio_chain_write_bytes(memory, chain, 0, dev.identifier[:data_len])
+			status = VIRTIO_BLK_S_OK
+			used_written = u32(data_len + 1)
+		}
+
+		status_byte := [1]u8{status}
+		_ = mmio_chain_write_bytes(memory, chain, status_offset, status_byte[:])
+		dev.requests += 1
+		if !mmio_vq_push_used(&dev.transport, q, memory, head, used_written) {
+			return
+		}
+	}
+}
+
+virtio_blk_mmio_write :: proc "contextless" (dev: ^Linux_Virtio_Blk, memory: guest_os.Guest_Memory, offset: u64, value: u32) {
+	if dev == nil || !dev.attached {
+		return
+	}
+	if offset < guest_os.VIRTIO_CONFIG_OFFSET {
+		notified, qidx := mmio_transport_write(&dev.transport, virtio_blk_features(dev), offset, value)
+		if notified && qidx == 0 {
+			virtio_blk_serve_queue(dev, memory)
+		}
+	}
+}

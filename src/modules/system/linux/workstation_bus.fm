@@ -1,0 +1,206 @@
+// Workstation VirtIO-MMIO bus wiring VirtIO-Blk, VirtIO-Net, and VirtIO-GPU 2D
+// into the Linux guest's physical MMIO address space, PIC IRQ lines, and
+// kernel command-line device declarations
+// (src/md/features/linux_workstation_guest.md).
+#module linux_shell
+
+#import "modus:contract/guest_os"
+op :: #import "modus:contract/operation"
+
+// Format property: MMIO slots placed directly above guest_os's 3 built-in
+// virtio windows (0xD000_0000..0xD000_2FFF).
+WORKSTATION_BLK_BASE :: guest_os.LINUX_VIRTIO_BASE + 3 * guest_os.VIRTIO_WINDOW_BYTES
+WORKSTATION_NET_BASE :: guest_os.LINUX_VIRTIO_BASE + 4 * guest_os.VIRTIO_WINDOW_BYTES
+WORKSTATION_GPU_BASE :: guest_os.LINUX_VIRTIO_BASE + 5 * guest_os.VIRTIO_WINDOW_BYTES
+WORKSTATION_MMIO_END :: guest_os.LINUX_VIRTIO_BASE + 6 * guest_os.VIRTIO_WINDOW_BYTES
+
+// Format property: secondary/primary 8259 PIC IRQ lines free on Linux_Machine
+// (console=5, input_blk=10, output_blk=11, serial=4, timer=0).
+WORKSTATION_BLK_IRQ :: u8(9)
+WORKSTATION_NET_IRQ :: u8(12)
+WORKSTATION_GPU_IRQ :: u8(14)
+
+WORKSTATION_DEVICE_SLOTS :: 3
+WORKSTATION_MAX_PLACES :: guest_os.LINUX_MACHINE_DEVICE_COUNT + WORKSTATION_DEVICE_SLOTS
+
+Linux_Workstation_Bus :: struct {
+	blk: Linux_Virtio_Blk,
+	net: Linux_Virtio_Net,
+	gpu: Linux_Virtio_Gpu,
+}
+
+// workstation_bus_configure_pic_lines marks the workstation IRQ lines as
+// level-triggered on the guest 8259 PICs.
+workstation_bus_configure_pic_lines :: proc "contextless" (machine: ^guest_os.Linux_Machine) {
+	if machine == nil {
+		return
+	}
+	for line in ([3]u8{WORKSTATION_BLK_IRQ, WORKSTATION_NET_IRQ, WORKSTATION_GPU_IRQ}) {
+		if line < 8 {
+			machine.interrupts.primary.level |= 1 << line
+		} else {
+			machine.interrupts.secondary.level |= 1 << (line - 8)
+		}
+	}
+}
+
+// workstation_bus_device_places appends active workstation VirtIO-MMIO devices
+// after base_places so linux_boot_prepare emits virtio_mmio.device=... entries
+// on the Linux kernel command line.
+workstation_bus_device_places :: proc "contextless" (
+	bus: ^Linux_Workstation_Bus,
+	base_places: []guest_os.Machine_Device_Place,
+	out: []guest_os.Machine_Device_Place,
+) -> (count: int) {
+	for p in base_places {
+		if count >= len(out) {
+			return count
+		}
+		out[count] = p
+		count += 1
+	}
+	if bus == nil {
+		return count
+	}
+	if bus.blk.attached && count < len(out) {
+		out[count] = {base = WORKSTATION_BLK_BASE, interrupt_line = WORKSTATION_BLK_IRQ}
+		count += 1
+	}
+	if bus.net.enabled && count < len(out) {
+		out[count] = {base = WORKSTATION_NET_BASE, interrupt_line = WORKSTATION_NET_IRQ}
+		count += 1
+	}
+	if bus.gpu.enabled && count < len(out) {
+		out[count] = {base = WORKSTATION_GPU_BASE, interrupt_line = WORKSTATION_GPU_IRQ}
+		count += 1
+	}
+	return count
+}
+
+// workstation_bus_sync_irqs reflects pending VirtIO-MMIO interrupt bits onto
+// the guest's 8259 interrupt controllers.
+workstation_bus_sync_irqs :: proc "contextless" (bus: ^Linux_Workstation_Bus, machine: ^guest_os.Linux_Machine) {
+	if bus == nil || machine == nil {
+		return
+	}
+	if bus.blk.attached {
+		guest_os.interrupt_line_set(&machine.interrupts, WORKSTATION_BLK_IRQ, mmio_transport_irq_pending(&bus.blk.transport))
+	}
+	if bus.net.enabled {
+		guest_os.interrupt_line_set(&machine.interrupts, WORKSTATION_NET_IRQ, mmio_transport_irq_pending(&bus.net.transport))
+	}
+	if bus.gpu.enabled {
+		guest_os.interrupt_line_set(&machine.interrupts, WORKSTATION_GPU_IRQ, mmio_transport_irq_pending(&bus.gpu.transport))
+	}
+}
+
+// workstation_bus_mmio_read reads from the workstation VirtIO-MMIO window at
+// guest physical address. Returns claimed = false outside the workstation range.
+workstation_bus_mmio_read :: proc "contextless" (bus: ^Linux_Workstation_Bus, address: u64, size: u8) -> (value: u32, claimed: bool) {
+	if bus == nil || address < WORKSTATION_BLK_BASE || address >= WORKSTATION_MMIO_END {
+		return 0, false
+	}
+	if address < WORKSTATION_NET_BASE {
+		if !bus.blk.attached {
+			return 0, false
+		}
+		return virtio_blk_mmio_read(&bus.blk, address - WORKSTATION_BLK_BASE), true
+	}
+	if address < WORKSTATION_GPU_BASE {
+		if !bus.net.enabled {
+			return 0, false
+		}
+		return virtio_net_mmio_read(&bus.net, address - WORKSTATION_NET_BASE, size), true
+	}
+	if !bus.gpu.enabled {
+		return 0, false
+	}
+	return virtio_gpu_mmio_read(&bus.gpu, address - WORKSTATION_GPU_BASE), true
+}
+
+// workstation_bus_mmio_write writes to the workstation VirtIO-MMIO window at
+// guest physical address. Returns claimed = false outside the workstation range.
+workstation_bus_mmio_write :: proc "contextless" (
+	bus: ^Linux_Workstation_Bus,
+	memory: guest_os.Guest_Memory,
+	address: u64,
+	value: u32,
+) -> (claimed: bool) {
+	if bus == nil || address < WORKSTATION_BLK_BASE || address >= WORKSTATION_MMIO_END {
+		return false
+	}
+	if address < WORKSTATION_NET_BASE {
+		if !bus.blk.attached {
+			return false
+		}
+		virtio_blk_mmio_write(&bus.blk, memory, address - WORKSTATION_BLK_BASE, value)
+		return true
+	}
+	if address < WORKSTATION_GPU_BASE {
+		if !bus.net.enabled {
+			return false
+		}
+		virtio_net_mmio_write(&bus.net, memory, address - WORKSTATION_NET_BASE, value)
+		return true
+	}
+	if !bus.gpu.enabled {
+		return false
+	}
+	virtio_gpu_mmio_write(&bus.gpu, memory, address - WORKSTATION_GPU_BASE, value)
+	return true
+}
+
+// workstation_bus_handle_exit intercepts Memory exits targeting the workstation
+// VirtIO-MMIO range (0xD000_3000..0xD000_5FFF), decodes the guest instruction,
+// services the read/write, and updates PIC IRQ lines.
+workstation_bus_handle_exit :: proc "contextless" (
+	bus: ^Linux_Workstation_Bus,
+	machine: ^guest_os.Linux_Machine,
+	registers: ^op.Guest_Registers,
+	exit: guest_os.Machine_Exit,
+) -> (handled: bool, step: guest_os.Machine_Step) {
+	if bus == nil || machine == nil || registers == nil || exit.kind != .Memory {
+		return false, .Continue
+	}
+	address := exit.a
+	if address < WORKSTATION_BLK_BASE || address >= WORKSTATION_MMIO_END {
+		return false, .Continue
+	}
+	access := exit.b
+	bytes: [guest_os.INSTRUCTION_BYTES_MOST]u8
+	count := guest_os.guest_instruction_fetch(machine.memory, registers^, registers.rip, bytes[:])
+	decoded, refusal := guest_os.device_access_decode(bytes[:count], (registers.efer & op.GUEST_EFER_LONG_MODE_ACTIVE) != 0)
+	if refusal != .None || (access & guest_os.FAULT_ACCESS_EXECUTE) != 0 {
+		machine.failure = .Undecoded_Instruction
+		return true, .Failed
+	}
+	if (decoded.direction == .Write) != ((access & guest_os.FAULT_ACCESS_WRITE) != 0) {
+		machine.failure = .Access_Mismatch
+		return true, .Failed
+	}
+	switch decoded.direction {
+	case .Read:
+		value := max(u64)
+		if decoded.size <= 4 {
+			if word, claimed := workstation_bus_mmio_read(bus, address, decoded.size); claimed {
+				value = u64(word)
+			} else {
+				machine.unclaimed_accesses += 1
+			}
+		} else {
+			machine.unclaimed_accesses += 1
+		}
+		guest_os.device_access_complete(registers, decoded, value)
+	case .Write:
+		if decoded.size <= 4 {
+			if !workstation_bus_mmio_write(bus, machine.memory, address, u32(guest_os.device_access_value(registers^, decoded))) {
+				machine.unclaimed_accesses += 1
+			}
+		} else {
+			machine.unclaimed_accesses += 1
+		}
+		guest_os.device_access_complete(registers, decoded, 0)
+	}
+	workstation_bus_sync_irqs(bus, machine)
+	return true, .Continue
+}

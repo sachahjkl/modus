@@ -2,10 +2,12 @@
 
 #import "std:memory"
 #import "std:testing"
+#import "modus:contract/byte_order"
 #import "modus:contract/ghostty_vt"
 gb :: #import "modus:contract/guest_builder"
 #import "modus:contract/guest_os"
 op :: #import "modus:contract/operation"
+vgpu :: #import "modus:contract/virtio_gpu"
 #import "modus:display"
 #import "modus:system"
 terminal :: #import "modus:terminal"
@@ -133,6 +135,12 @@ test_guest_ram: [256 * 1024]u8
 test_smp_runtime: Guest_Smp_Runtime
 @(private = "file")
 test_vt_bridge: Linux_Vt_Bridge
+@(private = "file")
+test_workstation_bus: Linux_Workstation_Bus
+@(private = "file")
+test_blk_disk: [8 * 512]u8
+@(private = "file")
+test_gpu_surface_pixels: [2 * 4096]u8
 
 @(private = "file")
 scripted_take :: proc "contextless" (machine: ^guest_os.Linux_Machine, bytes: []u8) -> (taken: int) {
@@ -368,6 +376,294 @@ gui_surface_validates_framebuffer_and_damage_present :: proc(t: ^testing.T) {
 	testing.expect_value(t, surf.back_offset, u64(0))
 }
 
+// Test helper: write one split-virtqueue descriptor entry into guest RAM.
+@(private = "file")
+test_vq_set_desc :: proc(ram: []u8, desc_base: u64, idx: u16, addr: u64, length: u32, flags: u16, next: u16) {
+	off := int(desc_base) + int(idx) * 16
+	byte_order.write_u64_little_endian(ram, off + 0, addr)
+	byte_order.write_u32_little_endian(ram, off + 8, length)
+	byte_order.write_u16_little_endian(ram, off + 12, flags)
+	byte_order.write_u16_little_endian(ram, off + 14, next)
+}
+
+// Test helper: push one available head index into a guest split virtqueue.
+@(private = "file")
+test_vq_push_avail :: proc(ram: []u8, avail_base: u64, qsize: u16, head: u16) {
+	avail_idx := byte_order.read_u16_little_endian(ram, int(avail_base) + 2)
+	slot := int(avail_idx % qsize)
+	byte_order.write_u16_little_endian(ram, int(avail_base) + 4 + slot * 2, head)
+	byte_order.write_u16_little_endian(ram, int(avail_base) + 2, avail_idx + 1)
+}
+
+// Test helper: configure one VirtIO-MMIO queue and bring transport to DRIVER_OK.
+@(private = "file")
+test_mmio_setup_queue :: proc(bus: ^Linux_Workstation_Bus, mem: guest_os.Guest_Memory, base: u64, qidx: u32, qsize: u32, desc: u64, avail: u64, used: u64) {
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Status), guest_os.VIRTIO_STATUS_ACKNOWLEDGE | guest_os.VIRTIO_STATUS_DRIVER | guest_os.VIRTIO_STATUS_FEATURES_OK)
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Select), qidx)
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Size), qsize)
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Descriptor_Low), u32(desc))
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Descriptor_High), u32(desc >> 32))
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Driver_Low), u32(avail))
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Driver_High), u32(avail >> 32))
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Device_Low), u32(used))
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Device_High), u32(used >> 32))
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Queue_Ready), 1)
+	_ = workstation_bus_mmio_write(bus, mem, base + u64(guest_os.Virtio_Register.Status), guest_os.VIRTIO_STATUS_ACKNOWLEDGE | guest_os.VIRTIO_STATUS_DRIVER | guest_os.VIRTIO_STATUS_FEATURES_OK | guest_os.VIRTIO_STATUS_DRIVER_OK)
+}
+
+@(private = "file")
+virtio_blk_mmio_read_write_flush_and_bounds :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	memory.bytes_zero(test_blk_disk[:])
+	test_workstation_bus = {}
+	bus := &test_workstation_bus
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+
+	virtio_blk_init(&bus.blk, test_blk_disk[:], false, "modus-rootfs")
+	v_id, claimed := workstation_bus_mmio_read(bus, WORKSTATION_BLK_BASE + u64(guest_os.Virtio_Register.Device_Identifier), 4)
+	testing.expect(t, claimed && v_id == VIRTIO_ID_BLOCK)
+	cap_lo, _ := workstation_bus_mmio_read(bus, WORKSTATION_BLK_BASE + guest_os.VIRTIO_CONFIG_OFFSET, 4)
+	testing.expect_value(t, cap_lo, u32(8))
+
+	DESC :: u64(0x1000)
+	AVAIL :: u64(0x2000)
+	USED :: u64(0x3000)
+	HDR :: u64(0x4000)
+	DATA :: u64(0x5000)
+	STAT :: u64(0x6000)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_BLK_BASE, 0, 16, DESC, AVAIL, USED)
+
+	// 1. Write 1 sector (sector 2) with VIRTIO_BLK_T_OUT.
+	byte_order.write_u32_little_endian(ram, int(HDR) + 0, VIRTIO_BLK_T_OUT)
+	byte_order.write_u64_little_endian(ram, int(HDR) + 8, 2)
+	ram[DATA] = 0xDE
+	ram[DATA + 511] = 0xAD
+	ram[STAT] = 0xFF
+	test_vq_set_desc(ram, DESC, 0, HDR, 16, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+	test_vq_set_desc(ram, DESC, 1, DATA, 512, guest_os.VIRTIO_DESCRIPTOR_NEXT, 2)
+	test_vq_set_desc(ram, DESC, 2, STAT, 1, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, AVAIL, 16, 0)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_BLK_BASE + u64(guest_os.Virtio_Register.Queue_Notify), 0)
+	testing.expect_value(t, ram[STAT], VIRTIO_BLK_S_OK)
+	testing.expect_value(t, test_blk_disk[2 * 512], u8(0xDE))
+	testing.expect_value(t, test_blk_disk[2 * 512 + 511], u8(0xAD))
+
+	// 2. Read sector 2 back with VIRTIO_BLK_T_IN.
+	byte_order.write_u32_little_endian(ram, int(HDR) + 0, VIRTIO_BLK_T_IN)
+	byte_order.write_u64_little_endian(ram, int(HDR) + 8, 2)
+	ram[DATA] = 0
+	ram[DATA + 511] = 0
+	ram[STAT] = 0xFF
+	test_vq_set_desc(ram, DESC, 3, HDR, 16, guest_os.VIRTIO_DESCRIPTOR_NEXT, 4)
+	test_vq_set_desc(ram, DESC, 4, DATA, 512, guest_os.VIRTIO_DESCRIPTOR_WRITE | guest_os.VIRTIO_DESCRIPTOR_NEXT, 5)
+	test_vq_set_desc(ram, DESC, 5, STAT, 1, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, AVAIL, 16, 3)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_BLK_BASE + u64(guest_os.Virtio_Register.Queue_Notify), 0)
+	testing.expect_value(t, ram[STAT], VIRTIO_BLK_S_OK)
+	testing.expect_value(t, ram[DATA], u8(0xDE))
+	testing.expect_value(t, ram[DATA + 511], u8(0xAD))
+
+	// 3. Flush + out-of-bounds sector 8 refusal -> VIRTIO_BLK_S_IOERR.
+	byte_order.write_u32_little_endian(ram, int(HDR) + 0, VIRTIO_BLK_T_FLUSH)
+	byte_order.write_u64_little_endian(ram, int(HDR) + 8, 0)
+	ram[STAT] = 0xFF
+	test_vq_set_desc(ram, DESC, 6, HDR, 16, guest_os.VIRTIO_DESCRIPTOR_NEXT, 7)
+	test_vq_set_desc(ram, DESC, 7, STAT, 1, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, AVAIL, 16, 6)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_BLK_BASE + u64(guest_os.Virtio_Register.Queue_Notify), 0)
+	testing.expect_value(t, ram[STAT], VIRTIO_BLK_S_OK)
+	testing.expect_value(t, bus.blk.flushes, u64(1))
+
+	byte_order.write_u32_little_endian(ram, int(HDR) + 0, VIRTIO_BLK_T_IN)
+	byte_order.write_u64_little_endian(ram, int(HDR) + 8, 8) // Past end of 8-sector disk.
+	ram[STAT] = 0xFF
+	test_vq_push_avail(ram, AVAIL, 16, 3)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_BLK_BASE + u64(guest_os.Virtio_Register.Queue_Notify), 0)
+	testing.expect_value(t, ram[STAT], VIRTIO_BLK_S_IOERR)
+	testing.expect_value(t, bus.blk.oob_refused, u64(1))
+
+	// 4. Malformed cyclic descriptor fails closed with NEEDS_RESET (no panic/hang).
+	test_vq_set_desc(ram, DESC, 8, HDR, 16, guest_os.VIRTIO_DESCRIPTOR_NEXT, 8)
+	test_vq_push_avail(ram, AVAIL, 16, 8)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_BLK_BASE + u64(guest_os.Virtio_Register.Queue_Notify), 0)
+	testing.expect(t, (bus.blk.transport.status & guest_os.VIRTIO_STATUS_NEEDS_RESET) != 0)
+}
+
+@(private = "file")
+virtio_net_mmio_tx_rx_frames_and_headers :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	test_workstation_bus = {}
+	bus := &test_workstation_bus
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+
+	virtio_net_init(&bus.net)
+	dev_id, claimed := workstation_bus_mmio_read(bus, WORKSTATION_NET_BASE + u64(guest_os.Virtio_Register.Device_Identifier), 4)
+	testing.expect(t, claimed && dev_id == VIRTIO_ID_NET)
+	mac0, _ := workstation_bus_mmio_read(bus, WORKSTATION_NET_BASE + guest_os.VIRTIO_CONFIG_OFFSET, 1)
+	testing.expect_value(t, mac0, u32(DEFAULT_LINUX_NET_MAC[0]))
+	link_status, _ := workstation_bus_mmio_read(bus, WORKSTATION_NET_BASE + guest_os.VIRTIO_CONFIG_OFFSET + 6, 2)
+	testing.expect_value(t, link_status, u32(VIRTIO_NET_S_LINK_UP))
+
+	RX_DESC :: u64(0x1000)
+	RX_AVAIL :: u64(0x2000)
+	RX_USED :: u64(0x3000)
+	TX_DESC :: u64(0x4000)
+	TX_AVAIL :: u64(0x5000)
+	TX_USED :: u64(0x6000)
+	TX_BUF :: u64(0x7000)
+	RX_BUF :: u64(0x8000)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_NET_BASE, VIRTIO_NET_QUEUE_RX, 16, RX_DESC, RX_AVAIL, RX_USED)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_NET_BASE, VIRTIO_NET_QUEUE_TX, 16, TX_DESC, TX_AVAIL, TX_USED)
+
+	// Guest TX: 12-byte virtio_net_hdr_v1 + 14-byte Ethernet frame.
+	tx_eth := [14]u8{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53, 0x08, 0x06}
+	copy(ram[TX_BUF + VIRTIO_NET_HDR_BYTES:], tx_eth[:])
+	test_vq_set_desc(ram, TX_DESC, 0, TX_BUF, u32(VIRTIO_NET_HDR_BYTES + len(tx_eth)), 0, 0)
+	test_vq_push_avail(ram, TX_AVAIL, 16, 0)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_NET_BASE + u64(guest_os.Virtio_Register.Queue_Notify), VIRTIO_NET_QUEUE_TX)
+
+	popped: [64]u8
+	tx_n, tx_ok := linux_net_tx_pop(&bus.net, popped[:])
+	testing.expect(t, tx_ok && tx_n == len(tx_eth))
+	testing.expect_value(t, string(popped[:tx_n]), string(tx_eth[:]))
+
+	// Host RX -> guest RX queue 0 buffer: prepends 12-byte zeroed virtio_net_hdr_v1.
+	test_vq_set_desc(ram, RX_DESC, 0, RX_BUF, 128, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, RX_AVAIL, 16, 0)
+	rx_eth := [14]u8{0x02, 0x4D, 0x4F, 0x44, 0x55, 0x53, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x08, 0x00}
+	testing.expect(t, linux_net_rx_push(&bus.net, mem, rx_eth[:]))
+	used_len := byte_order.read_u32_little_endian(ram, int(RX_USED) + 8)
+	testing.expect_value(t, used_len, u32(VIRTIO_NET_HDR_BYTES + len(rx_eth)))
+	testing.expect_value(t, ram[RX_BUF], u8(0))
+	testing.expect_value(t, string(ram[RX_BUF + VIRTIO_NET_HDR_BYTES:][:len(rx_eth)]), string(rx_eth[:]))
+	testing.expect(t, mmio_transport_irq_pending(&bus.net.transport))
+}
+
+@(private = "file")
+virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	memory.bytes_zero(test_gpu_surface_pixels[:])
+	test_workstation_bus = {}
+	bus := &test_workstation_bus
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+
+	// 8x8 BGRA8888 surface (256 bytes per frame -> 4096 aligned, 8192 double-buffered).
+	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 8, 8, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
+	gpu_id, claimed := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Identifier), 4)
+	testing.expect(t, claimed && gpu_id == VIRTIO_ID_GPU)
+
+	// Verify workstation_bus_device_places includes blk/net/gpu when active.
+	virtio_blk_init(&bus.blk, test_blk_disk[:], true, "ro")
+	virtio_net_init(&bus.net)
+	base_places := guest_os.linux_machine_places()
+	all_places: [WORKSTATION_MAX_PLACES]guest_os.Machine_Device_Place
+	pcount := workstation_bus_device_places(bus, base_places[:], all_places[:])
+	testing.expect_value(t, pcount, WORKSTATION_MAX_PLACES)
+	testing.expect_value(t, all_places[3].base, WORKSTATION_BLK_BASE)
+	testing.expect_value(t, all_places[4].base, WORKSTATION_NET_BASE)
+	testing.expect_value(t, all_places[5].base, WORKSTATION_GPU_BASE)
+
+	DESC :: u64(0x1000)
+	AVAIL :: u64(0x2000)
+	USED :: u64(0x3000)
+	REQ :: u64(0x4000)
+	RESP :: u64(0x5000)
+	BACKING_A :: u64(0x10000) // First 128 bytes of 8x8x4=256-byte guest resource
+	BACKING_B :: u64(0x12000) // Second 128 bytes (scatter-gather!)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_GPU_BASE, vgpu.CONTROL_QUEUE_INDEX, 16, DESC, AVAIL, USED)
+
+	submit_gpu :: proc(bus: ^Linux_Workstation_Bus, mem: guest_os.Guest_Memory, ram: []u8, req_len: u32, resp_len: u32) -> u32 {
+		test_vq_set_desc(ram, DESC, 0, REQ, req_len, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+		test_vq_set_desc(ram, DESC, 1, RESP, resp_len, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+		test_vq_push_avail(ram, AVAIL, 16, 0)
+		_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+		return byte_order.read_u32_little_endian(ram, int(RESP))
+	}
+
+	// 1. GET_DISPLAY_INFO -> 8x8 enabled on scanout 0.
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Get_Display_Info))
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.CTRL_HEADER_SIZE, vgpu.RESP_DISPLAY_INFO_SIZE), u32(vgpu.Command_Type.Response_Ok_Display_Info))
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP) + 24 + 8), u32(8))
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP) + 24 + 12), u32(8))
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP) + 24 + 16), u32(1))
+
+	// 2. RESOURCE_CREATE_2D (id=1, R8G8B8A8_UNORM, 8x8).
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Create_2D))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 8)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 8)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_CREATE_2D_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	// 3. RESOURCE_ATTACH_BACKING with 2 scatter-gather pages (128 + 128 = 256 bytes).
+	memory.bytes_zero(ram[REQ:REQ + 128])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Attach_Backing))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, 2)
+	byte_order.write_u64_little_endian(ram, int(REQ) + 32, BACKING_A)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 128)
+	byte_order.write_u64_little_endian(ram, int(REQ) + 48, BACKING_B)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 56, 128)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + 2 * vgpu.MEM_ENTRY_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	// Paint RGBA pixel (R=0x11, G=0x22, B=0x33, A=0xFF) at (x=2, y=1) -> byte offset (1*8+2)*4 = 40 in BACKING_A,
+	// and (R=0xAA, G=0xBB, B=0xCC, A=0xFF) at (x=2, y=5) -> byte offset (5*8+2)*4 = 168 (offset 40 in BACKING_B).
+	copy(ram[BACKING_A + 40:BACKING_A + 44], []u8{0x11, 0x22, 0x33, 0xFF})
+	copy(ram[BACKING_B + 40:BACKING_B + 44], []u8{0xAA, 0xBB, 0xCC, 0xFF})
+
+	// 4. SET_SCANOUT (scanout 0 -> resource 1).
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Set_Scanout))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 8)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 8)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 0)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 44, 1)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.SET_SCANOUT_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	// 5. TRANSFER_TO_HOST_2D for rect (x=2, y=1, w=1, h=5) starting at backing offset 40.
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Transfer_To_Host_2D))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 2)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 5)
+	byte_order.write_u64_little_endian(ram, int(REQ) + 40, 40)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 48, 1)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.TRANSFER_TO_HOST_2D_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	// 6. RESOURCE_FLUSH -> commits Linux_Gui_Surface and flips front/back!
+	memory.bytes_zero(ram[REQ:REQ + 64])
+	byte_order.write_u32_little_endian(ram, int(REQ), u32(vgpu.Command_Type.Resource_Flush))
+	byte_order.write_u32_little_endian(ram, int(REQ) + 24, 2)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 28, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 32, 1)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 36, 5)
+	byte_order.write_u32_little_endian(ram, int(REQ) + 40, 1)
+	testing.expect_value(t, submit_gpu(bus, mem, ram, vgpu.RESOURCE_FLUSH_SIZE, vgpu.CTRL_HEADER_SIZE), u32(vgpu.Command_Type.Response_Ok_Nodata))
+
+	testing.expect_value(t, bus.gpu.surface.present_generation, u64(1))
+	testing.expect_value(t, bus.gpu.surface.frames_presented, u64(1))
+	testing.expect_value(t, bus.gpu.last_present_damage, Gui_Damage_Rect{x = 2, y = 1, width = 1, height = 5})
+
+	// Verify exact converted BGRA pixels in the newly presented front buffer!
+	off1, ok1 := gui_surface_pixel_offset(&bus.gpu.surface, 2, 1, false)
+	off2, ok2 := gui_surface_pixel_offset(&bus.gpu.surface, 2, 5, false)
+	testing.expect(t, ok1 && ok2)
+	testing.expect_value(t, test_gpu_surface_pixels[off1 + 0], u8(0x33)) // B
+	testing.expect_value(t, test_gpu_surface_pixels[off1 + 1], u8(0x22)) // G
+	testing.expect_value(t, test_gpu_surface_pixels[off1 + 2], u8(0x11)) // R
+	testing.expect_value(t, test_gpu_surface_pixels[off1 + 3], u8(0xFF)) // A
+	testing.expect_value(t, test_gpu_surface_pixels[off2 + 0], u8(0xCC)) // B
+	testing.expect_value(t, test_gpu_surface_pixels[off2 + 1], u8(0xBB)) // G
+	testing.expect_value(t, test_gpu_surface_pixels[off2 + 2], u8(0xAA)) // R
+	testing.expect_value(t, test_gpu_surface_pixels[off2 + 3], u8(0xFF)) // A
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -379,5 +675,8 @@ run_linux_tests :: proc() -> int {
 	guest_smp_prepare_madt_and_vcpu_scheduling(&t)
 	vt_bridge_handles_tui_sgr_bracketed_paste_and_resize(&t)
 	gui_surface_validates_framebuffer_and_damage_present(&t)
+	virtio_blk_mmio_read_write_flush_and_bounds(&t)
+	virtio_net_mmio_tx_rx_frames_and_headers(&t)
+	virtio_gpu_2d_lifecycle_and_gui_surface_pixels(&t)
 	return t.failed
 }

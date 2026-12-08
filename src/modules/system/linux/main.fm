@@ -86,6 +86,7 @@ OUTPUT_BYTES_AT_ONCE :: 512
 machine: guest_os.Linux_Machine
 smp_runtime: Guest_Smp_Runtime
 vt_bridge: Linux_Vt_Bridge
+workstation_bus: Linux_Workstation_Bus
 console: guest_os.Console_Line // The lines of hvc0, the shell: the window shows them.
 kernel_log: guest_os.Console_Line // The lines of the serial port, the log of the kernel: the log of the system takes them.
 guest_memory_pages: u64
@@ -391,8 +392,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	guest_os.linux_machine_start(&machine, guest_memory, nil, nil)
 	machine.waits_for_input = true
 	_ = vt_bridge_init(&vt_bridge, guest_os.VIRTIO_CONSOLE_DEFAULT_COLUMNS, guest_os.VIRTIO_CONSOLE_DEFAULT_ROWS)
-	places := guest_os.linux_machine_places()
-	registers, boot_refusal := guest_os.linux_boot_prepare(guest_memory, kernel, parsed, places[:], nil, archive, staging)
+	workstation_bus_configure_pic_lines(&machine)
+	virtio_net_init(&workstation_bus.net)
+	base_places := guest_os.linux_machine_places()
+	all_places: [WORKSTATION_MAX_PLACES]guest_os.Machine_Device_Place
+	place_count := workstation_bus_device_places(&workstation_bus, base_places[:], all_places[:])
+	registers, boot_refusal := guest_os.linux_boot_prepare(guest_memory, kernel, parsed, all_places[:place_count], nil, archive, staging)
 	if boot_refusal != .None {
 		system.log_fact(.Info, Kernel_Refused{refusal = u64(boot_refusal)})
 		refuse("The guest did not start: the object kernel of the store linux is not a kernel that the boot protocol of Linux loads.")
@@ -467,7 +472,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.log_fact(.Debug, Guest_Progress{runs = runs, exits = exits, exit_kind = u64(exit.kind), exit_code = value_kinds.Hexadecimal_Sixteen_Digits(exit.code), address = value_kinds.Hexadecimal_Sixteen_Digits(vcpu.registers.rip)})
 		}
 		machine_exit := guest_os.Machine_Exit{kind = exit.kind, a = exit.a, b = exit.b, c = exit.c, next = exit.next, code = exit.code, information = exit.information}
-		step := guest_os.linux_machine_handle_exit(&machine, &vcpu.registers, machine_exit)
+		step: guest_os.Machine_Step
+		if bus_handled, bus_step := workstation_bus_handle_exit(&workstation_bus, &machine, &vcpu.registers, machine_exit); bus_handled {
+			step = bus_step
+		} else {
+			step = guest_os.linux_machine_handle_exit(&machine, &vcpu.registers, machine_exit)
+			workstation_bus_sync_irqs(&workstation_bus, &machine)
+		}
 		console_drain()
 		switch step {
 		case .Continue:
