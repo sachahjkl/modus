@@ -50,6 +50,7 @@ Format :: enum u16 {
 	Boot_Load_Options,
 	Browser_Resize,
 	System_Description,
+	Kernel_Handoff,
 
 	// The resources of the boot image and the files of a build.
 	Module_File,
@@ -157,6 +158,8 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 		return {magic = "MODVRESZ", version = 2, name = "the resize record of the browser machine"}
 	case .System_Description:
 		return {magic = "SYSDESCR", version = 2, name = "the system description"}
+	case .Kernel_Handoff:
+		return {magic = "MODKHND1", version = 1, name = "the kernel hot-update handoff"}
 
 	// The resources of the boot image and the files of a build.
 	case .Module_File:

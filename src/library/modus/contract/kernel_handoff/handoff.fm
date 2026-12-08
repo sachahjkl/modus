@@ -1,0 +1,982 @@
+// Freestanding zero-heap binary contract for live state-preserving microkernel
+// hot-update (src/md/features/kernel_hot_update.md).
+//
+// Format identity: "MODKHND1" version 1 (format_header.Format.Kernel_Handoff).
+// Every record uses fixed little-endian layout with explicit reserved padding
+// and compile-time size_of/offset_of assertions so old and new kernel images
+// agree bit-for-bit with zero implicit padding.
+//
+// All procedures are "contextless", allocate no heap memory, and use the
+// scalar incremental BLAKE3 hasher so modulus builds with zero forbidden SIMD.
+#module kernel_handoff
+
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+op :: #import "modus:contract/operation"
+
+// Format property: fixed header size, alignment, and name capacity.
+HEADER_SIZE :: 256
+TABLE_ALIGNMENT :: 8
+PROCESS_NAME_CAPACITY :: 32
+PAYLOAD_DIGEST_OFFSET :: 224
+
+// Refusal reasons returned by handoff_serialize, handoff_validate, and
+// handoff_parse_tables. None is the only accepted outcome.
+Handoff_Error :: enum u8 {
+	None                       = 0,
+	Buffer_Too_Small           = 1,
+	Bad_Magic                  = 2,
+	Bad_Version                = 3,
+	Truncated                  = 4,
+	Bad_Total_Size             = 5,
+	Bad_Table_Bounds           = 6,
+	Bad_Alignment              = 7,
+	Overlapping_Tables         = 8,
+	Bad_Digest                 = 9,
+	Invalid_Process_State      = 10,
+	Invalid_Thread_State       = 11,
+	Invalid_Handle_Kind        = 12,
+	Invalid_Frame_Owner        = 13,
+	Duplicate_Process_Slot     = 14,
+	Duplicate_Thread_Slot      = 15,
+	Duplicate_Memory_Object_Id = 16,
+	Duplicate_Budget_Id        = 17,
+	Dangling_Process_Slot      = 18,
+	Dangling_Budget_Id         = 19,
+	Invalid_Frame_Run          = 20,
+	Overlapping_Frame_Runs     = 21,
+	Non_Zero_Reserved          = 22,
+	Invalid_Budget_Usage       = 23,
+	Invalid_Process_Record     = 24,
+	Invalid_Thread_Record      = 25,
+	Invalid_Memory_Object      = 26,
+	Invalid_Handle_Record      = 27,
+	Invalid_Budget_Record      = 28,
+}
+
+// Physical frame run ownership during a kernel hot-update.
+Frame_Owner_Kind :: enum u32 {
+	None           = 0, // Refused at border.
+	Kernel_Old     = 1, // Reclaimable once the new kernel restores state.
+	Kernel_New     = 2, // In use by the incoming kernel image.
+	User_Process   = 3, // User address space or page tables; never modified during handoff.
+	Free           = 4, // Unallocated physical frames.
+	Handoff_Buffer = 5, // Physical pages holding this MODKHND1 payload.
+}
+
+Handoff_Process_Flag :: enum u32 {
+	No_Clock  = 0,
+	Has_Ports = 1,
+}
+Handoff_Process_Flags :: bit_set[Handoff_Process_Flag;u32]
+
+Handoff_Memory_Object_Flag :: enum u32 {
+	Contiguous  = 0,
+	Device      = 1,
+	Uncached    = 2,
+	Uncommitted = 3,
+}
+Handoff_Memory_Object_Flags :: bit_set[Handoff_Memory_Object_Flag;u32]
+
+// Descriptor for one flat table inside the handoff payload.
+Table_Span :: struct {
+	offset:   u64,
+	count:    u32,
+	reserved: u32,
+}
+#assert(size_of(Table_Span) == 16)
+#assert(offset_of(Table_Span, offset) == 0)
+#assert(offset_of(Table_Span, count) == 8)
+#assert(offset_of(Table_Span, reserved) == 12)
+
+// Top-level header at offset 0 of a MODKHND1 handoff buffer.
+Kernel_Handoff_Header :: struct {
+	header:               format_header.Header,
+	flags:                u32,
+	total_bytes:          u64,
+	old_kernel_hash:      blake3.Hash,
+	new_kernel_hash:      blake3.Hash,
+	handoff_timestamp_ns: u64,
+	tsc_offset:           u64,
+	boot_ns:              u64,
+	cycle_frequency:      u64,
+	processes:            Table_Span,
+	threads:              Table_Span,
+	memory_objects:       Table_Span,
+	handles:              Table_Span,
+	budgets:              Table_Span,
+	frame_runs:           Table_Span,
+	reserved_0:           u64,
+	payload_digest:       blake3.Hash,
+}
+#assert(size_of(Kernel_Handoff_Header) == HEADER_SIZE)
+#assert(offset_of(Kernel_Handoff_Header, header) == 0)
+#assert(offset_of(Kernel_Handoff_Header, flags) == 12)
+#assert(offset_of(Kernel_Handoff_Header, total_bytes) == 16)
+#assert(offset_of(Kernel_Handoff_Header, old_kernel_hash) == 24)
+#assert(offset_of(Kernel_Handoff_Header, new_kernel_hash) == 56)
+#assert(offset_of(Kernel_Handoff_Header, handoff_timestamp_ns) == 88)
+#assert(offset_of(Kernel_Handoff_Header, tsc_offset) == 96)
+#assert(offset_of(Kernel_Handoff_Header, boot_ns) == 104)
+#assert(offset_of(Kernel_Handoff_Header, cycle_frequency) == 112)
+#assert(offset_of(Kernel_Handoff_Header, processes) == 120)
+#assert(offset_of(Kernel_Handoff_Header, threads) == 136)
+#assert(offset_of(Kernel_Handoff_Header, memory_objects) == 152)
+#assert(offset_of(Kernel_Handoff_Header, handles) == 168)
+#assert(offset_of(Kernel_Handoff_Header, budgets) == 184)
+#assert(offset_of(Kernel_Handoff_Header, frame_runs) == 200)
+#assert(offset_of(Kernel_Handoff_Header, reserved_0) == 216)
+#assert(offset_of(Kernel_Handoff_Header, payload_digest) == PAYLOAD_DIGEST_OFFSET)
+
+// Preserved live process entry.
+Handoff_Process :: struct {
+	slot:         u32,
+	serial:       u32,
+	cr3:          u64,
+	budget_index: u32,
+	flags:        u32,
+	state:        u32, // op.Process_State wire value.
+	name_length:  u32,
+	name:         [PROCESS_NAME_CAPACITY]u8,
+}
+#assert(size_of(Handoff_Process) == 64)
+#assert(offset_of(Handoff_Process, slot) == 0)
+#assert(offset_of(Handoff_Process, serial) == 4)
+#assert(offset_of(Handoff_Process, cr3) == 8)
+#assert(offset_of(Handoff_Process, budget_index) == 16)
+#assert(offset_of(Handoff_Process, flags) == 20)
+#assert(offset_of(Handoff_Process, state) == 24)
+#assert(offset_of(Handoff_Process, name_length) == 28)
+#assert(offset_of(Handoff_Process, name) == 32)
+
+// Saved x86-64 architectural register frame for one thread.
+Handoff_Registers :: struct {
+	rip:     u64,
+	rsp:     u64,
+	rflags:  u64,
+	rax:     u64,
+	rbx:     u64,
+	rcx:     u64,
+	rdx:     u64,
+	rsi:     u64,
+	rdi:     u64,
+	rbp:     u64,
+	r8:      u64,
+	r9:      u64,
+	r10:     u64,
+	r11:     u64,
+	r12:     u64,
+	r13:     u64,
+	r14:     u64,
+	r15:     u64,
+	fs_base: u64,
+	gs_base: u64,
+}
+#assert(size_of(Handoff_Registers) == 160)
+#assert(offset_of(Handoff_Registers, rip) == 0)
+#assert(offset_of(Handoff_Registers, rsp) == 8)
+#assert(offset_of(Handoff_Registers, rflags) == 16)
+#assert(offset_of(Handoff_Registers, rax) == 24)
+#assert(offset_of(Handoff_Registers, r15) == 136)
+#assert(offset_of(Handoff_Registers, fs_base) == 144)
+#assert(offset_of(Handoff_Registers, gs_base) == 152)
+
+// Preserved live thread entry.
+Handoff_Thread :: struct {
+	slot:              u32,
+	process_slot:      u32,
+	state:             u32, // op.Process_State wire value.
+	reserved:          u32,
+	kernel_ring_phys:  u64,
+	kernel_ring_pages: u64,
+	registers:         Handoff_Registers,
+}
+#assert(size_of(Handoff_Thread) == 192)
+#assert(offset_of(Handoff_Thread, slot) == 0)
+#assert(offset_of(Handoff_Thread, process_slot) == 4)
+#assert(offset_of(Handoff_Thread, state) == 8)
+#assert(offset_of(Handoff_Thread, reserved) == 12)
+#assert(offset_of(Handoff_Thread, kernel_ring_phys) == 16)
+#assert(offset_of(Handoff_Thread, kernel_ring_pages) == 24)
+#assert(offset_of(Handoff_Thread, registers) == 32)
+
+// Preserved memory object entry.
+Handoff_Memory_Object :: struct {
+	object_id:  u32,
+	flags:      u32,
+	base_phys:  u64,
+	page_count: u64,
+	refcount:   u32,
+	budget_id:  u32,
+	serial:     u64,
+}
+#assert(size_of(Handoff_Memory_Object) == 40)
+#assert(offset_of(Handoff_Memory_Object, object_id) == 0)
+#assert(offset_of(Handoff_Memory_Object, flags) == 4)
+#assert(offset_of(Handoff_Memory_Object, base_phys) == 8)
+#assert(offset_of(Handoff_Memory_Object, page_count) == 16)
+#assert(offset_of(Handoff_Memory_Object, refcount) == 24)
+#assert(offset_of(Handoff_Memory_Object, budget_id) == 28)
+#assert(offset_of(Handoff_Memory_Object, serial) == 32)
+
+// Preserved handle entry belonging to one process.
+Handoff_Handle :: struct {
+	process_slot: u32,
+	handle_index: u32,
+	kind:         u8, // op.Object_Kind wire value.
+	reserved_0:   u8,
+	generation:   u16,
+	rights:       u32, // op.Rights wire value.
+	target_id:    u32,
+	count:        u32,
+}
+#assert(size_of(Handoff_Handle) == 24)
+#assert(offset_of(Handoff_Handle, process_slot) == 0)
+#assert(offset_of(Handoff_Handle, handle_index) == 4)
+#assert(offset_of(Handoff_Handle, kind) == 8)
+#assert(offset_of(Handoff_Handle, reserved_0) == 9)
+#assert(offset_of(Handoff_Handle, generation) == 10)
+#assert(offset_of(Handoff_Handle, rights) == 12)
+#assert(offset_of(Handoff_Handle, target_id) == 16)
+#assert(offset_of(Handoff_Handle, count) == 20)
+
+// Preserved budget entry.
+Handoff_Budget :: struct {
+	budget_id:             u32,
+	parent_id:             u32,
+	memory_pages_limit:    u64,
+	memory_pages_used:     u64,
+	memory_pages_reserved: u64,
+	cpu_quota:             u64,
+	elastic:               u8, // 0: fixed, 1: elastic.
+	reserved_0:            [7]u8,
+}
+#assert(size_of(Handoff_Budget) == 48)
+#assert(offset_of(Handoff_Budget, budget_id) == 0)
+#assert(offset_of(Handoff_Budget, parent_id) == 4)
+#assert(offset_of(Handoff_Budget, memory_pages_limit) == 8)
+#assert(offset_of(Handoff_Budget, memory_pages_used) == 16)
+#assert(offset_of(Handoff_Budget, memory_pages_reserved) == 24)
+#assert(offset_of(Handoff_Budget, cpu_quota) == 32)
+#assert(offset_of(Handoff_Budget, elastic) == 40)
+#assert(offset_of(Handoff_Budget, reserved_0) == 41)
+
+// Preserved physical frame run with explicit owner classification.
+Handoff_Frame_Run :: struct {
+	base_pfn:   u64,
+	page_count: u64,
+	owner_kind: u32, // Frame_Owner_Kind wire value.
+	reserved:   u32,
+}
+#assert(size_of(Handoff_Frame_Run) == 24)
+#assert(offset_of(Handoff_Frame_Run, base_pfn) == 0)
+#assert(offset_of(Handoff_Frame_Run, page_count) == 8)
+#assert(offset_of(Handoff_Frame_Run, owner_kind) == 16)
+#assert(offset_of(Handoff_Frame_Run, reserved) == 20)
+
+// Header metadata passed to handoff_serialize.
+Handoff_Metadata :: struct {
+	old_kernel_hash:      blake3.Hash,
+	new_kernel_hash:      blake3.Hash,
+	handoff_timestamp_ns: u64,
+	tsc_offset:           u64,
+	boot_ns:              u64,
+	cycle_frequency:      u64,
+}
+
+// Collection of typed slices for all six handoff tables.
+Handoff_Tables :: struct {
+	processes:      []Handoff_Process,
+	threads:        []Handoff_Thread,
+	memory_objects: []Handoff_Memory_Object,
+	handles:        []Handoff_Handle,
+	budgets:        []Handoff_Budget,
+	frame_runs:     []Handoff_Frame_Run,
+}
+
+// frame_owner_of_word converts a wire u32 into Frame_Owner_Kind, refusing
+// None and unknown values.
+frame_owner_of_word :: proc "contextless" (word: u32) -> (kind: Frame_Owner_Kind, ok: bool) {
+	member, found := enum_word.member_of_word(Frame_Owner_Kind, u64(word))
+	if !found || member == .None {
+		return .None, false
+	}
+	return member, true
+}
+
+// process_state_of_word converts a wire u32 into op.Process_State, refusing
+// None and unknown values.
+process_state_of_word :: proc "contextless" (word: u32) -> (state: op.Process_State, ok: bool) {
+	member, found := enum_word.member_of_word(op.Process_State, u64(word))
+	if !found || member == .None {
+		return .None, false
+	}
+	return member, true
+}
+
+// handle_kind_of_word converts a wire u8 into op.Object_Kind, refusing
+// None and unknown values.
+handle_kind_of_word :: proc "contextless" (word: u8) -> (kind: op.Object_Kind, ok: bool) {
+	member, found := enum_word.member_of_word(op.Object_Kind, u64(word))
+	if !found || member == .None {
+		return .None, false
+	}
+	return member, true
+}
+
+@(private = "file")
+VALID_PROCESS_FLAGS :: u32(1 << u32(Handoff_Process_Flag.No_Clock)) | u32(1 << u32(Handoff_Process_Flag.Has_Ports))
+
+@(private = "file")
+VALID_MEMORY_OBJECT_FLAGS ::
+	u32(1 << u32(Handoff_Memory_Object_Flag.Contiguous)) |
+	u32(1 << u32(Handoff_Memory_Object_Flag.Device)) |
+	u32(1 << u32(Handoff_Memory_Object_Flag.Uncached)) |
+	u32(1 << u32(Handoff_Memory_Object_Flag.Uncommitted))
+
+@(private = "file")
+checked_add_u64 :: proc "contextless" (a, b: u64) -> (sum: u64, ok: bool) {
+	if a > max(u64) - b {
+		return 0, false
+	}
+	return a + b, true
+}
+
+@(private = "file")
+checked_mul_u64 :: proc "contextless" (a, b: u64) -> (prod: u64, ok: bool) {
+	if a != 0 && b > max(u64) / a {
+		return 0, false
+	}
+	return a * b, true
+}
+
+@(private)
+read_record :: proc "contextless" ($T: typeid, buf: []u8, offset: u64) -> (value: T) {
+	dst := ([^]u8)(&value)[:size_of(T)]
+	copy(dst, buf[offset:][:size_of(T)])
+	return value
+}
+
+@(private)
+write_record :: proc "contextless" ($T: typeid, buf: []u8, offset: u64, value: T) {
+	v := value
+	src := ([^]u8)(&v)[:size_of(T)]
+	copy(buf[offset:][:size_of(T)], src)
+}
+
+@(private)
+compute_payload_digest :: proc "contextless" (buf: []u8, total_bytes: u64) -> blake3.Hash {
+	// Scalar incremental BLAKE3 avoids SSE2 instructions so modulus stays
+	// free of forbidden SIMD.
+	hasher := blake3.hasher_make()
+	blake3.hasher_update(&hasher, buf[:PAYLOAD_DIGEST_OFFSET])
+	zero_digest: blake3.Hash
+	blake3.hasher_update(&hasher, zero_digest[:])
+	if total_bytes > HEADER_SIZE {
+		blake3.hasher_update(&hasher, buf[HEADER_SIZE:total_bytes])
+	}
+	return blake3.hasher_finish(&hasher)
+}
+
+@(private = "file")
+digests_equal :: proc "contextless" (a, b: blake3.Hash) -> bool {
+	diff: u8 = 0
+	for i in 0 ..< blake3.HASH_SIZE {
+		diff |= a[i] ~ b[i]
+	}
+	return diff == 0
+}
+
+// handoff_required_bytes returns the exact serialized byte size for tables,
+// or false on count/size overflow.
+handoff_required_bytes :: proc "contextless" (tables: Handoff_Tables) -> (total: u64, ok: bool) {
+	if len(tables.processes) > int(max(u32)) ||
+	   len(tables.threads) > int(max(u32)) ||
+	   len(tables.memory_objects) > int(max(u32)) ||
+	   len(tables.handles) > int(max(u32)) ||
+	   len(tables.budgets) > int(max(u32)) ||
+	   len(tables.frame_runs) > int(max(u32)) {
+		return 0, false
+	}
+	cursor := u64(HEADER_SIZE)
+	sizes := [6]u64{
+		u64(len(tables.processes)) * size_of(Handoff_Process),
+		u64(len(tables.threads)) * size_of(Handoff_Thread),
+		u64(len(tables.memory_objects)) * size_of(Handoff_Memory_Object),
+		u64(len(tables.handles)) * size_of(Handoff_Handle),
+		u64(len(tables.budgets)) * size_of(Handoff_Budget),
+		u64(len(tables.frame_runs)) * size_of(Handoff_Frame_Run),
+	}
+	for s in sizes {
+		next, add_ok := checked_add_u64(cursor, s)
+		if !add_ok {
+			return 0, false
+		}
+		cursor = next
+	}
+	return cursor, true
+}
+
+@(private = "file")
+budget_exists_in_slice :: proc "contextless" (budgets: []Handoff_Budget, budget_id: u32) -> bool {
+	for b in budgets {
+		if b.budget_id == budget_id {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+process_exists_in_slice :: proc "contextless" (processes: []Handoff_Process, slot: u32) -> bool {
+	for p in processes {
+		if p.slot == slot {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Handoff_Error {
+	// 1. Budgets.
+	for i in 0 ..< len(tables.budgets) {
+		b := tables.budgets[i]
+		if b.budget_id == 0 {
+			return .Invalid_Budget_Record
+		}
+		if b.elastic > 1 {
+			return .Invalid_Budget_Record
+		}
+		for r in b.reserved_0 {
+			if r != 0 {
+				return .Non_Zero_Reserved
+			}
+		}
+		if b.memory_pages_used > b.memory_pages_limit || b.memory_pages_reserved > b.memory_pages_limit {
+			return .Invalid_Budget_Usage
+		}
+		for j in 0 ..< i {
+			if tables.budgets[j].budget_id == b.budget_id {
+				return .Duplicate_Budget_Id
+			}
+		}
+	}
+	for b in tables.budgets {
+		if b.parent_id != 0 && !budget_exists_in_slice(tables.budgets, b.parent_id) {
+			return .Dangling_Budget_Id
+		}
+	}
+
+	// 2. Processes.
+	for i in 0 ..< len(tables.processes) {
+		p := tables.processes[i]
+		if p.slot == 0 || p.name_length > op.PROCESS_NAME_BYTES_MOST {
+			return .Invalid_Process_Record
+		}
+		if p.flags & ~VALID_PROCESS_FLAGS != 0 {
+			return .Invalid_Process_Record
+		}
+		if _, ok := process_state_of_word(p.state); !ok {
+			return .Invalid_Process_State
+		}
+		if p.budget_index != 0 && !budget_exists_in_slice(tables.budgets, p.budget_index) {
+			return .Dangling_Budget_Id
+		}
+		for j in 0 ..< i {
+			if tables.processes[j].slot == p.slot {
+				return .Duplicate_Process_Slot
+			}
+		}
+	}
+
+	// 3. Threads.
+	for i in 0 ..< len(tables.threads) {
+		th := tables.threads[i]
+		if th.slot == 0 {
+			return .Invalid_Thread_Record
+		}
+		if th.reserved != 0 {
+			return .Non_Zero_Reserved
+		}
+		if _, ok := process_state_of_word(th.state); !ok {
+			return .Invalid_Thread_State
+		}
+		if th.process_slot == 0 || !process_exists_in_slice(tables.processes, th.process_slot) {
+			return .Dangling_Process_Slot
+		}
+		for j in 0 ..< i {
+			if tables.threads[j].slot == th.slot {
+				return .Duplicate_Thread_Slot
+			}
+		}
+	}
+
+	// 4. Memory objects.
+	for i in 0 ..< len(tables.memory_objects) {
+		mo := tables.memory_objects[i]
+		if mo.object_id == 0 || mo.page_count == 0 {
+			return .Invalid_Memory_Object
+		}
+		if mo.flags & ~VALID_MEMORY_OBJECT_FLAGS != 0 {
+			return .Invalid_Memory_Object
+		}
+		if mo.budget_id != 0 && !budget_exists_in_slice(tables.budgets, mo.budget_id) {
+			return .Dangling_Budget_Id
+		}
+		for j in 0 ..< i {
+			if tables.memory_objects[j].object_id == mo.object_id {
+				return .Duplicate_Memory_Object_Id
+			}
+		}
+	}
+
+	// 5. Handles.
+	for h in tables.handles {
+		if h.reserved_0 != 0 {
+			return .Non_Zero_Reserved
+		}
+		if _, ok := handle_kind_of_word(h.kind); !ok {
+			return .Invalid_Handle_Kind
+		}
+		if h.process_slot == 0 || !process_exists_in_slice(tables.processes, h.process_slot) {
+			return .Dangling_Process_Slot
+		}
+		if h.handle_index >= op.HANDLE_TABLE_CAPACITY {
+			return .Invalid_Handle_Record
+		}
+	}
+
+	// 6. Physical frame runs (positive length, no overflow, valid owner, pairwise disjoint).
+	for i in 0 ..< len(tables.frame_runs) {
+		run := tables.frame_runs[i]
+		if run.reserved != 0 {
+			return .Non_Zero_Reserved
+		}
+		if run.page_count == 0 {
+			return .Invalid_Frame_Run
+		}
+		run_end, end_ok := checked_add_u64(run.base_pfn, run.page_count)
+		if !end_ok {
+			return .Invalid_Frame_Run
+		}
+		if _, ok := frame_owner_of_word(run.owner_kind); !ok {
+			return .Invalid_Frame_Owner
+		}
+		for j in 0 ..< i {
+			other := tables.frame_runs[j]
+			other_end := other.base_pfn + other.page_count
+			if run.base_pfn < other_end && other.base_pfn < run_end {
+				return .Overlapping_Frame_Runs
+			}
+		}
+	}
+
+	return .None
+}
+
+// handoff_serialize validates tables, writes a sealed MODKHND1 payload into
+// out, and returns the byte count written. On any error, writes nothing and
+// returns written = 0.
+handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, tables: Handoff_Tables) -> (written: int, err: Handoff_Error) {
+	total, size_ok := handoff_required_bytes(tables)
+	if !size_ok {
+		return 0, .Bad_Total_Size
+	}
+	if u64(len(out)) < total {
+		return 0, .Buffer_Too_Small
+	}
+	if table_err := validate_tables_in_memory(tables); table_err != .None {
+		return 0, table_err
+	}
+
+	intrinsics.mem_zero(raw_data(out), int(total))
+
+	cursor := u64(HEADER_SIZE)
+	header := Kernel_Handoff_Header{
+		header               = format_header.header_of(.Kernel_Handoff),
+		total_bytes          = total,
+		old_kernel_hash      = metadata.old_kernel_hash,
+		new_kernel_hash      = metadata.new_kernel_hash,
+		handoff_timestamp_ns = metadata.handoff_timestamp_ns,
+		tsc_offset           = metadata.tsc_offset,
+		boot_ns              = metadata.boot_ns,
+		cycle_frequency      = metadata.cycle_frequency,
+	}
+
+	if len(tables.processes) > 0 {
+		header.processes = {offset = cursor, count = u32(len(tables.processes))}
+		for p in tables.processes {
+			write_record(Handoff_Process, out, cursor, p)
+			cursor += size_of(Handoff_Process)
+		}
+	}
+	if len(tables.threads) > 0 {
+		header.threads = {offset = cursor, count = u32(len(tables.threads))}
+		for th in tables.threads {
+			write_record(Handoff_Thread, out, cursor, th)
+			cursor += size_of(Handoff_Thread)
+		}
+	}
+	if len(tables.memory_objects) > 0 {
+		header.memory_objects = {offset = cursor, count = u32(len(tables.memory_objects))}
+		for mo in tables.memory_objects {
+			write_record(Handoff_Memory_Object, out, cursor, mo)
+			cursor += size_of(Handoff_Memory_Object)
+		}
+	}
+	if len(tables.handles) > 0 {
+		header.handles = {offset = cursor, count = u32(len(tables.handles))}
+		for h in tables.handles {
+			write_record(Handoff_Handle, out, cursor, h)
+			cursor += size_of(Handoff_Handle)
+		}
+	}
+	if len(tables.budgets) > 0 {
+		header.budgets = {offset = cursor, count = u32(len(tables.budgets))}
+		for b in tables.budgets {
+			write_record(Handoff_Budget, out, cursor, b)
+			cursor += size_of(Handoff_Budget)
+		}
+	}
+	if len(tables.frame_runs) > 0 {
+		header.frame_runs = {offset = cursor, count = u32(len(tables.frame_runs))}
+		for fr in tables.frame_runs {
+			write_record(Handoff_Frame_Run, out, cursor, fr)
+			cursor += size_of(Handoff_Frame_Run)
+		}
+	}
+
+	write_record(Kernel_Handoff_Header, out, 0, header)
+	digest := compute_payload_digest(out, total)
+	copy(out[PAYLOAD_DIGEST_OFFSET:][:blake3.HASH_SIZE], digest[:])
+	return int(total), .None
+}
+
+// handoff_seal_in_place writes the MODKHND1 header, computes and writes the
+// BLAKE3-256 payload digest, and validates the complete buffer fail-closed.
+// On any error, it zeroes the header bytes so no unverified payload remains.
+handoff_seal_in_place :: proc "contextless" (buf: []u8, header_in: Kernel_Handoff_Header) -> Handoff_Error {
+	if len(buf) < HEADER_SIZE || header_in.total_bytes < HEADER_SIZE || header_in.total_bytes > u64(len(buf)) {
+		return .Bad_Total_Size
+	}
+	header := header_in
+	header.header = format_header.header_of(.Kernel_Handoff)
+	header.payload_digest = {}
+	write_record(Kernel_Handoff_Header, buf, 0, header)
+	digest := compute_payload_digest(buf, header.total_bytes)
+	copy(buf[PAYLOAD_DIGEST_OFFSET:][:blake3.HASH_SIZE], digest[:])
+	if _, err := handoff_validate(buf[:header.total_bytes]); err != .None {
+		intrinsics.mem_zero(raw_data(buf), HEADER_SIZE)
+		return err
+	}
+	return .None
+}
+
+@(private = "file")
+Span_Range :: struct {
+	start: u64,
+	end:   u64,
+}
+
+@(private = "file")
+check_table_span :: proc "contextless" (span: Table_Span, elem_size: u64, total_bytes: u64) -> (range: Span_Range, err: Handoff_Error) {
+	if span.reserved != 0 {
+		return {}, .Non_Zero_Reserved
+	}
+	if span.count == 0 {
+		if span.offset != 0 && span.offset % TABLE_ALIGNMENT != 0 {
+			return {}, .Bad_Alignment
+		}
+		return {}, .None
+	}
+	if span.offset % TABLE_ALIGNMENT != 0 {
+		return {}, .Bad_Alignment
+	}
+	if span.offset < HEADER_SIZE {
+		return {}, .Bad_Table_Bounds
+	}
+	bytes, mul_ok := checked_mul_u64(u64(span.count), elem_size)
+	if !mul_ok {
+		return {}, .Bad_Table_Bounds
+	}
+	end, add_ok := checked_add_u64(span.offset, bytes)
+	if !add_ok || end > total_bytes {
+		return {}, .Bad_Table_Bounds
+	}
+	return {start = span.offset, end = end}, .None
+}
+
+@(private = "file")
+budget_exists_in_buf :: proc "contextless" (buf: []u8, span: Table_Span, budget_id: u32) -> bool {
+	for i in 0 ..< u64(span.count) {
+		b := read_record(Handoff_Budget, buf, span.offset + i * size_of(Handoff_Budget))
+		if b.budget_id == budget_id {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+process_exists_in_buf :: proc "contextless" (buf: []u8, span: Table_Span, slot: u32) -> bool {
+	for i in 0 ..< u64(span.count) {
+		p := read_record(Handoff_Process, buf, span.offset + i * size_of(Handoff_Process))
+		if p.slot == slot {
+			return true
+		}
+	}
+	return false
+}
+
+// handoff_validate performs full fail-closed verification of a MODKHND1 buffer:
+// format header (magic and version), reserved fields, total size, table bounds,
+// alignment, non-overlap, BLAKE3-256 payload digest, enum ranges, duplicate
+// slots/IDs, cross-reference integrity, and physical frame run disjointness.
+handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_Header, err: Handoff_Error) {
+	reading := format_header.header_read(buf, .Kernel_Handoff)
+	switch reading.refusal {
+	case .Accepted:
+	case .Truncated:
+		return {}, .Truncated
+	case .Other_Magic:
+		return {}, .Bad_Magic
+	case .Other_Version:
+		return {}, .Bad_Version
+	}
+
+	if len(buf) < HEADER_SIZE {
+		return {}, .Truncated
+	}
+
+	header = read_record(Kernel_Handoff_Header, buf, 0)
+	if header.flags != 0 || header.reserved_0 != 0 {
+		return {}, .Non_Zero_Reserved
+	}
+	if header.total_bytes < HEADER_SIZE || header.total_bytes > u64(len(buf)) {
+		return {}, .Bad_Total_Size
+	}
+
+	ranges: [6]Span_Range
+	span_err: Handoff_Error
+	ranges[0], span_err = check_table_span(header.processes, size_of(Handoff_Process), header.total_bytes)
+	if span_err != .None {
+		return {}, span_err
+	}
+	ranges[1], span_err = check_table_span(header.threads, size_of(Handoff_Thread), header.total_bytes)
+	if span_err != .None {
+		return {}, span_err
+	}
+	ranges[2], span_err = check_table_span(header.memory_objects, size_of(Handoff_Memory_Object), header.total_bytes)
+	if span_err != .None {
+		return {}, span_err
+	}
+	ranges[3], span_err = check_table_span(header.handles, size_of(Handoff_Handle), header.total_bytes)
+	if span_err != .None {
+		return {}, span_err
+	}
+	ranges[4], span_err = check_table_span(header.budgets, size_of(Handoff_Budget), header.total_bytes)
+	if span_err != .None {
+		return {}, span_err
+	}
+	ranges[5], span_err = check_table_span(header.frame_runs, size_of(Handoff_Frame_Run), header.total_bytes)
+	if span_err != .None {
+		return {}, span_err
+	}
+
+	for i in 0 ..< 6 {
+		if ranges[i].end == ranges[i].start {
+			continue
+		}
+		for j in 0 ..< i {
+			if ranges[j].end == ranges[j].start {
+				continue
+			}
+			if ranges[i].start < ranges[j].end && ranges[j].start < ranges[i].end {
+				return {}, .Overlapping_Tables
+			}
+		}
+	}
+
+	computed := compute_payload_digest(buf, header.total_bytes)
+	if !digests_equal(computed, header.payload_digest) {
+		return {}, .Bad_Digest
+	}
+
+	// Validate budgets.
+	for i in 0 ..< u64(header.budgets.count) {
+		b := read_record(Handoff_Budget, buf, header.budgets.offset + i * size_of(Handoff_Budget))
+		if b.budget_id == 0 || b.elastic > 1 {
+			return {}, .Invalid_Budget_Record
+		}
+		for r in b.reserved_0 {
+			if r != 0 {
+				return {}, .Non_Zero_Reserved
+			}
+		}
+		if b.memory_pages_used > b.memory_pages_limit || b.memory_pages_reserved > b.memory_pages_limit {
+			return {}, .Invalid_Budget_Usage
+		}
+		for j in 0 ..< i {
+			other := read_record(Handoff_Budget, buf, header.budgets.offset + j * size_of(Handoff_Budget))
+			if other.budget_id == b.budget_id {
+				return {}, .Duplicate_Budget_Id
+			}
+		}
+	}
+	for i in 0 ..< u64(header.budgets.count) {
+		b := read_record(Handoff_Budget, buf, header.budgets.offset + i * size_of(Handoff_Budget))
+		if b.parent_id != 0 && !budget_exists_in_buf(buf, header.budgets, b.parent_id) {
+			return {}, .Dangling_Budget_Id
+		}
+	}
+
+	// Validate processes.
+	for i in 0 ..< u64(header.processes.count) {
+		p := read_record(Handoff_Process, buf, header.processes.offset + i * size_of(Handoff_Process))
+		if p.slot == 0 || p.name_length > op.PROCESS_NAME_BYTES_MOST {
+			return {}, .Invalid_Process_Record
+		}
+		if p.flags & ~VALID_PROCESS_FLAGS != 0 {
+			return {}, .Invalid_Process_Record
+		}
+		if _, ok := process_state_of_word(p.state); !ok {
+			return {}, .Invalid_Process_State
+		}
+		if p.budget_index != 0 && !budget_exists_in_buf(buf, header.budgets, p.budget_index) {
+			return {}, .Dangling_Budget_Id
+		}
+		for j in 0 ..< i {
+			other := read_record(Handoff_Process, buf, header.processes.offset + j * size_of(Handoff_Process))
+			if other.slot == p.slot {
+				return {}, .Duplicate_Process_Slot
+			}
+		}
+	}
+
+	// Validate threads.
+	for i in 0 ..< u64(header.threads.count) {
+		th := read_record(Handoff_Thread, buf, header.threads.offset + i * size_of(Handoff_Thread))
+		if th.slot == 0 {
+			return {}, .Invalid_Thread_Record
+		}
+		if th.reserved != 0 {
+			return {}, .Non_Zero_Reserved
+		}
+		if _, ok := process_state_of_word(th.state); !ok {
+			return {}, .Invalid_Thread_State
+		}
+		if th.process_slot == 0 || !process_exists_in_buf(buf, header.processes, th.process_slot) {
+			return {}, .Dangling_Process_Slot
+		}
+		for j in 0 ..< i {
+			other := read_record(Handoff_Thread, buf, header.threads.offset + j * size_of(Handoff_Thread))
+			if other.slot == th.slot {
+				return {}, .Duplicate_Thread_Slot
+			}
+		}
+	}
+
+	// Validate memory objects.
+	for i in 0 ..< u64(header.memory_objects.count) {
+		mo := read_record(Handoff_Memory_Object, buf, header.memory_objects.offset + i * size_of(Handoff_Memory_Object))
+		if mo.object_id == 0 || mo.page_count == 0 {
+			return {}, .Invalid_Memory_Object
+		}
+		if mo.flags & ~VALID_MEMORY_OBJECT_FLAGS != 0 {
+			return {}, .Invalid_Memory_Object
+		}
+		if mo.budget_id != 0 && !budget_exists_in_buf(buf, header.budgets, mo.budget_id) {
+			return {}, .Dangling_Budget_Id
+		}
+		for j in 0 ..< i {
+			other := read_record(Handoff_Memory_Object, buf, header.memory_objects.offset + j * size_of(Handoff_Memory_Object))
+			if other.object_id == mo.object_id {
+				return {}, .Duplicate_Memory_Object_Id
+			}
+		}
+	}
+
+	// Validate handles.
+	for i in 0 ..< u64(header.handles.count) {
+		h := read_record(Handoff_Handle, buf, header.handles.offset + i * size_of(Handoff_Handle))
+		if h.reserved_0 != 0 {
+			return {}, .Non_Zero_Reserved
+		}
+		if _, ok := handle_kind_of_word(h.kind); !ok {
+			return {}, .Invalid_Handle_Kind
+		}
+		if h.process_slot == 0 || !process_exists_in_buf(buf, header.processes, h.process_slot) {
+			return {}, .Dangling_Process_Slot
+		}
+		if h.handle_index >= op.HANDLE_TABLE_CAPACITY {
+			return {}, .Invalid_Handle_Record
+		}
+	}
+
+	// Validate physical frame runs.
+	for i in 0 ..< u64(header.frame_runs.count) {
+		run := read_record(Handoff_Frame_Run, buf, header.frame_runs.offset + i * size_of(Handoff_Frame_Run))
+		if run.reserved != 0 {
+			return {}, .Non_Zero_Reserved
+		}
+		if run.page_count == 0 {
+			return {}, .Invalid_Frame_Run
+		}
+		run_end, end_ok := checked_add_u64(run.base_pfn, run.page_count)
+		if !end_ok {
+			return {}, .Invalid_Frame_Run
+		}
+		if _, ok := frame_owner_of_word(run.owner_kind); !ok {
+			return {}, .Invalid_Frame_Owner
+		}
+		for j in 0 ..< i {
+			other := read_record(Handoff_Frame_Run, buf, header.frame_runs.offset + j * size_of(Handoff_Frame_Run))
+			other_end := other.base_pfn + other.page_count
+			if run.base_pfn < other_end && other.base_pfn < run_end {
+				return {}, .Overlapping_Frame_Runs
+			}
+		}
+	}
+
+	return header, .None
+}
+
+@(private = "file")
+slice_of_span :: proc "contextless" ($T: typeid, buf: []u8, span: Table_Span) -> []T {
+	if span.count == 0 {
+		return nil
+	}
+	base := uintptr(raw_data(buf)) + uintptr(span.offset)
+	return ([^]T)(base)[:span.count]
+}
+
+// handoff_parse_tables validates buf fail-closed and returns typed slices into
+// buf for each table. Requires 8-byte alignment of buf when any table is
+// non-empty.
+handoff_parse_tables :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_Header, tables: Handoff_Tables, err: Handoff_Error) {
+	header, err = handoff_validate(buf)
+	if err != .None {
+		return {}, {}, err
+	}
+	any_non_empty := header.processes.count > 0 ||
+		header.threads.count > 0 ||
+		header.memory_objects.count > 0 ||
+		header.handles.count > 0 ||
+		header.budgets.count > 0 ||
+		header.frame_runs.count > 0
+	if any_non_empty && uintptr(raw_data(buf)) % TABLE_ALIGNMENT != 0 {
+		return {}, {}, .Bad_Alignment
+	}
+	tables = {
+		processes      = slice_of_span(Handoff_Process, buf, header.processes),
+		threads        = slice_of_span(Handoff_Thread, buf, header.threads),
+		memory_objects = slice_of_span(Handoff_Memory_Object, buf, header.memory_objects),
+		handles        = slice_of_span(Handoff_Handle, buf, header.handles),
+		budgets        = slice_of_span(Handoff_Budget, buf, header.budgets),
+		frame_runs     = slice_of_span(Handoff_Frame_Run, buf, header.frame_runs),
+	}
+	return header, tables, .None
+}

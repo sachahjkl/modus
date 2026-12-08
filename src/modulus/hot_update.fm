@@ -1,0 +1,599 @@
+#module kernel
+
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+kh :: #import "modus:contract/kernel_handoff"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+
+// Live state-preserving microkernel hot-update (src/md/features/kernel_hot_update.md).
+//
+// hot_update_prepare verifies the candidate new kernel module header and
+// BLAKE3-256 digest before quiescing processors and snapshotting live kernel
+// tables into a contiguous physical MODKHND1 handoff buffer.
+//
+// hot_update_restore validates the MODKHND1 handoff buffer fail-closed and
+// checks all table capacities before mutating any live kernel state. On any
+// error it aborts cleanly without killing user processes or modifying user
+// physical pages. On success it restores live tables, preserves user CR3 page
+// tables untouched, reclaims Kernel_Old physical frame runs, and records a
+// structured boot_log entry.
+
+Hot_Update_Error :: enum u8 {
+	None                      = 0,
+	Bad_Module_Header         = 1,
+	Module_Hash_Mismatch      = 2,
+	Bad_Handoff_Buffer        = 3,
+	Buffer_Too_Small          = 4,
+	Handoff_Validation_Failed = 5,
+	Capacity_Exceeded         = 6,
+}
+
+Hot_Update_Prepare_Args :: struct {
+	old_kernel_hash:          blake3.Hash,
+	expected_new_kernel_hash: blake3.Hash,
+	new_kernel_module:        []u8,
+	handoff_phys:             u64,
+	handoff_bytes:            u64,
+	old_kernel_base_pfn:      u64,
+	old_kernel_pages:         u64,
+	new_kernel_base_pfn:      u64,
+	new_kernel_pages:         u64,
+}
+
+Hot_Update_Restore_Result :: struct {
+	old_kernel_hash:            blake3.Hash,
+	new_kernel_hash:            blake3.Hash,
+	preserved_processes:        u32,
+	preserved_threads:          u32,
+	preserved_memory_objects:   u32,
+	preserved_handles:          u32,
+	preserved_budgets:          u32,
+	reclaimed_old_kernel_pages: u64,
+	handoff_error:              kh.Handoff_Error,
+}
+
+@(private = "file")
+scalar_blake3 :: proc "contextless" (bytes: []u8) -> blake3.Hash {
+	// Scalar incremental BLAKE3 avoids SSE2 instructions so modulus keeps
+	// zero forbidden SIMD.
+	hasher := blake3.hasher_make()
+	blake3.hasher_update(&hasher, bytes)
+	return blake3.hasher_finish(&hasher)
+}
+
+@(private = "file")
+hashes_equal :: proc "contextless" (a, b: blake3.Hash) -> bool {
+	diff: u8 = 0
+	for i in 0 ..< blake3.HASH_SIZE {
+		diff |= a[i] ~ b[i]
+	}
+	return diff == 0
+}
+
+@(private = "file")
+process_is_live :: proc "contextless" (slot: u32) -> bool {
+	if slot == 0 || slot >= process_capacity {
+		return false
+	}
+	state := processes[slot].state
+	return state != .None && state != .Stopped
+}
+
+@(private = "file")
+process_name_length :: proc "contextless" (name: [op.PROCESS_NAME_BYTES_MOST + 1]u8) -> u32 {
+	n: u32 = 0
+	for n < op.PROCESS_NAME_BYTES_MOST && name[n] != 0 {
+		n += 1
+	}
+	return n
+}
+
+@(private = "file")
+other_processors_mask :: proc "contextless" () -> u64 {
+	if !lock_ready || processor_count <= 1 {
+		return 0
+	}
+	self_index := processor_self().index
+	mask: u64 = 0
+	for i in u32(0) ..< processor_count {
+		if i != self_index {
+			mask |= u64(1) << i
+		}
+	}
+	return mask
+}
+
+@(private = "file")
+table_span_slice :: proc "contextless" ($T: typeid, buf: []u8, offset: u64, count: u32) -> []T {
+	if count == 0 {
+		return nil
+	}
+	return ([^]T)(uintptr(raw_data(buf)) + uintptr(offset))[:count]
+}
+
+// hot_update_prepare validates the incoming kernel module header and hash,
+// quiesces other processors, snapshots live kernel state into the physical
+// handoff buffer, and seals the MODKHND1 payload. On any error, no live
+// process is stopped and the handoff header is left zeroed.
+hot_update_prepare :: proc "contextless" (args: Hot_Update_Prepare_Args) -> (written: u64, err: Hot_Update_Error, handoff_err: kh.Handoff_Error) {
+	module_reading := format_header.header_read(args.new_kernel_module, .Module_File)
+	if !format_header.accepted(module_reading) {
+		return 0, .Bad_Module_Header, .None
+	}
+	actual_hash := scalar_blake3(args.new_kernel_module)
+	if !hashes_equal(actual_hash, args.expected_new_kernel_hash) {
+		return 0, .Module_Hash_Mismatch, .None
+	}
+	if args.handoff_phys == 0 || args.handoff_phys % kh.TABLE_ALIGNMENT != 0 || args.handoff_bytes < kh.HEADER_SIZE {
+		return 0, .Bad_Handoff_Buffer, .None
+	}
+
+	// Quiesce other processors before snapshotting live tables.
+	processor_sync(other_processors_mask())
+
+	// Pass 1: count live records so we can serialize directly into the
+	// physical handoff buffer with zero heap and zero scratch arrays.
+	budget_count: u32 = 0
+	for i in u32(1) ..< BUDGET_CAPACITY {
+		if budgets[i].live {
+			budget_count += 1
+		}
+	}
+
+	process_count: u32 = 0
+	handle_count: u32 = 0
+	for i in u32(1) ..< process_capacity {
+		if !process_is_live(i) {
+			continue
+		}
+		process_count += 1
+		for h_idx in u32(0) ..< HANDLE_CAPACITY {
+			if processes[i].handles[h_idx].kind != .None {
+				handle_count += 1
+			}
+		}
+	}
+
+	thread_count: u32 = 0
+	for i in u32(1) ..< thread_table_capacity {
+		th := &threads[i]
+		if th.state != .None && th.state != .Stopped && process_is_live(th.process) {
+			thread_count += 1
+		}
+	}
+
+	region_count: u32 = 0
+	for i in u32(1) ..< region_capacity {
+		if regions[i].page_count != 0 {
+			region_count += 1
+		}
+	}
+
+	frame_run_count: u32 = 0
+	if args.old_kernel_pages > 0 {
+		frame_run_count += 1
+	}
+	if args.new_kernel_pages > 0 {
+		frame_run_count += 1
+	}
+	handoff_pages := (args.handoff_bytes + PAGE_SIZE - 1) / PAGE_SIZE
+	if handoff_pages > 0 {
+		frame_run_count += 1
+	}
+
+	cursor := u64(kh.HEADER_SIZE)
+	proc_off := cursor
+	cursor += u64(process_count) * size_of(kh.Handoff_Process)
+	thread_off := cursor
+	cursor += u64(thread_count) * size_of(kh.Handoff_Thread)
+	mem_off := cursor
+	cursor += u64(region_count) * size_of(kh.Handoff_Memory_Object)
+	handle_off := cursor
+	cursor += u64(handle_count) * size_of(kh.Handoff_Handle)
+	budget_off := cursor
+	cursor += u64(budget_count) * size_of(kh.Handoff_Budget)
+	run_off := cursor
+	cursor += u64(frame_run_count) * size_of(kh.Handoff_Frame_Run)
+	total_bytes := cursor
+
+	if total_bytes > args.handoff_bytes {
+		return 0, .Buffer_Too_Small, .Buffer_Too_Small
+	}
+
+	buf := ([^]u8)(direct(args.handoff_phys, u8))[:total_bytes]
+	intrinsics.mem_zero(raw_data(buf), int(total_bytes))
+
+	// Pass 2: write all six tables into the physical handoff buffer.
+	out_procs := table_span_slice(kh.Handoff_Process, buf, proc_off, process_count)
+	out_threads := table_span_slice(kh.Handoff_Thread, buf, thread_off, thread_count)
+	out_regions := table_span_slice(kh.Handoff_Memory_Object, buf, mem_off, region_count)
+	out_handles := table_span_slice(kh.Handoff_Handle, buf, handle_off, handle_count)
+	out_budgets := table_span_slice(kh.Handoff_Budget, buf, budget_off, budget_count)
+	out_runs := table_span_slice(kh.Handoff_Frame_Run, buf, run_off, frame_run_count)
+
+	b_out: u32 = 0
+	for i in u32(1) ..< BUDGET_CAPACITY {
+		if !budgets[i].live {
+			continue
+		}
+		node := &budget_page_nodes[i]
+		used := min(node.sub_used, node.limit)
+		reserved := min(node.reserved, node.limit)
+		out_budgets[b_out] = {
+			budget_id             = i,
+			parent_id             = budgets[i].parent,
+			memory_pages_limit    = node.limit,
+			memory_pages_used     = used,
+			memory_pages_reserved = reserved,
+			cpu_quota             = budgets[i].amounts.processor,
+			elastic               = node.limit > node.reserved ? 1 : 0,
+		}
+		b_out += 1
+	}
+
+	p_out: u32 = 0
+	h_out: u32 = 0
+	for i in u32(1) ..< process_capacity {
+		if !process_is_live(i) {
+			continue
+		}
+		p := &processes[i]
+		p_flags: u32 = 0
+		if p.no_clock {
+			p_flags |= u32(1 << u32(kh.Handoff_Process_Flag.No_Clock))
+		}
+		if p.has_ports {
+			p_flags |= u32(1 << u32(kh.Handoff_Process_Flag.Has_Ports))
+		}
+		name_len := process_name_length(p.name)
+		rec := kh.Handoff_Process{
+			slot         = i,
+			serial       = p.serial,
+			cr3          = p.table,
+			budget_index = p.budget,
+			flags        = p_flags,
+			state        = u32(p.state),
+			name_length  = name_len,
+		}
+		for c in u32(0) ..< name_len {
+			rec.name[c] = p.name[c]
+		}
+		out_procs[p_out] = rec
+		p_out += 1
+
+		for h_idx in u32(0) ..< HANDLE_CAPACITY {
+			slot := p.handles[h_idx]
+			if slot.kind == .None {
+				continue
+			}
+			out_handles[h_out] = {
+				process_slot = i,
+				handle_index = h_idx,
+				kind         = u8(slot.kind),
+				generation   = slot.generation,
+				rights       = transmute(u32)slot.rights,
+				target_id    = slot.object,
+				count        = slot.count,
+			}
+			h_out += 1
+		}
+	}
+
+	t_out: u32 = 0
+	for i in u32(1) ..< thread_table_capacity {
+		th := &threads[i]
+		if th.state == .None || th.state == .Stopped || !process_is_live(th.process) {
+			continue
+		}
+		ring_phys: u64 = 0
+		ring_pages: u64 = 0
+		if th.ring.head != nil {
+			ring_phys = physical_of(th.ring.head)
+			ring_pages = ring.pages(th.ring.commands.mask + 1)
+		}
+		out_threads[t_out] = {
+			slot              = i,
+			process_slot      = th.process,
+			state             = u32(th.state),
+			kernel_ring_phys  = ring_phys,
+			kernel_ring_pages = ring_pages,
+			registers = {
+				rip     = th.frame.rip,
+				rsp     = th.frame.rsp,
+				rflags  = th.frame.rflags,
+				rax     = th.frame.rax,
+				rbx     = th.frame.rbx,
+				rcx     = th.frame.rcx,
+				rdx     = th.frame.rdx,
+				rsi     = th.frame.rsi,
+				rdi     = th.frame.rdi,
+				rbp     = th.frame.rbp,
+				r8      = th.frame.r8,
+				r9      = th.frame.r9,
+				r10     = th.frame.r10,
+				r11     = th.frame.r11,
+				r12     = th.frame.r12,
+				r13     = th.frame.r13,
+				r14     = th.frame.r14,
+				r15     = th.frame.r15,
+				fs_base = 0,
+				gs_base = th.record,
+			},
+		}
+		t_out += 1
+	}
+
+	r_out: u32 = 0
+	for i in u32(1) ..< region_capacity {
+		reg := &regions[i]
+		if reg.page_count == 0 {
+			continue
+		}
+		r_flags: u32 = 0
+		if reg.contiguous {
+			r_flags |= u32(1 << u32(kh.Handoff_Memory_Object_Flag.Contiguous))
+		}
+		if reg.device {
+			r_flags |= u32(1 << u32(kh.Handoff_Memory_Object_Flag.Device))
+		}
+		if reg.uncached {
+			r_flags |= u32(1 << u32(kh.Handoff_Memory_Object_Flag.Uncached))
+		}
+		if reg.uncommitted {
+			r_flags |= u32(1 << u32(kh.Handoff_Memory_Object_Flag.Uncommitted))
+		}
+		out_regions[r_out] = {
+			object_id  = i,
+			flags      = r_flags,
+			base_phys  = reg.physical,
+			page_count = reg.page_count,
+			refcount   = reg.references,
+			budget_id  = reg.budget,
+			serial     = reg.serial,
+		}
+		r_out += 1
+	}
+
+	fr_out: u32 = 0
+	if args.old_kernel_pages > 0 {
+		out_runs[fr_out] = {
+			base_pfn   = args.old_kernel_base_pfn,
+			page_count = args.old_kernel_pages,
+			owner_kind = u32(kh.Frame_Owner_Kind.Kernel_Old),
+		}
+		fr_out += 1
+	}
+	if args.new_kernel_pages > 0 {
+		out_runs[fr_out] = {
+			base_pfn   = args.new_kernel_base_pfn,
+			page_count = args.new_kernel_pages,
+			owner_kind = u32(kh.Frame_Owner_Kind.Kernel_New),
+		}
+		fr_out += 1
+	}
+	if handoff_pages > 0 {
+		out_runs[fr_out] = {
+			base_pfn   = args.handoff_phys / PAGE_SIZE,
+			page_count = handoff_pages,
+			owner_kind = u32(kh.Frame_Owner_Kind.Handoff_Buffer),
+		}
+		fr_out += 1
+	}
+
+	now_cycles := cycles_now()
+	now_ns := microseconds(now_cycles) * 1000
+	header := kh.Kernel_Handoff_Header{
+		total_bytes          = total_bytes,
+		old_kernel_hash      = args.old_kernel_hash,
+		new_kernel_hash      = args.expected_new_kernel_hash,
+		handoff_timestamp_ns = now_ns,
+		tsc_offset           = now_cycles,
+		boot_ns              = intrinsics.atomic_load(&time_milliseconds) * 1_000_000,
+		cycle_frequency      = cycle_frequency,
+		processes            = process_count > 0 ? {offset = proc_off, count = process_count} : {},
+		threads              = thread_count > 0 ? {offset = thread_off, count = thread_count} : {},
+		memory_objects       = region_count > 0 ? {offset = mem_off, count = region_count} : {},
+		handles              = handle_count > 0 ? {offset = handle_off, count = handle_count} : {},
+		budgets              = budget_count > 0 ? {offset = budget_off, count = budget_count} : {},
+		frame_runs           = frame_run_count > 0 ? {offset = run_off, count = frame_run_count} : {},
+	}
+
+	seal_err := kh.handoff_seal_in_place(buf, header)
+	if seal_err != .None {
+		return 0, .Handoff_Validation_Failed, seal_err
+	}
+	return total_bytes, .None, .None
+}
+
+// hot_update_restore validates the physical MODKHND1 handoff buffer fail-closed
+// and verifies all kernel table capacities before mutating any state. If any
+// check fails, it aborts cleanly with zero partial state mutation. On success,
+// it restores live tables without touching user physical pages, reclaims
+// Kernel_Old physical frames, and logs a structured boot_log entry.
+hot_update_restore :: proc "contextless" (handoff_phys: u64, handoff_bytes: u64) -> (result: Hot_Update_Restore_Result, err: Hot_Update_Error) {
+	if handoff_phys == 0 || handoff_phys % kh.TABLE_ALIGNMENT != 0 || handoff_bytes < kh.HEADER_SIZE {
+		return {}, .Bad_Handoff_Buffer
+	}
+
+	buf := ([^]u8)(direct(handoff_phys, u8))[:handoff_bytes]
+	header, tables, parse_err := kh.handoff_parse_tables(buf)
+	if parse_err != .None {
+		return {handoff_error = parse_err}, .Handoff_Validation_Failed
+	}
+
+	// Pre-flight capacity checks before mutating any kernel table (rollback safety).
+	for b in tables.budgets {
+		if b.budget_id >= BUDGET_CAPACITY || b.parent_id >= BUDGET_CAPACITY {
+			return {}, .Capacity_Exceeded
+		}
+	}
+	for p in tables.processes {
+		if p.slot >= process_capacity || p.budget_index >= BUDGET_CAPACITY {
+			return {}, .Capacity_Exceeded
+		}
+	}
+	for th in tables.threads {
+		if th.slot >= thread_table_capacity || th.process_slot >= process_capacity {
+			return {}, .Capacity_Exceeded
+		}
+	}
+	for mo in tables.memory_objects {
+		if mo.object_id >= region_capacity || mo.budget_id >= BUDGET_CAPACITY {
+			return {}, .Capacity_Exceeded
+		}
+	}
+	for h in tables.handles {
+		if h.process_slot >= process_capacity || h.handle_index >= HANDLE_CAPACITY {
+			return {}, .Capacity_Exceeded
+		}
+	}
+
+	// Restore monotonic clock parameters so timestamps and deadlines stay continuous.
+	if header.cycle_frequency != 0 {
+		cycle_frequency = header.cycle_frequency
+	}
+	restored_ms := header.handoff_timestamp_ns / 1_000_000
+	if restored_ms > intrinsics.atomic_load(&time_milliseconds) {
+		intrinsics.atomic_store(&time_milliseconds, restored_ms)
+	}
+
+	// Restore budgets and page accounting nodes under frame_lock.
+	lock_take(&frame_lock, .Frame)
+	for b in tables.budgets {
+		budgets[b.budget_id].live = true
+		budgets[b.budget_id].parent = b.parent_id
+		budgets[b.budget_id].amounts.processor = b.cpu_quota
+		budget_page_nodes[b.budget_id].live = true
+		budget_page_nodes[b.budget_id].parent = b.parent_id
+		budget_page_nodes[b.budget_id].limit = b.memory_pages_limit
+		budget_page_nodes[b.budget_id].reserved = b.memory_pages_reserved
+		budget_page_nodes[b.budget_id].sub_used = b.memory_pages_used
+	}
+
+	// Restore memory object descriptors without touching user physical pages.
+	for mo in tables.memory_objects {
+		reg := &regions[mo.object_id]
+		reg.physical = mo.base_phys
+		reg.page_count = mo.page_count
+		reg.references = mo.refcount
+		reg.budget = mo.budget_id
+		reg.serial = mo.serial
+		reg.contiguous = mo.flags & u32(1 << u32(kh.Handoff_Memory_Object_Flag.Contiguous)) != 0
+		reg.device = mo.flags & u32(1 << u32(kh.Handoff_Memory_Object_Flag.Device)) != 0
+		reg.uncached = mo.flags & u32(1 << u32(kh.Handoff_Memory_Object_Flag.Uncached)) != 0
+		reg.uncommitted = mo.flags & u32(1 << u32(kh.Handoff_Memory_Object_Flag.Uncommitted)) != 0
+	}
+	lock_free(&frame_lock, .Frame)
+
+	// Restore live processes while keeping each process's CR3 and user pages untouched.
+	for p in tables.processes {
+		proc_state, _ := kh.process_state_of_word(p.state)
+		target := &processes[p.slot]
+		target.state = proc_state
+		target.serial = p.serial
+		target.table = p.cr3
+		target.budget = p.budget_index
+		target.no_clock = p.flags & u32(1 << u32(kh.Handoff_Process_Flag.No_Clock)) != 0
+		target.has_ports = p.flags & u32(1 << u32(kh.Handoff_Process_Flag.Has_Ports)) != 0
+		target.name = {}
+		for c in u32(0) ..< p.name_length {
+			target.name[c] = p.name[c]
+		}
+		target.handles_held = 0
+	}
+
+	// Restore handles for each live process.
+	for h in tables.handles {
+		kind, _ := kh.handle_kind_of_word(h.kind)
+		target := &processes[h.process_slot]
+		target.handles[h.handle_index] = {
+			kind       = kind,
+			generation = h.generation,
+			rights     = transmute(op.Rights)h.rights,
+			object     = h.target_id,
+			count      = h.count,
+		}
+		target.handles_held += 1
+	}
+
+	// Restore threads, architectural x86-64 register frames, and kernel rings.
+	for th in tables.threads {
+		th_state, _ := kh.process_state_of_word(th.state)
+		target := &threads[th.slot]
+		target.process = th.process_slot
+		target.state = th_state
+		target.record = th.registers.gs_base
+		target.frame = {
+			rip    = th.registers.rip,
+			rsp    = th.registers.rsp,
+			rflags = th.registers.rflags,
+			rax    = th.registers.rax,
+			rbx    = th.registers.rbx,
+			rcx    = th.registers.rcx,
+			rdx    = th.registers.rdx,
+			rsi    = th.registers.rsi,
+			rdi    = th.registers.rdi,
+			rbp    = th.registers.rbp,
+			r8     = th.registers.r8,
+			r9     = th.registers.r9,
+			r10    = th.registers.r10,
+			r11    = th.registers.r11,
+			r12    = th.registers.r12,
+			r13    = th.registers.r13,
+			r14    = th.registers.r14,
+			r15    = th.registers.r15,
+			cs     = SELECTOR_USER_CODE,
+			ss     = SELECTOR_USER_DATA,
+		}
+		if th.kernel_ring_phys != 0 {
+			ring_pages := th.kernel_ring_pages > 0 ? th.kernel_ring_pages : ring.PAGE_COUNT
+			if opened, opened_ok := ring.open(direct(th.kernel_ring_phys, u8), ring_pages); opened_ok {
+				target.ring = opened
+			}
+		}
+	}
+
+	// Reclaim only Kernel_Old physical frame runs; never touch User_Process,
+	// Kernel_New, or Handoff_Buffer runs.
+	reclaimed_pages: u64 = 0
+	lock_take(&frame_lock, .Frame)
+	for run in tables.frame_runs {
+		owner, _ := kh.frame_owner_of_word(run.owner_kind)
+		if owner == .Kernel_Old && run.base_pfn + run.page_count <= frame_count {
+			frames_free_held(run.base_pfn * PAGE_SIZE, run.page_count)
+			reclaimed_pages += run.page_count
+		}
+	}
+	lock_free(&frame_lock, .Frame)
+
+	result = {
+		old_kernel_hash            = header.old_kernel_hash,
+		new_kernel_hash            = header.new_kernel_hash,
+		preserved_processes        = u32(len(tables.processes)),
+		preserved_threads          = u32(len(tables.threads)),
+		preserved_memory_objects   = u32(len(tables.memory_objects)),
+		preserved_handles          = u32(len(tables.handles)),
+		preserved_budgets          = u32(len(tables.budgets)),
+		reclaimed_old_kernel_pages = reclaimed_pages,
+		handoff_error              = .None,
+	}
+
+	old_hash := result.old_kernel_hash
+	new_hash := result.new_kernel_hash
+	boot_log_row(
+		.Services,
+		.Ok,
+		"hot-update",
+		Hash{old_hash[:8]},
+		" -> ",
+		Hash{new_hash[:8]},
+		" (",
+		u64(result.preserved_processes),
+		" procs, ",
+		u64(result.preserved_threads),
+		" threads)",
+	)
+	return result, .None
+}
