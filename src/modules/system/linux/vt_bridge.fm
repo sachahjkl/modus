@@ -182,31 +182,25 @@ vt_cell_to_terminal_style :: proc "contextless" (cell: ghostty_vt.Vt_Cell, is_cu
 	style: terminal.Style
 	inverse := (.Inverse in cell.attrs) != is_cursor
 
-	if cell.fg.kind != .Default {
-		rgb := ghostty_vt.vt_color_to_rgb(cell.fg, LINUX_VT_DEFAULT_FG_RGB)
+	if cell.fg.kind != .Default || cell.bg.kind != .Default {
+		use_fg := cell.fg.kind != .Default
+		rgb := use_fg ? ghostty_vt.vt_color_to_rgb(cell.fg, LINUX_VT_DEFAULT_FG_RGB) : ghostty_vt.vt_color_to_rgb(cell.bg, LINUX_VT_DEFAULT_BG_RGB)
 		style.flags += {.Color}
 		style.color = u32(rgb[0]) << 16 | u32(rgb[1]) << 8 | u32(rgb[2])
-		if inverse {
+		if use_fg == inverse {
 			style.flags += {.Reverse}
 		}
-	} else if cell.bg.kind != .Default {
-		rgb := ghostty_vt.vt_color_to_rgb(cell.bg, LINUX_VT_DEFAULT_BG_RGB)
-		style.flags += {.Color}
-		style.color = u32(rgb[0]) << 16 | u32(rgb[1]) << 8 | u32(rgb[2])
-		if !inverse {
-			style.flags += {.Reverse}
-		}
+		return style
+	}
+	if .Bold in cell.attrs {
+		style.tone = u8(terminal.Tone.Strong)
+	} else if .Dim in cell.attrs {
+		style.tone = u8(terminal.Tone.Dim)
 	} else {
-		if .Bold in cell.attrs {
-			style.tone = u8(terminal.Tone.Strong)
-		} else if .Dim in cell.attrs {
-			style.tone = u8(terminal.Tone.Dim)
-		} else {
-			style.tone = u8(terminal.Tone.Default)
-		}
-		if inverse {
-			style.flags += {.Reverse}
-		}
+		style.tone = u8(terminal.Tone.Default)
+	}
+	if inverse {
+		style.flags += {.Reverse}
 	}
 	return style
 }
@@ -310,17 +304,15 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 		copy(out.text[start:start + n], encoded[:n])
 		out.text_len += n
 
-		if out.run_count > 0 && out.runs[out.run_count - 1].style == style {
+		if out.run_count > 0 && (out.runs[out.run_count - 1].style == style || out.run_count >= LINUX_VT_ROW_MAX_RUNS) {
 			out.runs[out.run_count - 1].length += u16(n)
-		} else if out.run_count < LINUX_VT_ROW_MAX_RUNS {
+		} else {
 			out.runs[out.run_count] = {
 				offset = u16(start),
 				length = u16(n),
 				style  = style,
 			}
 			out.run_count += 1
-		} else {
-			out.runs[out.run_count - 1].length += u16(n)
 		}
 	}
 	return true
@@ -372,7 +364,7 @@ vt_bridge_render_with :: proc "contextless" (
 	if on_clear != nil {
 		on_clear(ctx)
 	}
-	row_count := min(vt_bridge_visible_row_count(bridge), vt_bridge_clamped_rows(bridge))
+	row_count := vt_bridge_visible_row_count(bridge)
 	row_frame: Vt_Row_Frame
 	for r in u16(0) ..< row_count {
 		if vt_bridge_extract_row(bridge, r, true, &row_frame) && on_row != nil {

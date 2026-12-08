@@ -35,9 +35,10 @@ gpu_vendor_of_word :: proc "contextless" (word: u64) -> (v: Gpu_Vendor, ok: bool
 }
 
 Gpu_Bar_Kind :: enum u8 {
-	Unused  = 0,
-	Mmio_32 = 1,
-	Mmio_64 = 2,
+	Unused        = 0,
+	Mmio_32       = 1,
+	Mmio_64       = 2,
+	Mmio_64_Upper = 3, // Odd high-dword slot of a 64-bit BAR.
 }
 
 Passthrough_State :: enum u8 {
@@ -82,14 +83,12 @@ Pci_Gpu_Identity :: struct {
 Gpu_Bar_Descriptor :: struct {
 	kind:          Gpu_Bar_Kind,
 	prefetchable:  bool,
-	upper_half:    bool, // True for the odd high-dword slot of a 64-bit BAR.
 	physical_base: u64,
 	size_bytes:    u64,
 }
 
 Msix_Capability :: struct {
-	configured:   bool,
-	table_size:   u16,
+	table_size:   u16, // Non-zero iff MSI-X has been configured.
 	table_bar:    u8,
 	table_offset: u32,
 	pba_bar:      u8,
@@ -115,22 +114,26 @@ pci_bdf_of :: proc "contextless" (bus, device, function: u8) -> u16 {
 	return (u16(bus) << 8) | (u16(device & 0x1F) << 3) | u16(function & 0x07)
 }
 
+@(private = "file")
+bar_is_active :: proc "contextless" (bar: Gpu_Bar_Descriptor) -> bool {
+	return bar.kind == .Mmio_32 || bar.kind == .Mmio_64
+}
+
+@(private = "file")
+ranges_overlap :: proc "contextless" (a_start, a_len, b_start, b_len: u64) -> bool {
+	return !(a_start + a_len <= b_start || b_start + b_len <= a_start)
+}
+
 // passthrough_bar_map_flags selects kernel Memory_Map flags for a validated BAR:
 // prefetchable VRAM BARs use Write_Combining, MMIO register BARs use Write only.
 passthrough_bar_map_flags :: proc "contextless" (bar: Gpu_Bar_Descriptor) -> (flags: op.Map_Flags, ok: bool) {
-	switch bar.kind {
-	case .Unused:
+	if !bar_is_active(bar) || bar.size_bytes == 0 {
 		return {}, false
-	case .Mmio_32, .Mmio_64:
-		if bar.upper_half || bar.size_bytes == 0 {
-			return {}, false
-		}
-		if bar.prefetchable {
-			return {.Write, .Write_Combining}, true
-		}
-		return {.Write}, true
 	}
-	return {}, false
+	if bar.prefetchable {
+		return {.Write, .Write_Combining}, true
+	}
+	return {.Write}, true
 }
 
 // passthrough_probe validates a physical GPU's PCI identity, display class,
@@ -182,16 +185,14 @@ passthrough_add_bar :: proc "contextless" (
 	if dev.state != .Probed {
 		return .Bad_State
 	}
-	if slot < 0 || slot >= PCI_BAR_COUNT || kind == .Unused {
+	if slot < 0 || slot >= PCI_BAR_COUNT || (kind != .Mmio_32 && kind != .Mmio_64) {
 		return .Bad_Bar_Slot
 	}
-	if dev.bars[slot].kind != .Unused || dev.bars[slot].upper_half {
+	if dev.bars[slot].kind != .Unused {
 		return .Bad_Bar_Slot
 	}
-	if kind == .Mmio_64 {
-		if slot + 1 >= PCI_BAR_COUNT || dev.bars[slot + 1].kind != .Unused || dev.bars[slot + 1].upper_half {
-			return .Bad_Bar_Slot
-		}
+	if kind == .Mmio_64 && (slot + 1 >= PCI_BAR_COUNT || dev.bars[slot + 1].kind != .Unused) {
+		return .Bad_Bar_Slot
 	}
 	// Power-of-two size >= 4 KiB, naturally aligned physical_base, no overflow.
 	if size_bytes < PCI_BAR_MIN_BYTES || (size_bytes & (size_bytes - 1)) != 0 {
@@ -204,13 +205,9 @@ passthrough_add_bar :: proc "contextless" (
 		return .Bad_Bar_Geometry
 	}
 
-	new_end := physical_base + size_bytes
 	for b in dev.bars {
-		if b.kind != .Unused && !b.upper_half {
-			b_end := b.physical_base + b.size_bytes
-			if !(new_end <= b.physical_base || physical_base >= b_end) {
-				return .Bar_Overlap
-			}
+		if bar_is_active(b) && ranges_overlap(physical_base, size_bytes, b.physical_base, b.size_bytes) {
+			return .Bar_Overlap
 		}
 	}
 
@@ -221,10 +218,7 @@ passthrough_add_bar :: proc "contextless" (
 		size_bytes    = size_bytes,
 	}
 	if kind == .Mmio_64 {
-		dev.bars[slot + 1] = {
-			kind       = .Mmio_64,
-			upper_half = true,
-		}
+		dev.bars[slot + 1] = {kind = .Mmio_64_Upper}
 	}
 	return .None
 }
@@ -253,15 +247,14 @@ passthrough_configure_msix :: proc "contextless" (
 	}
 	tbar := dev.bars[table_bar]
 	pbar := dev.bars[pba_bar]
-	if tbar.kind == .Unused || tbar.upper_half || pbar.kind == .Unused || pbar.upper_half {
+	if !bar_is_active(tbar) || !bar_is_active(pbar) {
 		return .Bad_Msix_Capability
 	}
 	if (table_offset & 7) != 0 || (pba_offset & 7) != 0 {
 		return .Bad_Msix_Capability
 	}
 	table_bytes := u64(table_size) * MSIX_ENTRY_BYTES
-	pba_qwords := (u64(table_size) + 63) / 64
-	pba_bytes := pba_qwords * 8
+	pba_bytes := ((u64(table_size) + 63) / 64) * 8
 
 	t_start := u64(table_offset)
 	p_start := u64(pba_offset)
@@ -271,16 +264,11 @@ passthrough_configure_msix :: proc "contextless" (
 	if p_start > pbar.size_bytes || pba_bytes > pbar.size_bytes - p_start {
 		return .Bad_Msix_Capability
 	}
-	if table_bar == pba_bar {
-		t_end := t_start + table_bytes
-		p_end := p_start + pba_bytes
-		if !(t_end <= p_start || p_end <= t_start) {
-			return .Bad_Msix_Capability
-		}
+	if table_bar == pba_bar && ranges_overlap(t_start, table_bytes, p_start, pba_bytes) {
+		return .Bad_Msix_Capability
 	}
 
 	dev.msix = {
-		configured   = true,
 		table_size   = table_size,
 		table_bar    = table_bar,
 		table_offset = table_offset,
@@ -306,7 +294,7 @@ passthrough_attach_iommu_domain :: proc "contextless" (
 	if dev == nil || iommu == nil {
 		return .Nil_Input
 	}
-	if dev.state != .Probed || !dev.msix.configured || domain_id == 0 {
+	if dev.state != .Probed || dev.msix.table_size == 0 || domain_id == 0 {
 		return .Bad_State
 	}
 	if guest_ram_bytes == 0 || (guest_ram_phys_base & 0xFFF) != 0 || (guest_ram_bytes & 0xFFF) != 0 || guest_ram_phys_base > max(u64) - guest_ram_bytes {

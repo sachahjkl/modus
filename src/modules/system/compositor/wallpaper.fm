@@ -28,9 +28,6 @@ Wallpaper_State :: struct {
 	image_stride:    int, // Pixels per row; defaults to image_width when <= 0.
 }
 
-wallpaper_state: Wallpaper_State
-wallpaper_custom: bool
-
 wallpaper_default_state :: proc "contextless" (light := false) -> Wallpaper_State {
 	if light {
 		return {
@@ -159,10 +156,7 @@ wallpaper_render :: proc "contextless" (canvas: ^graphics.Canvas, state: ^Wallpa
 	if canvas == nil || canvas.pixels == nil || canvas.width <= 0 || canvas.height <= 0 || canvas.stride < canvas.width {
 		return
 	}
-	effective := wallpaper_default_state(false)
-	if state != nil {
-		effective = state^
-	}
+	effective := state != nil ? state^ : wallpaper_default_state(false)
 	switch effective.kind {
 	case .Solid:
 		wallpaper_render_solid(canvas, effective.solid_color)

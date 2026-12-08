@@ -212,17 +212,24 @@ session_mode_parse :: proc "contextless" (field: []u8) -> (mode: Session_Mode, o
 }
 
 @(private = "file")
+Session_Field :: enum u8 {
+	Id,
+	Label,
+	Compositor,
+	Mode,
+}
+
+@(private = "file")
+SESSION_ALL_FIELDS :: bit_set[Session_Field]{.Id, .Label, .Compositor, .Mode}
+
+@(private = "file")
 session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry: Session_Entry, valid: bool, syntax_ok: bool) {
 	if session_lex_peek(r) != '{' {
 		return {}, false, false
 	}
 	r.pos += 1
 
-	has_id := false
-	has_label := false
-	has_compositor := false
-	has_mode := false
-	mode_ok := false
+	seen: bit_set[Session_Field]
 	bad_field := false
 	mode_buf: [24]u8
 
@@ -242,7 +249,7 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 		r.pos += 1
 
 		if session_bytes_equal(field, "id") {
-			if has_id {
+			if .Id in seen {
 				bad_field = true
 			}
 			n, sok := session_lex_read_string_into(r, entry.id[:])
@@ -250,9 +257,12 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 				return {}, false, false
 			}
 			entry.id_len = n
-			has_id = true
+			if n == 0 {
+				bad_field = true
+			}
+			seen += {.Id}
 		} else if session_bytes_equal(field, "label") {
-			if has_label {
+			if .Label in seen {
 				bad_field = true
 			}
 			n, sok := session_lex_read_string_into(r, entry.label[:])
@@ -260,9 +270,12 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 				return {}, false, false
 			}
 			entry.label_len = n
-			has_label = true
+			if n == 0 {
+				bad_field = true
+			}
+			seen += {.Label}
 		} else if session_bytes_equal(field, "compositor") {
-			if has_compositor {
+			if .Compositor in seen {
 				bad_field = true
 			}
 			n, sok := session_lex_read_string_into(r, entry.compositor[:])
@@ -270,17 +283,24 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 				return {}, false, false
 			}
 			entry.compositor_len = n
-			has_compositor = true
+			if n == 0 {
+				bad_field = true
+			}
+			seen += {.Compositor}
 		} else if session_bytes_equal(field, "mode") {
-			if has_mode {
+			if .Mode in seen {
 				bad_field = true
 			}
 			n, sok := session_lex_read_string_into(r, mode_buf[:])
 			if !sok {
 				return {}, false, false
 			}
-			entry.mode, mode_ok = session_mode_parse(mode_buf[:n])
-			has_mode = true
+			mode, mode_ok := session_mode_parse(mode_buf[:n])
+			entry.mode = mode
+			if !mode_ok {
+				bad_field = true
+			}
+			seen += {.Mode}
 		} else {
 			skip_buf: [1]u8
 			if _, sok := session_lex_read_string_into(r, skip_buf[:]); !sok {
@@ -297,11 +317,7 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 		}
 	}
 
-	valid = !bad_field &&
-		has_id && entry.id_len > 0 &&
-		has_label && entry.label_len > 0 &&
-		has_compositor && entry.compositor_len > 0 &&
-		has_mode && mode_ok
+	valid = !bad_field && seen == SESSION_ALL_FIELDS
 	return entry, valid, true
 }
 

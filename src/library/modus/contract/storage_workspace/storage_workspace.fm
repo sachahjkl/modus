@@ -58,6 +58,8 @@ Entry_Stat :: struct {
 	generation:  i64, // Monotonic mutation counter of the entry.
 }
 #assert(size_of(Entry_Stat) == 32)
+#assert(size_of(Entry_Stat) == 4 * size_of(i64))
+#assert(align_of(Entry_Stat) == 8)
 
 // One directory entry returned by workspace_list_dir in memory. Zero padding, 8-byte aligned.
 Dir_Entry :: struct {
@@ -68,6 +70,8 @@ Dir_Entry :: struct {
 	name:        [ENTRY_NAME_CAPACITY + 1]u8, // UTF-8 name bytes followed by zero padding.
 }
 #assert(size_of(Dir_Entry) == 288)
+#assert(size_of(Dir_Entry) == 4 * size_of(i64) + ENTRY_NAME_CAPACITY + 1)
+#assert(align_of(Dir_Entry) == 8)
 
 // Summary returned by workspace_snapshot. Zero padding, 8-byte aligned.
 Snapshot_Result :: struct {
@@ -79,6 +83,8 @@ Snapshot_Result :: struct {
 	trees_reused:  i64,         // Identical MODTREEC tree nodes already present.
 }
 #assert(size_of(Snapshot_Result) == 72)
+#assert(size_of(Snapshot_Result) == size_of(blake3.Hash) + 5 * size_of(i64))
+#assert(align_of(Snapshot_Result) == 8)
 
 // entry_kind_of_word converts a transport word into an Entry_Kind member,
 // refusing any word that names no member.

@@ -60,8 +60,9 @@ Boot_Log_Report :: struct {
 }
 
 #assert(size_of(Boot_Log_Entry) == 128)
+#assert(size_of(Boot_Log_Entry) == size_of(u64) + 4 * size_of(u8) + size_of(u32) + BOOT_LOG_KEY_CAPACITY + BOOT_LOG_VALUE_CAPACITY)
 #assert(align_of(Boot_Log_Entry) == 8)
-#assert(size_of(Boot_Log_Report) == 8 + BOOT_LOG_ENTRY_CAPACITY * size_of(Boot_Log_Entry))
+#assert(size_of(Boot_Log_Report) == 2 * size_of(u32) + BOOT_LOG_ENTRY_CAPACITY * size_of(Boot_Log_Entry))
 #assert(align_of(Boot_Log_Report) == 8)
 
 boot_log_section_name :: proc "contextless" (raw: u8) -> string {
@@ -79,11 +80,17 @@ boot_log_status_name :: proc "contextless" (raw: u8) -> string {
 }
 
 boot_log_entry_key :: proc "contextless" (entry: ^Boot_Log_Entry) -> string {
+	if entry == nil {
+		return ""
+	}
 	n := min(int(entry.key_len), BOOT_LOG_KEY_CAPACITY)
 	return string(entry.key[:n])
 }
 
 boot_log_entry_value :: proc "contextless" (entry: ^Boot_Log_Entry) -> string {
+	if entry == nil {
+		return ""
+	}
 	n := min(int(entry.value_len), BOOT_LOG_VALUE_CAPACITY)
 	return string(entry.value[:n])
 }

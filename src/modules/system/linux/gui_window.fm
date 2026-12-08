@@ -201,23 +201,24 @@ gui_window_blit_damage :: proc "contextless" (
 	}
 
 	clamped = {x = damage.x, y = damage.y, width = cw, height = ch}
+	// Validate the last pixel of the clamped rect once before the tight blit loop.
+	last_off, last_ok := gui_surface_pixel_offset(surface, clamped.x + cw - 1, clamped.y + ch - 1, false)
+	if !last_ok || last_off + GUI_BYTES_PER_PIXEL > u64(len(surface_pixels)) {
+		return clamped, 0, false
+	}
 	for row in u32(0) ..< ch {
 		sy := clamped.y + row
-		dst_row := int(sy) * canvas.stride
+		src_off := surface.front_offset + u64(sy) * u64(surface.stride_bytes) + u64(clamped.x) * GUI_BYTES_PER_PIXEL
+		dst_row := int(sy) * canvas.stride + int(clamped.x)
 		for col in u32(0) ..< cw {
-			sx := clamped.x + col
-			off, off_ok := gui_surface_pixel_offset(surface, sx, sy, false)
-			if !off_ok || off + GUI_BYTES_PER_PIXEL > u64(len(surface_pixels)) {
-				return clamped, blitted_pixels, false
-			}
-			b := u32(surface_pixels[off + 0])
-			g := u32(surface_pixels[off + 1])
-			r := u32(surface_pixels[off + 2])
-			canvas.pixels[dst_row + int(sx)] = graphics.rgb(r, g, b)
-			blitted_pixels += 1
+			b := u32(surface_pixels[src_off + 0])
+			g := u32(surface_pixels[src_off + 1])
+			r := u32(surface_pixels[src_off + 2])
+			canvas.pixels[dst_row + int(col)] = graphics.rgb(r, g, b)
+			src_off += GUI_BYTES_PER_PIXEL
 		}
 	}
-	return clamped, blitted_pixels, true
+	return clamped, u64(cw) * u64(ch), true
 }
 
 // gui_window_should_present reports whether gpu has an active scanout 0 with a
@@ -295,19 +296,23 @@ gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window) -> (queued
 		return 0
 	}
 	for ev in display.next_event(&win.window) {
-		if ev.kind == .Key && ev.pressed && ev.key_serial != 0 {
-			display.key_shown(&win.window, ev.key_serial)
-		} else if ev.kind == .Resized {
+		switch ev.kind {
+		case .Key:
+			if ev.pressed && ev.key_serial != 0 {
+				display.key_shown(&win.window, ev.key_serial)
+			}
+		case .Resized:
 			if display.surface_resize(&win.window, ev.width, ev.height) == .Succeeded {
 				win.needs_full_redraw = true
 				win.frames_presented = 0
 			}
-		} else if ev.kind == .Surface_Answer {
+		case .Surface_Answer:
 			win.needs_full_redraw = true
 			win.frames_presented = 0
-		} else if ev.kind == .Close_Asked {
+		case .Close_Asked:
 			win.close_requested = true
 			display.unkept_changes_set(&win.window, false)
+		case .None, .Pointer, .Pointer_Delta, .Presentation, .Go_To, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Pointer_Lock_Changed:
 		}
 		queued += gui_input_translate_display_event(&win.input, ev, &win.prev_buttons)
 	}

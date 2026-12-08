@@ -172,20 +172,28 @@ WIDTH :: 580
 HEIGHT :: 324
 KEY_F2 :: 0x3C // PS/2 set-1 scan code for F2: cycle session on the login manager.
 
-Session_Pill_Box :: struct {
+Login_Rect :: struct {
 	x, y, width, height: int,
 }
 
+Session_Picker_State :: enum u8 {
+	Idle    = 0, // Passphrase field has focus; dropdown is closed.
+	Focused = 1, // Session select control has focus; dropdown is closed.
+	Open    = 2, // Session dropdown list is open.
+}
+
+Session_Picker_UI :: struct {
+	state:            Session_Picker_State,
+	hover:            int,
+	pointer_was_down: bool,
+	select_box:       Login_Rect,
+	dropdown_boxes:   [SESSION_CAPACITY]Login_Rect,
+	principal_boxes:  [principals.PRINCIPAL_CAPACITY]Login_Rect,
+	sign_in_box:      Login_Rect,
+}
+
 sessions: Session_Registry
-session_picker_focused: bool
-session_dropdown_open: bool
-session_dropdown_hover := -1
-session_pointer_was_down: bool
-session_select_box: Session_Pill_Box
-session_dropdown_boxes: [SESSION_CAPACITY]Session_Pill_Box
-session_dropdown_panel: Session_Pill_Box
-principal_boxes: [principals.PRINCIPAL_CAPACITY]Session_Pill_Box
-sign_in_box: Session_Pill_Box
+session_ui: Session_Picker_UI
 active_window: ^display.Window
 // The bound of an answer of the root service: it answers each command at
 // once, so this bound only ends a wait for a service that stopped.
@@ -2765,56 +2773,59 @@ session_mode_cycle :: proc "contextless" (window: ^display.Window, step: int) {
 	session_mode_send(window)
 }
 
-session_pill_hit :: proc "contextless" (box: Session_Pill_Box, x, y: int) -> bool {
+login_rect_contains :: proc "contextless" (box: Login_Rect, x, y: int) -> bool {
 	return box.width > 0 && box.height > 0 && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height
 }
 
+session_picker_open :: proc "contextless" () {
+	session_ui.state = .Open
+	session_ui.hover = sessions.selected
+}
+
+session_picker_close :: proc "contextless" (next: Session_Picker_State = .Idle) {
+	session_ui.state = next
+	session_ui.hover = -1
+}
+
 login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int, buttons: u32) -> bool {
-	if session_picker_visible() && session_dropdown_open {
+	if session_picker_visible() && session_ui.state == .Open {
 		hovered := -1
 		for i in 0 ..< sessions.count {
-			if session_pill_hit(session_dropdown_boxes[i], x, y) {
+			if login_rect_contains(session_ui.dropdown_boxes[i], x, y) {
 				hovered = i
 				break
 			}
 		}
-		session_dropdown_hover = hovered
+		session_ui.hover = hovered
 	}
 	down := (buttons & display.BUTTON_LEFT) != 0
-	clicked := down && !session_pointer_was_down
-	session_pointer_was_down = down
+	clicked := down && !session_ui.pointer_was_down
+	session_ui.pointer_was_down = down
 	if !clicked {
 		return false
 	}
 	// When the Session dropdown is open, clicks pick an entry or dismiss it.
-	if session_picker_visible() && session_dropdown_open {
+	if session_picker_visible() && session_ui.state == .Open {
 		for i in 0 ..< sessions.count {
-			if session_pill_hit(session_dropdown_boxes[i], x, y) {
+			if login_rect_contains(session_ui.dropdown_boxes[i], x, y) {
 				_ = sessions_select_index(&sessions, i)
-				session_dropdown_open = false
-				session_dropdown_hover = -1
-				session_picker_focused = true
+				session_picker_close(.Focused)
 				session_mode_send(window)
 				return true
 			}
 		}
-		if session_pill_hit(session_select_box, x, y) {
-			session_dropdown_open = false
-			session_dropdown_hover = -1
+		if login_rect_contains(session_ui.select_box, x, y) {
+			session_picker_close(.Focused)
 			return true
 		}
-		session_dropdown_open = false
-		session_dropdown_hover = -1
-		session_picker_focused = false
+		session_picker_close(.Idle)
 		return true
 	}
 	// Principal selector pills in Unlock mode.
 	if mode == .Unlock && discovered_count > 1 {
 		for i in 0 ..< discovered_count {
-			if session_pill_hit(principal_boxes[i], x, y) {
-				session_picker_focused = false
-				session_dropdown_open = false
-				session_dropdown_hover = -1
+			if login_rect_contains(session_ui.principal_boxes[i], x, y) {
+				session_picker_close(.Idle)
 				if i != discovered_selected {
 					erase(typed[:])
 					typed_count = 0
@@ -2829,22 +2840,18 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 		}
 	}
 	// Session select dropdown trigger.
-	if session_picker_visible() && session_pill_hit(session_select_box, x, y) {
-		session_picker_focused = true
-		session_dropdown_open = true
-		session_dropdown_hover = sessions.selected
+	if session_picker_visible() && login_rect_contains(session_ui.select_box, x, y) {
+		session_picker_open()
 		return true
 	}
 	// Primary Sign In / submit button.
-	if session_pill_hit(sign_in_box, x, y) {
-		session_picker_focused = false
-		session_dropdown_open = false
-		session_dropdown_hover = -1
+	if login_rect_contains(session_ui.sign_in_box, x, y) {
+		session_picker_close(.Idle)
 		unlock_dead_key = {}
 		enter(window)
 		return true
 	}
-	session_picker_focused = false
+	session_picker_close(.Idle)
 	return false
 }
 
@@ -2979,7 +2986,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	interface.draw_text(table, brand_end + 12, 13, label, graphics.COLOR_WHITE)
 
 	// User / Principal selector row (y = 56..82).
-	principal_boxes = {}
+	session_ui.principal_boxes = {}
 	USER_Y :: 56
 	USER_H :: 26
 	ux := interface.draw_text(table, 16, USER_Y + 5, "Account   ", graphics.colors.dim)
@@ -2994,7 +3001,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 			bg := active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
 			border := active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
 			fg := active ? graphics.COLOR_WHITE : graphics.colors.dim
-			principal_boxes[i] = {ux, USER_Y, pill_w, USER_H}
+			session_ui.principal_boxes[i] = {ux, USER_Y, pill_w, USER_H}
 			interface.draw_rectangle(table, ux, USER_Y, pill_w, USER_H, bg)
 			interface.draw_outline(table, ux, USER_Y, pill_w, USER_H, 1, border)
 			interface.draw_text(table, ux + (pill_w - len(pname) * graphics.CELL_WIDTH) / 2, USER_Y + 5, pname, fg)
@@ -3025,7 +3032,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Machine_Create_First, .Machine_Create_Again, .Machine_Reseal_First, .Machine_Reseal_Again, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Done:
 		// Recessed dark passphrase field with dots and cursor.
 		field_w := max(120, WIDTH - x - 16)
-		field_border := !session_picker_focused ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
+		field_border := session_ui.state == .Idle ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
 		interface.draw_rectangle(table, x, FIELD_Y, field_w, 26, graphics.Color(0x0B0F17))
 		interface.draw_outline(table, x, FIELD_Y, field_w, 26, 1, field_border)
 		dots := text_encoding.character_count(typed[:typed_count])
@@ -3038,16 +3045,15 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	}
 
 	// Session Dropdown / Select control (y = 140..166).
-	session_select_box = {}
-	session_dropdown_boxes = {}
-	session_dropdown_panel = {}
+	session_ui.select_box = {}
+	session_ui.dropdown_boxes = {}
 	if session_picker_visible() {
 		SESSION_Y :: 140
 		SESSION_H :: 26
 		sx := interface.draw_text(table, 16, SESSION_Y + 5, "Session   ", graphics.colors.dim)
 		select_w := max(200, min(280, WIDTH - sx - 16))
-		session_select_box = {sx, SESSION_Y, select_w, SESSION_H}
-		focused := session_picker_focused || session_dropdown_open
+		session_ui.select_box = {sx, SESSION_Y, select_w, SESSION_H}
+		focused := session_ui.state != .Idle
 		select_border := focused ? graphics.Color(0x4C7899) : graphics.Color(0x333333)
 		interface.draw_rectangle(table, sx, SESSION_Y, select_w, SESSION_H, graphics.Color(0x0E131B))
 		interface.draw_outline(table, sx, SESSION_Y, select_w, SESSION_H, 1, select_border)
@@ -3055,7 +3061,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 			cur_label := session_entry_label(cur)
 			interface.draw_text(table, sx + 10, SESSION_Y + 5, cur_label, graphics.COLOR_WHITE)
 		}
-		chevron := session_dropdown_open ? "^" : "v"
+		chevron := session_ui.state == .Open ? "^" : "v"
 		chevron_col := focused ? graphics.Color(0x4C7899) : graphics.colors.dim
 		interface.draw_text(table, sx + select_w - 18, SESSION_Y + 5, chevron, chevron_col)
 	}
@@ -3068,29 +3074,28 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		btn_label = "Continue"
 	}
 	btn_w := max(108, len(btn_label) * graphics.CELL_WIDTH + 28)
-	sign_in_box = {WIDTH - 16 - btn_w, BTN_Y, btn_w, BTN_H}
-	interface.draw_rectangle(table, sign_in_box.x, sign_in_box.y, sign_in_box.width, sign_in_box.height, graphics.Color(0x285577))
-	interface.draw_outline(table, sign_in_box.x, sign_in_box.y, sign_in_box.width, sign_in_box.height, 1, graphics.Color(0x4C7899))
-	interface.draw_text(table, sign_in_box.x + (sign_in_box.width - len(btn_label) * graphics.CELL_WIDTH) / 2, BTN_Y + 6, btn_label, graphics.COLOR_WHITE)
+	session_ui.sign_in_box = {WIDTH - 16 - btn_w, BTN_Y, btn_w, BTN_H}
+	interface.draw_rectangle(table, session_ui.sign_in_box.x, session_ui.sign_in_box.y, session_ui.sign_in_box.width, session_ui.sign_in_box.height, graphics.Color(0x285577))
+	interface.draw_outline(table, session_ui.sign_in_box.x, session_ui.sign_in_box.y, session_ui.sign_in_box.width, session_ui.sign_in_box.height, 1, graphics.Color(0x4C7899))
+	interface.draw_text(table, session_ui.sign_in_box.x + (session_ui.sign_in_box.width - len(btn_label) * graphics.CELL_WIDTH) / 2, BTN_Y + 6, btn_label, graphics.COLOR_WHITE)
 
 	if message != "" {
 		interface.draw_text(table, 16, 224, message, message_failed ? graphics.colors.failed : graphics.colors.process)
 	}
 	bar_y := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
 	// Render the open Session dropdown list on top of the Sign In button and message.
-	if session_picker_visible() && session_dropdown_open && sessions.count > 0 {
-		panel_y := session_select_box.y + session_select_box.height
+	if session_picker_visible() && session_ui.state == .Open && sessions.count > 0 {
+		panel_y := session_ui.select_box.y + session_ui.select_box.height
 		avail_h := max(24, bar_y - panel_y - 4)
 		item_h := max(18, min(26, (avail_h - 2) / sessions.count))
-		panel_h := item_h * sessions.count + 2
-		session_dropdown_panel = {session_select_box.x, panel_y, session_select_box.width, panel_h}
-		interface.draw_rectangle(table, session_dropdown_panel.x, session_dropdown_panel.y, session_dropdown_panel.width, session_dropdown_panel.height, graphics.Color(0x0E131B))
-		interface.draw_outline(table, session_dropdown_panel.x, session_dropdown_panel.y, session_dropdown_panel.width, session_dropdown_panel.height, 1, graphics.Color(0x4C7899))
+		panel := Login_Rect{session_ui.select_box.x, panel_y, session_ui.select_box.width, item_h * sessions.count + 2}
+		interface.draw_rectangle(table, panel.x, panel.y, panel.width, panel.height, graphics.Color(0x0E131B))
+		interface.draw_outline(table, panel.x, panel.y, panel.width, panel.height, 1, graphics.Color(0x4C7899))
 		for i in 0 ..< sessions.count {
 			iy := panel_y + 1 + i * item_h
-			item_box := Session_Pill_Box{session_select_box.x + 1, iy, session_select_box.width - 2, item_h}
-			session_dropdown_boxes[i] = item_box
-			highlighted := (session_dropdown_hover >= 0 && i == session_dropdown_hover) || (session_dropdown_hover < 0 && i == sessions.selected)
+			item_box := Login_Rect{session_ui.select_box.x + 1, iy, session_ui.select_box.width - 2, item_h}
+			session_ui.dropdown_boxes[i] = item_box
+			highlighted := (session_ui.hover >= 0 && i == session_ui.hover) || (session_ui.hover < 0 && i == sessions.selected)
 			if highlighted {
 				interface.draw_rectangle(table, item_box.x, item_box.y, item_box.width, item_box.height, graphics.Color(0x285577))
 			}
@@ -3884,41 +3889,35 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 // key_run runs one key: a typed key, or the key of an item of the action
 // bar that a press ran.
 key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Press) {
-	if session_picker_visible() && session_dropdown_open {
+	if session_picker_visible() && session_ui.state == .Open {
 		switch {
 		case press.code == display.KEY_UP:
 			sessions_select_prev(&sessions)
-			session_dropdown_hover = sessions.selected
+			session_ui.hover = sessions.selected
 			session_mode_send(window)
 			return
 		case press.code == display.KEY_DOWN:
 			sessions_select_next(&sessions)
-			session_dropdown_hover = sessions.selected
+			session_ui.hover = sessions.selected
 			session_mode_send(window)
 			return
 		case press.character == '\n':
-			session_dropdown_open = false
-			session_dropdown_hover = -1
-			session_picker_focused = false
+			session_picker_close(.Idle)
 			session_mode_send(window)
 			return
 		case press.code == display.KEY_ESCAPE || press.code == KEY_F2:
-			session_dropdown_open = false
-			session_dropdown_hover = -1
+			session_picker_close(.Focused)
 			return
 		}
 	}
 	switch {
 	case session_picker_visible() && press.code == KEY_F2:
-		session_picker_focused = true
-		session_dropdown_open = true
-		session_dropdown_hover = sessions.selected
-	case session_picker_visible() && session_picker_focused && press.code == display.KEY_DOWN:
-		session_dropdown_open = true
-		session_dropdown_hover = sessions.selected
-	case session_picker_visible() && session_picker_focused && press.code == display.KEY_LEFT:
+		session_picker_open()
+	case session_picker_visible() && session_ui.state == .Focused && press.code == display.KEY_DOWN:
+		session_picker_open()
+	case session_picker_visible() && session_ui.state == .Focused && press.code == display.KEY_LEFT:
 		session_mode_cycle(window, -1)
-	case session_picker_visible() && session_picker_focused && press.code == display.KEY_RIGHT:
+	case session_picker_visible() && session_ui.state == .Focused && press.code == display.KEY_RIGHT:
 		session_mode_cycle(window, 1)
 	case mode == .Unlock && discovered_count > 1 && (press.character == '\t' || press.code == display.KEY_UP || press.code == display.KEY_DOWN):
 		// Cycle between discovered named principals on the chooser, clearing
@@ -3936,7 +3935,7 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 			principal_ask()
 		}
 	case press.code == display.KEY_ESCAPE:
-		session_picker_focused = false
+		session_picker_close(.Idle)
 		erase(typed[:])
 		typed_count = 0
 		unlock_dead_key = {}
@@ -3970,9 +3969,7 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 			system.log_fact(.Info, Principal_Recovery_Asked{principal = number, principal_name = principal_name_field()})
 		}
 	case text_encoding.character_in_text(press.character):
-		session_picker_focused = false
-		session_dropdown_open = false
-		session_dropdown_hover = -1
+		session_picker_close(.Idle)
 		// A character whose bytes do not fit is not typed.
 		recovery := mode == .Machine_Recovery || mode == .Principal_Recovery
 		limit := recovery ? RECOVERY_TYPED_LIMIT : len(typed)

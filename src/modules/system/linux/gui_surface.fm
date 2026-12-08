@@ -57,8 +57,7 @@ Linux_Gui_Surface :: struct {
 	backing_bytes:      u64,
 	front_offset:       u64,
 	back_offset:        u64,
-	has_damage:         bool,
-	pending_damage:     Gui_Damage_Rect,
+	pending_damage:     Gui_Damage_Rect, // Non-empty (width > 0) iff damage is pending.
 	present_generation: u64,
 	frames_presented:   u64,
 }
@@ -120,9 +119,8 @@ gui_surface_mark_damage :: proc "contextless" (surface: ^Linux_Gui_Surface, rect
 	if u64(rect.x) + u64(rect.width) > u64(surface.width) || u64(rect.y) + u64(rect.height) > u64(surface.height) {
 		return .Damage_Out_Of_Bounds
 	}
-	if !surface.has_damage {
+	if surface.pending_damage.width == 0 {
 		surface.pending_damage = rect
-		surface.has_damage = true
 		return .None
 	}
 	cur := surface.pending_damage
@@ -143,11 +141,10 @@ gui_surface_mark_damage :: proc "contextless" (surface: ^Linux_Gui_Surface, rect
 // pending damage, and returns the committed damage rectangle and new generation.
 // Returns presented = false when no damage is pending.
 gui_surface_present_commit :: proc "contextless" (surface: ^Linux_Gui_Surface) -> (damage: Gui_Damage_Rect, generation: u64, presented: bool) {
-	if surface == nil || !surface.initialized || !surface.has_damage {
+	if surface == nil || !surface.initialized || surface.pending_damage.width == 0 {
 		return {}, 0, false
 	}
 	damage = surface.pending_damage
-	surface.has_damage = false
 	surface.pending_damage = {}
 	surface.front_offset, surface.back_offset = surface.back_offset, surface.front_offset
 	surface.present_generation += 1

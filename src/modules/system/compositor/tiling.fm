@@ -694,59 +694,21 @@ tiling_compute_layout :: proc "contextless" (
 		count := 0
 		tiling_compute_bsp_rects(m, w.root, inner, w.focused_window, out, &count)
 		return count
-	case .Tabbed:
+	case .Tabbed, .Stacked:
 		leaves: [TILING_MAX_WINDOWS]int
 		leaf_count := tiling_collect_leaves(m, ws, leaves[:])
 		if leaf_count == 0 {
 			return 0
 		}
-		active := w.focused_window
-		active_found := false
+		active := leaves[0]
 		for i in 0 ..< leaf_count {
-			if leaves[i] == active {
-				active_found = true
+			if leaves[i] == w.focused_window {
+				active = w.focused_window
 				break
 			}
 		}
-		if !active_found {
-			active = leaves[0]
-		}
-		strip_h := min(TILING_TAB_HEIGHT, max(0, inner.height - 1))
-		content := Tiling_Rect{
-			x      = inner.x,
-			y      = inner.y + strip_h,
-			width  = inner.width,
-			height = max(1, inner.height - strip_h),
-		}
-		count := min(leaf_count, len(out))
-		for i in 0 ..< count {
-			win := leaves[i]
-			out[i] = {
-				window  = win,
-				rect    = content,
-				visible = win == active,
-				focused = win == active,
-			}
-		}
-		return count
-	case .Stacked:
-		leaves: [TILING_MAX_WINDOWS]int
-		leaf_count := tiling_collect_leaves(m, ws, leaves[:])
-		if leaf_count == 0 {
-			return 0
-		}
-		active := w.focused_window
-		active_found := false
-		for i in 0 ..< leaf_count {
-			if leaves[i] == active {
-				active_found = true
-				break
-			}
-		}
-		if !active_found {
-			active = leaves[0]
-		}
-		header_h := min(leaf_count * TILING_TAB_HEIGHT, max(0, inner.height - 1))
+		header_rows := w.mode == .Stacked ? leaf_count : 1
+		header_h := min(header_rows * TILING_TAB_HEIGHT, max(0, inner.height - 1))
 		content := Tiling_Rect{
 			x      = inner.x,
 			y      = inner.y + header_h,

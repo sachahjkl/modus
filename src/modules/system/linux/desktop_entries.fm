@@ -147,22 +147,12 @@ desktop_strip_exec_field_codes :: proc "contextless" (raw: []u8, out: []u8) -> i
 		b := raw[i]
 		if b == '%' && i + 1 < len(raw) {
 			next := raw[i + 1]
-			if next == '%' {
-				if pending_space && written > 0 && written < len(out) {
-					out[written] = ' '
-					written += 1
-				}
-				pending_space = false
-				if written < len(out) {
-					out[written] = '%'
-					written += 1
-				}
-				i += 2
-				continue
-			}
 			if is_exec_field_code(next) {
 				i += 2
 				continue
+			}
+			if next == '%' {
+				i += 1
 			}
 		}
 		if b == ' ' || b == '\t' {

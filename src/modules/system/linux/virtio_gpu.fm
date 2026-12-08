@@ -17,19 +17,6 @@ vgpu :: #import "modus:contract/virtio_gpu"
 LINUX_GPU_MAX_RESOURCES :: 32
 LINUX_GPU_MAX_BACKING_ENTRIES :: 64
 
-// Format property: VirtIO-GPU 2D pixel format identifiers (virtio_gpu.h).
-VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM :: u32(1)
-VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM :: u32(2)
-VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM :: u32(67)
-VIRTIO_GPU_FORMAT_R8G8B8X8_UNORM :: u32(68)
-
-// Format property: VirtIO-GPU error response codes (virtio_gpu.h).
-VIRTIO_GPU_RESP_ERR_UNSPEC :: u32(0x1200)
-VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY :: u32(0x1201)
-VIRTIO_GPU_RESP_ERR_INVALID_SCANOUT_ID :: u32(0x1202)
-VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID :: u32(0x1203)
-VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER :: u32(0x1205)
-
 // Format property: largest control command buffer copied from a guest chain
 // (RESOURCE_ATTACH_BACKING header + LINUX_GPU_MAX_BACKING_ENTRIES * 16).
 LINUX_GPU_CMD_SCRATCH_BYTES :: vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + LINUX_GPU_MAX_BACKING_ENTRIES * vgpu.MEM_ENTRY_SIZE
@@ -40,9 +27,8 @@ Gpu_Backing_Entry :: struct {
 }
 
 Gpu_Resource_2D :: struct {
-	active:        bool,
-	resource_id:   u32,
-	format:        u32,
+	resource_id:   u32, // Non-zero iff this slot is allocated.
+	format:        vgpu.Pixel_Format,
 	width:         u32,
 	height:        u32,
 	backing:       [LINUX_GPU_MAX_BACKING_ENTRIES]Gpu_Backing_Entry,
@@ -118,7 +104,7 @@ gpu_find_resource :: proc "contextless" (dev: ^Linux_Virtio_Gpu, resource_id: u3
 		return nil
 	}
 	for &r in dev.resources {
-		if r.active && r.resource_id == resource_id {
+		if r.resource_id == resource_id {
 			return &r
 		}
 	}
@@ -126,25 +112,43 @@ gpu_find_resource :: proc "contextless" (dev: ^Linux_Virtio_Gpu, resource_id: u3
 }
 
 @(private = "file")
-gpu_format_supported :: proc "contextless" (format: u32) -> bool {
-	switch format {
-	case VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM,
-	     VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM,
-	     VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM,
-	     VIRTIO_GPU_FORMAT_R8G8B8X8_UNORM:
-		return true
+gpu_parse_pixel_format :: proc "contextless" (word: u32) -> (format: vgpu.Pixel_Format, ok: bool) {
+	f, valid := vgpu.pixel_format_of_word(word)
+	if !valid {
+		return {}, false
 	}
-	return false
+	switch f {
+	case .B8G8R8A8_Unorm, .B8G8R8X8_Unorm, .R8G8B8A8_Unorm, .X8B8G8R8_Unorm:
+		return f, true
+	case .A8R8G8B8_Unorm, .X8R8G8B8_Unorm:
+		return {}, false
+	}
+	return {}, false
 }
 
 @(private = "file")
-gpu_write_resp_header :: proc "contextless" (out: []u8, resp_type: u32, req_flags: u32, fence_id: u64) {
+gpu_write_resp_header :: proc "contextless" (out: []u8, resp_type: vgpu.Command_Type, req_flags: u32, fence_id: u64) {
 	for i in 0 ..< vgpu.CTRL_HEADER_SIZE {
 		out[i] = 0
 	}
-	byte_order.write_u32_little_endian(out, 0, resp_type)
+	byte_order.write_u32_little_endian(out, 0, u32(resp_type))
 	byte_order.write_u32_little_endian(out, 4, req_flags & 1) // Preserve VIRTIO_GPU_FLAG_FENCE.
 	byte_order.write_u64_little_endian(out, 8, fence_id)
+}
+
+@(private = "file")
+gpu_reply :: proc "contextless" (
+	dev: ^Linux_Virtio_Gpu,
+	out: []u8,
+	resp_type: vgpu.Command_Type,
+	req_flags: u32,
+	fence_id: u64,
+) -> u32 {
+	if vgpu.command_type_is_error(resp_type) {
+		dev.commands_refused += 1
+	}
+	gpu_write_resp_header(out, resp_type, req_flags, fence_id)
+	return vgpu.CTRL_HEADER_SIZE
 }
 
 @(private = "file")
@@ -186,25 +190,21 @@ gpu_read_backing_slice :: proc "contextless" (
 }
 
 @(private = "file")
-gpu_convert_pixel :: proc "contextless" (src_format: u32, dst_format: Gui_Pixel_Format, src: [4]u8) -> [4]u8 {
+gpu_convert_pixel :: proc "contextless" (src_format: vgpu.Pixel_Format, dst_format: Gui_Pixel_Format, src: [4]u8) -> [4]u8 {
 	r, g, b, a: u8
 	switch src_format {
-	case VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM:
+	case .B8G8R8A8_Unorm:
 		b, g, r, a = src[0], src[1], src[2], src[3]
-	case VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM:
+	case .B8G8R8X8_Unorm:
 		b, g, r, a = src[0], src[1], src[2], 0xFF
-	case VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM:
+	case .R8G8B8A8_Unorm:
 		r, g, b, a = src[0], src[1], src[2], src[3]
-	case VIRTIO_GPU_FORMAT_R8G8B8X8_UNORM:
+	case .X8B8G8R8_Unorm:
 		r, g, b, a = src[0], src[1], src[2], 0xFF
+	case .A8R8G8B8_Unorm, .X8R8G8B8_Unorm:
+		b, g, r, a = src[0], src[1], src[2], 0xFF
 	}
-	switch dst_format {
-	case .Bgra_8888:
-		return {b, g, r, a}
-	case .Xrgb_8888:
-		return {b, g, r, 0xFF}
-	}
-	return {b, g, r, a}
+	return {b, g, r, dst_format == .Xrgb_8888 ? 0xFF : a}
 }
 
 @(private = "file")
@@ -215,21 +215,22 @@ gpu_handle_control_cmd :: proc "contextless" (
 	resp_out: []u8,
 ) -> (resp_len: u32) {
 	if len(req) < vgpu.CTRL_HEADER_SIZE {
-		dev.commands_refused += 1
-		gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, 0, 0)
-		return vgpu.CTRL_HEADER_SIZE
+		return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, 0, 0)
 	}
-	cmd_type := byte_order.read_u32_little_endian(req, 0)
+	cmd_type, cmd_ok := vgpu.command_type_of_word(byte_order.read_u32_little_endian(req, 0))
 	req_flags := byte_order.read_u32_little_endian(req, 4)
 	fence_id := byte_order.read_u64_little_endian(req, 8)
 	dev.commands_handled += 1
+	if !cmd_ok {
+		return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id)
+	}
 
 	switch cmd_type {
-	case u32(vgpu.Command_Type.Get_Display_Info):
+	case .Get_Display_Info:
 		for i in 0 ..< vgpu.RESP_DISPLAY_INFO_SIZE {
 			resp_out[i] = 0
 		}
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Display_Info), req_flags, fence_id)
+		gpu_write_resp_header(resp_out, .Response_Ok_Display_Info, req_flags, fence_id)
 		// Scanout 0 enabled with current Linux_Gui_Surface dimensions.
 		base := vgpu.CTRL_HEADER_SIZE
 		byte_order.write_u32_little_endian(resp_out, base + 0, 0)
@@ -240,92 +241,69 @@ gpu_handle_control_cmd :: proc "contextless" (
 		byte_order.write_u32_little_endian(resp_out, base + 20, 0) // flags
 		return vgpu.RESP_DISPLAY_INFO_SIZE
 
-	case u32(vgpu.Command_Type.Resource_Create_2D):
+	case .Resource_Create_2D:
 		if len(req) < vgpu.RESOURCE_CREATE_2D_SIZE {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		res_id := byte_order.read_u32_little_endian(req, 24)
-		format := byte_order.read_u32_little_endian(req, 28)
+		format, fmt_ok := gpu_parse_pixel_format(byte_order.read_u32_little_endian(req, 28))
 		width := byte_order.read_u32_little_endian(req, 32)
 		height := byte_order.read_u32_little_endian(req, 36)
 		if res_id == 0 || gpu_find_resource(dev, res_id) != nil {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
-		if !gpu_format_supported(format) || width == 0 || height == 0 || width > GUI_SURFACE_MAX_WIDTH || height > GUI_SURFACE_MAX_HEIGHT {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+		if !fmt_ok || width == 0 || height == 0 || width > GUI_SURFACE_MAX_WIDTH || height > GUI_SURFACE_MAX_HEIGHT {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		slot := -1
 		for &r, i in dev.resources {
-			if !r.active {
+			if r.resource_id == 0 {
 				slot = i
 				break
 			}
 		}
 		if slot < 0 {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Out_Of_Memory, req_flags, fence_id)
 		}
 		dev.resources[slot] = {
-			active      = true,
 			resource_id = res_id,
 			format      = format,
 			width       = width,
 			height      = height,
 		}
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Nodata), req_flags, fence_id)
-		return vgpu.CTRL_HEADER_SIZE
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
-	case u32(vgpu.Command_Type.Resource_Unref):
+	case .Resource_Unref:
 		if len(req) < vgpu.RESOURCE_UNREF_SIZE {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		res_id := byte_order.read_u32_little_endian(req, 24)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if dev.scanout_resource_id == res_id {
 			dev.scanout_resource_id = 0
 		}
 		res^ = {}
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Nodata), req_flags, fence_id)
-		return vgpu.CTRL_HEADER_SIZE
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
-	case u32(vgpu.Command_Type.Resource_Attach_Backing):
+	case .Resource_Attach_Backing:
 		if len(req) < vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		res_id := byte_order.read_u32_little_endian(req, 24)
 		nr_entries := byte_order.read_u32_little_endian(req, 28)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if nr_entries == 0 || nr_entries > LINUX_GPU_MAX_BACKING_ENTRIES {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		needed_cmd := vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + int(nr_entries) * vgpu.MEM_ENTRY_SIZE
 		if len(req) < needed_cmd {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		total := u64(0)
 		entries: [LINUX_GPU_MAX_BACKING_ENTRIES]Gpu_Backing_Entry
@@ -333,81 +311,55 @@ gpu_handle_control_cmd :: proc "contextless" (
 			off := vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + i * vgpu.MEM_ENTRY_SIZE
 			addr := byte_order.read_u64_little_endian(req, off)
 			length := byte_order.read_u32_little_endian(req, off + 8)
-			if length == 0 {
-				dev.commands_refused += 1
-				gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-				return vgpu.CTRL_HEADER_SIZE
+			if length == 0 || total > max(u64) - u64(length) {
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
 			if _, ok := guest_os.guest_memory_range(memory, addr, u64(length)); !ok {
-				dev.commands_refused += 1
-				gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-				return vgpu.CTRL_HEADER_SIZE
-			}
-			if total > max(u64) - u64(length) {
-				dev.commands_refused += 1
-				gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-				return vgpu.CTRL_HEADER_SIZE
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
 			total += u64(length)
 			entries[i] = {addr = addr, length = length}
 		}
 		min_bytes := u64(res.width) * u64(res.height) * GUI_BYTES_PER_PIXEL
 		if total < min_bytes {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		res.backing = entries
 		res.backing_count = int(nr_entries)
 		res.backing_bytes = total
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Nodata), req_flags, fence_id)
-		return vgpu.CTRL_HEADER_SIZE
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
-	case u32(vgpu.Command_Type.Resource_Detach_Backing):
+	case .Resource_Detach_Backing:
 		if len(req) < vgpu.RESOURCE_UNREF_SIZE {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		res_id := byte_order.read_u32_little_endian(req, 24)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		res.backing_count = 0
 		res.backing_bytes = 0
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Nodata), req_flags, fence_id)
-		return vgpu.CTRL_HEADER_SIZE
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
-	case u32(vgpu.Command_Type.Set_Scanout):
+	case .Set_Scanout:
 		if len(req) < vgpu.SET_SCANOUT_SIZE {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		scanout_id := byte_order.read_u32_little_endian(req, 40)
 		res_id := byte_order.read_u32_little_endian(req, 44)
 		if scanout_id != 0 {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_SCANOUT_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Scanout_Id, req_flags, fence_id)
 		}
 		if res_id != 0 && gpu_find_resource(dev, res_id) == nil {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		dev.scanout_resource_id = res_id
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Nodata), req_flags, fence_id)
-		return vgpu.CTRL_HEADER_SIZE
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
-	case u32(vgpu.Command_Type.Transfer_To_Host_2D):
+	case .Transfer_To_Host_2D:
 		if len(req) < vgpu.TRANSFER_TO_HOST_2D_SIZE {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		rx := byte_order.read_u32_little_endian(req, 24)
 		ry := byte_order.read_u32_little_endian(req, 28)
@@ -417,23 +369,17 @@ gpu_handle_control_cmd :: proc "contextless" (
 		res_id := byte_order.read_u32_little_endian(req, 48)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if res.backing_count == 0 || rw == 0 || rh == 0 || u64(rx) + u64(rw) > u64(res.width) || u64(ry) + u64(rh) > u64(res.height) {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		res_stride := u64(res.width) * GUI_BYTES_PER_PIXEL
 		row_bytes := u64(rw) * GUI_BYTES_PER_PIXEL
 		for dy in u32(0) ..< rh {
 			src_off := offset + u64(dy) * res_stride
 			if src_off > res.backing_bytes || row_bytes > res.backing_bytes - src_off {
-				dev.commands_refused += 1
-				gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-				return vgpu.CTRL_HEADER_SIZE
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
 			dst_y := ry + dy
 			if dst_y >= dev.surface.height {
@@ -446,9 +392,7 @@ gpu_handle_control_cmd :: proc "contextless" (
 				}
 				src_px: [4]u8
 				if !gpu_read_backing_slice(res, memory, src_off + u64(dx) * GUI_BYTES_PER_PIXEL, src_px[:]) {
-					dev.commands_refused += 1
-					gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-					return vgpu.CTRL_HEADER_SIZE
+					return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 				}
 				dst_px := gpu_convert_pixel(res.format, dev.surface.format, src_px)
 				dst_off, ok := gui_surface_pixel_offset(&dev.surface, dst_x, dst_y, true)
@@ -457,14 +401,11 @@ gpu_handle_control_cmd :: proc "contextless" (
 				}
 			}
 		}
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Nodata), req_flags, fence_id)
-		return vgpu.CTRL_HEADER_SIZE
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
-	case u32(vgpu.Command_Type.Resource_Flush):
+	case .Resource_Flush:
 		if len(req) < vgpu.RESOURCE_FLUSH_SIZE {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
 		rx := byte_order.read_u32_little_endian(req, 24)
 		ry := byte_order.read_u32_little_endian(req, 28)
@@ -472,27 +413,21 @@ gpu_handle_control_cmd :: proc "contextless" (
 		rh := byte_order.read_u32_little_endian(req, 36)
 		res_id := byte_order.read_u32_little_endian(req, 40)
 		if gpu_find_resource(dev, res_id) == nil {
-			dev.commands_refused += 1
-			gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID, req_flags, fence_id)
-			return vgpu.CTRL_HEADER_SIZE
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if res_id == dev.scanout_resource_id && dev.surface.initialized {
 			if gui_surface_mark_damage(&dev.surface, {x = rx, y = ry, width = rw, height = rh}) != .None {
-				dev.commands_refused += 1
-				gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, req_flags, fence_id)
-				return vgpu.CTRL_HEADER_SIZE
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
 			if dmg, _, presented := gui_surface_present_commit(&dev.surface); presented {
 				dev.last_present_damage = dmg
 			}
 		}
-		gpu_write_resp_header(resp_out, u32(vgpu.Command_Type.Response_Ok_Nodata), req_flags, fence_id)
-		return vgpu.CTRL_HEADER_SIZE
-	}
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
-	dev.commands_refused += 1
-	gpu_write_resp_header(resp_out, VIRTIO_GPU_RESP_ERR_UNSPEC, req_flags, fence_id)
-	return vgpu.CTRL_HEADER_SIZE
+	case:
+		return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id)
+	}
 }
 
 @(private = "file")

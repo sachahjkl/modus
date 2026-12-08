@@ -719,8 +719,7 @@ next_second_of_bar :: proc "contextless" (now: u64) -> u64 {
 // row and in a column (or the bottom i3bar in i3 mode).
 damage_clock :: proc "contextless" () {
 	if tiling_session_is_i3() {
-		r := tiling_i3bar_rect(desktop_width, desktop_height)
-		damage_add(r.x, r.y, r.width, r.height)
+		damage_bar()
 		return
 	}
 	x, y, width, height := bar.tray_widget_button(bar_layout, desktop_width, .Calendar)
@@ -1573,7 +1572,7 @@ window_left_tell :: proc "contextless" () {
 // made it, with no window: so a failed open leaves no window behind, and
 // the next Surface_Create of the process makes one again.
 window_unmade :: proc "contextless" (index: int) {
-	was_unlock := system.name_of(clients[index].title[:]) == "unlock"
+	was_unlock := is_unlock_client(&clients[index])
 	window_leave(index)
 	client := &clients[index]
 	kept := Client {
@@ -1671,7 +1670,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	// window has the nickname that the root service gave.
 	client.title = client.from_disk ? client.nickname : system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
 	client.icon = bar.icon_of(system.name_of(client.title[:]))
-	is_unlock := system.name_of(client.title[:]) == "unlock"
+	is_unlock := is_unlock_client(client)
 	if is_unlock {
 		// Render the unlock login manager as a centered borderless card over
 		// the full-screen dark backdrop.
@@ -2014,7 +2013,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		}
 		if i3_session {
 			if tiling_i3bar_contains(pointer_x, pointer_y) {
-				_ = tiling_bar_click(pointer_x, pointer_y)
+				_ = tiling_bar_press(pointer_x, pointer_y)
 				return
 			}
 		} else {
@@ -2176,12 +2175,25 @@ window_content_box :: proc "contextless" (client: ^Client) -> (win_x, win_y, con
 	return
 }
 
+is_unlock_client :: proc "contextless" (client: ^Client) -> bool {
+	return client != nil && system.name_of(client.title[:]) == "unlock"
+}
+
+raise_client :: proc "contextless" (index: int) {
+	for pos in 0 ..< order_count {
+		if order[pos] == index {
+			_ = raise(pos)
+			return
+		}
+	}
+}
+
 // unlock_window_active reports whether the modal unlock Login Manager window
 // is currently open and visible.
 unlock_window_active :: proc "contextless" () -> bool {
 	for position in 0 ..< order_count {
 		client := &clients[order[position]]
-		if window_shown(client) && system.name_of(client.title[:]) == "unlock" {
+		if window_shown(client) && is_unlock_client(client) {
 			return true
 		}
 	}
@@ -2758,10 +2770,8 @@ bar_mark_build :: proc "contextless" () {
 // draws it once at its start, on resize, and again at each change of appearance.
 background_build :: proc "contextless" () {
 	background_appearance = graphics.appearance
-	if !wallpaper_custom {
-		wallpaper_state = wallpaper_default_state(graphics.appearance == .Light)
-	}
-	wallpaper_render(&background, &wallpaper_state)
+	state := wallpaper_default_state(graphics.appearance == .Light)
+	wallpaper_render(&background, &state)
 }
 
 // screen_draw_part draws the records first ..< first + count of a table
@@ -2855,7 +2865,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		if !window_shown(client) {
 			continue
 		}
-		is_unlock := system.name_of(client.title[:]) == "unlock"
+		is_unlock := is_unlock_client(client)
 		if unlock_active && !is_unlock {
 			continue
 		}
@@ -2867,30 +2877,16 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		// Clamp logical content fill to the screen work area in i3 mode (and
 		// always to the screen bounds) so no window ever spills outside its
 		// tile or over the bottom i3bar.
-		fill_left := content_x
-		fill_top := content_y
-		fill_right := content_x + content_w
-		fill_bottom := content_y + content_h
-		if tiling_session_is_i3() && !is_unlock {
-			work := tiling_i3_work_rect(desktop_width, desktop_height)
-			fill_left = max(fill_left, work.x)
-			fill_top = max(fill_top, work.y)
-			fill_right = min(fill_right, work.x + work.width)
-			fill_bottom = min(fill_bottom, work.y + work.height)
-		} else {
-			fill_left = max(fill_left, 0)
-			fill_top = max(fill_top, 0)
-			fill_right = min(fill_right, desktop_width)
-			fill_bottom = min(fill_bottom, desktop_height)
-		}
+		bounds := (tiling_session_is_i3() && !is_unlock) ? tiling_i3_work_rect(desktop_width, desktop_height) : Tiling_Rect{0, 0, desktop_width, desktop_height}
+		fill := tiling_rect_clamp_to_work({content_x, content_y, content_w, content_h}, bounds)
 
 		first := table.record_count
 		outer := screen_rectangle_of(win_x, win_y, content_w + 2 * border, content_h + title_h + border)
 		// Always fill the window's content box with the dark background color
 		// before blitting client.surface so resizing or smaller surfaces never
 		// leave visual garbage or transparent holes.
-		if fill_right > fill_left && fill_bottom > fill_top {
-			interface.draw_rectangle(table, fill_left, fill_top, fill_right - fill_left, fill_bottom - fill_top, graphics.colors.background)
+		if fill.width > 0 && fill.height > 0 {
+			interface.draw_rectangle(table, fill.x, fill.y, fill.width, fill.height, graphics.colors.background)
 		}
 		if client.decoration != .Client {
 			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive)

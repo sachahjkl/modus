@@ -784,7 +784,7 @@ palette_act_names_take :: proc "contextless" (client: ^Client, record: ring.Reco
 		return
 	}
 	client.act_names = set
-	if ok && system.name_of(client.title[:]) == "unlock" {
+	if ok && is_unlock_client(client) {
 		for i in 0 ..< set.count {
 			switch set.hashes[i] {
 			case UNLOCK_SESSION_FLOATING_HASH:

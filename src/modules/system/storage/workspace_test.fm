@@ -32,7 +32,6 @@ Mem_Object :: struct {
 @(private = "file")
 Mem_Store :: struct {
 	objects: [MEM_STORE_OBJECT_CAPACITY]Mem_Object,
-	count:   int,
 	writes:  int,
 }
 
@@ -45,7 +44,6 @@ mem_store_reset :: proc(store: ^Mem_Store) {
 		store.objects[i].used = false
 		store.objects[i].length = 0
 	}
-	store.count = 0
 	store.writes = 0
 }
 
@@ -95,7 +93,6 @@ mem_write_object :: proc "contextless" (backend: ^Workspace_Snapshot_Backend, ha
 			store.objects[i].hash = hash
 			store.objects[i].length = len(data)
 			copy(store.objects[i].data[:len(data)], data)
-			store.count += 1
 			store.writes += 1
 			return true
 		}

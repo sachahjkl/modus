@@ -86,10 +86,27 @@ test_workspace_path_validation_and_split :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+test_dir_entry_name_clamping :: proc(t: ^testing.T) {
+	testing.expect_value(t, dir_entry_name(nil), "")
+
+	entry: Dir_Entry
+	entry.name_length = -5
+	testing.expect_value(t, dir_entry_name(&entry), "")
+
+	copy(entry.name[:], transmute([]u8)string("main.fm"))
+	entry.name_length = 7
+	testing.expect_value(t, dir_entry_name(&entry), "main.fm")
+
+	entry.name_length = ENTRY_NAME_CAPACITY + 42
+	testing.expect_value(t, len(dir_entry_name(&entry)), ENTRY_NAME_CAPACITY)
+}
+
 run_storage_workspace_test :: proc() -> int {
 	state: testing.T
 	test_enum_word_borders(&state)
 	test_workspace_name_validation(&state)
 	test_workspace_path_validation_and_split(&state)
+	test_dir_entry_name_clamping(&state)
 	return state.failed
 }

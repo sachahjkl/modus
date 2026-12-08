@@ -1362,12 +1362,7 @@ desktop_window_workspace_move_index :: proc "contextless" (index: int, ws: int) 
 		layout_commands_apply(&cmds)
 	} else {
 		_ = desktop_workspace_show_index(ws)
-		for position in 0 ..< order_count {
-			if order[position] == index {
-				_ = raise(position)
-				break
-			}
-		}
+		raise_client(index)
 	}
 	return true
 }

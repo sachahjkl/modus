@@ -95,7 +95,7 @@ interior_screen_box :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
 	clip_top := 0
 	clip_right := screen.width
 	clip_bottom := screen.height
-	if tiling_session_is_i3() && system.name_of(client.title[:]) != "unlock" {
+	if tiling_session_is_i3() && !is_unlock_client(client) {
 		work := tiling_i3_work_rect(desktop_width, desktop_height)
 		clip_left = max(0, screen_pixel_of(work.x))
 		clip_top = max(0, screen_pixel_of(work.y))
