@@ -46,7 +46,6 @@ STRICT_SYSTEM_MODULES := [?]string {
 	"pages",
 	"serial_terminal",
 	"sound",
-	"terminal",
 	"tpm",
 	"unlock",
 	"usb_hid",
@@ -87,6 +86,7 @@ ELASTIC_SYSTEM_MODULES := [?]string {
 	"settings",
 	"start_policy",
 	"storage",
+	"terminal",
 	"wiring",
 }
 
