@@ -13,7 +13,7 @@ The Modus Linuxulator runs unmodified user-space x86-64 Linux ELF64 binaries dir
 - **Make illegal states unrepresentable.** Every open file descriptor is a closed tagged union (`Fd_Slot`) where each variant holds only the fields valid for that descriptor kind. A closed slot holds no path, offset, or pipe index; a pipe read end cannot be written; a standard stream holds no seek offset.
 - **Closed ABI borders.** Every Linux syscall number, seek `whence`, `arch_prctl` code, and `clock_gettime` clock identifier crosses an explicit `*_of_word` border into a closed enum. Unknown syscall numbers return `-ENOSYS` without reaching any handler.
 - **Capability confinement.** Every Linux path resolves relative to the process's workspace root. Traversal segments (`..`) clamp at the root and never escape outside the workspace.
-- **Exact Linux x86-64 ABI layouts.** `Linux_Stat` matches the 144-byte x86-64 `struct stat` layout, `Linux_Utsname` matches the 325-byte `struct utsname` layout, and `sysv_stack_build` aligns `%rsp` to 16 bytes at `_start`.
+- **Exact Linux x86-64 ABI layouts.** `Linux_Stat` (144 bytes), `Linux_Utsname` (325 bytes), `Linux_Dirent64` header (19 bytes), `Linux_Pollfd` (8 bytes), `Linux_Rlimit` (16 bytes), `Linux_Sigaction` (32 bytes), `Linux_Timeval` (16 bytes), `Linux_Epoll_Event` (12 bytes packed), `Linux_Statfs` (120 bytes), and `Linux_Sysinfo` (112 bytes) match the x86-64 Linux kernel ABI with compile-time `#assert(size_of(...) == ...)` checks, and `sysv_stack_build` aligns `%rsp` to 16 bytes at `_start`.
 
 ## Chosen form
 
@@ -26,11 +26,12 @@ The Modus Linuxulator runs unmodified user-space x86-64 Linux ELF64 binaries dir
   - For each `PT_LOAD` segment, it enforces overflow-safe file and virtual address bounds, canonical user-space addresses, `p_filesz <= p_memsz`, power-of-two `p_align` with `p_vaddr % p_align == p_offset % p_align`, and non-overlapping 4 KiB page ranges across all loaded segments.
   - It parses optional `PT_INTERP`, `PT_TLS`, and `PT_PHDR` headers and verifies that `e_entry` lies inside an executable (`PF_X`) `PT_LOAD` segment.
   - `elf64_load_into_memory` maps each `PT_LOAD` segment through an orthogonal `Elf64_Memory_Ops` callback interface, copies `p_filesz` bytes, and zeroes the remaining `p_memsz - p_filesz` BSS tail and page padding.
-  - `sysv_stack_build` writes `AT_RANDOM` bytes, `envp` strings, `argv` strings, `argc`, pointer arrays, and the auxiliary vector (`AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ = 4096`, `AT_ENTRY`, `AT_RANDOM`, `AT_NULL`) with 16-byte `%rsp` alignment.
+  - `elf64_load_with_interpreter` loads a main `ET_EXEC`/`ET_DYN` image and, when `PT_INTERP` is present, validates non-overlapping page ranges across both images, loads the interpreter at `interp_base`, and returns `Elf64_Load_With_Interp_Result` with the interpreter's entry RIP as `initial_pc`, the main entry for `AT_ENTRY`, and `interp_base` for `AT_BASE`.
+  - `sysv_stack_build` writes `AT_RANDOM` bytes, `AT_EXECFN`, `envp` strings, `argv` strings, `argc`, pointer arrays, and the full auxiliary vector (`AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ = 4096`, `AT_BASE`, `AT_ENTRY`, `AT_UID`, `AT_EUID`, `AT_GID`, `AT_EGID`, `AT_CLKTCK = 100`, `AT_SECURE = 0`, `AT_RANDOM`, `AT_EXECFN`, `AT_NULL`) with 16-byte `%rsp` alignment.
 - **`syscall_abi.fm`**:
-  - `Linux_Syscall :: enum u64` and `linux_syscall_of_word` for the supported x86-64 Linux syscall table.
-  - `Linux_Errno :: enum i64` with typed negative Linux error codes.
-  - `Linux_Utsname` (`#assert(size_of(Linux_Utsname) == 325)`), `Linux_Stat` (`#assert(size_of(Linux_Stat) == 144)`), `Linux_Iovec`, and `Linux_Timespec`.
+  - `Linux_Syscall :: enum u64` and `linux_syscall_of_word` covering the real-world Linux x86-64 CLI/musl/C syscall surface (file I/O, `*at` directory ops, `stat`/`statfs`/`statx`, `getdents64`, `poll`/`ppoll`/`epoll_*`, `mmap`/`mremap`/`madvise`/`brk`, signals, sockets, `clone`/`fork`/`vfork`/`execve`/`wait4`, `fcntl`, `futex`, `prctl`/`arch_prctl`, `prlimit64`/`sysinfo`, clocks, and `getrandom`).
+  - `Linux_Errno :: enum i64` with typed negative Linux error codes, plus x86-64 ABI flag constants (`O_*`, `F_*`, `FD_CLOEXEC`, `AT_*`, `MAP_*`, `PROT_*`, `MREMAP_*`, `POLL*`, `EPOLL_*`, `FUTEX_*`, `CLONE_*`, `SIG_*`, `SA_*`, `RLIMIT_*`, `DT_*`, `S_IF*`).
+  - Exact x86-64 ABI structs with `#assert(size_of(...) == ...)`: `Linux_Utsname` (325), `Linux_Stat` (144), `Linux_Iovec` (16), `Linux_Timespec` (16), `Linux_Timeval` (16), `Linux_Dirent64` (19), `Linux_Pollfd` (8), `Linux_Rlimit` (16), `Linux_Sigaction` (32), `Linux_Epoll_Event` (12), `Linux_Statfs` (120), and `Linux_Sysinfo` (112).
 
 ### Linuxulator module (`src/modules/system/linuxulator/`)
 
@@ -58,8 +59,10 @@ The Modus Linuxulator runs unmodified user-space x86-64 Linux ELF64 binaries dir
 - **ELF `p_align` edge cases.** The ELF specification allows `p_align` of `0` or `1` to mean no alignment constraint. Any value greater than `1` must be a power of two and must satisfy `p_vaddr % p_align == p_offset % p_align`.
 - **Overlapping segments at page granularity.** Two `PT_LOAD` segments whose raw `[vaddr, vaddr + memsz)` ranges are disjoint can still share a 4 KiB page. Overlap detection therefore compares page-aligned `[page_start, page_end)` intervals.
 - **Linux `brk` failure semantics.** On Linux, an invalid or out-of-range `brk(addr)` does not return a negative errno; it returns the unchanged current program break.
+- **x86-64 `struct epoll_event` packing.** On x86-64 only, `struct epoll_event` is `#packed` (12 bytes: `u32 events` at offset 0, `u64 data` at offset 4) rather than 16-byte aligned. `#assert(size_of(Linux_Epoll_Event) == 12)` enforces this layout.
+- **Interpreter (`PT_INTERP`) non-overlap and `AT_BASE`.** When loading a dynamic executable with an interpreter, both images share one address space. `elf64_load_with_interpreter` checks cross-image 4 KiB page-range disjointness before mapping either image, passes the interpreter's load bias as `AT_BASE`, keeps the main binary's entry in `AT_ENTRY`, and starts execution at the interpreter's entry RIP.
 - **System V `_start` stack alignment.** Linux enters `_start` with `%rsp` aligned to 16 bytes pointing directly at `argc` (not offset by 8 as after a `call` instruction). `sysv_stack_build` aligns the final `%rsp` to 16 bytes before writing `argc`.
 
 ## State
 
-Built: freestanding contract `modus:contract/linux_elf` (`elf64.fm`, `syscall_abi.fm`, `linux_elf_test.fm`) and system module `src/modules/system/linuxulator/` (`module.lex`, `fd_table.fm`, `runtime.fm`, `main.fm`, `linuxulator_test.fm`), including an end-to-end test that executes a static x86-64 Linux ELF64 binary through `software_machine` and verifies `uname`, workspace file creation, `stdout` output, and `exit_group`. Dynamic linker (`PT_INTERP`) loading, multi-process `fork`/`clone`/`execve`, signals, and `futex` are left for later steps.
+Built: freestanding contract `modus:contract/linux_elf` (`elf64.fm`, `syscall_abi.fm`, `linux_elf_test.fm`) with full `PT_INTERP` dual-image loading, complete System V auxiliary vector, 107-syscall x86-64 ABI table, and exact kernel ABI structs; and system module `src/modules/system/linuxulator/` (`module.lex`, `fd_table.fm`, `runtime.fm`, `main.fm`, `linuxulator_test.fm`).

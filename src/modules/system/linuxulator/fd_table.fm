@@ -1,9 +1,10 @@
-// Bounded file descriptor table and pipe pool for Modus Linuxulator
-// (src/md/features/linuxulator.md).
+// Bounded file descriptor table, pipe pool, epoll pool, and socket pool for
+// Modus Linuxulator (src/md/features/linuxulator.md).
 //
 // `Fd_Slot` is a `#no_nil` tagged union so illegal descriptor states are
 // unrepresentable: a closed slot carries no path or offset, a pipe read end
-// cannot be written, and standard streams carry no seek offset.
+// cannot be written, a directory cursor is distinct from a regular file, and
+// epoll/socket descriptors carry bounded pool indices.
 #module linuxulator
 
 #import "modus:contract/linux_elf"
@@ -14,6 +15,14 @@ FD_TABLE_CAPACITY :: 64
 PIPE_POOL_CAPACITY :: 16
 // Format property: POSIX PIPE_BUF atomic write buffer size.
 PIPE_BUFFER_CAPACITY :: 4096
+// Plan value: bounded epoll instances per Linuxulator process.
+EPOLL_POOL_CAPACITY :: 8
+// Plan value: bounded watched descriptors per epoll instance.
+EPOLL_MAX_INTERESTS :: 32
+// Plan value: bounded sockets per Linuxulator process.
+SOCKET_POOL_CAPACITY :: 8
+// Plan value: loopback receive buffer size per socket.
+SOCKET_BUFFER_CAPACITY :: 4096
 // Plan value: bounded canonical Linux path length inside a workspace.
 MAX_PATH_BYTES :: 256
 
@@ -34,7 +43,12 @@ Fd_Workspace_File :: struct {
 	offset:      u64,
 	access:      Fd_Access_Mode,
 	append:      bool,
-	is_dir:      bool,
+}
+
+Fd_Workspace_Dir :: struct {
+	path:         [MAX_PATH_BYTES]u8,
+	path_length:  u16,
+	entry_cursor: u32,
 }
 
 Fd_Pipe_Read :: struct {
@@ -45,18 +59,31 @@ Fd_Pipe_Write :: struct {
 	pipe_index: u16,
 }
 
+Fd_Epoll :: struct {
+	epoll_index: u16,
+}
+
+Fd_Socket :: struct {
+	socket_index: u16,
+}
+
 Fd_Slot :: union #no_nil {
 	Fd_Closed,
 	Fd_Std_In,
 	Fd_Std_Out,
 	Fd_Std_Err,
 	Fd_Workspace_File,
+	Fd_Workspace_Dir,
 	Fd_Pipe_Read,
 	Fd_Pipe_Write,
+	Fd_Epoll,
+	Fd_Socket,
 }
 
 Fd_Table :: struct {
-	slots: [FD_TABLE_CAPACITY]Fd_Slot,
+	slots:    [FD_TABLE_CAPACITY]Fd_Slot,
+	cloexec:  [FD_TABLE_CAPACITY]bool,
+	nonblock: [FD_TABLE_CAPACITY]bool,
 }
 
 Pipe_Buffer :: struct {
@@ -73,9 +100,52 @@ Pipe_Pool :: struct {
 	pipes: [PIPE_POOL_CAPACITY]Pipe_Buffer,
 }
 
+Epoll_Interest :: struct {
+	in_use: bool,
+	fd:     i32,
+	events: u32,
+	data:   u64,
+}
+
+Epoll_Instance :: struct {
+	in_use:    bool,
+	refcount:  u16,
+	interests: [EPOLL_MAX_INTERESTS]Epoll_Interest,
+}
+
+Epoll_Pool :: struct {
+	instances: [EPOLL_POOL_CAPACITY]Epoll_Instance,
+}
+
+Socket_Slot :: struct {
+	in_use:      bool,
+	refcount:    u16,
+	domain:      u32,
+	sock_type:   u32,
+	protocol:    u32,
+	bound:       bool,
+	listening:   bool,
+	connected:   bool,
+	shutdown_rd: bool,
+	shutdown_wr: bool,
+	peer_index:  i16,
+	bound_addr:  [128]u8,
+	bound_len:   u16,
+	rx_read_i:   u32,
+	rx_write_i:  u32,
+	rx_count:    u32,
+	rx_data:     [SOCKET_BUFFER_CAPACITY]u8,
+}
+
+Socket_Pool :: struct {
+	sockets: [SOCKET_POOL_CAPACITY]Socket_Slot,
+}
+
 fd_table_init :: proc "contextless" (table: ^Fd_Table) {
 	for i in 0 ..< FD_TABLE_CAPACITY {
 		table.slots[i] = Fd_Closed{}
+		table.cloexec[i] = false
+		table.nonblock[i] = false
 	}
 	table.slots[0] = Fd_Std_In{}
 	table.slots[1] = Fd_Std_Out{}
@@ -88,24 +158,58 @@ pipe_pool_init :: proc "contextless" (pool: ^Pipe_Pool) {
 	}
 }
 
+epoll_pool_init :: proc "contextless" (pool: ^Epoll_Pool) {
+	for i in 0 ..< EPOLL_POOL_CAPACITY {
+		pool.instances[i] = {}
+	}
+}
+
+socket_pool_init :: proc "contextless" (pool: ^Socket_Pool) {
+	for i in 0 ..< SOCKET_POOL_CAPACITY {
+		pool.sockets[i] = {}
+	}
+}
+
 fd_is_closed :: proc "contextless" (slot: Fd_Slot) -> bool {
 	switch _ in slot {
 	case Fd_Closed:
 		return true
-	case Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Pipe_Read, Fd_Pipe_Write:
+	case Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Workspace_Dir,
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
 		return false
 	}
 	return true
 }
 
-fd_alloc :: proc "contextless" (table: ^Fd_Table, slot: Fd_Slot) -> (fd: i64, ok: bool) {
-	for i in 0 ..< FD_TABLE_CAPACITY {
+fd_alloc_from :: proc "contextless" (
+	table: ^Fd_Table,
+	min_fd: int,
+	slot: Fd_Slot,
+	cloexec: bool = false,
+	nonblock: bool = false,
+) -> (fd: i64, ok: bool) {
+	start := min_fd
+	if start < 0 {
+		start = 0
+	}
+	for i := start; i < FD_TABLE_CAPACITY; i += 1 {
 		if fd_is_closed(table.slots[i]) {
 			table.slots[i] = slot
+			table.cloexec[i] = cloexec
+			table.nonblock[i] = nonblock
 			return i64(i), true
 		}
 	}
 	return -1, false
+}
+
+fd_alloc :: proc "contextless" (
+	table: ^Fd_Table,
+	slot: Fd_Slot,
+	cloexec: bool = false,
+	nonblock: bool = false,
+) -> (fd: i64, ok: bool) {
+	return fd_alloc_from(table, 0, slot, cloexec, nonblock)
 }
 
 fd_get :: proc "contextless" (table: ^Fd_Table, fd: i64) -> (slot: ^Fd_Slot, ok: bool) {
@@ -119,26 +223,44 @@ fd_get :: proc "contextless" (table: ^Fd_Table, fd: i64) -> (slot: ^Fd_Slot, ok:
 }
 
 @(private = "file")
-pipe_retain_slot :: proc "contextless" (pool: ^Pipe_Pool, slot: Fd_Slot) {
+fd_retain_resources :: proc "contextless" (
+	pipes: ^Pipe_Pool,
+	epolls: ^Epoll_Pool,
+	sockets: ^Socket_Pool,
+	slot: Fd_Slot,
+) {
 	switch s in slot {
 	case Fd_Pipe_Read:
-		if int(s.pipe_index) < PIPE_POOL_CAPACITY {
-			pool.pipes[int(s.pipe_index)].readers += 1
+		if pipes != nil && int(s.pipe_index) < PIPE_POOL_CAPACITY {
+			pipes.pipes[int(s.pipe_index)].readers += 1
 		}
 	case Fd_Pipe_Write:
-		if int(s.pipe_index) < PIPE_POOL_CAPACITY {
-			pool.pipes[int(s.pipe_index)].writers += 1
+		if pipes != nil && int(s.pipe_index) < PIPE_POOL_CAPACITY {
+			pipes.pipes[int(s.pipe_index)].writers += 1
 		}
-	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File:
+	case Fd_Epoll:
+		if epolls != nil && int(s.epoll_index) < EPOLL_POOL_CAPACITY {
+			epolls.instances[int(s.epoll_index)].refcount += 1
+		}
+	case Fd_Socket:
+		if sockets != nil && int(s.socket_index) < SOCKET_POOL_CAPACITY {
+			sockets.sockets[int(s.socket_index)].refcount += 1
+		}
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Workspace_Dir:
 	}
 }
 
 @(private = "file")
-pipe_release_slot :: proc "contextless" (pool: ^Pipe_Pool, slot: Fd_Slot) {
+fd_release_resources :: proc "contextless" (
+	pipes: ^Pipe_Pool,
+	epolls: ^Epoll_Pool,
+	sockets: ^Socket_Pool,
+	slot: Fd_Slot,
+) {
 	switch s in slot {
 	case Fd_Pipe_Read:
-		if int(s.pipe_index) < PIPE_POOL_CAPACITY {
-			p := &pool.pipes[int(s.pipe_index)]
+		if pipes != nil && int(s.pipe_index) < PIPE_POOL_CAPACITY {
+			p := &pipes.pipes[int(s.pipe_index)]
 			if p.readers > 0 {
 				p.readers -= 1
 			}
@@ -147,8 +269,8 @@ pipe_release_slot :: proc "contextless" (pool: ^Pipe_Pool, slot: Fd_Slot) {
 			}
 		}
 	case Fd_Pipe_Write:
-		if int(s.pipe_index) < PIPE_POOL_CAPACITY {
-			p := &pool.pipes[int(s.pipe_index)]
+		if pipes != nil && int(s.pipe_index) < PIPE_POOL_CAPACITY {
+			p := &pipes.pipes[int(s.pipe_index)]
 			if p.writers > 0 {
 				p.writers -= 1
 			}
@@ -156,11 +278,37 @@ pipe_release_slot :: proc "contextless" (pool: ^Pipe_Pool, slot: Fd_Slot) {
 				p^ = {}
 			}
 		}
-	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File:
+	case Fd_Epoll:
+		if epolls != nil && int(s.epoll_index) < EPOLL_POOL_CAPACITY {
+			ep := &epolls.instances[int(s.epoll_index)]
+			if ep.refcount > 0 {
+				ep.refcount -= 1
+			}
+			if ep.refcount == 0 {
+				ep^ = {}
+			}
+		}
+	case Fd_Socket:
+		if sockets != nil && int(s.socket_index) < SOCKET_POOL_CAPACITY {
+			sk := &sockets.sockets[int(s.socket_index)]
+			if sk.refcount > 0 {
+				sk.refcount -= 1
+			}
+			if sk.refcount == 0 {
+				sk^ = {}
+			}
+		}
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Workspace_Dir:
 	}
 }
 
-fd_close :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, fd: i64) -> bool {
+fd_close_full :: proc "contextless" (
+	table: ^Fd_Table,
+	pipes: ^Pipe_Pool,
+	epolls: ^Epoll_Pool,
+	sockets: ^Socket_Pool,
+	fd: i64,
+) -> bool {
 	if fd < 0 || fd >= FD_TABLE_CAPACITY {
 		return false
 	}
@@ -168,26 +316,67 @@ fd_close :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, fd: i64) -> 
 	if fd_is_closed(slot) {
 		return false
 	}
-	pipe_release_slot(pool, slot)
+	fd_release_resources(pipes, epolls, sockets, slot)
 	table.slots[int(fd)] = Fd_Closed{}
+	table.cloexec[int(fd)] = false
+	table.nonblock[int(fd)] = false
 	return true
 }
 
-fd_dup :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, old_fd: i64) -> i64 {
+fd_close :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, fd: i64) -> bool {
+	return fd_close_full(table, pool, nil, nil, fd)
+}
+
+fd_close_cloexec :: proc "contextless" (
+	table: ^Fd_Table,
+	pipes: ^Pipe_Pool,
+	epolls: ^Epoll_Pool,
+	sockets: ^Socket_Pool,
+) {
+	for i in 0 ..< FD_TABLE_CAPACITY {
+		if !fd_is_closed(table.slots[i]) && table.cloexec[i] {
+			_ = fd_close_full(table, pipes, epolls, sockets, i64(i))
+		}
+	}
+}
+
+fd_dup_full :: proc "contextless" (
+	table: ^Fd_Table,
+	pipes: ^Pipe_Pool,
+	epolls: ^Epoll_Pool,
+	sockets: ^Socket_Pool,
+	old_fd: i64,
+	min_fd: int = 0,
+	cloexec: bool = false,
+) -> i64 {
 	src, ok := fd_get(table, old_fd)
 	if !ok {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	copied := src^
-	new_fd, alloc_ok := fd_alloc(table, copied)
+	nb := table.nonblock[int(old_fd)]
+	new_fd, alloc_ok := fd_alloc_from(table, min_fd, copied, cloexec, nb)
 	if !alloc_ok {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
-	pipe_retain_slot(pool, copied)
+	fd_retain_resources(pipes, epolls, sockets, copied)
 	return new_fd
 }
 
-fd_dup2 :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, old_fd: i64, new_fd: i64) -> i64 {
+fd_dup :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, old_fd: i64) -> i64 {
+	return fd_dup_full(table, pool, nil, nil, old_fd, 0, false)
+}
+
+fd_dup3_full :: proc "contextless" (
+	table: ^Fd_Table,
+	pipes: ^Pipe_Pool,
+	epolls: ^Epoll_Pool,
+	sockets: ^Socket_Pool,
+	old_fd: i64,
+	new_fd: i64,
+	cloexec: bool,
+	allow_same: bool,
+) -> i64 {
 	src, ok := fd_get(table, old_fd)
 	if !ok {
 		return i64(linux_elf.Linux_Errno.EBADF)
@@ -196,15 +385,25 @@ fd_dup2 :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, old_fd: i64, 
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	if old_fd == new_fd {
+		if !allow_same {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
 		return new_fd
 	}
 	copied := src^
+	nb := table.nonblock[int(old_fd)]
 	if !fd_is_closed(table.slots[int(new_fd)]) {
-		fd_close(table, pool, new_fd)
+		_ = fd_close_full(table, pipes, epolls, sockets, new_fd)
 	}
 	table.slots[int(new_fd)] = copied
-	pipe_retain_slot(pool, copied)
+	table.cloexec[int(new_fd)] = cloexec
+	table.nonblock[int(new_fd)] = nb
+	fd_retain_resources(pipes, epolls, sockets, copied)
 	return new_fd
+}
+
+fd_dup2 :: proc "contextless" (table: ^Fd_Table, pool: ^Pipe_Pool, old_fd: i64, new_fd: i64) -> i64 {
+	return fd_dup3_full(table, pool, nil, nil, old_fd, new_fd, false, true)
 }
 
 pipe_alloc :: proc "contextless" (pool: ^Pipe_Pool) -> (index: u16, ok: bool) {
@@ -259,6 +458,80 @@ pipe_read_bytes :: proc "contextless" (pool: ^Pipe_Pool, index: u16, out: []u8) 
 	return n
 }
 
+epoll_alloc :: proc "contextless" (pool: ^Epoll_Pool) -> (index: u16, ok: bool) {
+	for i in 0 ..< EPOLL_POOL_CAPACITY {
+		if !pool.instances[i].in_use {
+			pool.instances[i] = Epoll_Instance{
+				in_use   = true,
+				refcount = 1,
+			}
+			return u16(i), true
+		}
+	}
+	return 0, false
+}
+
+socket_alloc :: proc "contextless" (
+	pool: ^Socket_Pool,
+	domain: u32,
+	sock_type: u32,
+	protocol: u32,
+) -> (index: u16, ok: bool) {
+	for i in 0 ..< SOCKET_POOL_CAPACITY {
+		if !pool.sockets[i].in_use {
+			pool.sockets[i] = Socket_Slot{
+				in_use     = true,
+				refcount   = 1,
+				domain     = domain,
+				sock_type  = sock_type,
+				protocol   = protocol,
+				peer_index = -1,
+			}
+			return u16(i), true
+		}
+	}
+	return 0, false
+}
+
+socket_write_rx :: proc "contextless" (pool: ^Socket_Pool, index: u16, data: []u8) -> int {
+	if int(index) >= SOCKET_POOL_CAPACITY || !pool.sockets[int(index)].in_use {
+		return 0
+	}
+	sk := &pool.sockets[int(index)]
+	room := SOCKET_BUFFER_CAPACITY - int(sk.rx_count)
+	n := len(data)
+	if n > room {
+		n = room
+	}
+	for i in 0 ..< n {
+		sk.rx_data[int(sk.rx_write_i)] = data[i]
+		sk.rx_write_i = (sk.rx_write_i + 1) % SOCKET_BUFFER_CAPACITY
+	}
+	sk.rx_count += u32(n)
+	return n
+}
+
+socket_read_rx :: proc "contextless" (pool: ^Socket_Pool, index: u16, out: []u8) -> int {
+	if int(index) >= SOCKET_POOL_CAPACITY || !pool.sockets[int(index)].in_use {
+		return 0
+	}
+	sk := &pool.sockets[int(index)]
+	n := len(out)
+	if n > int(sk.rx_count) {
+		n = int(sk.rx_count)
+	}
+	for i in 0 ..< n {
+		out[i] = sk.rx_data[int(sk.rx_read_i)]
+		sk.rx_read_i = (sk.rx_read_i + 1) % SOCKET_BUFFER_CAPACITY
+	}
+	sk.rx_count -= u32(n)
+	return n
+}
+
 fd_workspace_path :: proc "contextless" (file: ^Fd_Workspace_File) -> string {
 	return string(file.path[:file.path_length])
+}
+
+fd_workspace_dir_path :: proc "contextless" (dir: ^Fd_Workspace_Dir) -> string {
+	return string(dir.path[:dir.path_length])
 }

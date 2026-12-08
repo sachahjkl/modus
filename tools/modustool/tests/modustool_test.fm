@@ -6,7 +6,8 @@
 // `formula:threads` parallel worker scheduling, and hex0/Lex-cache bootstrap helpers.
 #module modustool_test
 
-#collection modus "../../../src/library/modus"
+#collection modus  "../../../src/library/modus"
+#collection sysmod "../../../src/modules/system"
 
 #import "../commands"
 #import "modus:contract/gpt_disk"

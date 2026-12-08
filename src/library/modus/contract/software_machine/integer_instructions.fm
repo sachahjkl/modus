@@ -4,6 +4,8 @@
 // processor_step gives back the registers and flags of a faulted one.
 #module software_machine
 
+#import "base:intrinsics"
+
 // The operation of bt, bts, btr and btc on the bit that they test.
 Bit_Test_Operation :: enum u8 {
 	Test       = 0,
@@ -81,11 +83,7 @@ execute_bit_test :: proc "contextless" (
 
 @(private = "file")
 trailing_zero_count :: #force_inline proc "contextless" (value: u64) -> u64 {
-	count := u64(0)
-	for shifted := value; shifted != 0 && shifted & 1 == 0; shifted >>= 1 {
-		count += 1
-	}
-	return count
+	return intrinsics.count_trailing_zeros(value)
 }
 
 // execute_double_shift runs shld and shrd: the destination shifted, filled
@@ -146,6 +144,57 @@ integer_two_byte_step :: proc "contextless" (cpu: ^Processor_State, physical_mem
 		cpu.registers[int(General_Register.Rax)] = counter & 0xFFFF_FFFF
 		cpu.registers[int(General_Register.Rdx)] = counter >> 32
 		return integer_finish(cpu, cursor), true
+	case 0x38:
+		// Three-byte opcode map (0F 38 xx): MOVBE (F0 load, F1 store).
+		opcode3, o_op3 := fetch_u8(cpu, physical_memory, cursor)
+		if o_op3 != .Running {
+			return o_op3, true
+		}
+		if (opcode3 == 0xF0 || opcode3 == 0xF1) && !prefixes.has_rep && !prefixes.has_repne {
+			modrm, modrm_outcome := decode_modrm(cpu, physical_memory, cursor, prefixes)
+			if modrm_outcome != .Running {
+				return modrm_outcome, true
+			}
+			if modrm.is_register {
+				return integer_invalid(cpu, cursor), true
+			}
+			if opcode3 == 0xF0 {
+				val, read_outcome := read_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, width, prefixes.has_rex)
+				if read_outcome != .Running {
+					return read_outcome, true
+				}
+				swapped: u64
+				switch width {
+				case .Bits_16:
+					swapped = u64(intrinsics.byte_swap(u16(val)))
+				case .Bits_32:
+					swapped = u64(intrinsics.byte_swap(u32(val)))
+				case .Bits_64:
+					swapped = intrinsics.byte_swap(val)
+				case .Bits_8:
+					return integer_invalid(cpu, cursor), true
+				}
+				write_register(cpu, modrm.reg_index, width, prefixes.has_rex, swapped)
+				return integer_finish(cpu, cursor), true
+			}
+			val := read_register(cpu, modrm.reg_index, width, prefixes.has_rex)
+			swapped: u64
+			switch width {
+			case .Bits_16:
+				swapped = u64(intrinsics.byte_swap(u16(val)))
+			case .Bits_32:
+				swapped = u64(intrinsics.byte_swap(u32(val)))
+			case .Bits_64:
+				swapped = intrinsics.byte_swap(val)
+			case .Bits_8:
+				return integer_invalid(cpu, cursor), true
+			}
+			if write_outcome := write_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, width, prefixes.has_rex, swapped); write_outcome != .Running {
+				return write_outcome, true
+			}
+			return integer_finish(cpu, cursor), true
+		}
+		return integer_invalid(cpu, cursor), true
 	case 0xA2:
 		eax, ebx, ecx, edx := identification_read(u32(cpu.registers[int(General_Register.Rax)]), u32(cpu.registers[int(General_Register.Rcx)]))
 		cpu.registers[int(General_Register.Rax)] = u64(eax)
@@ -176,6 +225,28 @@ integer_two_byte_step :: proc "contextless" (cpu: ^Processor_State, physical_mem
 		}
 		operation, _ := enum_word_bit_test(selector - 4)
 		return execute_bit_test(cpu, physical_memory, cursor, prefixes, operation, modrm, u64(immediate), false), true
+	case 0xB8:
+		// POPCNT (F3 0F B8): count set bits in 16/32/64-bit r/m operand.
+		if !prefixes.has_rep {
+			return integer_invalid(cpu, cursor), true
+		}
+		modrm, modrm_outcome := decode_modrm(cpu, physical_memory, cursor, prefixes)
+		if modrm_outcome != .Running {
+			return modrm_outcome, true
+		}
+		source, read_outcome := read_rm_operand(cpu, physical_memory, cursor.start_rip, cursor.current_rip, modrm, width, prefixes.has_rex)
+		if read_outcome != .Running {
+			return read_outcome, true
+		}
+		masked := source & width_mask(width)
+		ones := intrinsics.count_ones(masked)
+		flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_SF | RFLAGS_AF | RFLAGS_PF | RFLAGS_ZF)
+		if masked == 0 {
+			flags |= RFLAGS_ZF
+		}
+		cpu.rflags = flags
+		write_register(cpu, modrm.reg_index, width, prefixes.has_rex, ones)
+		return integer_finish(cpu, cursor), true
 	case 0xBC, 0xBD:
 		// bsf and bsr. With F3 they are tzcnt and lzcnt, which the answer of
 		// cpuid does not name: a processor without them runs bsf and bsr.
@@ -192,13 +263,7 @@ integer_two_byte_step :: proc "contextless" (cpu: ^Processor_State, physical_mem
 			set_flag(cpu, RFLAGS_ZF, true)
 			return integer_finish(cpu, cursor), true
 		}
-		index := trailing_zero_count(source)
-		if opcode == 0xBD {
-			index = 63
-			for (source >> index) & 1 == 0 {
-				index -= 1
-			}
-		}
+		index := intrinsics.count_trailing_zeros(source) if opcode == 0xBC else (63 - intrinsics.count_leading_zeros(source))
 		set_flag(cpu, RFLAGS_ZF, false)
 		write_register(cpu, modrm.reg_index, width, prefixes.has_rex, index)
 		return integer_finish(cpu, cursor), true
@@ -251,19 +316,9 @@ integer_two_byte_step :: proc "contextless" (cpu: ^Processor_State, physical_mem
 		register := (opcode - 0xC8) | (u8(8) if prefixes.rex_b else 0)
 		switch width {
 		case .Bits_64:
-			value := cpu.registers[register]
-			swapped: u64
-			for index in uint(0) ..< 8 {
-				swapped |= ((value >> (8 * index)) & 0xFF) << (8 * (7 - index))
-			}
-			cpu.registers[register] = swapped
+			cpu.registers[register] = intrinsics.byte_swap(cpu.registers[register])
 		case .Bits_32:
-			value := cpu.registers[register] & 0xFFFF_FFFF
-			swapped: u64
-			for index in uint(0) ..< 4 {
-				swapped |= ((value >> (8 * index)) & 0xFF) << (8 * (3 - index))
-			}
-			cpu.registers[register] = swapped
+			cpu.registers[register] = u64(intrinsics.byte_swap(u32(cpu.registers[register])))
 		case .Bits_16, .Bits_8:
 			cpu.registers[register] &~= 0xFFFF
 		}

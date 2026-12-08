@@ -1,66 +1,177 @@
 // Typed Linux x86-64 syscall ABI contract (src/md/features/linuxulator.md).
 //
 // Defines closed explicit-value enums for supported x86-64 Linux syscall
-// numbers, negative errno values, and exact binary ABI structures (`utsname`,
-// `stat`, `iovec`, `timespec`). Freestanding and zero-heap.
+// numbers, negative errno values, flag constants, and exact binary ABI
+// structures (`utsname`, `stat`, `iovec`, `timespec`, `timeval`, `dirent64`,
+// `pollfd`, `rlimit`, `sigaction`, `epoll_event`, `statfs`, `sysinfo`).
+// Freestanding and zero-heap.
 #module linux_elf
 
 #import "modus:contract/enum_word"
 
 // Supported Linux x86-64 syscall numbers (ABI format property).
 Linux_Syscall :: enum u64 {
-	Read            = 0,
-	Write           = 1,
-	Close           = 3,
-	Fstat           = 5,
-	Lseek           = 8,
-	Mmap            = 9,
-	Mprotect        = 10,
-	Munmap          = 11,
-	Brk             = 12,
-	Ioctl           = 16,
-	Writev          = 20,
-	Pipe            = 22,
-	Dup             = 32,
-	Dup2            = 33,
-	Getpid          = 39,
-	Exit            = 60,
-	Uname           = 63,
-	Getcwd          = 79,
-	Chdir           = 80,
-	Arch_Prctl      = 158,
-	Set_Tid_Address = 218,
-	Clock_Gettime   = 228,
-	Exit_Group      = 231,
-	Openat          = 257,
-	Mkdirat         = 258,
-	Unlinkat        = 263,
-	Pipe2           = 293,
-	Getrandom       = 318,
+	Read              = 0,
+	Write             = 1,
+	Open              = 2,
+	Close             = 3,
+	Stat              = 4,
+	Fstat             = 5,
+	Lstat             = 6,
+	Poll              = 7,
+	Lseek             = 8,
+	Mmap              = 9,
+	Mprotect          = 10,
+	Munmap            = 11,
+	Brk               = 12,
+	Rt_Sigaction      = 13,
+	Rt_Sigprocmask    = 14,
+	Rt_Sigreturn      = 15,
+	Ioctl             = 16,
+	Pread64           = 17,
+	Pwrite64          = 18,
+	Readv             = 19,
+	Writev            = 20,
+	Access            = 21,
+	Pipe              = 22,
+	Sched_Yield       = 24,
+	Mremap            = 25,
+	Madvise           = 28,
+	Dup               = 32,
+	Dup2              = 33,
+	Nanosleep         = 35,
+	Getpid            = 39,
+	Socket            = 41,
+	Connect           = 42,
+	Accept            = 43,
+	Sendto            = 44,
+	Recvfrom          = 45,
+	Shutdown          = 48,
+	Bind              = 49,
+	Listen            = 50,
+	Getsockname       = 51,
+	Getpeername       = 52,
+	Setsockopt        = 54,
+	Getsockopt        = 55,
+	Clone             = 56,
+	Fork              = 57,
+	Vfork             = 58,
+	Execve            = 59,
+	Exit              = 60,
+	Wait4             = 61,
+	Kill              = 62,
+	Uname             = 63,
+	Fcntl             = 72,
+	Fsync             = 74,
+	Fdatasync         = 75,
+	Truncate          = 76,
+	Ftruncate         = 77,
+	Getcwd            = 79,
+	Chdir             = 80,
+	Fchdir            = 81,
+	Rename            = 82,
+	Mkdir             = 83,
+	Rmdir             = 84,
+	Unlink            = 87,
+	Readlink          = 89,
+	Chmod             = 90,
+	Fchmod            = 91,
+	Umask             = 95,
+	Gettimeofday      = 96,
+	Getrlimit         = 97,
+	Sysinfo           = 99,
+	Getuid            = 102,
+	Getgid            = 104,
+	Geteuid           = 107,
+	Getegid           = 108,
+	Getppid           = 110,
+	Statfs            = 137,
+	Fstatfs           = 138,
+	Prctl             = 157,
+	Arch_Prctl        = 158,
+	Gettid            = 186,
+	Futex             = 202,
+	Sched_Getaffinity = 204,
+	Getdents64        = 217,
+	Set_Tid_Address   = 218,
+	Clock_Gettime     = 228,
+	Clock_Getres      = 229,
+	Clock_Nanosleep   = 230,
+	Exit_Group        = 231,
+	Epoll_Wait        = 232,
+	Epoll_Ctl         = 233,
+	Tgkill            = 234,
+	Openat            = 257,
+	Mkdirat           = 258,
+	Newfstatat        = 262,
+	Unlinkat          = 263,
+	Renameat          = 264,
+	Readlinkat        = 267,
+	Faccessat         = 269,
+	Ppoll             = 271,
+	Set_Robust_List   = 273,
+	Epoll_Pwait       = 281,
+	Accept4           = 288,
+	Epoll_Create1     = 291,
+	Dup3              = 292,
+	Pipe2             = 293,
+	Prlimit64         = 302,
+	Renameat2         = 316,
+	Getrandom         = 318,
+	Statx             = 332,
 }
 
 // Negative Linux x86-64 errno return values (ABI format property).
 Linux_Errno :: enum i64 {
-	ENOENT       = -2,
-	EBADF        = -9,
-	EAGAIN       = -11,
-	ENOMEM       = -12,
-	EACCES       = -13,
-	EFAULT       = -14,
-	EEXIST       = -17,
-	ENOTDIR      = -20,
-	EISDIR       = -21,
-	EINVAL       = -22,
-	EMFILE       = -24,
-	ENOTTY       = -25,
-	ENOSPC       = -28,
-	ESPIPE       = -29,
-	EPIPE        = -32,
-	ERANGE       = -34,
-	ENAMETOOLONG = -36,
-	ENOSYS       = -38,
-	ENOTEMPTY    = -39,
+	EPERM         = -1,
+	ENOENT        = -2,
+	ESRCH         = -3,
+	EINTR         = -4,
+	EIO           = -5,
+	ENXIO         = -6,
+	E2BIG         = -7,
+	ENOEXEC       = -8,
+	EBADF         = -9,
+	ECHILD        = -10,
+	EAGAIN        = -11,
+	ENOMEM        = -12,
+	EACCES        = -13,
+	EFAULT        = -14,
+	EBUSY         = -16,
+	EEXIST        = -17,
+	EXDEV         = -18,
+	ENODEV        = -19,
+	ENOTDIR       = -20,
+	EISDIR        = -21,
+	EINVAL        = -22,
+	ENFILE        = -23,
+	EMFILE        = -24,
+	ENOTTY        = -25,
+	EFBIG         = -27,
+	ENOSPC        = -28,
+	ESPIPE        = -29,
+	EROFS         = -30,
+	EMLINK        = -31,
+	EPIPE         = -32,
+	EDOM          = -33,
+	ERANGE        = -34,
+	EDEADLK       = -35,
+	ENAMETOOLONG  = -36,
+	ENOLCK        = -37,
+	ENOSYS        = -38,
+	ENOTEMPTY     = -39,
+	ELOOP         = -40,
+	ENOTSOCK      = -88,
+	EOPNOTSUPP    = -95,
+	EAFNOSUPPORT  = -97,
+	EADDRINUSE    = -98,
+	EADDRNOTAVAIL = -99,
+	ENOTCONN      = -107,
+	ETIMEDOUT     = -110,
+	ECONNREFUSED  = -111,
 }
+
+EWOULDBLOCK :: Linux_Errno.EAGAIN
 
 // `lseek` whence modes (ABI format property).
 Seek_Whence :: enum u64 {
@@ -77,31 +188,55 @@ Arch_Prctl_Code :: enum u64 {
 	Get_Gs = 0x1004,
 }
 
-// `clock_gettime` clock identifiers (ABI format property).
+// `clock_gettime` / `clock_getres` clock identifiers (ABI format property).
 Clock_Id :: enum u64 {
 	Realtime         = 0,
 	Monotonic        = 1,
+	Process_Cputime  = 2,
+	Thread_Cputime   = 3,
 	Realtime_Coarse  = 5,
 	Monotonic_Coarse = 6,
 	Boottime         = 7,
 }
 
-// Directory file descriptor sentinel for `*at` syscalls (ABI format property).
+// Directory file descriptor sentinel and flags for `*at` syscalls (ABI format property).
 AT_FDCWD :: i64(-100)
+AT_SYMLINK_NOFOLLOW :: u64(0x100)
 AT_REMOVEDIR :: u64(0x200)
+AT_EACCESS :: u64(0x200)
+AT_SYMLINK_FOLLOW :: u64(0x400)
+AT_EMPTY_PATH :: u64(0x1000)
 
-// `openat` flag bits (Linux x86-64 ABI format property).
+// `open` / `openat` flag bits (Linux x86-64 ABI format property).
 O_ACCMODE :: u64(0o3)
 O_RDONLY :: u64(0o0)
 O_WRONLY :: u64(0o1)
 O_RDWR :: u64(0o2)
 O_CREAT :: u64(0o100)
 O_EXCL :: u64(0o200)
+O_NOCTTY :: u64(0o400)
 O_TRUNC :: u64(0o1000)
 O_APPEND :: u64(0o2000)
 O_NONBLOCK :: u64(0o4000)
+O_DSYNC :: u64(0o10000)
+O_DIRECT :: u64(0o40000)
+O_LARGEFILE :: u64(0o100000)
 O_DIRECTORY :: u64(0o200000)
+O_NOFOLLOW :: u64(0o400000)
+O_NOATIME :: u64(0o1000000)
 O_CLOEXEC :: u64(0o2000000)
+O_SYNC :: u64(0o4010000)
+O_PATH :: u64(0o10000000)
+O_TMPFILE :: u64(0o20200000)
+
+// `fcntl` commands and descriptor flags (Linux x86-64 ABI format property).
+F_DUPFD :: u64(0)
+F_GETFD :: u64(1)
+F_SETFD :: u64(2)
+F_GETFL :: u64(3)
+F_SETFL :: u64(4)
+F_DUPFD_CLOEXEC :: u64(1030)
+FD_CLOEXEC :: u64(1)
 
 // `mmap` / `mprotect` protection bits (Linux x86-64 ABI format property).
 PROT_NONE :: u64(0x0)
@@ -109,11 +244,119 @@ PROT_READ :: u64(0x1)
 PROT_WRITE :: u64(0x2)
 PROT_EXEC :: u64(0x4)
 
-// `mmap` mapping flag bits (Linux x86-64 ABI format property).
+// `mmap` / `mremap` mapping flag bits (Linux x86-64 ABI format property).
 MAP_SHARED :: u64(0x01)
 MAP_PRIVATE :: u64(0x02)
 MAP_FIXED :: u64(0x10)
 MAP_ANONYMOUS :: u64(0x20)
+MAP_GROWSDOWN :: u64(0x0100)
+MAP_DENYWRITE :: u64(0x0800)
+MAP_NORESERVE :: u64(0x4000)
+MAP_POPULATE :: u64(0x8000)
+MAP_STACK :: u64(0x20000)
+MAP_FIXED_NOREPLACE :: u64(0x100000)
+MREMAP_MAYMOVE :: u64(1)
+MREMAP_FIXED :: u64(2)
+
+// `poll` / `ppoll` event flags (Linux x86-64 ABI format property).
+POLLIN :: i16(0x0001)
+POLLPRI :: i16(0x0002)
+POLLOUT :: i16(0x0004)
+POLLERR :: i16(0x0008)
+POLLHUP :: i16(0x0010)
+POLLNVAL :: i16(0x0020)
+POLLRDNORM :: i16(0x0040)
+POLLWRNORM :: i16(0x0100)
+
+// `epoll_create1` / `epoll_ctl` / `epoll_wait` constants (Linux x86-64 ABI format property).
+EPOLL_CLOEXEC :: u64(0o2000000)
+EPOLL_CTL_ADD :: u64(1)
+EPOLL_CTL_DEL :: u64(2)
+EPOLL_CTL_MOD :: u64(3)
+EPOLLIN :: u32(0x001)
+EPOLLPRI :: u32(0x002)
+EPOLLOUT :: u32(0x004)
+EPOLLERR :: u32(0x008)
+EPOLLHUP :: u32(0x010)
+EPOLLRDHUP :: u32(0x2000)
+EPOLLEXCLUSIVE :: u32(1 << 28)
+EPOLLONESHOT :: u32(1 << 30)
+EPOLLET :: u32(1 << 31)
+
+// `futex` operation codes and flags (Linux x86-64 ABI format property).
+FUTEX_WAIT :: u64(0)
+FUTEX_WAKE :: u64(1)
+FUTEX_FD :: u64(2)
+FUTEX_REQUEUE :: u64(3)
+FUTEX_CMP_REQUEUE :: u64(4)
+FUTEX_WAKE_OP :: u64(5)
+FUTEX_LOCK_PI :: u64(6)
+FUTEX_UNLOCK_PI :: u64(7)
+FUTEX_TRYLOCK_PI :: u64(8)
+FUTEX_WAIT_BITSET :: u64(9)
+FUTEX_WAKE_BITSET :: u64(10)
+FUTEX_PRIVATE_FLAG :: u64(128)
+FUTEX_CLOCK_REALTIME :: u64(256)
+FUTEX_CMD_MASK :: u64(~(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME))
+
+// `clone` flag bits (Linux x86-64 ABI format property).
+CLONE_VM :: u64(0x00000100)
+CLONE_FS :: u64(0x00000200)
+CLONE_FILES :: u64(0x00000400)
+CLONE_SIGHAND :: u64(0x00000800)
+CLONE_VFORK :: u64(0x00004000)
+CLONE_PARENT :: u64(0x00008000)
+CLONE_THREAD :: u64(0x00010000)
+CLONE_SETTLS :: u64(0x00080000)
+CLONE_PARENT_SETTID :: u64(0x00100000)
+CLONE_CHILD_CLEARTID :: u64(0x00200000)
+CLONE_CHILD_SETTID :: u64(0x01000000)
+
+// Signal mask operations, dispositions, flags, and standard numbers (Linux x86-64 ABI).
+SIG_BLOCK :: u64(0)
+SIG_UNBLOCK :: u64(1)
+SIG_SETMASK :: u64(2)
+SIG_DFL :: u64(0)
+SIG_IGN :: u64(1)
+SA_NOCLDSTOP :: u64(0x00000001)
+SA_NOCLDWAIT :: u64(0x00000002)
+SA_SIGINFO :: u64(0x00000004)
+SA_RESTORER :: u64(0x04000000)
+SA_ONSTACK :: u64(0x08000000)
+SA_RESTART :: u64(0x10000000)
+SA_NODEFER :: u64(0x40000000)
+SA_RESETHAND :: u64(0x80000000)
+SIGHUP :: u64(1)
+SIGINT :: u64(2)
+SIGQUIT :: u64(3)
+SIGILL :: u64(4)
+SIGTRAP :: u64(5)
+SIGABRT :: u64(6)
+SIGBUS :: u64(7)
+SIGFPE :: u64(8)
+SIGKILL :: u64(9)
+SIGUSR1 :: u64(10)
+SIGSEGV :: u64(11)
+SIGUSR2 :: u64(12)
+SIGPIPE :: u64(13)
+SIGALRM :: u64(14)
+SIGTERM :: u64(15)
+SIGCHLD :: u64(17)
+SIGCONT :: u64(18)
+SIGSTOP :: u64(19)
+
+// Resource limit identifiers for `getrlimit` / `prlimit64` (Linux x86-64 ABI).
+RLIMIT_CPU :: u64(0)
+RLIMIT_FSIZE :: u64(1)
+RLIMIT_DATA :: u64(2)
+RLIMIT_STACK :: u64(3)
+RLIMIT_CORE :: u64(4)
+RLIMIT_RSS :: u64(5)
+RLIMIT_NPROC :: u64(6)
+RLIMIT_NOFILE :: u64(7)
+RLIMIT_MEMLOCK :: u64(8)
+RLIMIT_AS :: u64(9)
+RLIM_INFINITY :: u64(0xFFFF_FFFF_FFFF_FFFF)
 
 // POSIX `st_mode` file type bits (ABI format property).
 S_IFMT :: u32(0o170000)
@@ -121,6 +364,18 @@ S_IFIFO :: u32(0o010000)
 S_IFCHR :: u32(0o020000)
 S_IFDIR :: u32(0o040000)
 S_IFREG :: u32(0o100000)
+S_IFLNK :: u32(0o120000)
+S_IFSOCK :: u32(0o140000)
+
+// `getdents64` `d_type` entry kinds (ABI format property).
+DT_UNKNOWN :: u8(0)
+DT_FIFO :: u8(1)
+DT_CHR :: u8(2)
+DT_DIR :: u8(4)
+DT_BLK :: u8(6)
+DT_REG :: u8(8)
+DT_LNK :: u8(10)
+DT_SOCK :: u8(12)
 
 // Length of each fixed NUL-terminated field in `struct utsname` (ABI format property).
 UTSNAME_FIELD_BYTES :: 65
@@ -171,6 +426,90 @@ Linux_Timespec :: struct {
 	tv_nsec: i64,
 }
 #assert(size_of(Linux_Timespec) == 16)
+
+// Linux x86-64 `struct timeval` (16 bytes).
+Linux_Timeval :: struct {
+	tv_sec:  i64,
+	tv_usec: i64,
+}
+#assert(size_of(Linux_Timeval) == 16)
+
+// Fixed 19-byte header of Linux `struct linux_dirent64` (followed by NUL-terminated d_name).
+Linux_Dirent64 :: struct #packed {
+	d_ino:    u64,
+	d_off:    i64,
+	d_reclen: u16,
+	d_type:   u8,
+}
+#assert(size_of(Linux_Dirent64) == 19)
+
+// Linux x86-64 `struct pollfd` (8 bytes).
+Linux_Pollfd :: struct {
+	fd:      i32,
+	events:  i16,
+	revents: i16,
+}
+#assert(size_of(Linux_Pollfd) == 8)
+
+// Linux x86-64 `struct rlimit` / `struct rlimit64` (16 bytes).
+Linux_Rlimit :: struct {
+	rlim_cur: u64,
+	rlim_max: u64,
+}
+#assert(size_of(Linux_Rlimit) == 16)
+
+// Linux x86-64 kernel `struct sigaction` for `rt_sigaction` (32 bytes, 8-byte sigset).
+Linux_Sigaction :: struct {
+	sa_handler:  u64,
+	sa_flags:    u64,
+	sa_restorer: u64,
+	sa_mask:     u64,
+}
+#assert(size_of(Linux_Sigaction) == 32)
+
+// Linux x86-64 `struct epoll_event` (12 bytes packed; x86-64-specific ABI).
+Linux_Epoll_Event :: struct #packed {
+	events: u32,
+	data:   u64,
+}
+#assert(size_of(Linux_Epoll_Event) == 12)
+
+// Exact Linux x86-64 `struct statfs` (120 bytes).
+Linux_Statfs :: struct {
+	f_type:    i64,
+	f_bsize:   i64,
+	f_blocks:  u64,
+	f_bfree:   u64,
+	f_bavail:  u64,
+	f_files:   u64,
+	f_ffree:   u64,
+	f_fsid:    [2]i32,
+	f_namelen: i64,
+	f_frsize:  i64,
+	f_flags:   i64,
+	f_spare:   [4]i64,
+}
+#assert(size_of(Linux_Statfs) == 120)
+
+// Exact Linux x86-64 `struct sysinfo` (112 bytes).
+Linux_Sysinfo :: struct {
+	uptime:    i64,
+	loads:     [3]u64,
+	totalram:  u64,
+	freeram:   u64,
+	sharedram: u64,
+	bufferram: u64,
+	totalswap: u64,
+	freeswap:  u64,
+	procs:     u16,
+	pad:       u16,
+	_pad0:     u32,
+	totalhigh: u64,
+	freehigh:  u64,
+	mem_unit:  u32,
+	_pad1:     u32,
+}
+#assert(size_of(Linux_Sysinfo) == 112)
 
 // linux_syscall_of_word converts a raw syscall number from `%rax` into a
 // closed `Linux_Syscall` member and refuses any unsupported value.

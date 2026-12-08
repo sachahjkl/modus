@@ -84,6 +84,24 @@ test_syscall_abi_layouts_and_borders :: proc(t: ^testing.T) {
 	testing.expect_value(t, size_of(Linux_Utsname), 325)
 	testing.expect_value(t, size_of(Linux_Iovec), 16)
 	testing.expect_value(t, size_of(Linux_Timespec), 16)
+	testing.expect_value(t, size_of(Linux_Timeval), 16)
+	testing.expect_value(t, size_of(Linux_Dirent64), 19)
+	testing.expect_value(t, size_of(Linux_Pollfd), 8)
+	testing.expect_value(t, size_of(Linux_Rlimit), 16)
+	testing.expect_value(t, size_of(Linux_Sigaction), 32)
+	testing.expect_value(t, size_of(Linux_Epoll_Event), 12)
+	testing.expect_value(t, size_of(Linux_Statfs), 120)
+	testing.expect_value(t, size_of(Linux_Sysinfo), 112)
+
+	// Verify key x86-64 ABI field offsets.
+	testing.expect_value(t, offset_of(Linux_Epoll_Event, data), uintptr(4))
+	testing.expect_value(t, offset_of(Linux_Dirent64, d_reclen), uintptr(16))
+	testing.expect_value(t, offset_of(Linux_Dirent64, d_type), uintptr(18))
+	testing.expect_value(t, offset_of(Linux_Statfs, f_fsid), uintptr(56))
+	testing.expect_value(t, offset_of(Linux_Statfs, f_spare), uintptr(88))
+	testing.expect_value(t, offset_of(Linux_Sysinfo, procs), uintptr(80))
+	testing.expect_value(t, offset_of(Linux_Sysinfo, totalhigh), uintptr(88))
+	testing.expect_value(t, offset_of(Linux_Sysinfo, mem_unit), uintptr(104))
 
 	uts := linux_utsname_default()
 	testing.expect(t, string(uts.sysname[:5]) == "Linux", "utsname sysname mismatch")
@@ -93,9 +111,80 @@ test_syscall_abi_layouts_and_borders :: proc(t: ^testing.T) {
 	testing.expect(t, string(uts.version[:20]) == "#1 Modus Linuxulator", "utsname version mismatch")
 	testing.expect(t, string(uts.machine[:6]) == "x86_64", "utsname machine mismatch")
 
-	call, ok := linux_syscall_of_word(231)
-	testing.expect(t, ok && call == .Exit_Group, "expected Exit_Group for 231")
+	// Verify representative x86-64 syscall numbers across all categories.
+	Syscall_Case :: struct {
+		num:  u64,
+		want: Linux_Syscall,
+	}
+	cases := [?]Syscall_Case{
+		{0, .Read},
+		{1, .Write},
+		{2, .Open},
+		{4, .Stat},
+		{7, .Poll},
+		{13, .Rt_Sigaction},
+		{14, .Rt_Sigprocmask},
+		{15, .Rt_Sigreturn},
+		{17, .Pread64},
+		{18, .Pwrite64},
+		{19, .Readv},
+		{24, .Sched_Yield},
+		{25, .Mremap},
+		{28, .Madvise},
+		{35, .Nanosleep},
+		{41, .Socket},
+		{56, .Clone},
+		{57, .Fork},
+		{58, .Vfork},
+		{59, .Execve},
+		{61, .Wait4},
+		{62, .Kill},
+		{72, .Fcntl},
+		{82, .Rename},
+		{89, .Readlink},
+		{96, .Gettimeofday},
+		{97, .Getrlimit},
+		{99, .Sysinfo},
+		{102, .Getuid},
+		{107, .Geteuid},
+		{110, .Getppid},
+		{137, .Statfs},
+		{157, .Prctl},
+		{186, .Gettid},
+		{202, .Futex},
+		{204, .Sched_Getaffinity},
+		{217, .Getdents64},
+		{229, .Clock_Getres},
+		{230, .Clock_Nanosleep},
+		{231, .Exit_Group},
+		{232, .Epoll_Wait},
+		{233, .Epoll_Ctl},
+		{234, .Tgkill},
+		{262, .Newfstatat},
+		{264, .Renameat},
+		{267, .Readlinkat},
+		{269, .Faccessat},
+		{271, .Ppoll},
+		{273, .Set_Robust_List},
+		{281, .Epoll_Pwait},
+		{288, .Accept4},
+		{291, .Epoll_Create1},
+		{292, .Dup3},
+		{302, .Prlimit64},
+		{316, .Renameat2},
+		{318, .Getrandom},
+		{332, .Statx},
+	}
+	for c in cases {
+		call, ok := linux_syscall_of_word(c.num)
+		testing.expect(t, ok && call == c.want, "syscall number mapping mismatch")
+	}
 
+	// Gaps and out-of-range numbers must be refused.
+	_, ok := linux_syscall_of_word(23)
+	testing.expect(t, !ok, "unlisted syscall 23 must be refused")
+	_, ok = linux_syscall_of_word(333)
+	testing.expect(t, !ok, "unlisted syscall 333 must be refused")
 	_, ok = linux_syscall_of_word(9999)
 	testing.expect(t, !ok, "unknown syscall number must be refused")
 
@@ -290,6 +379,82 @@ test_elf64_parse_and_load_exec_and_dyn :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_elf64_load_with_interpreter :: proc(t: ^testing.T) {
+	// Main ET_DYN binary with PT_INTERP.
+	main_elf: [8192]u8
+	interp_str := "/lib/ld-musl-x86_64.so.1"
+	write_elf64_header(main_elf[:], u16(Elf64_Type.Dyn), ELF_MACHINE_X86_64, 0x1000, 64, 2)
+	write_elf64_phdr(main_elf[:], 64 + 0 * ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x0000, 0x0000, 0x1010, 0x1010, 0x1000)
+	for i in 0 ..< len(interp_str) {
+		main_elf[0x400 + i] = interp_str[i]
+	}
+	main_elf[0x400 + len(interp_str)] = 0
+	write_elf64_phdr(main_elf[:], 64 + 1 * ELF64_PHDR_SIZE, PT_INTERP, ELF_PF_R, 0x0400, 0x0400, u64(len(interp_str) + 1), u64(len(interp_str) + 1), 1)
+	main_elf[0x1000] = 0xAA
+	main_elf[0x1001] = 0xBB
+
+	main_img, main_err := elf64_parse(main_elf[:])
+	testing.expect_value(t, main_err, Elf64_Error.None)
+	testing.expect(t, main_img.interp.present, "main image must have PT_INTERP")
+
+	// Interpreter ET_DYN binary (no PT_INTERP).
+	interp_elf: [8192]u8
+	write_elf64_header(interp_elf[:], u16(Elf64_Type.Dyn), ELF_MACHINE_X86_64, 0x1040, 64, 1)
+	write_elf64_phdr(interp_elf[:], 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x0000, 0x0000, 0x1050, 0x1050, 0x1000)
+	interp_elf[0x1040] = 0xCC
+	interp_elf[0x1041] = 0xDD
+
+	interp_img, interp_err := elf64_parse(interp_elf[:])
+	testing.expect_value(t, interp_err, Elf64_Error.None)
+
+	// Address space: 0x100000..0x110000 (64 KiB).
+	ram: [65536]u8
+	target := Flat_Target{base = 0x100000, mem = ram[:]}
+	ops := Elf64_Memory_Ops{user_data = &target, write_bytes = flat_write_bytes}
+
+	// Refusal: PT_INTERP present but interp_image is nil.
+	_, miss_err := elf64_load_with_interpreter(&main_img, main_elf[:], 0x100000, nil, nil, 0x108000, ops)
+	testing.expect_value(t, miss_err, Elf64_Error.Missing_Interpreter)
+
+	// Refusal: overlapping main and interpreter page ranges (no writes performed).
+	_, ov_err := elf64_load_with_interpreter(&main_img, main_elf[:], 0x100000, &interp_img, interp_elf[:], 0x101000, ops)
+	testing.expect_value(t, ov_err, Elf64_Error.Overlapping_Segments)
+	testing.expect_value(t, ram[0x1000], u8(0))
+
+	// Refusal: interpreter itself has PT_INTERP.
+	_, nested_err := elf64_load_with_interpreter(&main_img, main_elf[:], 0x100000, &main_img, main_elf[:], 0x108000, ops)
+	testing.expect_value(t, nested_err, Elf64_Error.Bad_Interp_Segment)
+
+	// Refusal: unaligned interp_base.
+	_, align_err := elf64_load_with_interpreter(&main_img, main_elf[:], 0x100000, &interp_img, interp_elf[:], 0x108123, ops)
+	testing.expect_value(t, align_err, Elf64_Error.Bad_Load_Bias)
+
+	// Valid dual load: main at 0x100000, interpreter at 0x108000.
+	res, load_err := elf64_load_with_interpreter(&main_img, main_elf[:], 0x100000, &interp_img, interp_elf[:], 0x108000, ops)
+	testing.expect_value(t, load_err, Elf64_Error.None)
+	testing.expect(t, res.has_interpreter, "expected has_interpreter == true")
+	testing.expect_value(t, res.initial_pc, u64(0x109040))
+	testing.expect_value(t, res.main_entry, u64(0x101000))
+	testing.expect_value(t, res.phdr_vaddr, u64(0x100040))
+	testing.expect_value(t, res.phentsize, u16(56))
+	testing.expect_value(t, res.phnum, u16(2))
+	testing.expect_value(t, res.interp_base, u64(0x108000))
+	testing.expect_value(t, res.brk_start, u64(0x102000))
+	testing.expect_value(t, ram[0x1000], u8(0xAA))
+	testing.expect_value(t, ram[0x1001], u8(0xBB))
+	testing.expect_value(t, ram[0x9040], u8(0xCC))
+	testing.expect_value(t, ram[0x9041], u8(0xDD))
+
+	// Static load via elf64_load_with_interpreter (no PT_INTERP).
+	static_res, static_err := elf64_load_with_interpreter(&interp_img, interp_elf[:], 0x104000, nil, nil, 0, ops)
+	testing.expect_value(t, static_err, Elf64_Error.None)
+	testing.expect(t, !static_res.has_interpreter, "expected has_interpreter == false")
+	testing.expect_value(t, static_res.initial_pc, u64(0x105040))
+	testing.expect_value(t, static_res.main_entry, u64(0x105040))
+	testing.expect_value(t, static_res.interp_base, u64(0))
+}
+
+@(test)
 test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	stack_mem: [4096]u8
 	stack_base := u64(0x7FFF_0000)
@@ -310,6 +475,12 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 			phentsize    = 56,
 			phnum        = 2,
 			entry_vaddr  = 0x401000,
+			interp_base  = 0x7F00_0000,
+			uid          = 1000,
+			euid         = 1000,
+			gid          = 100,
+			egid         = 100,
+			execfn       = "/usr/bin/hello",
 			random_bytes = rand_bytes,
 		},
 		ops,
@@ -349,15 +520,22 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	e1_off := int(env1_ptr - stack_base)
 	testing.expect(t, string(stack_mem[e1_off:e1_off + 9]) == "PATH=/bin" && stack_mem[e1_off + 9] == 0, "envp[1] mismatch")
 
-	// Verify auxv entries.
-	expected_auxv := [6][2]u64{
+	// Verify all 15 auxv entries.
+	expected_auxv := [12][2]u64{
 		{u64(Auxv_Type.AT_PHDR), 0x400040},
 		{u64(Auxv_Type.AT_PHENT), 56},
 		{u64(Auxv_Type.AT_PHNUM), 2},
 		{u64(Auxv_Type.AT_PAGESZ), 4096},
+		{u64(Auxv_Type.AT_BASE), 0x7F00_0000},
 		{u64(Auxv_Type.AT_ENTRY), 0x401000},
+		{u64(Auxv_Type.AT_UID), 1000},
+		{u64(Auxv_Type.AT_EUID), 1000},
+		{u64(Auxv_Type.AT_GID), 100},
+		{u64(Auxv_Type.AT_EGID), 100},
+		{u64(Auxv_Type.AT_CLKTCK), 100},
+		{u64(Auxv_Type.AT_SECURE), 0},
 	}
-	for i in 0 ..< 5 {
+	for i in 0 ..< 12 {
 		k := byte_order.read_u64_little_endian(stack_mem[:], off)
 		v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
 		testing.expect_value(t, k, expected_auxv[i][0])
@@ -372,10 +550,35 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	for i in 0 ..< 16 {
 		testing.expect_value(t, stack_mem[r_off + i], rand_bytes[i])
 	}
+	at_execfn_k := byte_order.read_u64_little_endian(stack_mem[:], off)
+	at_execfn_v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
+	off += 16
+	testing.expect_value(t, at_execfn_k, u64(Auxv_Type.AT_EXECFN))
+	ef_off := int(at_execfn_v - stack_base)
+	testing.expect(t, string(stack_mem[ef_off:ef_off + 14]) == "/usr/bin/hello" && stack_mem[ef_off + 14] == 0, "AT_EXECFN mismatch")
+
 	at_null_k := byte_order.read_u64_little_endian(stack_mem[:], off)
 	at_null_v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
 	testing.expect_value(t, at_null_k, u64(Auxv_Type.AT_NULL))
 	testing.expect_value(t, at_null_v, u64(0))
+
+	// Default AT_EXECFN falls back to argv[0] when input.execfn is empty.
+	rsp2, err2 := sysv_stack_build(
+		Sysv_Stack_Input{
+			stack_bottom = stack_base,
+			stack_top    = stack_base + 4096,
+			argv         = argv[:],
+			envp         = envp[:],
+		},
+		ops,
+	)
+	testing.expect_value(t, err2, Elf64_Error.None)
+	off2 := int(rsp2 - stack_base)
+	argv0_ptr2 := byte_order.read_u64_little_endian(stack_mem[:], off2 + 8)
+	// Skip argc(1) + argv(2) + NULL(1) + envp(2) + NULL(1) = 7 words (56 bytes), then 13 auxv pairs (208 bytes).
+	execfn_off2 := off2 + 7 * 8 + 13 * 16
+	testing.expect_value(t, byte_order.read_u64_little_endian(stack_mem[:], execfn_off2), u64(Auxv_Type.AT_EXECFN))
+	testing.expect_value(t, byte_order.read_u64_little_endian(stack_mem[:], execfn_off2 + 8), argv0_ptr2)
 
 	// Refusal: tiny stack must return Stack_Overflow.
 	_, ov_err := sysv_stack_build(
@@ -395,6 +598,7 @@ run_linux_elf_test :: proc() -> int {
 	test_syscall_abi_layouts_and_borders(&state)
 	test_elf64_parse_refusals(&state)
 	test_elf64_parse_and_load_exec_and_dyn(&state)
+	test_elf64_load_with_interpreter(&state)
 	test_sysv_stack_build_layout_and_alignment(&state)
 	return state.failed
 }

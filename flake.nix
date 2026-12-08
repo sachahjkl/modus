@@ -499,6 +499,7 @@
         ./tools/modustool/build/browser_machine
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/modus)
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/lex)
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/modules/system/linuxulator)
         ./resources/fonts
       ];
     };

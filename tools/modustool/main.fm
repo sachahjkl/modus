@@ -1,8 +1,9 @@
 // Pure-Formula `modustool` CLI entry point (zero Odin, zero libc).
 #module main
 
-#collection modus "../../src/library/modus"
-#collection lex   "../../src/library/lex"
+#collection modus  "../../src/library/modus"
+#collection lex    "../../src/library/lex"
+#collection sysmod "../../src/modules/system"
 
 #import "commands"
 #import "std:memory"
@@ -14,8 +15,8 @@ site_rt :: #import "site/rt"
 MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 
 // Command summary table shown in the site's reference page for modustool.
-site_tool_commands :: proc() -> [22]site_foundation.Command {
-	return [22]site_foundation.Command{
+site_tool_commands :: proc() -> [23]site_foundation.Command {
+	return [23]site_foundation.Command{
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},
 		{name = "check", about = "run static repository checks"},
@@ -34,6 +35,7 @@ site_tool_commands :: proc() -> [22]site_foundation.Command {
 		{name = "boot-run", about = "assemble the UEFI FAT32 image and boot it in QEMU"},
 		{name = "bootstrap-verify", about = "verify the full hex0 to modus bootstrap chain and boot in QEMU"},
 		{name = "run", about = "inspect or launch a headless QEMU scenario"},
+		{name = "run-linux", about = "execute a real Linux x86-64 ELF64 binary in Modus Linuxulator"},
 		{name = "test", about = "run all native unit tests in parallel"},
 		{name = "site", about = "build the static site of modus"},
 		{name = "bench", about = "run speed, size, and boot benchmarks"},
@@ -99,6 +101,8 @@ print_help :: proc() {
 	commands.out_str("                                       Assemble pure-Formula UEFI FAT32 image & boot live in QEMU\n")
 	commands.out_str("  bootstrap-verify [--timeout=N]       Verify hex0->cc_amd64->chibicc->Formula->Modus + Lex cache + QEMU boot\n")
 	commands.out_str("  run <scenario|list>                  Inspect or launch headless QEMU/OVMF\n")
+	commands.out_str("  run-linux <elf> [--root=DIR] [--bench] [-- <args...>]\n")
+	commands.out_str("                                       Execute a Linux x86-64 ELF64 binary in Modus Linuxulator\n")
 	commands.out_str("  test [--filter=SUBSTR] [--jobs N] [--clean]\n")
 	commands.out_str("                                       Run all native *_test.fm unit tests in parallel\n")
 	commands.out_str("  site [--out=DIR]                     Generate the static Modus site (default: build/site)\n")
@@ -118,6 +122,10 @@ main :: proc() -> int {
 	cli_args: []string
 	if args_err == .None && len(args) > 1 {
 		cli_args = args[1:]
+	}
+
+	if len(cli_args) > 0 && cli_args[0] == "run-linux" {
+		return commands.cmd_run_linux(&arena, cli_args[1:])
 	}
 
 	opts := commands.parse_cli_args(&arena, cli_args)

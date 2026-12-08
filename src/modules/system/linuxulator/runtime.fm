@@ -8,16 +8,16 @@
 #import "modus:contract/byte_order"
 #import "modus:contract/linux_elf"
 
-// Plan value: bounded anonymous mmap regions tracked per process.
+// Plan value: bounded mmap regions tracked per process.
 MAX_MMAP_REGIONS :: 64
 // Plan value: maximum directory depth during Linux path resolution.
 MAX_PATH_DEPTH :: 16
-// Plan value: maximum writev iovec count accepted in one syscall (matches Linux UIO_MAXIOV).
+// Plan value: maximum iovec count accepted in one syscall (matches Linux UIO_MAXIOV).
 MAX_IOV_COUNT :: 1024
 // Plan value: bounded transfer chunk for stack-based guest memory copies.
 SYSCALL_IO_CHUNK :: 512
 
-// Default virtual address ranges for brk and anonymous mmap (plan values).
+// Default virtual address ranges for brk and mmap (plan values).
 DEFAULT_BRK_BASE :: u64(0x0000_0000_0080_0000)
 DEFAULT_BRK_LIMIT :: u64(0x0000_0000_0400_0000)
 DEFAULT_MMAP_BASE :: u64(0x0000_0000_1000_0000)
@@ -58,13 +58,17 @@ Workspace_Stat :: struct {
 // Orthogonal mutable workspace filesystem backend.
 // Paths are canonical relative workspace paths ("" for root, "a/b.txt" for files).
 Workspace_Fs_Ops :: struct {
-	user_data:  rawptr,
-	stat_path:  proc "contextless" (user_data: rawptr, rel_path: string) -> Workspace_Stat,
-	read_file:  proc "contextless" (user_data: rawptr, rel_path: string, offset: u64, dst: []u8) -> (read_count: int, err: linux_elf.Linux_Errno),
-	write_file: proc "contextless" (user_data: rawptr, rel_path: string, offset: u64, data: []u8, truncate: bool) -> (written: int, err: linux_elf.Linux_Errno),
-	create_file: proc "contextless" (user_data: rawptr, rel_path: string, truncate: bool) -> linux_elf.Linux_Errno,
-	mkdir:      proc "contextless" (user_data: rawptr, rel_path: string) -> linux_elf.Linux_Errno,
-	unlink:     proc "contextless" (user_data: rawptr, rel_path: string, is_dir: bool) -> linux_elf.Linux_Errno,
+	user_data:     rawptr,
+	stat_path:     proc "contextless" (user_data: rawptr, rel_path: string) -> Workspace_Stat,
+	read_file:     proc "contextless" (user_data: rawptr, rel_path: string, offset: u64, dst: []u8) -> (read_count: int, err: linux_elf.Linux_Errno),
+	write_file:    proc "contextless" (user_data: rawptr, rel_path: string, offset: u64, data: []u8, truncate: bool) -> (written: int, err: linux_elf.Linux_Errno),
+	create_file:   proc "contextless" (user_data: rawptr, rel_path: string, truncate: bool) -> linux_elf.Linux_Errno,
+	mkdir:         proc "contextless" (user_data: rawptr, rel_path: string) -> linux_elf.Linux_Errno,
+	unlink:        proc "contextless" (user_data: rawptr, rel_path: string, is_dir: bool) -> linux_elf.Linux_Errno,
+	list_dir:      proc "contextless" (user_data: rawptr, rel_path: string, index: u32, name_out: ^[MAX_PATH_BYTES]u8) -> (name_len: int, kind: Workspace_Entry_Kind, ino: u64, ok: bool),
+	rename_path:   proc "contextless" (user_data: rawptr, old_rel: string, new_rel: string) -> linux_elf.Linux_Errno,
+	truncate_file: proc "contextless" (user_data: rawptr, rel_path: string, new_size: u64) -> linux_elf.Linux_Errno,
+	readlink:      proc "contextless" (user_data: rawptr, rel_path: string, out: ^[MAX_PATH_BYTES]u8) -> (length: int, err: linux_elf.Linux_Errno),
 }
 
 // Orthogonal clock and entropy backend.
@@ -75,45 +79,65 @@ Clock_Ops :: struct {
 	fill_random:      proc "contextless" (user_data: rawptr, dst: []u8) -> int,
 }
 
-// Tracked anonymous mmap region.
+// Tracked mmap region (anonymous or file-backed).
 Mmap_Region :: struct {
 	in_use: bool,
 	base:   u64,
 	length: u64,
 	prot:   u64,
+	flags:  u64,
 }
 
 // Complete freestanding runtime state for one Linuxulator process.
 Linuxulator_Runtime :: struct {
-	fd_table:        Fd_Table,
-	pipes:           Pipe_Pool,
-	cwd:             [MAX_PATH_BYTES]u8,
-	cwd_length:      u16,
-	pid:             u64,
-	fs_base:         u64,
-	gs_base:         u64,
-	clear_child_tid: u64,
-	brk_base:        u64,
-	brk_current:     u64,
-	brk_limit:       u64,
-	mmap_next:       u64,
-	mmap_limit:      u64,
-	vmas:            [MAX_MMAP_REGIONS]Mmap_Region,
-	exited:          bool,
-	exit_code:       i64,
-	random_state:    u64,
-	realtime_ns:     u64,
-	monotonic_ns:    u64,
-	guest_mem:       Guest_Memory_Ops,
-	io:              Console_Io_Ops,
-	fs:              Workspace_Fs_Ops,
-	clock:           Clock_Ops,
+	fd_table:         Fd_Table,
+	pipes:            Pipe_Pool,
+	epolls:           Epoll_Pool,
+	sockets:          Socket_Pool,
+	procs:            Process_Table,
+	signals:          Signal_State,
+	futexes:          Futex_Table,
+	rlimits:          [RLIM_NLIMITS]Rlimit_Pair,
+	pending_fork:     Pending_Fork,
+	pending_exec:     Pending_Exec,
+	cwd:              [MAX_PATH_BYTES]u8,
+	cwd_length:       u16,
+	exec_path:        [MAX_PATH_BYTES]u8,
+	exec_path_length: u16,
+	pid:              u64,
+	ppid:             u64,
+	tid:              u64,
+	uid:              u32,
+	euid:             u32,
+	gid:              u32,
+	egid:             u32,
+	umask:            u32,
+	fs_base:          u64,
+	gs_base:          u64,
+	clear_child_tid:  u64,
+	robust_list_head: u64,
+	robust_list_len:  u64,
+	brk_base:         u64,
+	brk_current:      u64,
+	brk_limit:        u64,
+	mmap_next:        u64,
+	mmap_limit:       u64,
+	vmas:             [MAX_MMAP_REGIONS]Mmap_Region,
+	exited:           bool,
+	exit_code:        i64,
+	random_state:     u64,
+	realtime_ns:      u64,
+	monotonic_ns:     u64,
+	guest_mem:        Guest_Memory_Ops,
+	io:               Console_Io_Ops,
+	fs:               Workspace_Fs_Ops,
+	clock:            Clock_Ops,
 }
 
 // Bounded freestanding in-memory workspace filesystem for self-contained
 // execution and deterministic host testing.
 MEM_FS_MAX_ENTRIES :: 32
-MEM_FS_MAX_FILE_BYTES :: 4096
+MEM_FS_MAX_FILE_BYTES :: 16384
 
 Memory_Fs_Entry :: struct {
 	in_use:   bool,
@@ -266,7 +290,6 @@ mem_fs_write :: proc "contextless" (user_data: rawptr, rel_path: string, offset:
 	if n == 0 && len(data) > 0 {
 		return 0, .ENOSPC
 	}
-	// Zero any hole between previous EOF and write offset.
 	if int(offset) > int(e.size) {
 		for k := int(e.size); k < int(offset); k += 1 {
 			e.data[k] = 0
@@ -330,7 +353,6 @@ mem_fs_unlink :: proc "contextless" (user_data: rawptr, rel_path: string, is_dir
 		if e.kind != .Directory {
 			return .ENOTDIR
 		}
-		// Refuse removing a non-empty directory.
 		for i in 0 ..< MEM_FS_MAX_ENTRIES {
 			other := &fs.entries[i]
 			if !other.in_use || i == idx {
@@ -351,21 +373,138 @@ mem_fs_unlink :: proc "contextless" (user_data: rawptr, rel_path: string, is_dir
 	return linux_elf.Linux_Errno(0)
 }
 
+@(private = "file")
+mem_fs_list_dir :: proc "contextless" (
+	user_data: rawptr,
+	rel_path: string,
+	index: u32,
+	name_out: ^[MAX_PATH_BYTES]u8,
+) -> (name_len: int, kind: Workspace_Entry_Kind, ino: u64, ok: bool) {
+	fs := (^Memory_Workspace_Fs)(user_data)
+	seen := u32(0)
+	for i in 0 ..< MEM_FS_MAX_ENTRIES {
+		e := &fs.entries[i]
+		if !e.in_use {
+			continue
+		}
+		full := string(e.path[:e.path_len])
+		child_name := ""
+		if len(rel_path) == 0 {
+			// Direct child of root has no '/'.
+			has_slash := false
+			for k in 0 ..< len(full) {
+				if full[k] == '/' {
+					has_slash = true
+					break
+				}
+			}
+			if has_slash {
+				continue
+			}
+			child_name = full
+		} else {
+			if len(full) <= len(rel_path) + 1 {
+				continue
+			}
+			if full[:len(rel_path)] != rel_path || full[len(rel_path)] != '/' {
+				continue
+			}
+			rest := full[len(rel_path) + 1:]
+			has_slash := false
+			for k in 0 ..< len(rest) {
+				if rest[k] == '/' {
+					has_slash = true
+					break
+				}
+			}
+			if has_slash {
+				continue
+			}
+			child_name = rest
+		}
+		if seen == index {
+			for k in 0 ..< len(child_name) {
+				name_out[k] = child_name[k]
+			}
+			return len(child_name), e.kind, e.ino, true
+		}
+		seen += 1
+	}
+	return 0, .Missing, 0, false
+}
+
+@(private = "file")
+mem_fs_rename :: proc "contextless" (user_data: rawptr, old_rel: string, new_rel: string) -> linux_elf.Linux_Errno {
+	fs := (^Memory_Workspace_Fs)(user_data)
+	if len(old_rel) == 0 || len(new_rel) == 0 || len(new_rel) >= MAX_PATH_BYTES {
+		return .EINVAL
+	}
+	old_idx := mem_fs_find(fs, old_rel)
+	if old_idx < 0 {
+		return .ENOENT
+	}
+	if old_rel == new_rel {
+		return linux_elf.Linux_Errno(0)
+	}
+	if !mem_fs_parent_exists(fs, new_rel) {
+		return .ENOENT
+	}
+	new_idx := mem_fs_find(fs, new_rel)
+	if new_idx >= 0 {
+		if fs.entries[new_idx].kind == .Directory {
+			return .EISDIR
+		}
+		fs.entries[new_idx] = {}
+	}
+	e := &fs.entries[old_idx]
+	for k in 0 ..< len(new_rel) {
+		e.path[k] = new_rel[k]
+	}
+	e.path_len = u16(len(new_rel))
+	return linux_elf.Linux_Errno(0)
+}
+
+@(private = "file")
+mem_fs_truncate :: proc "contextless" (user_data: rawptr, rel_path: string, new_size: u64) -> linux_elf.Linux_Errno {
+	fs := (^Memory_Workspace_Fs)(user_data)
+	idx := mem_fs_find(fs, rel_path)
+	if idx < 0 {
+		return .ENOENT
+	}
+	e := &fs.entries[idx]
+	if e.kind == .Directory {
+		return .EISDIR
+	}
+	if new_size > MEM_FS_MAX_FILE_BYTES {
+		return .EFBIG
+	}
+	if u32(new_size) > e.size {
+		for k := int(e.size); k < int(new_size); k += 1 {
+			e.data[k] = 0
+		}
+	}
+	e.size = u32(new_size)
+	return linux_elf.Linux_Errno(0)
+}
+
 memory_workspace_fs_ops :: proc "contextless" (fs: ^Memory_Workspace_Fs) -> Workspace_Fs_Ops {
 	return Workspace_Fs_Ops{
-		user_data   = fs,
-		stat_path   = mem_fs_stat,
-		read_file   = mem_fs_read,
-		write_file  = mem_fs_write,
-		create_file = mem_fs_create,
-		mkdir       = mem_fs_mkdir,
-		unlink      = mem_fs_unlink,
+		user_data     = fs,
+		stat_path     = mem_fs_stat,
+		read_file     = mem_fs_read,
+		write_file    = mem_fs_write,
+		create_file   = mem_fs_create,
+		mkdir         = mem_fs_mkdir,
+		unlink        = mem_fs_unlink,
+		list_dir      = mem_fs_list_dir,
+		rename_path   = mem_fs_rename,
+		truncate_file = mem_fs_truncate,
 	}
 }
 
 // linuxulator_runtime_init initializes a zero-heap Linuxulator runtime with
-// default stdio descriptors, root working directory "/", brk/mmap bounds, and
-// deterministic fallback entropy.
+// default stdio descriptors, root working directory "/", brk/mmap bounds,
+// process/signal/futex/rlimit tables, and deterministic fallback entropy.
 linuxulator_runtime_init :: proc "contextless" (
 	rt: ^Linuxulator_Runtime,
 	brk_base: u64 = DEFAULT_BRK_BASE,
@@ -376,9 +515,20 @@ linuxulator_runtime_init :: proc "contextless" (
 	rt^ = {}
 	fd_table_init(&rt.fd_table)
 	pipe_pool_init(&rt.pipes)
+	epoll_pool_init(&rt.epolls)
+	socket_pool_init(&rt.sockets)
+	process_table_init(&rt.procs)
+	signal_state_init(&rt.signals)
+	futex_table_init(&rt.futexes)
+	rt.rlimits = default_rlimits()
 	rt.cwd[0] = '/'
 	rt.cwd_length = 1
+	rt.exec_path[0] = '/'
+	rt.exec_path_length = 1
 	rt.pid = 1
+	rt.ppid = 0
+	rt.tid = 1
+	rt.umask = 0o022
 	rt.brk_base = brk_base
 	rt.brk_current = brk_base
 	rt.brk_limit = brk_limit
@@ -389,7 +539,6 @@ linuxulator_runtime_init :: proc "contextless" (
 	rt.monotonic_ns = 1_000_000
 }
 
-@(private = "file")
 read_guest_bytes :: proc "contextless" (rt: ^Linuxulator_Runtime, vaddr: u64, dst: []u8) -> bool {
 	if len(dst) == 0 {
 		return true
@@ -400,7 +549,6 @@ read_guest_bytes :: proc "contextless" (rt: ^Linuxulator_Runtime, vaddr: u64, ds
 	return rt.guest_mem.read_bytes(rt.guest_mem.user_data, vaddr, dst)
 }
 
-@(private = "file")
 write_guest_bytes :: proc "contextless" (rt: ^Linuxulator_Runtime, vaddr: u64, src: []u8) -> bool {
 	if len(src) == 0 {
 		return true
@@ -411,7 +559,6 @@ write_guest_bytes :: proc "contextless" (rt: ^Linuxulator_Runtime, vaddr: u64, s
 	return rt.guest_mem.write_bytes(rt.guest_mem.user_data, vaddr, src)
 }
 
-@(private = "file")
 read_guest_cstring :: proc "contextless" (rt: ^Linuxulator_Runtime, vaddr: u64, out: ^[MAX_PATH_BYTES]u8) -> (length: int, err: linux_elf.Linux_Errno) {
 	if vaddr == 0 {
 		return 0, .EFAULT
@@ -429,13 +576,12 @@ read_guest_cstring :: proc "contextless" (rt: ^Linuxulator_Runtime, vaddr: u64, 
 	return 0, .ENAMETOOLONG
 }
 
-// resolve_linux_path resolves `raw_path` relative to `cwd` into a canonical
+// resolve_linux_path resolves `raw_path` relative to `base_dir` into a canonical
 // workspace relative path (no leading '/', "" for root) and a canonical Linux
 // absolute path (leading '/'). Traversal segments (`..`) clamp at root so
 // paths cannot escape the workspace.
-@(private = "file")
 resolve_linux_path :: proc "contextless" (
-	cwd: string,
+	base_dir: string,
 	raw_path: string,
 	rel_out: ^[MAX_PATH_BYTES]u8,
 	abs_out: ^[MAX_PATH_BYTES]u8,
@@ -479,7 +625,7 @@ resolve_linux_path :: proc "contextless" (
 	}
 
 	if raw_path[0] != '/' {
-		if !push_path(cwd, &segments, &depth) {
+		if !push_path(base_dir, &segments, &depth) {
 			return 0, 0, .ENAMETOOLONG
 		}
 	}
@@ -487,7 +633,6 @@ resolve_linux_path :: proc "contextless" (
 		return 0, 0, .ENAMETOOLONG
 	}
 
-	// Build relative workspace path ("" for root, "a/b" otherwise).
 	rpos := 0
 	for s_i in 0 ..< depth {
 		seg := segments[s_i]
@@ -505,7 +650,6 @@ resolve_linux_path :: proc "contextless" (
 		}
 	}
 
-	// Build absolute Linux path ("/" for root, "/a/b" otherwise).
 	if rpos + 1 >= MAX_PATH_BYTES {
 		return 0, 0, .ENAMETOOLONG
 	}
@@ -516,7 +660,34 @@ resolve_linux_path :: proc "contextless" (
 	return rpos, 1 + rpos, linux_elf.Linux_Errno(0)
 }
 
-@(private = "file")
+// resolve_at_path resolves a `*at` path relative to `dirfd` (`AT_FDCWD` or an open `Fd_Workspace_Dir`).
+resolve_at_path :: proc "contextless" (
+	rt: ^Linuxulator_Runtime,
+	dirfd: i64,
+	raw_path: string,
+	rel_out: ^[MAX_PATH_BYTES]u8,
+	abs_out: ^[MAX_PATH_BYTES]u8,
+) -> (rel_len: int, abs_len: int, err: linux_elf.Linux_Errno) {
+	if len(raw_path) > 0 && raw_path[0] == '/' {
+		return resolve_linux_path("/", raw_path, rel_out, abs_out)
+	}
+	if dirfd == linux_elf.AT_FDCWD {
+		return resolve_linux_path(string(rt.cwd[:rt.cwd_length]), raw_path, rel_out, abs_out)
+	}
+	slot, ok := fd_get(&rt.fd_table, dirfd)
+	if !ok {
+		return 0, 0, .EBADF
+	}
+	switch &d in slot^ {
+	case Fd_Workspace_Dir:
+		return resolve_linux_path(fd_workspace_dir_path(&d), raw_path, rel_out, abs_out)
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		return 0, 0, .ENOTDIR
+	}
+	return 0, 0, .EBADF
+}
+
 write_to_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, count: u64) -> i64 {
 	slot, ok := fd_get(&rt.fd_table, fd)
 	if !ok {
@@ -545,8 +716,11 @@ write_to_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u
 		data := chunk_buf[:int(step)]
 
 		switch &s in slot^ {
-		case Fd_Closed, Fd_Std_In, Fd_Pipe_Read:
+		case Fd_Closed, Fd_Std_In, Fd_Pipe_Read, Fd_Epoll:
 			return i64(linux_elf.Linux_Errno.EBADF)
+
+		case Fd_Workspace_Dir:
+			return i64(linux_elf.Linux_Errno.EISDIR)
 
 		case Fd_Std_Out:
 			if rt.io.write_stdout != nil {
@@ -577,12 +751,24 @@ write_to_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u
 				return total_written
 			}
 
+		case Fd_Socket:
+			if int(s.socket_index) >= SOCKET_POOL_CAPACITY {
+				return i64(linux_elf.Linux_Errno.EBADF)
+			}
+			sk := &rt.sockets.sockets[int(s.socket_index)]
+			if !sk.connected || sk.shutdown_wr {
+				return i64(linux_elf.Linux_Errno.EPIPE)
+			}
+			target_idx := sk.peer_index >= 0 ? u16(sk.peer_index) : s.socket_index
+			n := socket_write_rx(&rt.sockets, target_idx, data)
+			total_written += i64(n)
+			if n < len(data) {
+				return total_written
+			}
+
 		case Fd_Workspace_File:
 			if s.access == .Read_Only {
 				return i64(linux_elf.Linux_Errno.EBADF)
-			}
-			if s.is_dir {
-				return i64(linux_elf.Linux_Errno.EISDIR)
 			}
 			if rt.fs.write_file == nil {
 				return i64(linux_elf.Linux_Errno.ENOSYS)
@@ -615,7 +801,6 @@ write_to_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u
 	return total_written
 }
 
-@(private = "file")
 read_from_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, count: u64) -> i64 {
 	slot, ok := fd_get(&rt.fd_table, fd)
 	if !ok {
@@ -639,8 +824,11 @@ read_from_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: 
 		got := 0
 
 		switch &s in slot^ {
-		case Fd_Closed, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Write:
+		case Fd_Closed, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Write, Fd_Epoll:
 			return i64(linux_elf.Linux_Errno.EBADF)
+
+		case Fd_Workspace_Dir:
+			return i64(linux_elf.Linux_Errno.EISDIR)
 
 		case Fd_Std_In:
 			if rt.io.read_stdin == nil {
@@ -654,15 +842,30 @@ read_from_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: 
 		case Fd_Pipe_Read:
 			got = pipe_read_bytes(&rt.pipes, s.pipe_index, dst)
 			if got <= 0 {
+				if total_read == 0 && rt.fd_table.nonblock[int(fd)] {
+					p := &rt.pipes.pipes[int(s.pipe_index)]
+					if p.writers > 0 {
+						return i64(linux_elf.Linux_Errno.EAGAIN)
+					}
+				}
+				return total_read
+			}
+
+		case Fd_Socket:
+			if int(s.socket_index) >= SOCKET_POOL_CAPACITY {
+				return i64(linux_elf.Linux_Errno.EBADF)
+			}
+			got = socket_read_rx(&rt.sockets, s.socket_index, dst)
+			if got <= 0 {
+				if total_read == 0 && rt.fd_table.nonblock[int(fd)] {
+					return i64(linux_elf.Linux_Errno.EAGAIN)
+				}
 				return total_read
 			}
 
 		case Fd_Workspace_File:
 			if s.access == .Write_Only {
 				return i64(linux_elf.Linux_Errno.EBADF)
-			}
-			if s.is_dir {
-				return i64(linux_elf.Linux_Errno.EISDIR)
 			}
 			if rt.fs.read_file == nil {
 				return i64(linux_elf.Linux_Errno.ENOSYS)
@@ -711,7 +914,6 @@ xorshift64_next :: proc "contextless" (state: ^u64) -> u64 {
 	return x * 0x2545_F491_4F6C_DD1D
 }
 
-@(private = "file")
 handle_openat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_ptr: u64, flags: u64) -> i64 {
 	raw_buf: [MAX_PATH_BYTES]u8
 	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
@@ -719,13 +921,10 @@ handle_openat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_
 		return i64(raw_err)
 	}
 	raw_path := string(raw_buf[:raw_len])
-	if dirfd != linux_elf.AT_FDCWD && (len(raw_path) == 0 || raw_path[0] != '/') {
-		return i64(linux_elf.Linux_Errno.EBADF)
-	}
 
 	rel_buf: [MAX_PATH_BYTES]u8
 	abs_buf: [MAX_PATH_BYTES]u8
-	rel_len, _, res_err := resolve_linux_path(string(rt.cwd[:rt.cwd_length]), raw_path, &rel_buf, &abs_buf)
+	rel_len, _, res_err := resolve_at_path(rt, dirfd, raw_path, &rel_buf, &abs_buf)
 	if res_err != linux_elf.Linux_Errno(0) {
 		return i64(res_err)
 	}
@@ -753,6 +952,8 @@ handle_openat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_
 	want_excl := (flags & linux_elf.O_EXCL) != 0
 	want_trunc := (flags & linux_elf.O_TRUNC) != 0
 	want_dir := (flags & linux_elf.O_DIRECTORY) != 0
+	cloexec := (flags & linux_elf.O_CLOEXEC) != 0
+	nonblock := (flags & linux_elf.O_NONBLOCK) != 0
 
 	if st.kind == .Missing {
 		if !want_create || want_dir {
@@ -781,24 +982,55 @@ handle_openat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_
 		}
 	}
 
+	if st.kind == .Directory {
+		dir_slot := Fd_Workspace_Dir{
+			path_length  = u16(rel_len),
+			entry_cursor = 0,
+		}
+		for i in 0 ..< rel_len {
+			dir_slot.path[i] = rel_buf[i]
+		}
+		fd, alloc_ok := fd_alloc(&rt.fd_table, dir_slot, cloexec, nonblock)
+		if !alloc_ok {
+			return i64(linux_elf.Linux_Errno.EMFILE)
+		}
+		return fd
+	}
+
 	file_slot := Fd_Workspace_File{
 		path_length = u16(rel_len),
 		offset      = 0,
 		access      = access,
 		append      = (flags & linux_elf.O_APPEND) != 0,
-		is_dir      = st.kind == .Directory,
 	}
 	for i in 0 ..< rel_len {
 		file_slot.path[i] = rel_buf[i]
 	}
-	fd, alloc_ok := fd_alloc(&rt.fd_table, file_slot)
+	fd, alloc_ok := fd_alloc(&rt.fd_table, file_slot, cloexec, nonblock)
 	if !alloc_ok {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
 	return fd
 }
 
-@(private = "file")
+fill_linux_stat_from_workspace :: proc "contextless" (wst: Workspace_Stat) -> linux_elf.Linux_Stat {
+	st := linux_elf.Linux_Stat{
+		st_dev     = 1,
+		st_ino     = wst.ino,
+		st_nlink   = 1,
+		st_blksize = 4096,
+	}
+	if wst.kind == .Directory {
+		st.st_mode = linux_elf.S_IFDIR | 0o755
+		st.st_nlink = 2
+	} else {
+		st.st_mode = linux_elf.S_IFREG | 0o644
+		st.st_size = i64(wst.size)
+		st.st_blocks = i64((wst.size + 511) / 512)
+	}
+	return st
+}
+
 handle_fstat :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, stat_ptr: u64) -> i64 {
 	slot, ok := fd_get(&rt.fd_table, fd)
 	if !ok {
@@ -818,6 +1050,12 @@ handle_fstat :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, stat_ptr:
 	case Fd_Pipe_Read, Fd_Pipe_Write:
 		st.st_ino = 1000
 		st.st_mode = linux_elf.S_IFIFO | 0o600
+	case Fd_Epoll:
+		st.st_ino = 2000 + u64(s.epoll_index)
+		st.st_mode = linux_elf.S_IFCHR | 0o600
+	case Fd_Socket:
+		st.st_ino = 3000 + u64(s.socket_index)
+		st.st_mode = linux_elf.S_IFSOCK | 0o600
 	case Fd_Workspace_File:
 		if rt.fs.stat_path == nil {
 			return i64(linux_elf.Linux_Errno.ENOENT)
@@ -826,14 +1064,16 @@ handle_fstat :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, stat_ptr:
 		if wst.kind == .Missing {
 			return i64(linux_elf.Linux_Errno.ENOENT)
 		}
-		st.st_ino = wst.ino
-		if wst.kind == .Directory {
-			st.st_mode = linux_elf.S_IFDIR | 0o755
-		} else {
-			st.st_mode = linux_elf.S_IFREG | 0o644
-			st.st_size = i64(wst.size)
-			st.st_blocks = i64((wst.size + 511) / 512)
+		st = fill_linux_stat_from_workspace(wst)
+	case Fd_Workspace_Dir:
+		if rt.fs.stat_path == nil {
+			return i64(linux_elf.Linux_Errno.ENOENT)
 		}
+		wst := rt.fs.stat_path(rt.fs.user_data, fd_workspace_dir_path(&s))
+		if wst.kind == .Missing {
+			return i64(linux_elf.Linux_Errno.ENOENT)
+		}
+		st = fill_linux_stat_from_workspace(wst)
 	}
 
 	raw := transmute([size_of(linux_elf.Linux_Stat)]u8)st
@@ -843,7 +1083,6 @@ handle_fstat :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, stat_ptr:
 	return 0
 }
 
-@(private = "file")
 handle_lseek :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, offset: i64, whence_word: u64) -> i64 {
 	whence, w_ok := linux_elf.seek_whence_of_word(whence_word)
 	if !w_ok {
@@ -856,8 +1095,14 @@ handle_lseek :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, offset: i
 	switch &s in slot^ {
 	case Fd_Closed:
 		return i64(linux_elf.Linux_Errno.EBADF)
-	case Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write:
+	case Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
 		return i64(linux_elf.Linux_Errno.ESPIPE)
+	case Fd_Workspace_Dir:
+		if whence == .Set && offset >= 0 {
+			s.entry_cursor = u32(offset)
+			return offset
+		}
+		return i64(s.entry_cursor)
 	case Fd_Workspace_File:
 		base: i64
 		switch whence {
@@ -882,76 +1127,23 @@ handle_lseek :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, offset: i
 	return i64(linux_elf.Linux_Errno.EBADF)
 }
 
-@(private = "file")
-handle_mmap :: proc "contextless" (rt: ^Linuxulator_Runtime, addr: u64, length: u64, prot: u64, flags: u64) -> i64 {
-	if length == 0 {
-		return i64(linux_elf.Linux_Errno.EINVAL)
-	}
-	if (flags & linux_elf.MAP_ANONYMOUS) == 0 {
-		return i64(linux_elf.Linux_Errno.ENOSYS)
-	}
-	if length > max(u64) - linux_elf.ELF_PAGE_MASK {
-		return i64(linux_elf.Linux_Errno.ENOMEM)
-	}
-	aligned_len := (length + linux_elf.ELF_PAGE_MASK) & ~linux_elf.ELF_PAGE_MASK
-
-	chosen_base := u64(0)
-	if (flags & linux_elf.MAP_FIXED) != 0 {
-		if (addr & linux_elf.ELF_PAGE_MASK) != 0 || addr == 0 {
-			return i64(linux_elf.Linux_Errno.EINVAL)
-		}
-		if addr > max(u64) - aligned_len || addr + aligned_len > linux_elf.ELF_CANONICAL_USER_MAX {
-			return i64(linux_elf.Linux_Errno.ENOMEM)
-		}
-		chosen_base = addr
-	} else {
-		if rt.mmap_next > rt.mmap_limit || aligned_len > rt.mmap_limit - rt.mmap_next {
-			return i64(linux_elf.Linux_Errno.ENOMEM)
-		}
-		chosen_base = rt.mmap_next
-		rt.mmap_next += aligned_len
-	}
-
-	slot_idx := -1
-	for i in 0 ..< MAX_MMAP_REGIONS {
-		if !rt.vmas[i].in_use {
-			slot_idx = i
-			break
-		}
-	}
-	if slot_idx < 0 {
-		return i64(linux_elf.Linux_Errno.ENOMEM)
-	}
-	if rt.guest_mem.map_range != nil {
-		if !rt.guest_mem.map_range(rt.guest_mem.user_data, chosen_base, aligned_len, prot) {
-			return i64(linux_elf.Linux_Errno.ENOMEM)
-		}
-	}
-	rt.vmas[slot_idx] = Mmap_Region{
-		in_use = true,
-		base   = chosen_base,
-		length = aligned_len,
-		prot   = prot,
-	}
-	return i64(chosen_base)
-}
-
-@(private = "file")
 handle_pipe2 :: proc "contextless" (rt: ^Linuxulator_Runtime, pipefd_ptr: u64, flags: u64) -> i64 {
 	allowed_flags := linux_elf.O_CLOEXEC | linux_elf.O_NONBLOCK
 	if (flags & ~allowed_flags) != 0 {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
+	cloexec := (flags & linux_elf.O_CLOEXEC) != 0
+	nonblock := (flags & linux_elf.O_NONBLOCK) != 0
 	pipe_idx, p_ok := pipe_alloc(&rt.pipes)
 	if !p_ok {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
-	r_fd, r_ok := fd_alloc(&rt.fd_table, Fd_Pipe_Read{pipe_index = pipe_idx})
+	r_fd, r_ok := fd_alloc(&rt.fd_table, Fd_Pipe_Read{pipe_index = pipe_idx}, cloexec, nonblock)
 	if !r_ok {
 		rt.pipes.pipes[int(pipe_idx)] = {}
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
-	w_fd, w_ok := fd_alloc(&rt.fd_table, Fd_Pipe_Write{pipe_index = pipe_idx})
+	w_fd, w_ok := fd_alloc(&rt.fd_table, Fd_Pipe_Write{pipe_index = pipe_idx}, cloexec, nonblock)
 	if !w_ok {
 		rt.fd_table.slots[int(r_fd)] = Fd_Closed{}
 		rt.pipes.pipes[int(pipe_idx)] = {}
@@ -962,8 +1154,8 @@ handle_pipe2 :: proc "contextless" (rt: ^Linuxulator_Runtime, pipefd_ptr: u64, f
 	byte_order.write_u32_little_endian(pair_buf[:], 0, u32(r_fd))
 	byte_order.write_u32_little_endian(pair_buf[:], 4, u32(w_fd))
 	if !write_guest_bytes(rt, pipefd_ptr, pair_buf[:]) {
-		fd_close(&rt.fd_table, &rt.pipes, r_fd)
-		fd_close(&rt.fd_table, &rt.pipes, w_fd)
+		_ = fd_close_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, r_fd)
+		_ = fd_close_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, w_fd)
 		return i64(linux_elf.Linux_Errno.EFAULT)
 	}
 	return 0
@@ -982,8 +1174,6 @@ linuxulator_syscall :: proc "contextless" (
 	a5: u64,
 	a6: u64,
 ) -> i64 {
-	_ = a5
-	_ = a6
 	call, ok := linux_elf.linux_syscall_of_word(num)
 	if !ok {
 		return i64(linux_elf.Linux_Errno.ENOSYS)
@@ -992,90 +1182,44 @@ linuxulator_syscall :: proc "contextless" (
 	switch call {
 	case .Read:
 		return read_from_fd(rt, i64(a1), a2, a3)
-
 	case .Write:
 		return write_to_fd(rt, i64(a1), a2, a3)
-
-	case .Writev:
-		fd := i64(a1)
-		iov_ptr := a2
-		iovcnt := i64(a3)
-		if iovcnt < 0 || iovcnt > MAX_IOV_COUNT {
-			return i64(linux_elf.Linux_Errno.EINVAL)
-		}
-		if _, fd_ok := fd_get(&rt.fd_table, fd); !fd_ok {
-			return i64(linux_elf.Linux_Errno.EBADF)
-		}
-		total := i64(0)
-		iov_raw: [16]u8
-		for i := i64(0); i < iovcnt; i += 1 {
-			if !read_guest_bytes(rt, iov_ptr + u64(i) * 16, iov_raw[:]) {
-				if total > 0 {
-					return total
-				}
-				return i64(linux_elf.Linux_Errno.EFAULT)
-			}
-			base := byte_order.read_u64_little_endian(iov_raw[:], 0)
-			length := byte_order.read_u64_little_endian(iov_raw[:], 8)
-			if length == 0 {
-				continue
-			}
-			w := write_to_fd(rt, fd, base, length)
-			if w < 0 {
-				if total > 0 {
-					return total
-				}
-				return w
-			}
-			total += w
-		}
-		return total
-
+	case .Open:
+		return handle_openat(rt, linux_elf.AT_FDCWD, a1, a2)
+	case .Openat:
+		return handle_openat(rt, i64(a1), a2, a3)
 	case .Close:
-		if !fd_close(&rt.fd_table, &rt.pipes, i64(a1)) {
+		if !fd_close_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(a1)) {
 			return i64(linux_elf.Linux_Errno.EBADF)
 		}
 		return 0
-
+	case .Stat, .Lstat:
+		return handle_newfstatat(rt, linux_elf.AT_FDCWD, a1, a2, 0)
 	case .Fstat:
 		return handle_fstat(rt, i64(a1), a2)
-
+	case .Newfstatat:
+		return handle_newfstatat(rt, i64(a1), a2, a3, a4)
+	case .Statx:
+		return handle_statx(rt, i64(a1), a2, a3, a4, a5)
+	case .Poll:
+		return handle_poll(rt, a1, a2)
+	case .Ppoll:
+		return handle_poll(rt, a1, a2)
 	case .Lseek:
 		return handle_lseek(rt, i64(a1), i64(a2), a3)
-
 	case .Mmap:
-		return handle_mmap(rt, a1, a2, a3, a4)
-
+		return handle_mmap(rt, a1, a2, a3, a4, i64(a5), a6)
 	case .Mprotect:
-		if (a1 & linux_elf.ELF_PAGE_MASK) != 0 || a2 == 0 {
-			return i64(linux_elf.Linux_Errno.EINVAL)
-		}
-		for i in 0 ..< MAX_MMAP_REGIONS {
-			if rt.vmas[i].in_use && rt.vmas[i].base == a1 {
-				rt.vmas[i].prot = a3
-			}
-		}
-		if rt.guest_mem.protect_range != nil {
-			if !rt.guest_mem.protect_range(rt.guest_mem.user_data, a1, a2, a3) {
-				return i64(linux_elf.Linux_Errno.ENOMEM)
-			}
-		}
-		return 0
-
+		return handle_mprotect(rt, a1, a2, a3)
 	case .Munmap:
-		if (a1 & linux_elf.ELF_PAGE_MASK) != 0 || a2 == 0 {
+		return handle_munmap(rt, a1, a2)
+	case .Mremap:
+		return handle_mremap(rt, a1, a2, a3, a4, a5)
+	case .Madvise:
+		if (a1 & linux_elf.ELF_PAGE_MASK) != 0 {
 			return i64(linux_elf.Linux_Errno.EINVAL)
 		}
-		for i in 0 ..< MAX_MMAP_REGIONS {
-			if rt.vmas[i].in_use && rt.vmas[i].base == a1 {
-				rt.vmas[i] = {}
-			}
-		}
-		if rt.guest_mem.unmap_range != nil {
-			_ = rt.guest_mem.unmap_range(rt.guest_mem.user_data, a1, a2)
-		}
 		return 0
-
 	case .Brk:
 		if a1 == 0 || a1 < rt.brk_base || a1 > rt.brk_limit {
 			return i64(rt.brk_current)
@@ -1091,28 +1235,104 @@ linuxulator_syscall :: proc "contextless" (
 		}
 		rt.brk_current = a1
 		return i64(rt.brk_current)
-
+	case .Rt_Sigaction:
+		return handle_rt_sigaction(rt, a1, a2, a3, a4)
+	case .Rt_Sigprocmask:
+		return handle_rt_sigprocmask(rt, a1, a2, a3, a4)
+	case .Rt_Sigreturn:
+		return 0
 	case .Ioctl:
-		if _, fd_ok := fd_get(&rt.fd_table, i64(a1)); !fd_ok {
-			return i64(linux_elf.Linux_Errno.EBADF)
-		}
-		return i64(linux_elf.Linux_Errno.ENOTTY)
-
+		return handle_ioctl(rt, i64(a1), a2, a3)
+	case .Pread64:
+		return handle_pread64(rt, i64(a1), a2, a3, i64(a4))
+	case .Pwrite64:
+		return handle_pwrite64(rt, i64(a1), a2, a3, i64(a4))
+	case .Readv:
+		return handle_readv(rt, i64(a1), a2, i64(a3))
+	case .Writev:
+		return handle_writev(rt, i64(a1), a2, i64(a3))
+	case .Access:
+		return handle_faccessat(rt, linux_elf.AT_FDCWD, a1, a2)
+	case .Faccessat:
+		return handle_faccessat(rt, i64(a1), a2, a3)
 	case .Pipe:
 		return handle_pipe2(rt, a1, 0)
-
 	case .Pipe2:
 		return handle_pipe2(rt, a1, a2)
-
+	case .Sched_Yield:
+		return 0
 	case .Dup:
-		return fd_dup(&rt.fd_table, &rt.pipes, i64(a1))
-
+		return fd_dup_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(a1), 0, false)
 	case .Dup2:
-		return fd_dup2(&rt.fd_table, &rt.pipes, i64(a1), i64(a2))
-
+		return fd_dup3_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(a1), i64(a2), false, true)
+	case .Dup3:
+		if (a3 & ~linux_elf.O_CLOEXEC) != 0 {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		return fd_dup3_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(a1), i64(a2), (a3 & linux_elf.O_CLOEXEC) != 0, false)
+	case .Nanosleep:
+		return handle_nanosleep(rt, a1, a2)
+	case .Clock_Nanosleep:
+		return handle_nanosleep(rt, a3, a4)
 	case .Getpid:
 		return i64(rt.pid)
-
+	case .Getppid:
+		return i64(rt.ppid)
+	case .Gettid:
+		return i64(rt.tid)
+	case .Getuid:
+		return i64(rt.uid)
+	case .Geteuid:
+		return i64(rt.euid)
+	case .Getgid:
+		return i64(rt.gid)
+	case .Getegid:
+		return i64(rt.egid)
+	case .Socket:
+		return handle_socket(rt, a1, a2, a3)
+	case .Connect:
+		return handle_connect(rt, i64(a1), a2, a3)
+	case .Accept:
+		return handle_accept4(rt, i64(a1), a2, a3, 0)
+	case .Accept4:
+		return handle_accept4(rt, i64(a1), a2, a3, a4)
+	case .Sendto:
+		return handle_sendto(rt, i64(a1), a2, a3)
+	case .Recvfrom:
+		return handle_recvfrom(rt, i64(a1), a2, a3)
+	case .Shutdown:
+		return handle_shutdown(rt, i64(a1), a2)
+	case .Bind:
+		return handle_bind(rt, i64(a1), a2, a3)
+	case .Listen:
+		return handle_listen(rt, i64(a1))
+	case .Getsockname, .Getpeername:
+		return handle_getsockname(rt, i64(a1), a2, a3)
+	case .Setsockopt:
+		if _, s_ok := fd_get(&rt.fd_table, i64(a1)); !s_ok {
+			return i64(linux_elf.Linux_Errno.EBADF)
+		}
+		return 0
+	case .Getsockopt:
+		return handle_getsockopt(rt, i64(a1), a4, a5)
+	case .Clone:
+		return handle_clone(rt, a1, a2, a3, a4, a5)
+	case .Fork:
+		return handle_clone(rt, linux_elf.SIGCHLD, 0, 0, 0, 0)
+	case .Vfork:
+		return handle_clone(rt, linux_elf.CLONE_VFORK | linux_elf.CLONE_VM | linux_elf.SIGCHLD, 0, 0, 0, 0)
+	case .Execve:
+		return handle_execve(rt, a1, a2, a3)
+	case .Exit, .Exit_Group:
+		rt.exited = true
+		rt.exit_code = i64(a1 & 0xFF)
+		return 0
+	case .Wait4:
+		return handle_wait4(rt, i64(a1), a2, a3)
+	case .Kill:
+		return handle_kill(rt, i64(a1), a2)
+	case .Tgkill:
+		return handle_kill(rt, i64(a1), a3)
 	case .Uname:
 		uts := linux_elf.linux_utsname_default()
 		raw := transmute([size_of(linux_elf.Linux_Utsname)]u8)uts
@@ -1120,7 +1340,17 @@ linuxulator_syscall :: proc "contextless" (
 			return i64(linux_elf.Linux_Errno.EFAULT)
 		}
 		return 0
-
+	case .Fcntl:
+		return handle_fcntl(rt, i64(a1), a2, a3)
+	case .Fsync, .Fdatasync:
+		if _, f_ok := fd_get(&rt.fd_table, i64(a1)); !f_ok {
+			return i64(linux_elf.Linux_Errno.EBADF)
+		}
+		return 0
+	case .Truncate:
+		return handle_truncate(rt, a1, a2)
+	case .Ftruncate:
+		return handle_ftruncate(rt, i64(a1), a2)
 	case .Getcwd:
 		need := u64(rt.cwd_length) + 1
 		if a2 < need {
@@ -1135,193 +1365,133 @@ linuxulator_syscall :: proc "contextless" (
 			return i64(linux_elf.Linux_Errno.EFAULT)
 		}
 		return i64(need)
-
 	case .Chdir:
-		raw_buf: [MAX_PATH_BYTES]u8
-		raw_len, raw_err := read_guest_cstring(rt, a1, &raw_buf)
-		if raw_err != linux_elf.Linux_Errno(0) {
-			return i64(raw_err)
-		}
-		rel_buf: [MAX_PATH_BYTES]u8
-		abs_buf: [MAX_PATH_BYTES]u8
-		rel_len, abs_len, res_err := resolve_linux_path(string(rt.cwd[:rt.cwd_length]), string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
-		if res_err != linux_elf.Linux_Errno(0) {
-			return i64(res_err)
-		}
-		if rt.fs.stat_path == nil {
-			return i64(linux_elf.Linux_Errno.ENOENT)
-		}
-		st := rt.fs.stat_path(rt.fs.user_data, string(rel_buf[:rel_len]))
-		if st.kind == .Missing {
-			return i64(linux_elf.Linux_Errno.ENOENT)
-		}
-		if st.kind != .Directory {
-			return i64(linux_elf.Linux_Errno.ENOTDIR)
-		}
-		for i in 0 ..< abs_len {
-			rt.cwd[i] = abs_buf[i]
-		}
-		rt.cwd_length = u16(abs_len)
-		return 0
-
-	case .Openat:
-		return handle_openat(rt, i64(a1), a2, a3)
-
+		return handle_chdir(rt, a1)
+	case .Fchdir:
+		return handle_fchdir(rt, i64(a1))
+	case .Rename:
+		return handle_renameat2(rt, linux_elf.AT_FDCWD, a1, linux_elf.AT_FDCWD, a2, 0)
+	case .Renameat:
+		return handle_renameat2(rt, i64(a1), a2, i64(a3), a4, 0)
+	case .Renameat2:
+		return handle_renameat2(rt, i64(a1), a2, i64(a3), a4, a5)
+	case .Mkdir:
+		return handle_mkdirat(rt, linux_elf.AT_FDCWD, a1)
 	case .Mkdirat:
-		raw_buf: [MAX_PATH_BYTES]u8
-		raw_len, raw_err := read_guest_cstring(rt, a2, &raw_buf)
-		if raw_err != linux_elf.Linux_Errno(0) {
-			return i64(raw_err)
-		}
-		raw_path := string(raw_buf[:raw_len])
-		if i64(a1) != linux_elf.AT_FDCWD && (len(raw_path) == 0 || raw_path[0] != '/') {
-			return i64(linux_elf.Linux_Errno.EBADF)
-		}
-		rel_buf: [MAX_PATH_BYTES]u8
-		abs_buf: [MAX_PATH_BYTES]u8
-		rel_len, _, res_err := resolve_linux_path(string(rt.cwd[:rt.cwd_length]), raw_path, &rel_buf, &abs_buf)
-		if res_err != linux_elf.Linux_Errno(0) {
-			return i64(res_err)
-		}
-		if rt.fs.mkdir == nil {
-			return i64(linux_elf.Linux_Errno.EACCES)
-		}
-		return i64(rt.fs.mkdir(rt.fs.user_data, string(rel_buf[:rel_len])))
-
+		return handle_mkdirat(rt, i64(a1), a2)
+	case .Rmdir:
+		return handle_unlinkat(rt, linux_elf.AT_FDCWD, a1, linux_elf.AT_REMOVEDIR)
+	case .Unlink:
+		return handle_unlinkat(rt, linux_elf.AT_FDCWD, a1, 0)
 	case .Unlinkat:
-		raw_buf: [MAX_PATH_BYTES]u8
-		raw_len, raw_err := read_guest_cstring(rt, a2, &raw_buf)
-		if raw_err != linux_elf.Linux_Errno(0) {
-			return i64(raw_err)
-		}
-		raw_path := string(raw_buf[:raw_len])
-		if i64(a1) != linux_elf.AT_FDCWD && (len(raw_path) == 0 || raw_path[0] != '/') {
+		return handle_unlinkat(rt, i64(a1), a2, a3)
+	case .Readlink:
+		return handle_readlinkat(rt, linux_elf.AT_FDCWD, a1, a2, a3)
+	case .Readlinkat:
+		return handle_readlinkat(rt, i64(a1), a2, a3, a4)
+	case .Chmod:
+		return handle_faccessat(rt, linux_elf.AT_FDCWD, a1, 0)
+	case .Fchmod:
+		if _, f_ok := fd_get(&rt.fd_table, i64(a1)); !f_ok {
 			return i64(linux_elf.Linux_Errno.EBADF)
 		}
-		if (a3 & ~linux_elf.AT_REMOVEDIR) != 0 {
-			return i64(linux_elf.Linux_Errno.EINVAL)
-		}
-		rel_buf: [MAX_PATH_BYTES]u8
-		abs_buf: [MAX_PATH_BYTES]u8
-		rel_len, _, res_err := resolve_linux_path(string(rt.cwd[:rt.cwd_length]), raw_path, &rel_buf, &abs_buf)
-		if res_err != linux_elf.Linux_Errno(0) {
-			return i64(res_err)
-		}
-		if rt.fs.unlink == nil {
-			return i64(linux_elf.Linux_Errno.EACCES)
-		}
-		return i64(rt.fs.unlink(rt.fs.user_data, string(rel_buf[:rel_len]), (a3 & linux_elf.AT_REMOVEDIR) != 0))
-
+		return 0
+	case .Umask:
+		old := rt.umask
+		rt.umask = u32(a1 & 0o777)
+		return i64(old)
+	case .Gettimeofday:
+		return handle_gettimeofday(rt, a1)
+	case .Getrlimit:
+		return handle_prlimit64(rt, 0, a1, 0, a2)
+	case .Prlimit64:
+		return handle_prlimit64(rt, i64(a1), a2, a3, a4)
+	case .Sysinfo:
+		return handle_sysinfo(rt, a1)
+	case .Statfs:
+		return handle_statfs(rt, a1, a2)
+	case .Fstatfs:
+		return handle_fstatfs(rt, i64(a1), a2)
+	case .Prctl:
+		return 0
 	case .Arch_Prctl:
-		code, c_ok := linux_elf.arch_prctl_code_of_word(a1)
-		if !c_ok {
-			return i64(linux_elf.Linux_Errno.EINVAL)
-		}
-		switch code {
-		case .Set_Fs:
-			rt.fs_base = a2
-			return 0
-		case .Set_Gs:
-			rt.gs_base = a2
-			return 0
-		case .Get_Fs:
-			buf: [8]u8
-			byte_order.write_u64_little_endian(buf[:], 0, rt.fs_base)
-			if !write_guest_bytes(rt, a2, buf[:]) {
-				return i64(linux_elf.Linux_Errno.EFAULT)
-			}
-			return 0
-		case .Get_Gs:
-			buf: [8]u8
-			byte_order.write_u64_little_endian(buf[:], 0, rt.gs_base)
-			if !write_guest_bytes(rt, a2, buf[:]) {
-				return i64(linux_elf.Linux_Errno.EFAULT)
-			}
-			return 0
-		}
-
+		return handle_arch_prctl(rt, a1, a2)
+	case .Futex:
+		return handle_futex(rt, a1, a2, u32(a3))
+	case .Sched_Getaffinity:
+		return handle_sched_getaffinity(rt, a2, a3)
+	case .Getdents64:
+		return handle_getdents64(rt, i64(a1), a2, a3)
 	case .Set_Tid_Address:
 		rt.clear_child_tid = a1
-		return i64(rt.pid)
-
-	case .Clock_Gettime:
-		clk_id, clk_ok := linux_elf.clock_id_of_word(a1)
-		if !clk_ok {
+		return i64(rt.tid)
+	case .Set_Robust_List:
+		if a2 != 24 {
 			return i64(linux_elf.Linux_Errno.EINVAL)
 		}
-		ns: u64
-		switch clk_id {
-		case .Realtime, .Realtime_Coarse:
-			if rt.clock.now_realtime_ns != nil {
-				ns = rt.clock.now_realtime_ns(rt.clock.user_data)
-			} else {
-				ns = rt.realtime_ns
-			}
-		case .Monotonic, .Monotonic_Coarse, .Boottime:
-			if rt.clock.now_monotonic_ns != nil {
-				ns = rt.clock.now_monotonic_ns(rt.clock.user_data)
-			} else {
-				ns = rt.monotonic_ns
-			}
-		}
-		ts := linux_elf.Linux_Timespec{
-			tv_sec  = i64(ns / 1_000_000_000),
-			tv_nsec = i64(ns % 1_000_000_000),
-		}
-		raw := transmute([size_of(linux_elf.Linux_Timespec)]u8)ts
-		if !write_guest_bytes(rt, a2, raw[:]) {
-			return i64(linux_elf.Linux_Errno.EFAULT)
-		}
+		rt.robust_list_head = a1
+		rt.robust_list_len = a2
 		return 0
-
+	case .Clock_Gettime:
+		return handle_clock_gettime(rt, a1, a2)
+	case .Clock_Getres:
+		return handle_clock_getres(rt, a1, a2)
+	case .Epoll_Create1:
+		return handle_epoll_create1(rt, a1)
+	case .Epoll_Ctl:
+		return handle_epoll_ctl(rt, i64(a1), a2, i64(a3), a4)
+	case .Epoll_Wait:
+		return handle_epoll_wait(rt, i64(a1), a2, i64(a3))
+	case .Epoll_Pwait:
+		return handle_epoll_wait(rt, i64(a1), a2, i64(a3))
 	case .Getrandom:
-		if a2 == 0 {
-			return 0
-		}
-		total := i64(0)
-		remaining := a2
-		cursor := a1
-		buf: [SYSCALL_IO_CHUNK]u8
-		for remaining > 0 {
-			step := remaining
-			if step > SYSCALL_IO_CHUNK {
-				step = SYSCALL_IO_CHUNK
-			}
-			dst := buf[:int(step)]
-			if rt.clock.fill_random != nil {
-				n := rt.clock.fill_random(rt.clock.user_data, dst)
-				if n <= 0 {
-					break
-				}
-				if !write_guest_bytes(rt, cursor, dst[:n]) {
-					return total > 0 ? total : i64(linux_elf.Linux_Errno.EFAULT)
-				}
-				total += i64(n)
-				cursor += u64(n)
-				remaining -= u64(n)
-			} else {
-				for i := 0; i < len(dst); {
-					v := xorshift64_next(&rt.random_state)
-					for k := 0; k < 8 && i < len(dst); k += 1 {
-						dst[i] = u8((v >> u64(k * 8)) & 0xFF)
-						i += 1
-					}
-				}
-				if !write_guest_bytes(rt, cursor, dst) {
-					return total > 0 ? total : i64(linux_elf.Linux_Errno.EFAULT)
-				}
-				total += i64(len(dst))
-				cursor += step
-				remaining -= step
-			}
-		}
-		return total
-
-	case .Exit, .Exit_Group:
-		rt.exited = true
-		rt.exit_code = i64(a1 & 0xFF)
-		return 0
+		return handle_getrandom(rt, a1, a2)
 	}
 
 	return i64(linux_elf.Linux_Errno.ENOSYS)
+}
+
+@(private = "file")
+handle_getrandom :: proc "contextless" (rt: ^Linuxulator_Runtime, buf_ptr: u64, count: u64) -> i64 {
+	if count == 0 {
+		return 0
+	}
+	total := i64(0)
+	remaining := count
+	cursor := buf_ptr
+	buf: [SYSCALL_IO_CHUNK]u8
+	for remaining > 0 {
+		step := remaining
+		if step > SYSCALL_IO_CHUNK {
+			step = SYSCALL_IO_CHUNK
+		}
+		dst := buf[:int(step)]
+		if rt.clock.fill_random != nil {
+			n := rt.clock.fill_random(rt.clock.user_data, dst)
+			if n <= 0 {
+				break
+			}
+			if !write_guest_bytes(rt, cursor, dst[:n]) {
+				return total > 0 ? total : i64(linux_elf.Linux_Errno.EFAULT)
+			}
+			total += i64(n)
+			cursor += u64(n)
+			remaining -= u64(n)
+		} else {
+			for i := 0; i < len(dst); {
+				v := xorshift64_next(&rt.random_state)
+				for k := 0; k < 8 && i < len(dst); k += 1 {
+					dst[i] = u8((v >> u64(k * 8)) & 0xFF)
+					i += 1
+				}
+			}
+			if !write_guest_bytes(rt, cursor, dst) {
+				return total > 0 ? total : i64(linux_elf.Linux_Errno.EFAULT)
+			}
+			total += i64(len(dst))
+			cursor += step
+			remaining -= step
+		}
+	}
+	return total
 }

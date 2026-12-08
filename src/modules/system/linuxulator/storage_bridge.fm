@@ -1,0 +1,361 @@
+// Live Modus Storage Workspace bridge for Modus Linuxulator
+// (src/md/features/linuxulator.md).
+//
+// Translates `Workspace_Fs_Ops` calls directly onto a granted Modus
+// `storage.Client` and root `storage.Place` with zero heap allocation.
+#module linuxulator
+
+#import "modus:contract/linux_elf"
+#import "modus:contract/storage_status"
+#import "modus:storage"
+
+Storage_Workspace_Fs :: struct {
+	client: ^storage.Client,
+	root:   storage.Place,
+}
+
+@(private = "file")
+Storage_Walk_Chain :: struct {
+	opened: [MAX_PATH_DEPTH]storage.Place,
+	count:  int,
+}
+
+@(private = "file")
+storage_walk_close :: proc "contextless" (client: ^storage.Client, chain: ^Storage_Walk_Chain) {
+	for i := chain.count - 1; i >= 0; i -= 1 {
+		_ = storage.close_tree(client, chain.opened[i])
+	}
+	chain.count = 0
+}
+
+@(private = "file")
+storage_walk_parent :: proc "contextless" (
+	fs: ^Storage_Workspace_Fs,
+	rel_path: string,
+	chain: ^Storage_Walk_Chain,
+) -> (parent: storage.Place, leaf: string, ok: bool) {
+	chain.count = 0
+	if fs == nil || fs.client == nil || len(rel_path) == 0 {
+		return fs != nil ? fs.root : 0, "", false
+	}
+	cur := fs.root
+	pos := 0
+	for {
+		slash := -1
+		for i := pos; i < len(rel_path); i += 1 {
+			if rel_path[i] == '/' {
+				slash = i
+				break
+			}
+		}
+		if slash < 0 {
+			return cur, rel_path[pos:], true
+		}
+		seg := rel_path[pos:slash]
+		if len(seg) == 0 || chain.count >= MAX_PATH_DEPTH {
+			storage_walk_close(fs.client, chain)
+			return 0, "", false
+		}
+		next_place, st := storage.open_tree(fs.client, cur, seg)
+		if st != .Ok {
+			storage_walk_close(fs.client, chain)
+			return 0, "", false
+		}
+		chain.opened[chain.count] = next_place
+		chain.count += 1
+		cur = next_place
+		pos = slash + 1
+	}
+}
+
+@(private = "file")
+storage_walk_dir :: proc "contextless" (
+	fs: ^Storage_Workspace_Fs,
+	rel_path: string,
+	chain: ^Storage_Walk_Chain,
+) -> (dir_place: storage.Place, ok: bool) {
+	chain.count = 0
+	if fs == nil || fs.client == nil {
+		return 0, false
+	}
+	if len(rel_path) == 0 {
+		return fs.root, true
+	}
+	parent, leaf, p_ok := storage_walk_parent(fs, rel_path, chain)
+	if !p_ok {
+		return 0, false
+	}
+	if chain.count >= MAX_PATH_DEPTH {
+		storage_walk_close(fs.client, chain)
+		return 0, false
+	}
+	opened, st := storage.open_tree(fs.client, parent, leaf)
+	if st != .Ok {
+		storage_walk_close(fs.client, chain)
+		return 0, false
+	}
+	chain.opened[chain.count] = opened
+	chain.count += 1
+	return opened, true
+}
+
+@(private = "file")
+storage_status_to_errno :: proc "contextless" (st: storage_status.Status) -> linux_elf.Linux_Errno {
+	switch st {
+	case .Ok:
+		return linux_elf.Linux_Errno(0)
+	case .Absent:
+		return .ENOENT
+	case .Refused:
+		return .EACCES
+	case .Too_Small:
+		return .ERANGE
+	case .Gone, .Damaged, .Failed, .No_Answer:
+		return .EIO
+	}
+	return .EIO
+}
+
+@(private = "file")
+storage_path_ino :: proc "contextless" (rel_path: string) -> u64 {
+	// Deterministic FNV-1a inode hash for Modus storage paths.
+	h := u64(0xCBF2_9CE4_8422_2325)
+	for i in 0 ..< len(rel_path) {
+		h ~= u64(rel_path[i])
+		h *= 0x0000_0100_0000_01B3
+	}
+	if h <= 1 {
+		h = 2
+	}
+	return h
+}
+
+@(private = "file")
+storage_fs_stat :: proc "contextless" (user_data: rawptr, rel_path: string) -> Workspace_Stat {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	if fs == nil || fs.client == nil {
+		return Workspace_Stat{kind = .Missing}
+	}
+	if len(rel_path) == 0 {
+		return Workspace_Stat{kind = .Directory, size = 0, ino = 1}
+	}
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return Workspace_Stat{kind = .Missing}
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	bytes, sz_st := storage.size(fs.client, parent, leaf)
+	if sz_st == .Ok && bytes >= 0 {
+		return Workspace_Stat{kind = .File, size = u64(bytes), ino = storage_path_ino(rel_path)}
+	}
+	tree_place, tr_st := storage.open_tree(fs.client, parent, leaf)
+	if tr_st == .Ok {
+		_ = storage.close_tree(fs.client, tree_place)
+		return Workspace_Stat{kind = .Directory, size = 0, ino = storage_path_ino(rel_path)}
+	}
+	return Workspace_Stat{kind = .Missing}
+}
+
+@(private = "file")
+storage_fs_read :: proc "contextless" (user_data: rawptr, rel_path: string, offset: u64, dst: []u8) -> (int, linux_elf.Linux_Errno) {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return 0, .ENOENT
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	bytes, st := storage.read_range(fs.client, parent, leaf, offset, dst)
+	if st != .Ok {
+		return 0, storage_status_to_errno(st)
+	}
+	return len(bytes), linux_elf.Linux_Errno(0)
+}
+
+@(private = "file")
+storage_fs_create :: proc "contextless" (user_data: rawptr, rel_path: string, truncate: bool) -> linux_elf.Linux_Errno {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return .ENOENT
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	if !truncate {
+		_, sz_st := storage.size(fs.client, parent, leaf)
+		if sz_st == .Ok {
+			return linux_elf.Linux_Errno(0)
+		}
+	}
+	_, st := storage.write(fs.client, parent, leaf, nil)
+	return storage_status_to_errno(st)
+}
+
+@(private = "file")
+storage_fs_write :: proc "contextless" (user_data: rawptr, rel_path: string, offset: u64, data: []u8, truncate: bool) -> (int, linux_elf.Linux_Errno) {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return 0, .ENOENT
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	if truncate {
+		st := storage.set_size(fs.client, parent, leaf, 0)
+		if st != .Ok {
+			return 0, storage_status_to_errno(st)
+		}
+	}
+	if len(data) > 0 {
+		_, wst := storage.write_range(fs.client, parent, leaf, offset, data)
+		if wst != .Ok {
+			return 0, storage_status_to_errno(wst)
+		}
+	}
+	_, cst := storage.commit(fs.client, parent, leaf)
+	if cst != .Ok {
+		return 0, storage_status_to_errno(cst)
+	}
+	return len(data), linux_elf.Linux_Errno(0)
+}
+
+@(private = "file")
+storage_fs_mkdir :: proc "contextless" (user_data: rawptr, rel_path: string) -> linux_elf.Linux_Errno {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return .ENOENT
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	rows := [1]storage.Add_Row{{name_offset = 0, name_count = i64(len(leaf)), kind = i64(storage.Entry_Kind.Tree)}}
+	_, st := storage.add(fs.client, parent, rows[:], transmute([]u8)leaf)
+	return storage_status_to_errno(st)
+}
+
+@(private = "file")
+storage_fs_unlink :: proc "contextless" (user_data: rawptr, rel_path: string, _: bool) -> linux_elf.Linux_Errno {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return .ENOENT
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	_, st := storage.remove(fs.client, parent, leaf)
+	return storage_status_to_errno(st)
+}
+
+@(private = "file")
+storage_fs_rename :: proc "contextless" (user_data: rawptr, old_rel: string, new_rel: string) -> linux_elf.Linux_Errno {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	old_chain: Storage_Walk_Chain
+	old_parent, old_leaf, old_ok := storage_walk_parent(fs, old_rel, &old_chain)
+	if !old_ok {
+		return .ENOENT
+	}
+	defer storage_walk_close(fs.client, &old_chain)
+
+	new_chain: Storage_Walk_Chain
+	new_parent, new_leaf, new_ok := storage_walk_parent(fs, new_rel, &new_chain)
+	if !new_ok {
+		return .ENOENT
+	}
+	defer storage_walk_close(fs.client, &new_chain)
+
+	_, st := storage.rename(fs.client, old_parent, old_leaf, new_parent, new_leaf)
+	return storage_status_to_errno(st)
+}
+
+@(private = "file")
+storage_fs_truncate :: proc "contextless" (user_data: rawptr, rel_path: string, new_size: u64) -> linux_elf.Linux_Errno {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return .ENOENT
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	st := storage.set_size(fs.client, parent, leaf, new_size)
+	if st != .Ok {
+		return storage_status_to_errno(st)
+	}
+	_, cst := storage.commit(fs.client, parent, leaf)
+	return storage_status_to_errno(cst)
+}
+
+@(private = "file")
+storage_fs_list_dir :: proc "contextless" (
+	user_data: rawptr,
+	rel_path: string,
+	index: u32,
+	name_out: ^[MAX_PATH_BYTES]u8,
+) -> (name_len: int, kind: Workspace_Entry_Kind, ino: u64, ok: bool) {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	dir_place, d_ok := storage_walk_dir(fs, rel_path, &chain)
+	if !d_ok {
+		return 0, .Missing, 0, false
+	}
+	defer storage_walk_close(fs.client, &chain)
+
+	rows: [16]storage.Listed
+	names: [1024]u8
+	after_buf: [MAX_PATH_BYTES]u8
+	after_len := 0
+	seen := u32(0)
+
+	for {
+		page, st := storage.list(fs.client, dir_place, string(after_buf[:after_len]), rows[:], names[:])
+		if st != .Ok || len(page) == 0 {
+			return 0, .Missing, 0, false
+		}
+		for r in page {
+			off := int(r.name_offset)
+			cnt := int(r.name_count)
+			if off < 0 || cnt <= 0 || off + cnt > len(names) || cnt >= MAX_PATH_BYTES {
+				continue
+			}
+			entry_name := string(names[off:off + cnt])
+			if seen == index {
+				for i in 0 ..< cnt {
+					name_out[i] = names[off + i]
+				}
+				ek, ek_ok := storage.entry_kind_of_word(r.kind)
+				out_kind := Workspace_Entry_Kind.File
+				if ek_ok && ek == .Tree {
+					out_kind = .Directory
+				}
+				return cnt, out_kind, storage_path_ino(entry_name), true
+			}
+			seen += 1
+			for i in 0 ..< cnt {
+				after_buf[i] = names[off + i]
+			}
+			after_len = cnt
+		}
+	}
+}
+
+storage_workspace_fs_ops :: proc "contextless" (fs: ^Storage_Workspace_Fs) -> Workspace_Fs_Ops {
+	return Workspace_Fs_Ops{
+		user_data     = fs,
+		stat_path     = storage_fs_stat,
+		read_file     = storage_fs_read,
+		write_file    = storage_fs_write,
+		create_file   = storage_fs_create,
+		mkdir         = storage_fs_mkdir,
+		unlink        = storage_fs_unlink,
+		list_dir      = storage_fs_list_dir,
+		rename_path   = storage_fs_rename,
+		truncate_file = storage_fs_truncate,
+	}
+}

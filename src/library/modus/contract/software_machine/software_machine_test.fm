@@ -1489,6 +1489,243 @@ test_mmu_chunk_copies_straddle_pages :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+test_cpu_fs_base_linux_tls_and_segment_precedence :: proc(t: ^testing.T) {
+	m := test_machine_create(256 * 1024)
+	defer test_machine_destroy(&m)
+
+	code_frame := test_alloc_frame(&m)
+	fs_frame := test_alloc_frame(&m)
+	gs_frame := test_alloc_frame(&m)
+	code_va := u64(0x40_0000)
+	fs_va := u64(0x7F00_0000)
+	gs_va := u64(0x7F00_1000)
+	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
+	test_map_4k_page(&m, fs_va, fs_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
+	test_map_4k_page(&m, gs_va, gs_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
+
+	// Populate Linux TCB self-pointer at [fs:0x0], stack canary at [fs:0x28],
+	// and distinct GS sentinel at [gs:0x0].
+	canary := u64(0xDEAD_BEEF_CAFE_BABE)
+	gs_sentinel := u64(0x1122_3344_5566_7788)
+	byte_order.write_u64_little_endian(m.ram, int(fs_frame) + 0x00, fs_va)
+	byte_order.write_u64_little_endian(m.ram, int(fs_frame) + 0x28, canary)
+	byte_order.write_u64_little_endian(m.ram, int(gs_frame) + 0x00, gs_sentinel)
+
+	code := [?]u8 {
+		0x64, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, // mov rax, qword ptr fs:[0x0]
+		0x64, 0x48, 0x8B, 0x1C, 0x25, 0x28, 0x00, 0x00, 0x00, // mov rbx, qword ptr fs:[0x28]
+		0x64, 0x48, 0x89, 0x0C, 0x25, 0x30, 0x00, 0x00, 0x00, // mov qword ptr fs:[0x30], rcx
+		0x65, 0x64, 0x48, 0x8B, 0x14, 0x25, 0x00, 0x00, 0x00, 0x00, // gs: fs: mov rdx, [0x0] (FS wins)
+		0x64, 0x65, 0x48, 0x8B, 0x34, 0x25, 0x00, 0x00, 0x00, 0x00, // fs: gs: mov rsi, [0x0] (GS wins)
+		0x64, 0x48, 0x8D, 0x3C, 0x25, 0x28, 0x00, 0x00, 0x00, // fs: lea rdi, [0x28] (segment ignored)
+		0x0F, 0x05, // syscall
+	}
+	test_load_code(&m, code_frame, code[:])
+
+	cpu: Processor_State
+	processor_init(&cpu, m.cr3, code_va, 0, gs_va, fs_va)
+	cpu.registers[int(General_Register.Rcx)] = 0xAABB_CCDD_EEFF_0011
+	testing.expect_value(t, processor_run(&cpu, m.ram, 64), Step_Outcome.Syscall)
+	testing.expect_value(t, cpu.registers[int(General_Register.Rax)], fs_va)
+	testing.expect_value(t, cpu.registers[int(General_Register.Rbx)], canary)
+	testing.expect_value(t, byte_order.read_u64_little_endian(m.ram, int(fs_frame) + 0x30), u64(0xAABB_CCDD_EEFF_0011))
+	testing.expect_value(t, cpu.registers[int(General_Register.Rdx)], fs_va)
+	testing.expect_value(t, cpu.registers[int(General_Register.Rsi)], gs_sentinel)
+	testing.expect_value(t, cpu.registers[int(General_Register.Rdi)], u64(0x28))
+
+	// Probe also recognizes FS: prefix.
+	probed := instruction_probe(code[:9])
+	testing.expect_value(t, probed.status, Instruction_Probe_Status.Supported)
+	testing.expect_value(t, probed.length, 9)
+}
+
+@(test)
+test_cpu_real_world_gcc_instructions_endbr_popcnt_movbe_flags :: proc(t: ^testing.T) {
+	m := test_machine_create(256 * 1024)
+	defer test_machine_destroy(&m)
+
+	code_frame := test_alloc_frame(&m)
+	data_frame := test_alloc_frame(&m)
+	code_va := u64(0x40_0000)
+	data_va := u64(0x60_0000)
+	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
+	test_map_4k_page(&m, data_va, data_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
+
+	byte_order.write_u64_little_endian(m.ram, int(data_frame), 0x0123_4567_89AB_CDEF)
+
+	code := [?]u8 {
+		0xF3, 0x0F, 0x1E, 0xFA, // endbr64
+		0xF3, 0x48, 0x0F, 0xB8, 0xC3, // popcnt rax, rbx
+		0xF3, 0x0F, 0xB8, 0xD2, // popcnt edx, edx (0 -> ZF=1)
+		0x48, 0x0F, 0x38, 0xF0, 0x37, // movbe rsi, [rdi]
+		0x48, 0x0F, 0x38, 0xF1, 0x77, 0x08, // movbe [rdi+8], rsi
+		0xF9, // stc
+		0xF5, // cmc (CF -> 0)
+		0xF9, // stc (CF -> 1)
+		0x9F, // lahf (saves CF into AH bit 0)
+		0xF8, // clc (CF -> 0)
+		0x9E, // sahf (restores CF=1 from AH)
+		0xE3, 0x02, // jrcxz +2 (taken since rcx == 0)
+		0x0F, 0x0B, // ud2 (skipped)
+		0x0F, 0x05, // syscall
+	}
+	test_load_code(&m, code_frame, code[:])
+
+	cpu: Processor_State
+	processor_init(&cpu, m.cr3, code_va, 0)
+	cpu.registers[int(General_Register.Rbx)] = 0xF0F0_00FF_0000_0007 // 4+4+8+3 = 19 bits
+	cpu.registers[int(General_Register.Rdx)] = 0
+	cpu.registers[int(General_Register.Rdi)] = data_va
+	cpu.registers[int(General_Register.Rcx)] = 0
+	testing.expect_value(t, processor_run(&cpu, m.ram, 64), Step_Outcome.Syscall)
+	testing.expect_value(t, cpu.registers[int(General_Register.Rax)] & 0xFF, u64(19))
+	testing.expect_value(t, cpu.registers[int(General_Register.Rdx)], u64(0))
+	testing.expect_value(t, cpu.registers[int(General_Register.Rsi)], u64(0xEFCD_AB89_6745_2301))
+	testing.expect_value(t, byte_order.read_u64_little_endian(m.ram, int(data_frame) + 8), u64(0x0123_4567_89AB_CDEF))
+	testing.expect(t, (cpu.rflags & RFLAGS_CF) != 0, "SAHF must restore CF=1")
+	testing.expect(t, (cpu.rflags & RFLAGS_ZF) != 0, "POPCNT 0 must set ZF=1")
+
+	// POPCNT without F3 prefix and MOVBE with register operand must fault Invalid_Opcode.
+	bad_popcnt := [?]u8{0x48, 0x0F, 0xB8, 0xC3}
+	test_load_code(&m, code_frame, bad_popcnt[:])
+	processor_init(&cpu, m.cr3, code_va, 0)
+	testing.expect_value(t, processor_step(&cpu, m.ram), Step_Outcome.Invalid_Opcode)
+
+	bad_movbe := [?]u8{0x48, 0x0F, 0x38, 0xF0, 0xC3}
+	test_load_code(&m, code_frame, bad_movbe[:])
+	processor_init(&cpu, m.cr3, code_va, 0)
+	testing.expect_value(t, processor_step(&cpu, m.ram), Step_Outcome.Invalid_Opcode)
+
+	// Verify instruction_probe matches for ENDBR64, POPCNT, MOVBE, JRCXZ.
+	testing.expect_value(t, instruction_probe(code[0:4]).status, Instruction_Probe_Status.Supported)
+	testing.expect_value(t, instruction_probe(code[4:9]).status, Instruction_Probe_Status.Supported)
+	testing.expect_value(t, instruction_probe(code[13:18]).status, Instruction_Probe_Status.Supported)
+	testing.expect_value(t, instruction_probe(bad_popcnt[:]).status, Instruction_Probe_Status.Unsupported_Opcode)
+	testing.expect_value(t, instruction_probe(bad_movbe[:]).status, Instruction_Probe_Status.Invalid_Modrm_Form)
+}
+
+@(test)
+test_cpu_string_scas_cmps_lods_and_rep_qword_chunks :: proc(t: ^testing.T) {
+	m := test_machine_create(256 * 1024)
+	defer test_machine_destroy(&m)
+
+	code_frame := test_alloc_frame(&m)
+	data_frame := test_alloc_frame(&m)
+	code_va := u64(0x40_0000)
+	data_va := u64(0x60_0000)
+	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
+	test_map_4k_page(&m, data_va, data_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
+
+	// 1. REPNE SCASB strlen("modus") == 5.
+	str := "modus\x00"
+	for i in 0 ..< len(str) {
+		m.ram[int(data_frame) + i] = str[i]
+	}
+	scas_code := [?]u8{0xF2, 0xAE, 0xCC} // repne scasb; int3
+	test_load_code(&m, code_frame, scas_code[:])
+	cpu: Processor_State
+	processor_init(&cpu, m.cr3, code_va, 0)
+	cpu.registers[int(General_Register.Rax)] = 0
+	cpu.registers[int(General_Register.Rdi)] = data_va
+	cpu.registers[int(General_Register.Rcx)] = 32
+	testing.expect_value(t, processor_run(&cpu, m.ram, 64), Step_Outcome.Breakpoint)
+	testing.expect_value(t, cpu.registers[int(General_Register.Rdi)], data_va + 6)
+	testing.expect_value(t, cpu.registers[int(General_Register.Rcx)], u64(32 - 6))
+	testing.expect(t, (cpu.rflags & RFLAGS_ZF) != 0, "REPNE SCASB stops with ZF=1 on NUL")
+
+	// 2. REP STOSQ + REP MOVSQ + REPE CMPSQ + LODSQ match single-step execution.
+	qword_code := [?]u8 {
+		0xF3, 0x48, 0xAB, // rep stosq
+		0x48, 0xB9, 16, 0, 0, 0, 0, 0, 0, 0, // mov rcx, 16
+		0xF3, 0x48, 0xA5, // rep movsq
+		0x48, 0x81, 0xEE, 128, 0, 0, 0, // sub rsi, 128
+		0x48, 0x81, 0xEF, 128, 0, 0, 0, // sub rdi, 128
+		0x48, 0xB9, 16, 0, 0, 0, 0, 0, 0, 0, // mov rcx, 16
+		0xF3, 0x48, 0xA7, // repe cmpsq
+		0x48, 0x8D, 0x76, 0xF8, // lea rsi, [rsi - 8] (preserves ZF)
+		0x48, 0xAD, // lodsq
+		0x0F, 0x05, // syscall
+	}
+	test_load_code(&m, code_frame, qword_code[:])
+	start: Processor_State
+	processor_init(&start, m.cr3, code_va, 0)
+	start.registers[int(General_Register.Rax)] = 0x1234_5678_9ABC_DEF0
+	start.registers[int(General_Register.Rdi)] = data_va + 0x100
+	start.registers[int(General_Register.Rsi)] = data_va + 0x100
+	start.registers[int(General_Register.Rcx)] = 16
+	run, outcome := test_run_against_steps(t, &m, start, 1000)
+	testing.expect_value(t, outcome, Step_Outcome.Syscall)
+	testing.expect_value(t, run.registers[int(General_Register.Rax)], u64(0x1234_5678_9ABC_DEF0))
+	testing.expect(t, (run.rflags & RFLAGS_ZF) != 0, "REPE CMPSQ on identical buffers ends with ZF=1")
+	testing.expect_value(t, byte_order.read_u64_little_endian(m.ram, int(data_frame) + 0x100 + 15 * 8), u64(0x1234_5678_9ABC_DEF0))
+}
+
+@(test)
+test_cpu_block_cache_throughput_and_determinism :: proc(t: ^testing.T) {
+	m := test_machine_create(256 * 1024)
+	defer test_machine_destroy(&m)
+
+	code_frame := test_alloc_frame(&m)
+	data_frame := test_alloc_frame(&m)
+	code_va := u64(0x40_0000)
+	data_va := u64(0x60_0000)
+	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
+	test_map_4k_page(&m, data_va, data_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
+
+	// Hot loop: load/add/store + decrement + jnz (5 instructions/iter).
+	//   xor eax, eax              (31 C0)
+	// loop:
+	//   add rax, rcx              (48 01 C8)
+	//   mov [rdi], rax            (48 89 07)
+	//   mov rdx, [rdi]            (48 8B 17)
+	//   dec rcx                   (48 FF C9)
+	//   jnz loop                  (75 F2)
+	//   syscall                   (0F 05)
+	code := [?]u8 {
+		0x31, 0xC0,
+		0x48, 0x01, 0xC8,
+		0x48, 0x89, 0x07,
+		0x48, 0x8B, 0x17,
+		0x48, 0xFF, 0xC9,
+		0x75, 0xF2,
+		0x0F, 0x05,
+	}
+	test_load_code(&m, code_frame, code[:])
+
+	cache := (^Block_Cache)(_rt.heap_alloc(size_of(Block_Cache)))
+	defer _rt.heap_free(cache)
+	cache^ = {}
+	cache.trust_write_tracking = true
+
+	// 1. Verify exact equivalence on 500 iterations (2,502 instructions).
+	ref_cpu, cached_cpu: Processor_State
+	processor_init(&ref_cpu, m.cr3, code_va, 0)
+	ref_cpu.registers[int(General_Register.Rcx)] = 500
+	ref_cpu.registers[int(General_Register.Rdi)] = data_va
+	cached_cpu = ref_cpu
+	cached_cpu.blocks = cache
+
+	testing.expect_value(t, processor_run(&ref_cpu, m.ram, 10_000), Step_Outcome.Syscall)
+	testing.expect_value(t, processor_run(&cached_cpu, m.ram, 10_000), Step_Outcome.Syscall)
+	testing.expect_value(t, cached_cpu.registers, ref_cpu.registers)
+	testing.expect_value(t, cached_cpu.rflags, ref_cpu.rflags)
+	testing.expect_value(t, cached_cpu.steps_executed, ref_cpu.steps_executed)
+	testing.expect_value(t, cached_cpu.registers[int(General_Register.Rax)], u64(500 * 501 / 2))
+
+	// 2. Deterministic high-iteration run: 25,000 iterations = 125,002 steps.
+	processor_init(&cached_cpu, m.cr3, code_va, 0)
+	cached_cpu.registers[int(General_Register.Rcx)] = 25_000
+	cached_cpu.registers[int(General_Register.Rdi)] = data_va
+	cached_cpu.blocks = cache
+	testing.expect_value(t, processor_run(&cached_cpu, m.ram, 200_000), Step_Outcome.Syscall)
+	testing.expect_value(t, cached_cpu.registers[int(General_Register.Rax)], u64(25_000 * 25_001 / 2))
+	testing.expect_value(t, cached_cpu.registers[int(General_Register.Rdx)], u64(25_000 * 25_001 / 2))
+	testing.expect_value(t, cached_cpu.steps_executed, u64(25_000 * 5 + 2))
+	testing.expect(t, cache.counts.entries >= 25_000, "hot loop must hit decoded block cache on every iteration")
+	testing.expect_value(t, cache.counts.changed, u64(0))
+}
+
 run_software_machine_test :: proc() -> int {
 	state: _ft.T
 	test_mmu_4kib_page_walk_and_modulus_held_bits(&state)
@@ -1516,5 +1753,9 @@ run_software_machine_test :: proc() -> int {
 	test_cpu_rep_string_forms_that_write_their_own_instruction(&state)
 	test_cpu_fetch_page_is_flushed_by_invlpg_and_cr3(&state)
 	test_mmu_chunk_copies_straddle_pages(&state)
+	test_cpu_fs_base_linux_tls_and_segment_precedence(&state)
+	test_cpu_real_world_gcc_instructions_endbr_popcnt_movbe_flags(&state)
+	test_cpu_string_scas_cmps_lods_and_rep_qword_chunks(&state)
+	test_cpu_block_cache_throughput_and_determinism(&state)
 	return state.failed
 }

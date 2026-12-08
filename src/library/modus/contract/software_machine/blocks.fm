@@ -104,7 +104,7 @@ block_slot :: #force_inline proc "contextless" (start_physical: u64) -> int {
 // or nil. It does not compare the bytes. A block whose counts pass the
 // arrays of a block is refused: the compare and the run index those arrays
 // with them.
-block_cache_find :: proc "contextless" (cache: ^Block_Cache, start_physical: u64) -> ^Decoded_Block {
+block_cache_find :: #force_inline proc "contextless" (cache: ^Block_Cache, start_physical: u64) -> ^Decoded_Block {
 	block := &cache.blocks[block_slot(start_physical)]
 	if !block.valid || block.start_physical != start_physical {
 		return nil
@@ -176,7 +176,8 @@ block_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, b
 	cpu.tlb.code_frame_active = true
 	cpu.tlb.code_frame_written = false
 	defer cpu.tlb.code_frame_active = false
-	for index in 0 ..< int(block.instruction_count) {
+	count := int(block.instruction_count)
+	for index in 0 ..< count {
 		steps_used := cpu.steps_executed - steps_at_entry
 		if steps_used >= step_allowance {
 			return .Running
@@ -193,7 +194,7 @@ block_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, b
 		cursor.bytes_fetched = int(instruction.opcode_end)
 		cursor.cached_bytes = &block.bytes[instruction.offset]
 		cursor.cached_count = int(instruction.length)
-		outcome := instruction_step(cpu, physical_memory, step_allowance - steps_used, &cursor, instruction, true)
+		outcome := instruction_step_decoded(cpu, physical_memory, step_allowance - steps_used, &cursor, instruction)
 		if outcome != .Running {
 			return outcome
 		}

@@ -7,8 +7,9 @@
 // types, glossary, gallery, search, browser machine), and zero broken links.
 #module modustool_fm_test
 
-#collection modus "../../../src/library/modus"
-#collection lex   "../../../src/library/lex"
+#collection modus  "../../../src/library/modus"
+#collection lex    "../../../src/library/lex"
+#collection sysmod "../../../src/modules/system"
 
 #import "../commands"
 site_pkg :: #import "../site"

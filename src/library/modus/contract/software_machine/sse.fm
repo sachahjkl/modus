@@ -1589,8 +1589,8 @@ simd_mask_move :: proc "contextless" (step: ^Simd_Step) -> Step_Outcome {
 	if step.prefixes.has_address_size_override {
 		base = u64(u32(base))
 	}
-	if step.prefixes.has_gs_override {
-		base += cpu.gs_base
+	if step.prefixes.segment_override != .None {
+		base += segment_base_of(cpu, step.prefixes.segment_override)
 	}
 	for index in 0 ..< 16 {
 		if mask[index] & 0x80 == 0 {

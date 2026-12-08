@@ -1,0 +1,1796 @@
+// Extended Linux x86-64 syscall handlers for Modus Linuxulator
+// (src/md/features/linuxulator.md):
+//   - file-backed mmap, mprotect, munmap, mremap
+//   - getdents64, fcntl, pread64/pwrite64, readv/writev, rename/truncate/readlink/statx/statfs/access
+//   - poll/ppoll, epoll_create1/epoll_ctl/epoll_wait
+//   - loopback sockets
+//   - fork/vfork/clone, execve, wait4, signals, futex, prlimit64, sysinfo, time
+#module linuxulator
+
+#import "modus:contract/byte_order"
+#import "modus:contract/linux_elf"
+
+// --- Memory syscalls ---
+
+handle_mmap :: proc "contextless" (
+	rt: ^Linuxulator_Runtime,
+	addr: u64,
+	length: u64,
+	prot: u64,
+	flags: u64,
+	fd: i64,
+	offset: u64,
+) -> i64 {
+	if length == 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	share_kind := flags & (linux_elf.MAP_PRIVATE | linux_elf.MAP_SHARED)
+	if share_kind == 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if length > max(u64) - linux_elf.ELF_PAGE_MASK {
+		return i64(linux_elf.Linux_Errno.ENOMEM)
+	}
+	aligned_len := (length + linux_elf.ELF_PAGE_MASK) & ~linux_elf.ELF_PAGE_MASK
+	is_anon := (flags & linux_elf.MAP_ANONYMOUS) != 0
+
+	// Validate file-backed mmap before allocating address space.
+	file_path_buf: [MAX_PATH_BYTES]u8
+	file_path_len := 0
+	if !is_anon {
+		if (offset & linux_elf.ELF_PAGE_MASK) != 0 {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		slot, f_ok := fd_get(&rt.fd_table, fd)
+		if !f_ok {
+			return i64(linux_elf.Linux_Errno.EBADF)
+		}
+		switch &s in slot^ {
+		case Fd_Workspace_File:
+			if s.access == .Write_Only {
+				return i64(linux_elf.Linux_Errno.EACCES)
+			}
+			file_path_len = int(s.path_length)
+			for i in 0 ..< file_path_len {
+				file_path_buf[i] = s.path[i]
+			}
+		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_Dir,
+			Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+			return i64(linux_elf.Linux_Errno.ENODEV)
+		}
+	}
+
+	chosen_base := u64(0)
+	if (flags & (linux_elf.MAP_FIXED | linux_elf.MAP_FIXED_NOREPLACE)) != 0 {
+		if (addr & linux_elf.ELF_PAGE_MASK) != 0 || addr == 0 {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		if addr > max(u64) - aligned_len || addr + aligned_len > linux_elf.ELF_CANONICAL_USER_MAX {
+			return i64(linux_elf.Linux_Errno.ENOMEM)
+		}
+		if (flags & linux_elf.MAP_FIXED_NOREPLACE) != 0 {
+			for i in 0 ..< MAX_MMAP_REGIONS {
+				v := &rt.vmas[i]
+				if v.in_use && !(addr + aligned_len <= v.base || v.base + v.length <= addr) {
+					return i64(linux_elf.Linux_Errno.EEXIST)
+				}
+			}
+		}
+		chosen_base = addr
+	} else {
+		if rt.mmap_next > rt.mmap_limit || aligned_len > rt.mmap_limit - rt.mmap_next {
+			return i64(linux_elf.Linux_Errno.ENOMEM)
+		}
+		chosen_base = rt.mmap_next
+		rt.mmap_next += aligned_len
+	}
+
+	slot_idx := -1
+	for i in 0 ..< MAX_MMAP_REGIONS {
+		if !rt.vmas[i].in_use {
+			slot_idx = i
+			break
+		}
+	}
+	if slot_idx < 0 {
+		return i64(linux_elf.Linux_Errno.ENOMEM)
+	}
+
+	// Map writable first when populating file-backed pages, then apply requested `prot`.
+	map_prot := is_anon ? prot : (prot | linux_elf.PROT_READ | linux_elf.PROT_WRITE)
+	if rt.guest_mem.map_range != nil {
+		if !rt.guest_mem.map_range(rt.guest_mem.user_data, chosen_base, aligned_len, map_prot) {
+			return i64(linux_elf.Linux_Errno.ENOMEM)
+		}
+	}
+
+	if !is_anon && rt.fs.read_file != nil {
+		rel := string(file_path_buf[:file_path_len])
+		buf: [SYSCALL_IO_CHUNK]u8
+		done := u64(0)
+		for done < length {
+			step := length - done
+			if step > SYSCALL_IO_CHUNK {
+				step = SYSCALL_IO_CHUNK
+			}
+			n, r_err := rt.fs.read_file(rt.fs.user_data, rel, offset + done, buf[:int(step)])
+			if r_err != linux_elf.Linux_Errno(0) {
+				if rt.guest_mem.unmap_range != nil {
+					_ = rt.guest_mem.unmap_range(rt.guest_mem.user_data, chosen_base, aligned_len)
+				}
+				return i64(r_err)
+			}
+			if n <= 0 {
+				break
+			}
+			if !write_guest_bytes(rt, chosen_base + done, buf[:n]) {
+				if rt.guest_mem.unmap_range != nil {
+					_ = rt.guest_mem.unmap_range(rt.guest_mem.user_data, chosen_base, aligned_len)
+				}
+				return i64(linux_elf.Linux_Errno.EFAULT)
+			}
+			done += u64(n)
+			if n < int(step) {
+				break
+			}
+		}
+		if map_prot != prot && rt.guest_mem.protect_range != nil {
+			_ = rt.guest_mem.protect_range(rt.guest_mem.user_data, chosen_base, aligned_len, prot)
+		}
+	}
+
+	rt.vmas[slot_idx] = Mmap_Region{
+		in_use = true,
+		base   = chosen_base,
+		length = aligned_len,
+		prot   = prot,
+		flags  = flags,
+	}
+	return i64(chosen_base)
+}
+
+handle_mprotect :: proc "contextless" (rt: ^Linuxulator_Runtime, addr: u64, length: u64, prot: u64) -> i64 {
+	if (addr & linux_elf.ELF_PAGE_MASK) != 0 || length == 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	for i in 0 ..< MAX_MMAP_REGIONS {
+		if rt.vmas[i].in_use && rt.vmas[i].base == addr {
+			rt.vmas[i].prot = prot
+		}
+	}
+	if rt.guest_mem.protect_range != nil {
+		if !rt.guest_mem.protect_range(rt.guest_mem.user_data, addr, length, prot) {
+			return i64(linux_elf.Linux_Errno.ENOMEM)
+		}
+	}
+	return 0
+}
+
+handle_munmap :: proc "contextless" (rt: ^Linuxulator_Runtime, addr: u64, length: u64) -> i64 {
+	if (addr & linux_elf.ELF_PAGE_MASK) != 0 || length == 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	for i in 0 ..< MAX_MMAP_REGIONS {
+		if rt.vmas[i].in_use && rt.vmas[i].base == addr {
+			rt.vmas[i] = {}
+		}
+	}
+	if rt.guest_mem.unmap_range != nil {
+		_ = rt.guest_mem.unmap_range(rt.guest_mem.user_data, addr, length)
+	}
+	return 0
+}
+
+handle_mremap :: proc "contextless" (
+	rt: ^Linuxulator_Runtime,
+	old_addr: u64,
+	old_size: u64,
+	new_size: u64,
+	flags: u64,
+	new_addr_hint: u64,
+) -> i64 {
+	if (old_addr & linux_elf.ELF_PAGE_MASK) != 0 || new_size == 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	aligned_old := (old_size + linux_elf.ELF_PAGE_MASK) & ~linux_elf.ELF_PAGE_MASK
+	aligned_new := (new_size + linux_elf.ELF_PAGE_MASK) & ~linux_elf.ELF_PAGE_MASK
+
+	vma_idx := -1
+	prot := linux_elf.PROT_READ | linux_elf.PROT_WRITE
+	for i in 0 ..< MAX_MMAP_REGIONS {
+		if rt.vmas[i].in_use && rt.vmas[i].base == old_addr {
+			vma_idx = i
+			prot = rt.vmas[i].prot
+			break
+		}
+	}
+	if aligned_new <= aligned_old {
+		if aligned_new < aligned_old && rt.guest_mem.unmap_range != nil {
+			_ = rt.guest_mem.unmap_range(rt.guest_mem.user_data, old_addr + aligned_new, aligned_old - aligned_new)
+		}
+		if vma_idx >= 0 {
+			rt.vmas[vma_idx].length = aligned_new
+		}
+		return i64(old_addr)
+	}
+
+	if (flags & linux_elf.MREMAP_MAYMOVE) == 0 {
+		return i64(linux_elf.Linux_Errno.ENOMEM)
+	}
+	new_base := u64(0)
+	if (flags & linux_elf.MREMAP_FIXED) != 0 {
+		if (new_addr_hint & linux_elf.ELF_PAGE_MASK) != 0 || new_addr_hint == 0 {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		new_base = new_addr_hint
+	} else {
+		if rt.mmap_next > rt.mmap_limit || aligned_new > rt.mmap_limit - rt.mmap_next {
+			return i64(linux_elf.Linux_Errno.ENOMEM)
+		}
+		new_base = rt.mmap_next
+		rt.mmap_next += aligned_new
+	}
+
+	if rt.guest_mem.map_range != nil {
+		if !rt.guest_mem.map_range(rt.guest_mem.user_data, new_base, aligned_new, prot | linux_elf.PROT_WRITE) {
+			return i64(linux_elf.Linux_Errno.ENOMEM)
+		}
+	}
+	// Copy old bytes to new mapping.
+	copy_len := aligned_old
+	if aligned_new < copy_len {
+		copy_len = aligned_new
+	}
+	buf: [SYSCALL_IO_CHUNK]u8
+	off := u64(0)
+	for off < copy_len {
+		step := copy_len - off
+		if step > SYSCALL_IO_CHUNK {
+			step = SYSCALL_IO_CHUNK
+		}
+		if read_guest_bytes(rt, old_addr + off, buf[:int(step)]) {
+			_ = write_guest_bytes(rt, new_base + off, buf[:int(step)])
+		}
+		off += step
+	}
+	if rt.guest_mem.protect_range != nil {
+		_ = rt.guest_mem.protect_range(rt.guest_mem.user_data, new_base, aligned_new, prot)
+	}
+	if rt.guest_mem.unmap_range != nil {
+		_ = rt.guest_mem.unmap_range(rt.guest_mem.user_data, old_addr, aligned_old)
+	}
+	if vma_idx >= 0 {
+		rt.vmas[vma_idx].base = new_base
+		rt.vmas[vma_idx].length = aligned_new
+	}
+	return i64(new_base)
+}
+
+// --- Extended file, directory, and vector I/O syscalls ---
+
+handle_pread64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, count: u64, offset: i64) -> i64 {
+	if offset < 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	switch &s in slot^ {
+	case Fd_Workspace_File:
+		saved := s.offset
+		s.offset = u64(offset)
+		ret := read_from_fd(rt, fd, buf_ptr, count)
+		s.offset = saved
+		return ret
+	case Fd_Workspace_Dir:
+		return i64(linux_elf.Linux_Errno.EISDIR)
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		return i64(linux_elf.Linux_Errno.ESPIPE)
+	}
+	return i64(linux_elf.Linux_Errno.EBADF)
+}
+
+handle_pwrite64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, count: u64, offset: i64) -> i64 {
+	if offset < 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	switch &s in slot^ {
+	case Fd_Workspace_File:
+		saved := s.offset
+		saved_append := s.append
+		s.offset = u64(offset)
+		s.append = false
+		ret := write_to_fd(rt, fd, buf_ptr, count)
+		s.offset = saved
+		s.append = saved_append
+		return ret
+	case Fd_Workspace_Dir:
+		return i64(linux_elf.Linux_Errno.EISDIR)
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		return i64(linux_elf.Linux_Errno.ESPIPE)
+	}
+	return i64(linux_elf.Linux_Errno.EBADF)
+}
+
+handle_readv :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, iov_ptr: u64, iovcnt: i64) -> i64 {
+	if iovcnt < 0 || iovcnt > MAX_IOV_COUNT {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if _, fd_ok := fd_get(&rt.fd_table, fd); !fd_ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	total := i64(0)
+	iov_raw: [16]u8
+	for i := i64(0); i < iovcnt; i += 1 {
+		if !read_guest_bytes(rt, iov_ptr + u64(i) * 16, iov_raw[:]) {
+			return total > 0 ? total : i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		base := byte_order.read_u64_little_endian(iov_raw[:], 0)
+		length := byte_order.read_u64_little_endian(iov_raw[:], 8)
+		if length == 0 {
+			continue
+		}
+		r := read_from_fd(rt, fd, base, length)
+		if r < 0 {
+			return total > 0 ? total : r
+		}
+		total += r
+		if u64(r) < length {
+			break
+		}
+	}
+	return total
+}
+
+handle_writev :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, iov_ptr: u64, iovcnt: i64) -> i64 {
+	if iovcnt < 0 || iovcnt > MAX_IOV_COUNT {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if _, fd_ok := fd_get(&rt.fd_table, fd); !fd_ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	total := i64(0)
+	iov_raw: [16]u8
+	for i := i64(0); i < iovcnt; i += 1 {
+		if !read_guest_bytes(rt, iov_ptr + u64(i) * 16, iov_raw[:]) {
+			return total > 0 ? total : i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		base := byte_order.read_u64_little_endian(iov_raw[:], 0)
+		length := byte_order.read_u64_little_endian(iov_raw[:], 8)
+		if length == 0 {
+			continue
+		}
+		w := write_to_fd(rt, fd, base, length)
+		if w < 0 {
+			return total > 0 ? total : w
+		}
+		total += w
+	}
+	return total
+}
+
+handle_newfstatat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_ptr: u64, stat_ptr: u64, flags: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	if raw_len == 0 && (flags & linux_elf.AT_EMPTY_PATH) != 0 {
+		return handle_fstat(rt, dirfd, stat_ptr)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, _, res_err := resolve_at_path(rt, dirfd, string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	if rt.fs.stat_path == nil {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	wst := rt.fs.stat_path(rt.fs.user_data, string(rel_buf[:rel_len]))
+	if wst.kind == .Missing {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	st := fill_linux_stat_from_workspace(wst)
+	raw := transmute([size_of(linux_elf.Linux_Stat)]u8)st
+	if !write_guest_bytes(rt, stat_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_statx :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_ptr: u64, flags: u64, _: u64, statx_ptr: u64) -> i64 {
+	// Populate the 256-byte Linux `struct statx` fields (mask, blksize, mode, ino, size).
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	wst: Workspace_Stat
+	if raw_len == 0 && (flags & linux_elf.AT_EMPTY_PATH) != 0 {
+		slot, f_ok := fd_get(&rt.fd_table, dirfd)
+		if !f_ok {
+			return i64(linux_elf.Linux_Errno.EBADF)
+		}
+		switch &s in slot^ {
+		case Fd_Workspace_File:
+			if rt.fs.stat_path != nil {
+				wst = rt.fs.stat_path(rt.fs.user_data, fd_workspace_path(&s))
+			}
+		case Fd_Workspace_Dir:
+			if rt.fs.stat_path != nil {
+				wst = rt.fs.stat_path(rt.fs.user_data, fd_workspace_dir_path(&s))
+			}
+		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+			wst = Workspace_Stat{kind = .File, ino = u64(dirfd) + 1}
+		}
+	} else {
+		rel_buf: [MAX_PATH_BYTES]u8
+		abs_buf: [MAX_PATH_BYTES]u8
+		rel_len, _, res_err := resolve_at_path(rt, dirfd, string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+		if res_err != linux_elf.Linux_Errno(0) {
+			return i64(res_err)
+		}
+		if rt.fs.stat_path == nil {
+			return i64(linux_elf.Linux_Errno.ENOENT)
+		}
+		wst = rt.fs.stat_path(rt.fs.user_data, string(rel_buf[:rel_len]))
+	}
+	if wst.kind == .Missing {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	out: [256]u8
+	// stx_mask (0): STATX_BASIC_STATS (0x7FF)
+	byte_order.write_u32_little_endian(out[:], 0, 0x7FF)
+	// stx_blksize (4): 4096
+	byte_order.write_u32_little_endian(out[:], 4, 4096)
+	// stx_nlink (16): 1 or 2
+	byte_order.write_u32_little_endian(out[:], 16, wst.kind == .Directory ? 2 : 1)
+	// stx_mode (28): u16
+	mode := wst.kind == .Directory ? u16(linux_elf.S_IFDIR | 0o755) : u16(linux_elf.S_IFREG | 0o644)
+	byte_order.write_u16_little_endian(out[:], 28, mode)
+	// stx_ino (32): u64
+	byte_order.write_u64_little_endian(out[:], 32, wst.ino)
+	// stx_size (40): u64
+	byte_order.write_u64_little_endian(out[:], 40, wst.size)
+	// stx_blocks (48): u64
+	byte_order.write_u64_little_endian(out[:], 48, (wst.size + 511) / 512)
+	if !write_guest_bytes(rt, statx_ptr, out[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_getdents64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, dirp: u64, count: u64) -> i64 {
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	dir: ^Fd_Workspace_Dir
+	switch &s in slot^ {
+	case Fd_Workspace_Dir:
+		dir = &s
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		return i64(linux_elf.Linux_Errno.ENOTDIR)
+	}
+
+	rel := fd_workspace_dir_path(dir)
+	written := u64(0)
+	name_buf: [MAX_PATH_BYTES]u8
+	entry_buf: [size_of(linux_elf.Linux_Dirent64) + MAX_PATH_BYTES + 8]u8
+
+	for {
+		name_len := 0
+		d_type := linux_elf.DT_UNKNOWN
+		ino := u64(1)
+		if dir.entry_cursor == 0 {
+			name_buf[0] = '.'
+			name_len = 1
+			d_type = linux_elf.DT_DIR
+			ino = 1
+		} else if dir.entry_cursor == 1 {
+			name_buf[0] = '.'
+			name_buf[1] = '.'
+			name_len = 2
+			d_type = linux_elf.DT_DIR
+			ino = 1
+		} else {
+			if rt.fs.list_dir == nil {
+				break
+			}
+			kind: Workspace_Entry_Kind
+			found: bool
+			name_len, kind, ino, found = rt.fs.list_dir(rt.fs.user_data, rel, dir.entry_cursor - 2, &name_buf)
+			if !found {
+				break
+			}
+			d_type = kind == .Directory ? linux_elf.DT_DIR : linux_elf.DT_REG
+		}
+
+		// d_reclen is 8-byte aligned: header (19) + name + NUL.
+		raw_len := u64(size_of(linux_elf.Linux_Dirent64) + name_len + 1)
+		reclen := (raw_len + 7) & ~u64(7)
+		if written + reclen > count {
+			if written == 0 {
+				return i64(linux_elf.Linux_Errno.EINVAL)
+			}
+			break
+		}
+
+		hdr := linux_elf.Linux_Dirent64{
+			d_ino    = ino,
+			d_off    = i64(dir.entry_cursor + 1),
+			d_reclen = u16(reclen),
+			d_type   = d_type,
+		}
+		hdr_bytes := transmute([size_of(linux_elf.Linux_Dirent64)]u8)hdr
+		for i in 0 ..< int(reclen) {
+			entry_buf[i] = 0
+		}
+		for i in 0 ..< len(hdr_bytes) {
+			entry_buf[i] = hdr_bytes[i]
+		}
+		for i in 0 ..< name_len {
+			entry_buf[len(hdr_bytes) + i] = name_buf[i]
+		}
+		entry_buf[len(hdr_bytes) + name_len] = 0
+
+		if !write_guest_bytes(rt, dirp + written, entry_buf[:int(reclen)]) {
+			return written > 0 ? i64(written) : i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		written += reclen
+		dir.entry_cursor += 1
+	}
+	return i64(written)
+}
+
+handle_fcntl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, cmd: u64, arg: u64) -> i64 {
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	switch cmd {
+	case linux_elf.F_DUPFD:
+		if arg >= FD_TABLE_CAPACITY {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		return fd_dup_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, fd, int(arg), false)
+	case linux_elf.F_DUPFD_CLOEXEC:
+		if arg >= FD_TABLE_CAPACITY {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		return fd_dup_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, fd, int(arg), true)
+	case linux_elf.F_GETFD:
+		return rt.fd_table.cloexec[int(fd)] ? i64(linux_elf.FD_CLOEXEC) : 0
+	case linux_elf.F_SETFD:
+		rt.fd_table.cloexec[int(fd)] = (arg & linux_elf.FD_CLOEXEC) != 0
+		return 0
+	case linux_elf.F_GETFL:
+		flags := u64(0)
+		if rt.fd_table.nonblock[int(fd)] {
+			flags |= linux_elf.O_NONBLOCK
+		}
+		switch &s in slot^ {
+		case Fd_Workspace_File:
+			switch s.access {
+			case .Read_Only:
+				flags |= linux_elf.O_RDONLY
+			case .Write_Only:
+				flags |= linux_elf.O_WRONLY
+			case .Read_Write:
+				flags |= linux_elf.O_RDWR
+			}
+			if s.append {
+				flags |= linux_elf.O_APPEND
+			}
+		case Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Write:
+			flags |= linux_elf.O_WRONLY
+		case Fd_Std_In, Fd_Pipe_Read, Fd_Workspace_Dir, Fd_Epoll, Fd_Closed:
+			flags |= linux_elf.O_RDONLY
+		case Fd_Socket:
+			flags |= linux_elf.O_RDWR
+		}
+		return i64(flags)
+	case linux_elf.F_SETFL:
+		rt.fd_table.nonblock[int(fd)] = (arg & linux_elf.O_NONBLOCK) != 0
+		switch &s in slot^ {
+		case Fd_Workspace_File:
+			s.append = (arg & linux_elf.O_APPEND) != 0
+		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_Dir,
+			Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		}
+		return 0
+	}
+	return i64(linux_elf.Linux_Errno.EINVAL)
+}
+
+handle_ioctl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, req: u64, arg: u64) -> i64 {
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	// FIONBIO (0x5421): toggle non-blocking mode.
+	if req == 0x5421 {
+		v: [4]u8
+		if !read_guest_bytes(rt, arg, v[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		rt.fd_table.nonblock[int(fd)] = byte_order.read_u32_little_endian(v[:], 0) != 0
+		return 0
+	}
+	// TIOCGWINSZ (0x5413) on stdio returns 24x80 terminal geometry.
+	if req == 0x5413 {
+		switch _ in slot^ {
+		case Fd_Std_In, Fd_Std_Out, Fd_Std_Err:
+			ws: [8]u8
+			byte_order.write_u16_little_endian(ws[:], 0, 24)
+			byte_order.write_u16_little_endian(ws[:], 2, 80)
+			if !write_guest_bytes(rt, arg, ws[:]) {
+				return i64(linux_elf.Linux_Errno.EFAULT)
+			}
+			return 0
+		case Fd_Closed, Fd_Workspace_File, Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		}
+	}
+	return i64(linux_elf.Linux_Errno.ENOTTY)
+}
+
+handle_chdir :: proc "contextless" (rt: ^Linuxulator_Runtime, path_ptr: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, abs_len, res_err := resolve_linux_path(string(rt.cwd[:rt.cwd_length]), string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	if rt.fs.stat_path == nil {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	st := rt.fs.stat_path(rt.fs.user_data, string(rel_buf[:rel_len]))
+	if st.kind == .Missing {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	if st.kind != .Directory {
+		return i64(linux_elf.Linux_Errno.ENOTDIR)
+	}
+	for i in 0 ..< abs_len {
+		rt.cwd[i] = abs_buf[i]
+	}
+	rt.cwd_length = u16(abs_len)
+	return 0
+}
+
+handle_fchdir :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> i64 {
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	switch &s in slot^ {
+	case Fd_Workspace_Dir:
+		rt.cwd[0] = '/'
+		for i in 0 ..< int(s.path_length) {
+			rt.cwd[1 + i] = s.path[i]
+		}
+		rt.cwd_length = 1 + s.path_length
+		return 0
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		return i64(linux_elf.Linux_Errno.ENOTDIR)
+	}
+	return i64(linux_elf.Linux_Errno.EBADF)
+}
+
+handle_mkdirat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_ptr: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, _, res_err := resolve_at_path(rt, dirfd, string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	if rt.fs.mkdir == nil {
+		return i64(linux_elf.Linux_Errno.EACCES)
+	}
+	return i64(rt.fs.mkdir(rt.fs.user_data, string(rel_buf[:rel_len])))
+}
+
+handle_unlinkat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_ptr: u64, flags: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	if (flags & ~linux_elf.AT_REMOVEDIR) != 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, _, res_err := resolve_at_path(rt, dirfd, string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	if rt.fs.unlink == nil {
+		return i64(linux_elf.Linux_Errno.EACCES)
+	}
+	return i64(rt.fs.unlink(rt.fs.user_data, string(rel_buf[:rel_len]), (flags & linux_elf.AT_REMOVEDIR) != 0))
+}
+
+handle_renameat2 :: proc "contextless" (
+	rt: ^Linuxulator_Runtime,
+	old_dirfd: i64,
+	old_ptr: u64,
+	new_dirfd: i64,
+	new_ptr: u64,
+	flags: u64,
+) -> i64 {
+	if flags != 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	old_raw: [MAX_PATH_BYTES]u8
+	old_len, old_err := read_guest_cstring(rt, old_ptr, &old_raw)
+	if old_err != linux_elf.Linux_Errno(0) {
+		return i64(old_err)
+	}
+	new_raw: [MAX_PATH_BYTES]u8
+	new_len, new_err := read_guest_cstring(rt, new_ptr, &new_raw)
+	if new_err != linux_elf.Linux_Errno(0) {
+		return i64(new_err)
+	}
+	old_rel: [MAX_PATH_BYTES]u8
+	old_abs: [MAX_PATH_BYTES]u8
+	old_rlen, _, o_res := resolve_at_path(rt, old_dirfd, string(old_raw[:old_len]), &old_rel, &old_abs)
+	if o_res != linux_elf.Linux_Errno(0) {
+		return i64(o_res)
+	}
+	new_rel: [MAX_PATH_BYTES]u8
+	new_abs: [MAX_PATH_BYTES]u8
+	new_rlen, _, n_res := resolve_at_path(rt, new_dirfd, string(new_raw[:new_len]), &new_rel, &new_abs)
+	if n_res != linux_elf.Linux_Errno(0) {
+		return i64(n_res)
+	}
+	if rt.fs.rename_path == nil {
+		return i64(linux_elf.Linux_Errno.ENOSYS)
+	}
+	return i64(rt.fs.rename_path(rt.fs.user_data, string(old_rel[:old_rlen]), string(new_rel[:new_rlen])))
+}
+
+handle_faccessat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_ptr: u64, _: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, _, res_err := resolve_at_path(rt, dirfd, string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	if rt.fs.stat_path == nil {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	st := rt.fs.stat_path(rt.fs.user_data, string(rel_buf[:rel_len]))
+	if st.kind == .Missing {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	return 0
+}
+
+handle_readlinkat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_ptr: u64, buf_ptr: u64, bufsiz: u64) -> i64 {
+	if bufsiz == 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	raw_path := string(raw_buf[:raw_len])
+	if raw_path == "/proc/self/exe" {
+		n := u64(rt.exec_path_length)
+		if n > bufsiz {
+			n = bufsiz
+		}
+		if !write_guest_bytes(rt, buf_ptr, rt.exec_path[:int(n)]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		return i64(n)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, _, res_err := resolve_at_path(rt, dirfd, raw_path, &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	if rt.fs.readlink != nil {
+		out_buf: [MAX_PATH_BYTES]u8
+		n, err := rt.fs.readlink(rt.fs.user_data, string(rel_buf[:rel_len]), &out_buf)
+		if err != linux_elf.Linux_Errno(0) {
+			return i64(err)
+		}
+		copy_n := u64(n)
+		if copy_n > bufsiz {
+			copy_n = bufsiz
+		}
+		if !write_guest_bytes(rt, buf_ptr, out_buf[:int(copy_n)]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		return i64(copy_n)
+	}
+	if rt.fs.stat_path != nil {
+		st := rt.fs.stat_path(rt.fs.user_data, string(rel_buf[:rel_len]))
+		if st.kind == .Missing {
+			return i64(linux_elf.Linux_Errno.ENOENT)
+		}
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	return i64(linux_elf.Linux_Errno.ENOENT)
+}
+
+handle_truncate :: proc "contextless" (rt: ^Linuxulator_Runtime, path_ptr: u64, new_size: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, _, res_err := resolve_linux_path(string(rt.cwd[:rt.cwd_length]), string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	if rt.fs.truncate_file == nil {
+		return i64(linux_elf.Linux_Errno.ENOSYS)
+	}
+	return i64(rt.fs.truncate_file(rt.fs.user_data, string(rel_buf[:rel_len]), new_size))
+}
+
+handle_ftruncate :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, new_size: u64) -> i64 {
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	switch &s in slot^ {
+	case Fd_Workspace_File:
+		if s.access == .Read_Only {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		if rt.fs.truncate_file == nil {
+			return i64(linux_elf.Linux_Errno.ENOSYS)
+		}
+		return i64(rt.fs.truncate_file(rt.fs.user_data, fd_workspace_path(&s), new_size))
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_Dir,
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	return i64(linux_elf.Linux_Errno.EBADF)
+}
+
+@(private = "file")
+default_statfs :: proc "contextless" () -> linux_elf.Linux_Statfs {
+	return linux_elf.Linux_Statfs{
+		f_type    = 0x4D4F_4455, // "MODU"
+		f_bsize   = 4096,
+		f_blocks  = 65536,
+		f_bfree   = 32768,
+		f_bavail  = 32768,
+		f_files   = 4096,
+		f_ffree   = 2048,
+		f_namelen = MAX_PATH_BYTES - 1,
+		f_frsize  = 4096,
+	}
+}
+
+handle_statfs :: proc "contextless" (rt: ^Linuxulator_Runtime, path_ptr: u64, buf_ptr: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	_, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	sfs := default_statfs()
+	raw := transmute([size_of(linux_elf.Linux_Statfs)]u8)sfs
+	if !write_guest_bytes(rt, buf_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_fstatfs :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64) -> i64 {
+	if _, ok := fd_get(&rt.fd_table, fd); !ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	sfs := default_statfs()
+	raw := transmute([size_of(linux_elf.Linux_Statfs)]u8)sfs
+	if !write_guest_bytes(rt, buf_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+// --- Poll & Epoll syscalls ---
+
+@(private = "file")
+fd_ready_mask :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> (events: u32, valid: bool) {
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return 0, false
+	}
+	switch &s in slot^ {
+	case Fd_Closed:
+		return 0, false
+	case Fd_Std_In:
+		return linux_elf.EPOLLIN, true
+	case Fd_Std_Out, Fd_Std_Err:
+		return linux_elf.EPOLLOUT, true
+	case Fd_Workspace_File, Fd_Workspace_Dir:
+		return linux_elf.EPOLLIN | linux_elf.EPOLLOUT, true
+	case Fd_Epoll:
+		return 0, true
+	case Fd_Pipe_Read:
+		if int(s.pipe_index) >= PIPE_POOL_CAPACITY {
+			return linux_elf.EPOLLERR, true
+		}
+		p := &rt.pipes.pipes[int(s.pipe_index)]
+		mask := u32(0)
+		if p.count > 0 {
+			mask |= linux_elf.EPOLLIN
+		}
+		if p.writers == 0 {
+			mask |= linux_elf.EPOLLHUP
+		}
+		return mask, true
+	case Fd_Pipe_Write:
+		if int(s.pipe_index) >= PIPE_POOL_CAPACITY {
+			return linux_elf.EPOLLERR, true
+		}
+		p := &rt.pipes.pipes[int(s.pipe_index)]
+		mask := u32(0)
+		if p.readers == 0 {
+			mask |= linux_elf.EPOLLERR
+		} else if p.count < PIPE_BUFFER_CAPACITY {
+			mask |= linux_elf.EPOLLOUT
+		}
+		return mask, true
+	case Fd_Socket:
+		if int(s.socket_index) >= SOCKET_POOL_CAPACITY {
+			return linux_elf.EPOLLERR, true
+		}
+		sk := &rt.sockets.sockets[int(s.socket_index)]
+		mask := u32(0)
+		if sk.rx_count > 0 {
+			mask |= linux_elf.EPOLLIN
+		}
+		if sk.connected && !sk.shutdown_wr {
+			mask |= linux_elf.EPOLLOUT
+		}
+		return mask, true
+	}
+	return 0, false
+}
+
+handle_poll :: proc "contextless" (rt: ^Linuxulator_Runtime, fds_ptr: u64, nfds: u64) -> i64 {
+	if nfds > FD_TABLE_CAPACITY {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	ready := i64(0)
+	for i := u64(0); i < nfds; i += 1 {
+		pfd_raw: [size_of(linux_elf.Linux_Pollfd)]u8
+		entry_addr := fds_ptr + i * size_of(linux_elf.Linux_Pollfd)
+		if !read_guest_bytes(rt, entry_addr, pfd_raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		pfd := transmute(linux_elf.Linux_Pollfd)pfd_raw
+		pfd.revents = 0
+		if pfd.fd >= 0 {
+			mask, valid := fd_ready_mask(rt, i64(pfd.fd))
+			if !valid {
+				pfd.revents = linux_elf.POLLNVAL
+			} else {
+				ev := u32(u16(pfd.events))
+				out_mask := (mask & ev) | (mask & (u32(linux_elf.POLLERR) | u32(linux_elf.POLLHUP)))
+				pfd.revents = i16(out_mask)
+			}
+			if pfd.revents != 0 {
+				ready += 1
+			}
+		}
+		out_raw := transmute([size_of(linux_elf.Linux_Pollfd)]u8)pfd
+		if !write_guest_bytes(rt, entry_addr, out_raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+	}
+	return ready
+}
+
+handle_epoll_create1 :: proc "contextless" (rt: ^Linuxulator_Runtime, flags: u64) -> i64 {
+	if (flags & ~linux_elf.EPOLL_CLOEXEC) != 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	ep_idx, ok := epoll_alloc(&rt.epolls)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EMFILE)
+	}
+	cloexec := (flags & linux_elf.EPOLL_CLOEXEC) != 0
+	fd, f_ok := fd_alloc(&rt.fd_table, Fd_Epoll{epoll_index = ep_idx}, cloexec, false)
+	if !f_ok {
+		rt.epolls.instances[int(ep_idx)] = {}
+		return i64(linux_elf.Linux_Errno.EMFILE)
+	}
+	return fd
+}
+
+handle_epoll_ctl :: proc "contextless" (rt: ^Linuxulator_Runtime, epfd: i64, op: u64, target_fd: i64, event_ptr: u64) -> i64 {
+	if epfd == target_fd {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	ep_slot, ep_ok := fd_get(&rt.fd_table, epfd)
+	if !ep_ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	ep_idx := u16(0)
+	switch &s in ep_slot^ {
+	case Fd_Epoll:
+		ep_idx = s.epoll_index
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
+		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Socket:
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if _, t_ok := fd_get(&rt.fd_table, target_fd); !t_ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	ep := &rt.epolls.instances[int(ep_idx)]
+
+	existing := -1
+	free_idx := -1
+	for i in 0 ..< EPOLL_MAX_INTERESTS {
+		if ep.interests[i].in_use {
+			if ep.interests[i].fd == i32(target_fd) {
+				existing = i
+			}
+		} else if free_idx < 0 {
+			free_idx = i
+		}
+	}
+
+	switch op {
+	case linux_elf.EPOLL_CTL_DEL:
+		if existing < 0 {
+			return i64(linux_elf.Linux_Errno.ENOENT)
+		}
+		ep.interests[existing] = {}
+		return 0
+	case linux_elf.EPOLL_CTL_ADD, linux_elf.EPOLL_CTL_MOD:
+		ev_raw: [size_of(linux_elf.Linux_Epoll_Event)]u8
+		if !read_guest_bytes(rt, event_ptr, ev_raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		ev := transmute(linux_elf.Linux_Epoll_Event)ev_raw
+		if op == linux_elf.EPOLL_CTL_ADD {
+			if existing >= 0 {
+				return i64(linux_elf.Linux_Errno.EEXIST)
+			}
+			if free_idx < 0 {
+				return i64(linux_elf.Linux_Errno.ENOMEM)
+			}
+			ep.interests[free_idx] = Epoll_Interest{
+				in_use = true,
+				fd     = i32(target_fd),
+				events = ev.events,
+				data   = ev.data,
+			}
+			return 0
+		}
+		if existing < 0 {
+			return i64(linux_elf.Linux_Errno.ENOENT)
+		}
+		ep.interests[existing].events = ev.events
+		ep.interests[existing].data = ev.data
+		return 0
+	}
+	return i64(linux_elf.Linux_Errno.EINVAL)
+}
+
+handle_epoll_wait :: proc "contextless" (rt: ^Linuxulator_Runtime, epfd: i64, events_ptr: u64, maxevents: i64) -> i64 {
+	if maxevents <= 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	ep_slot, ep_ok := fd_get(&rt.fd_table, epfd)
+	if !ep_ok {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	ep_idx := u16(0)
+	switch &s in ep_slot^ {
+	case Fd_Epoll:
+		ep_idx = s.epoll_index
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
+		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Socket:
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	ep := &rt.epolls.instances[int(ep_idx)]
+	written := i64(0)
+	for i in 0 ..< EPOLL_MAX_INTERESTS {
+		if written >= maxevents {
+			break
+		}
+		it := &ep.interests[i]
+		if !it.in_use {
+			continue
+		}
+		mask, valid := fd_ready_mask(rt, i64(it.fd))
+		if !valid {
+			it^ = {}
+			continue
+		}
+		fired := (mask & it.events) | (mask & (linux_elf.EPOLLERR | linux_elf.EPOLLHUP))
+		if fired == 0 {
+			continue
+		}
+		out_ev := linux_elf.Linux_Epoll_Event{
+			events = fired,
+			data   = it.data,
+		}
+		raw := transmute([size_of(linux_elf.Linux_Epoll_Event)]u8)out_ev
+		if !write_guest_bytes(rt, events_ptr + u64(written) * size_of(linux_elf.Linux_Epoll_Event), raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		if (it.events & linux_elf.EPOLLONESHOT) != 0 {
+			it.events = 0
+		}
+		written += 1
+	}
+	return written
+}
+
+// --- Socket syscalls (loopback / typed state) ---
+
+handle_socket :: proc "contextless" (rt: ^Linuxulator_Runtime, domain: u64, sock_type: u64, protocol: u64) -> i64 {
+	cloexec := (sock_type & linux_elf.O_CLOEXEC) != 0
+	nonblock := (sock_type & linux_elf.O_NONBLOCK) != 0
+	base_type := u32(sock_type & 0xFF)
+	sk_idx, ok := socket_alloc(&rt.sockets, u32(domain), base_type, u32(protocol))
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EMFILE)
+	}
+	fd, f_ok := fd_alloc(&rt.fd_table, Fd_Socket{socket_index = sk_idx}, cloexec, nonblock)
+	if !f_ok {
+		rt.sockets.sockets[int(sk_idx)] = {}
+		return i64(linux_elf.Linux_Errno.EMFILE)
+	}
+	return fd
+}
+
+@(private = "file")
+get_socket_slot :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> (sk: ^Socket_Slot, idx: u16, err: linux_elf.Linux_Errno) {
+	slot, ok := fd_get(&rt.fd_table, fd)
+	if !ok {
+		return nil, 0, .EBADF
+	}
+	switch &s in slot^ {
+	case Fd_Socket:
+		if int(s.socket_index) >= SOCKET_POOL_CAPACITY {
+			return nil, 0, .EBADF
+		}
+		return &rt.sockets.sockets[int(s.socket_index)], s.socket_index, linux_elf.Linux_Errno(0)
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
+		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll:
+		return nil, 0, .ENOTSOCK
+	}
+	return nil, 0, .EBADF
+}
+
+handle_bind :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, addr_ptr: u64, addrlen: u64) -> i64 {
+	sk, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	n := int(addrlen)
+	if n <= 0 || n > len(sk.bound_addr) {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if !read_guest_bytes(rt, addr_ptr, sk.bound_addr[:n]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	sk.bound = true
+	sk.bound_len = u16(n)
+	return 0
+}
+
+handle_listen :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> i64 {
+	sk, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	sk.listening = true
+	return 0
+}
+
+handle_connect :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, addr_ptr: u64, addrlen: u64) -> i64 {
+	sk, self_idx, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	n := int(addrlen)
+	if n <= 0 || n > len(sk.bound_addr) {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	target: [128]u8
+	if !read_guest_bytes(rt, addr_ptr, target[:n]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	// Connect to a listening loopback socket with matching bound address, or self-loopback.
+	for i in 0 ..< SOCKET_POOL_CAPACITY {
+		other := &rt.sockets.sockets[i]
+		if other.in_use && other.bound && int(other.bound_len) == n &&
+			string(other.bound_addr[:n]) == string(target[:n]) {
+			sk.connected = true
+			sk.peer_index = i16(i)
+			other.connected = true
+			other.peer_index = i16(self_idx)
+			return 0
+		}
+	}
+	return i64(linux_elf.Linux_Errno.ECONNREFUSED)
+}
+
+handle_accept4 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, _: u64, _: u64, _: u64) -> i64 {
+	sk, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	if !sk.listening {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	return i64(linux_elf.Linux_Errno.EAGAIN)
+}
+
+handle_sendto :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, length: u64) -> i64 {
+	_, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	return write_to_fd(rt, fd, buf_ptr, length)
+}
+
+handle_recvfrom :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, length: u64) -> i64 {
+	_, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	return read_from_fd(rt, fd, buf_ptr, length)
+}
+
+handle_shutdown :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, how: u64) -> i64 {
+	sk, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	if how == 0 || how == 2 {
+		sk.shutdown_rd = true
+	}
+	if how == 1 || how == 2 {
+		sk.shutdown_wr = true
+	}
+	return 0
+}
+
+handle_getsockname :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, addr_ptr: u64, len_ptr: u64) -> i64 {
+	sk, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	len_raw: [4]u8
+	if !read_guest_bytes(rt, len_ptr, len_raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	cap_len := int(byte_order.read_u32_little_endian(len_raw[:], 0))
+	copy_len := int(sk.bound_len)
+	if copy_len > cap_len {
+		copy_len = cap_len
+	}
+	if copy_len > 0 {
+		if !write_guest_bytes(rt, addr_ptr, sk.bound_addr[:copy_len]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+	}
+	byte_order.write_u32_little_endian(len_raw[:], 0, u32(sk.bound_len))
+	if !write_guest_bytes(rt, len_ptr, len_raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_getsockopt :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, optval_ptr: u64, optlen_ptr: u64) -> i64 {
+	_, _, err := get_socket_slot(rt, fd)
+	if err != linux_elf.Linux_Errno(0) {
+		return i64(err)
+	}
+	zero4: [4]u8
+	if optval_ptr != 0 {
+		_ = write_guest_bytes(rt, optval_ptr, zero4[:])
+	}
+	if optlen_ptr != 0 {
+		byte_order.write_u32_little_endian(zero4[:], 0, 4)
+		_ = write_guest_bytes(rt, optlen_ptr, zero4[:])
+	}
+	return 0
+}
+
+// --- Process, thread, signal, futex, rlimit, and time syscalls ---
+
+handle_clone :: proc "contextless" (
+	rt: ^Linuxulator_Runtime,
+	flags: u64,
+	child_stack: u64,
+	parent_tid_ptr: u64,
+	child_tid_ptr: u64,
+	tls: u64,
+) -> i64 {
+	child_pid, ok := process_alloc_child(&rt.procs, rt.pid)
+	if !ok {
+		return i64(linux_elf.Linux_Errno.EAGAIN)
+	}
+	if (flags & linux_elf.CLONE_PARENT_SETTID) != 0 && parent_tid_ptr != 0 {
+		buf: [4]u8
+		byte_order.write_u32_little_endian(buf[:], 0, u32(child_pid))
+		_ = write_guest_bytes(rt, parent_tid_ptr, buf[:])
+	}
+	rt.pending_fork = Pending_Fork{
+		active         = true,
+		child_pid      = child_pid,
+		clone_flags    = flags,
+		child_stack    = child_stack,
+		parent_tid_ptr = parent_tid_ptr,
+		child_tid_ptr  = child_tid_ptr,
+		tls            = tls,
+	}
+	return i64(child_pid)
+}
+
+handle_execve :: proc "contextless" (rt: ^Linuxulator_Runtime, path_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> i64 {
+	raw_buf: [MAX_PATH_BYTES]u8
+	raw_len, raw_err := read_guest_cstring(rt, path_ptr, &raw_buf)
+	if raw_err != linux_elf.Linux_Errno(0) {
+		return i64(raw_err)
+	}
+	rel_buf: [MAX_PATH_BYTES]u8
+	abs_buf: [MAX_PATH_BYTES]u8
+	rel_len, abs_len, res_err := resolve_linux_path(string(rt.cwd[:rt.cwd_length]), string(raw_buf[:raw_len]), &rel_buf, &abs_buf)
+	if res_err != linux_elf.Linux_Errno(0) {
+		return i64(res_err)
+	}
+	rel_path := string(rel_buf[:rel_len])
+	if rt.fs.stat_path == nil || rt.fs.read_file == nil {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	st := rt.fs.stat_path(rt.fs.user_data, rel_path)
+	if st.kind == .Missing {
+		return i64(linux_elf.Linux_Errno.ENOENT)
+	}
+	if st.kind == .Directory {
+		return i64(linux_elf.Linux_Errno.EACCES)
+	}
+	// Quick ELF magic check before committing to execve.
+	magic: [4]u8
+	mn, merr := rt.fs.read_file(rt.fs.user_data, rel_path, 0, magic[:])
+	if merr != linux_elf.Linux_Errno(0) || mn < 4 ||
+		magic[0] != 0x7F || magic[1] != 'E' || magic[2] != 'L' || magic[3] != 'F' {
+		return i64(linux_elf.Linux_Errno.ENOEXEC)
+	}
+
+	pe := Pending_Exec{
+		active  = true,
+		rel_len = u16(rel_len),
+	}
+	for i in 0 ..< rel_len {
+		pe.rel_path[i] = rel_buf[i]
+	}
+
+	// Capture bounded argv strings from guest memory.
+	if argv_ptr != 0 {
+		ptr_raw: [8]u8
+		for i in 0 ..< MAX_EXEC_ARGS {
+			if !read_guest_bytes(rt, argv_ptr + u64(i) * 8, ptr_raw[:]) {
+				break
+			}
+			str_ptr := byte_order.read_u64_little_endian(ptr_raw[:], 0)
+			if str_ptr == 0 {
+				break
+			}
+			tmp: [MAX_PATH_BYTES]u8
+			slen, serr := read_guest_cstring(rt, str_ptr, &tmp)
+			if serr != linux_elf.Linux_Errno(0) {
+				break
+			}
+			if slen > MAX_EXEC_ARG_BYTES {
+				slen = MAX_EXEC_ARG_BYTES
+			}
+			for k in 0 ..< slen {
+				pe.argv_buf[pe.argc][k] = tmp[k]
+			}
+			pe.argv_lens[pe.argc] = u16(slen)
+			pe.argc += 1
+		}
+	}
+	// Capture bounded envp strings from guest memory.
+	if envp_ptr != 0 {
+		ptr_raw: [8]u8
+		for i in 0 ..< MAX_EXEC_ENVS {
+			if !read_guest_bytes(rt, envp_ptr + u64(i) * 8, ptr_raw[:]) {
+				break
+			}
+			str_ptr := byte_order.read_u64_little_endian(ptr_raw[:], 0)
+			if str_ptr == 0 {
+				break
+			}
+			tmp: [MAX_PATH_BYTES]u8
+			slen, serr := read_guest_cstring(rt, str_ptr, &tmp)
+			if serr != linux_elf.Linux_Errno(0) {
+				break
+			}
+			if slen > MAX_EXEC_ARG_BYTES {
+				slen = MAX_EXEC_ARG_BYTES
+			}
+			for k in 0 ..< slen {
+				pe.envp_buf[pe.envc][k] = tmp[k]
+			}
+			pe.envp_lens[pe.envc] = u16(slen)
+			pe.envc += 1
+		}
+	}
+
+	// Close O_CLOEXEC descriptors and reset non-ignored signal handlers.
+	fd_close_cloexec(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets)
+	signal_state_reset_on_exec(&rt.signals)
+	for i in 0 ..< abs_len {
+		rt.exec_path[i] = abs_buf[i]
+	}
+	rt.exec_path_length = u16(abs_len)
+	rt.pending_exec = pe
+	return 0
+}
+
+handle_wait4 :: proc "contextless" (rt: ^Linuxulator_Runtime, target_pid: i64, wstatus_ptr: u64, options: u64) -> i64 {
+	reaped_pid, wstatus, found_zombie, has_matching := process_reap_child(&rt.procs, rt.pid, target_pid)
+	if !has_matching {
+		return i64(linux_elf.Linux_Errno.ECHILD)
+	}
+	if !found_zombie {
+		if (options & WNOHANG) != 0 {
+			return 0
+		}
+		return i64(linux_elf.Linux_Errno.ECHILD)
+	}
+	if wstatus_ptr != 0 {
+		buf: [4]u8
+		byte_order.write_u32_little_endian(buf[:], 0, wstatus)
+		if !write_guest_bytes(rt, wstatus_ptr, buf[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+	}
+	return i64(reaped_pid)
+}
+
+handle_rt_sigaction :: proc "contextless" (rt: ^Linuxulator_Runtime, signum: u64, act_ptr: u64, oldact_ptr: u64, sigsetsize: u64) -> i64 {
+	if signum == 0 || signum > MAX_SIGNALS || signum == linux_elf.SIGKILL || signum == linux_elf.SIGSTOP {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if sigsetsize != 8 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	idx := int(signum - 1)
+	if oldact_ptr != 0 {
+		cur := rt.signals.actions[idx]
+		old := linux_elf.Linux_Sigaction{
+			sa_handler  = cur.handler,
+			sa_flags    = cur.flags,
+			sa_restorer = cur.restorer,
+			sa_mask     = cur.mask,
+		}
+		raw := transmute([size_of(linux_elf.Linux_Sigaction)]u8)old
+		if !write_guest_bytes(rt, oldact_ptr, raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+	}
+	if act_ptr != 0 {
+		raw: [size_of(linux_elf.Linux_Sigaction)]u8
+		if !read_guest_bytes(rt, act_ptr, raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		act := transmute(linux_elf.Linux_Sigaction)raw
+		rt.signals.actions[idx] = Signal_Action_Entry{
+			handler  = act.sa_handler,
+			flags    = act.sa_flags,
+			restorer = act.sa_restorer,
+			mask     = act.sa_mask,
+		}
+	}
+	return 0
+}
+
+handle_rt_sigprocmask :: proc "contextless" (rt: ^Linuxulator_Runtime, how: u64, set_ptr: u64, oldset_ptr: u64, sigsetsize: u64) -> i64 {
+	if sigsetsize != 8 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if oldset_ptr != 0 {
+		buf: [8]u8
+		byte_order.write_u64_little_endian(buf[:], 0, rt.signals.mask)
+		if !write_guest_bytes(rt, oldset_ptr, buf[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+	}
+	if set_ptr != 0 {
+		buf: [8]u8
+		if !read_guest_bytes(rt, set_ptr, buf[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		new_bits := byte_order.read_u64_little_endian(buf[:], 0)
+		unblockable := (u64(1) << (linux_elf.SIGKILL - 1)) | (u64(1) << (linux_elf.SIGSTOP - 1))
+		switch how {
+		case linux_elf.SIG_BLOCK:
+			rt.signals.mask |= new_bits
+		case linux_elf.SIG_UNBLOCK:
+			rt.signals.mask &= ~new_bits
+		case linux_elf.SIG_SETMASK:
+			rt.signals.mask = new_bits
+		case:
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		rt.signals.mask &= ~unblockable
+	}
+	return 0
+}
+
+handle_kill :: proc "contextless" (rt: ^Linuxulator_Runtime, target_pid: i64, sig: u64) -> i64 {
+	if sig > MAX_SIGNALS {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if target_pid == i64(rt.pid) || target_pid == 0 {
+		if sig == 0 {
+			return 0
+		}
+		rt.signals.pending |= u64(1) << (sig - 1)
+		if sig == linux_elf.SIGKILL || sig == linux_elf.SIGTERM || sig == linux_elf.SIGABRT {
+			act := rt.signals.actions[int(sig - 1)]
+			if sig == linux_elf.SIGKILL || act.handler == linux_elf.SIG_DFL {
+				rt.exited = true
+				rt.exit_code = i64(128 + sig)
+			}
+		}
+		return 0
+	}
+	if target_pid > 0 {
+		rec := process_find(&rt.procs, u64(target_pid))
+		if rec == nil {
+			return i64(linux_elf.Linux_Errno.ESRCH)
+		}
+		if sig > 0 {
+			rec.pending_signals |= u64(1) << (sig - 1)
+			if sig == linux_elf.SIGKILL || sig == linux_elf.SIGTERM {
+				rec.state = .Zombie
+				rec.exit_signal = u32(sig)
+			}
+		}
+		return 0
+	}
+	return i64(linux_elf.Linux_Errno.ESRCH)
+}
+
+handle_futex :: proc "contextless" (rt: ^Linuxulator_Runtime, uaddr: u64, futex_op: u64, val: u32) -> i64 {
+	if (uaddr & 3) != 0 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	cmd := futex_op & linux_elf.FUTEX_CMD_MASK
+	switch cmd {
+	case linux_elf.FUTEX_WAIT, linux_elf.FUTEX_WAIT_BITSET:
+		word_raw: [4]u8
+		if !read_guest_bytes(rt, uaddr, word_raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		cur := byte_order.read_u32_little_endian(word_raw[:], 0)
+		if cur != val {
+			return i64(linux_elf.Linux_Errno.EAGAIN)
+		}
+		_ = futex_add_waiter(&rt.futexes, uaddr, val, rt.tid)
+		return 0
+	case linux_elf.FUTEX_WAKE, linux_elf.FUTEX_WAKE_BITSET:
+		return futex_wake(&rt.futexes, uaddr, val)
+	}
+	return i64(linux_elf.Linux_Errno.ENOSYS)
+}
+
+handle_prlimit64 :: proc "contextless" (rt: ^Linuxulator_Runtime, pid: i64, resource: u64, new_lim_ptr: u64, old_lim_ptr: u64) -> i64 {
+	if pid != 0 && u64(pid) != rt.pid {
+		return i64(linux_elf.Linux_Errno.ESRCH)
+	}
+	if resource >= RLIM_NLIMITS {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if old_lim_ptr != 0 {
+		lim := linux_elf.Linux_Rlimit{
+			rlim_cur = rt.rlimits[int(resource)].cur,
+			rlim_max = rt.rlimits[int(resource)].max,
+		}
+		raw := transmute([size_of(linux_elf.Linux_Rlimit)]u8)lim
+		if !write_guest_bytes(rt, old_lim_ptr, raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+	}
+	if new_lim_ptr != 0 {
+		raw: [size_of(linux_elf.Linux_Rlimit)]u8
+		if !read_guest_bytes(rt, new_lim_ptr, raw[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		nl := transmute(linux_elf.Linux_Rlimit)raw
+		if nl.rlim_cur > nl.rlim_max {
+			return i64(linux_elf.Linux_Errno.EINVAL)
+		}
+		rt.rlimits[int(resource)] = Rlimit_Pair{cur = nl.rlim_cur, max = nl.rlim_max}
+	}
+	return 0
+}
+
+handle_sysinfo :: proc "contextless" (rt: ^Linuxulator_Runtime, info_ptr: u64) -> i64 {
+	ns := rt.monotonic_ns
+	if rt.clock.now_monotonic_ns != nil {
+		ns = rt.clock.now_monotonic_ns(rt.clock.user_data)
+	}
+	active_procs := u16(0)
+	for i in 0 ..< MAX_PROCESSES {
+		if rt.procs.slots[i].state != .Unused {
+			active_procs += 1
+		}
+	}
+	si := linux_elf.Linux_Sysinfo{
+		uptime   = i64(ns / 1_000_000_000),
+		totalram = 64 * 1024 * 1024,
+		freeram  = 48 * 1024 * 1024,
+		procs    = active_procs,
+		mem_unit = 1,
+	}
+	raw := transmute([size_of(linux_elf.Linux_Sysinfo)]u8)si
+	if !write_guest_bytes(rt, info_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_arch_prctl :: proc "contextless" (rt: ^Linuxulator_Runtime, code_word: u64, addr: u64) -> i64 {
+	code, c_ok := linux_elf.arch_prctl_code_of_word(code_word)
+	if !c_ok {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	switch code {
+	case .Set_Fs:
+		rt.fs_base = addr
+		return 0
+	case .Set_Gs:
+		rt.gs_base = addr
+		return 0
+	case .Get_Fs:
+		buf: [8]u8
+		byte_order.write_u64_little_endian(buf[:], 0, rt.fs_base)
+		if !write_guest_bytes(rt, addr, buf[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		return 0
+	case .Get_Gs:
+		buf: [8]u8
+		byte_order.write_u64_little_endian(buf[:], 0, rt.gs_base)
+		if !write_guest_bytes(rt, addr, buf[:]) {
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		return 0
+	}
+	return i64(linux_elf.Linux_Errno.EINVAL)
+}
+
+handle_sched_getaffinity :: proc "contextless" (rt: ^Linuxulator_Runtime, cpusetsize: u64, mask_ptr: u64) -> i64 {
+	if cpusetsize < 8 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	buf: [8]u8
+	byte_order.write_u64_little_endian(buf[:], 0, 1) // Single logical CPU 0.
+	if !write_guest_bytes(rt, mask_ptr, buf[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 8
+}
+
+handle_gettimeofday :: proc "contextless" (rt: ^Linuxulator_Runtime, tv_ptr: u64) -> i64 {
+	if tv_ptr == 0 {
+		return 0
+	}
+	ns := rt.realtime_ns
+	if rt.clock.now_realtime_ns != nil {
+		ns = rt.clock.now_realtime_ns(rt.clock.user_data)
+	}
+	tv := linux_elf.Linux_Timeval{
+		tv_sec  = i64(ns / 1_000_000_000),
+		tv_usec = i64((ns % 1_000_000_000) / 1000),
+	}
+	raw := transmute([size_of(linux_elf.Linux_Timeval)]u8)tv
+	if !write_guest_bytes(rt, tv_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_clock_gettime :: proc "contextless" (rt: ^Linuxulator_Runtime, clk_word: u64, tp_ptr: u64) -> i64 {
+	clk_id, clk_ok := linux_elf.clock_id_of_word(clk_word)
+	if !clk_ok {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	ns: u64
+	switch clk_id {
+	case .Realtime, .Realtime_Coarse:
+		if rt.clock.now_realtime_ns != nil {
+			ns = rt.clock.now_realtime_ns(rt.clock.user_data)
+		} else {
+			ns = rt.realtime_ns
+		}
+	case .Monotonic, .Monotonic_Coarse, .Boottime, .Process_Cputime, .Thread_Cputime:
+		if rt.clock.now_monotonic_ns != nil {
+			ns = rt.clock.now_monotonic_ns(rt.clock.user_data)
+		} else {
+			ns = rt.monotonic_ns
+		}
+	}
+	ts := linux_elf.Linux_Timespec{
+		tv_sec  = i64(ns / 1_000_000_000),
+		tv_nsec = i64(ns % 1_000_000_000),
+	}
+	raw := transmute([size_of(linux_elf.Linux_Timespec)]u8)ts
+	if !write_guest_bytes(rt, tp_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_clock_getres :: proc "contextless" (rt: ^Linuxulator_Runtime, clk_word: u64, res_ptr: u64) -> i64 {
+	if _, clk_ok := linux_elf.clock_id_of_word(clk_word); !clk_ok {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	if res_ptr == 0 {
+		return 0
+	}
+	ts := linux_elf.Linux_Timespec{tv_sec = 0, tv_nsec = 1}
+	raw := transmute([size_of(linux_elf.Linux_Timespec)]u8)ts
+	if !write_guest_bytes(rt, res_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	return 0
+}
+
+handle_nanosleep :: proc "contextless" (rt: ^Linuxulator_Runtime, req_ptr: u64, rem_ptr: u64) -> i64 {
+	raw: [size_of(linux_elf.Linux_Timespec)]u8
+	if !read_guest_bytes(rt, req_ptr, raw[:]) {
+		return i64(linux_elf.Linux_Errno.EFAULT)
+	}
+	req := transmute(linux_elf.Linux_Timespec)raw
+	if req.tv_sec < 0 || req.tv_nsec < 0 || req.tv_nsec >= 1_000_000_000 {
+		return i64(linux_elf.Linux_Errno.EINVAL)
+	}
+	delta := u64(req.tv_sec) * 1_000_000_000 + u64(req.tv_nsec)
+	rt.monotonic_ns += delta
+	rt.realtime_ns += delta
+	if rem_ptr != 0 {
+		zero_ts := linux_elf.Linux_Timespec{}
+		zraw := transmute([size_of(linux_elf.Linux_Timespec)]u8)zero_ts
+		_ = write_guest_bytes(rt, rem_ptr, zraw[:])
+	}
+	return 0
+}

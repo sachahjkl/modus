@@ -15,6 +15,8 @@ ELF64_PHDR_SIZE :: 56
 ELF_PAGE_SIZE :: u64(4096)
 ELF_PAGE_MASK :: ELF_PAGE_SIZE - 1
 ELF_CANONICAL_USER_MAX :: u64(0x0000_7FFF_FFFF_FFFF)
+// Linux USER_HZ clock ticks per second reported in AT_CLKTCK (ABI format property).
+ELF_CLKTCK :: u64(100)
 
 // ELF identification bytes (format property).
 ELF_CLASS_64 :: u8(2)
@@ -58,8 +60,16 @@ Auxv_Type :: enum u64 {
 	AT_PHENT  = 4,
 	AT_PHNUM  = 5,
 	AT_PAGESZ = 6,
+	AT_BASE   = 7,
 	AT_ENTRY  = 9,
+	AT_UID    = 11,
+	AT_EUID   = 12,
+	AT_GID    = 13,
+	AT_EGID   = 14,
+	AT_CLKTCK = 17,
+	AT_SECURE = 23,
 	AT_RANDOM = 25,
+	AT_EXECFN = 31,
 }
 
 // Closed error enum for ELF64 parsing, loading, and stack construction.
@@ -91,6 +101,7 @@ Elf64_Error :: enum u32 {
 	Memory_Write_Failed             = 24,
 	Stack_Overflow                  = 25,
 	Bad_Stack_Range                 = 26,
+	Missing_Interpreter             = 27,
 }
 
 // One validated PT_LOAD segment.
@@ -159,6 +170,18 @@ Elf64_Load_Result :: struct {
 	brk_start:   u64,
 }
 
+// Result of `elf64_load_with_interpreter`.
+Elf64_Load_With_Interp_Result :: struct {
+	initial_pc:      u64,
+	main_entry:      u64,
+	phdr_vaddr:      u64,
+	phentsize:       u16,
+	phnum:           u16,
+	interp_base:     u64,
+	brk_start:       u64,
+	has_interpreter: bool,
+}
+
 // Inputs for constructing an x86-64 System V initial process stack.
 Sysv_Stack_Input :: struct {
 	stack_bottom: u64,
@@ -169,6 +192,12 @@ Sysv_Stack_Input :: struct {
 	phentsize:    u16,
 	phnum:        u16,
 	entry_vaddr:  u64,
+	interp_base:  u64,
+	uid:          u64,
+	euid:         u64,
+	gid:          u64,
+	egid:         u64,
+	execfn:       string,
 	random_bytes: [16]u8,
 }
 
@@ -515,6 +544,113 @@ elf64_load_into_memory :: proc "contextless" (
 	}, .None
 }
 
+// elf64_load_with_interpreter loads a validated main `ET_EXEC`/`ET_DYN` ELF64
+// image and, when `PT_INTERP` is present, validates non-overlapping 4 KiB page
+// ranges and loads the interpreter image at `interp_base`.
+// Returns the interpreter's entry RIP as `initial_pc` (or the main entry when
+// static) along with `main_entry` (`AT_ENTRY`), `phdr_vaddr` (`AT_PHDR`),
+// `interp_base` (`AT_BASE`), and `brk_start`.
+elf64_load_with_interpreter :: proc "contextless" (
+	main_image: ^Elf64_Image,
+	main_bytes: []u8,
+	main_load_bias: u64,
+	interp_image: ^Elf64_Image,
+	interp_bytes: []u8,
+	interp_base: u64,
+	ops: Elf64_Memory_Ops,
+) -> (result: Elf64_Load_With_Interp_Result, err: Elf64_Error) {
+	if main_image == nil || main_image.segment_count == 0 {
+		return {}, .No_Load_Segments
+	}
+
+	if !main_image.interp.present {
+		main_res, main_err := elf64_load_into_memory(main_image, main_bytes, main_load_bias, ops)
+		if main_err != .None {
+			return {}, main_err
+		}
+		return Elf64_Load_With_Interp_Result{
+			initial_pc      = main_res.entry_vaddr,
+			main_entry      = main_res.entry_vaddr,
+			phdr_vaddr      = main_res.phdr_vaddr,
+			phentsize       = main_image.phentsize,
+			phnum           = main_image.phnum,
+			interp_base     = 0,
+			brk_start       = main_res.brk_start,
+			has_interpreter = false,
+		}, .None
+	}
+
+	if interp_image == nil {
+		return {}, .Missing_Interpreter
+	}
+	if interp_image.segment_count == 0 {
+		return {}, .No_Load_Segments
+	}
+	// An ELF interpreter cannot itself request another interpreter.
+	if interp_image.interp.present {
+		return {}, .Bad_Interp_Segment
+	}
+	if main_image.elf_type == .Exec && main_load_bias != 0 {
+		return {}, .Bad_Load_Bias
+	}
+	if (main_load_bias & ELF_PAGE_MASK) != 0 {
+		return {}, .Bad_Load_Bias
+	}
+	if interp_image.elf_type == .Exec && interp_base != 0 {
+		return {}, .Bad_Load_Bias
+	}
+	if (interp_base & ELF_PAGE_MASK) != 0 {
+		return {}, .Bad_Load_Bias
+	}
+
+	// Verify overflow safety and cross-image 4 KiB page-range disjointness
+	// before mapping either image into target memory.
+	for m_idx := u32(0); m_idx < main_image.segment_count; m_idx += 1 {
+		m_seg := main_image.segments[m_idx]
+		m_start, ms_ok := add_u64_checked(m_seg.page_start, main_load_bias)
+		m_end, me_ok := add_u64_checked(m_seg.page_end, main_load_bias)
+		if !ms_ok || !me_ok || m_end > ELF_CANONICAL_USER_MAX {
+			return {}, .Load_Address_Overflow
+		}
+		for i_idx := u32(0); i_idx < interp_image.segment_count; i_idx += 1 {
+			i_seg := interp_image.segments[i_idx]
+			i_start, is_ok := add_u64_checked(i_seg.page_start, interp_base)
+			i_end, ie_ok := add_u64_checked(i_seg.page_end, interp_base)
+			if !is_ok || !ie_ok || i_end > ELF_CANONICAL_USER_MAX {
+				return {}, .Load_Address_Overflow
+			}
+			if !(m_end <= i_start || i_end <= m_start) {
+				return {}, .Overlapping_Segments
+			}
+		}
+	}
+
+	main_res, main_err := elf64_load_into_memory(main_image, main_bytes, main_load_bias, ops)
+	if main_err != .None {
+		return {}, main_err
+	}
+	interp_res, interp_err := elf64_load_into_memory(interp_image, interp_bytes, interp_base, ops)
+	if interp_err != .None {
+		return {}, interp_err
+	}
+
+	at_base := interp_base
+	if interp_image.elf_type == .Exec {
+		at_base = interp_image.min_vaddr
+	}
+
+	return Elf64_Load_With_Interp_Result{
+		initial_pc      = interp_res.entry_vaddr,
+		main_entry      = main_res.entry_vaddr,
+		phdr_vaddr      = main_res.phdr_vaddr,
+		phentsize       = main_image.phentsize,
+		phnum           = main_image.phnum,
+		interp_base     = at_base,
+		brk_start       = main_res.brk_start,
+		has_interpreter = true,
+	}, .None
+}
+
 @(private = "file")
 write_u64_target :: proc "contextless" (ops: Elf64_Memory_Ops, vaddr: u64, value: u64) -> bool {
 	buf: [8]u8
@@ -524,9 +660,10 @@ write_u64_target :: proc "contextless" (ops: Elf64_Memory_Ops, vaddr: u64, value
 
 // sysv_stack_build constructs the initial System V x86-64 process stack
 // containing `argc`, `argv`, `envp`, `auxv` (`AT_PHDR`, `AT_PHENT`, `AT_PHNUM`,
-// `AT_PAGESZ`, `AT_ENTRY`, `AT_RANDOM`, `AT_NULL`), argument/environment
-// strings, and 16 `AT_RANDOM` bytes. The returned `initial_rsp` is 16-byte
-// aligned and points directly to `argc`.
+// `AT_PAGESZ`, `AT_BASE`, `AT_ENTRY`, `AT_UID`, `AT_EUID`, `AT_GID`, `AT_EGID`,
+// `AT_CLKTCK`, `AT_SECURE`, `AT_RANDOM`, `AT_EXECFN`, `AT_NULL`), argument and
+// environment strings, `AT_EXECFN` string, and 16 `AT_RANDOM` bytes.
+// The returned `initial_rsp` is 16-byte aligned and points directly to `argc`.
 sysv_stack_build :: proc "contextless" (
 	input: Sysv_Stack_Input,
 	ops: Elf64_Memory_Ops,
@@ -553,9 +690,26 @@ sysv_stack_build :: proc "contextless" (
 		return 0, .Memory_Write_Failed
 	}
 
-	// 2. Write NUL-terminated envp strings from top down.
-	envp_vaddrs: [SYSV_MAX_ENVP]u64
+	// 2. Place optional explicit AT_EXECFN string when provided.
 	nul_byte: [1]u8
+	execfn_vaddr := u64(0)
+	if len(input.execfn) > 0 {
+		need := u64(len(input.execfn)) + 1
+		if cursor - input.stack_bottom < need {
+			return 0, .Stack_Overflow
+		}
+		cursor -= need
+		execfn_vaddr = cursor
+		if !ops.write_bytes(ops.user_data, cursor, transmute([]u8)input.execfn) {
+			return 0, .Memory_Write_Failed
+		}
+		if !ops.write_bytes(ops.user_data, cursor + u64(len(input.execfn)), nul_byte[:]) {
+			return 0, .Memory_Write_Failed
+		}
+	}
+
+	// 3. Write NUL-terminated envp strings from top down.
+	envp_vaddrs: [SYSV_MAX_ENVP]u64
 	for i := len(input.envp) - 1; i >= 0; i -= 1 {
 		s := input.envp[i]
 		need := u64(len(s)) + 1
@@ -574,7 +728,7 @@ sysv_stack_build :: proc "contextless" (
 		}
 	}
 
-	// 3. Write NUL-terminated argv strings from top down.
+	// 4. Write NUL-terminated argv strings from top down.
 	argv_vaddrs: [SYSV_MAX_ARGV]u64
 	for i := len(input.argv) - 1; i >= 0; i -= 1 {
 		s := input.argv[i]
@@ -593,9 +747,12 @@ sysv_stack_build :: proc "contextless" (
 			return 0, .Memory_Write_Failed
 		}
 	}
+	if execfn_vaddr == 0 && len(input.argv) > 0 {
+		execfn_vaddr = argv_vaddrs[0]
+	}
 
-	// 4. Compute exact table size: argc + argv[] + NULL + envp[] + NULL + 7 auxv pairs.
-	auxv_pair_count :: u64(7)
+	// 5. Compute exact table size: argc + argv[] + NULL + envp[] + NULL + 15 auxv pairs.
+	auxv_pair_count :: u64(15)
 	table_words := u64(1) + u64(len(input.argv)) + 1 + u64(len(input.envp)) + 1 + auxv_pair_count * 2
 	table_bytes := table_words * 8
 
@@ -608,7 +765,7 @@ sysv_stack_build :: proc "contextless" (
 		return 0, .Stack_Overflow
 	}
 
-	// 5. Write argc, argv pointers, envp pointers, and auxv pairs.
+	// 6. Write argc, argv pointers, envp pointers, and auxv pairs.
 	pos := rsp
 	if !write_u64_target(ops, pos, u64(len(input.argv))) {
 		return 0, .Memory_Write_Failed
@@ -637,13 +794,21 @@ sysv_stack_build :: proc "contextless" (
 	}
 	pos += 8
 
-	auxv_entries := [7][2]u64{
+	auxv_entries := [15][2]u64{
 		{u64(Auxv_Type.AT_PHDR), input.phdr_vaddr},
 		{u64(Auxv_Type.AT_PHENT), u64(input.phentsize)},
 		{u64(Auxv_Type.AT_PHNUM), u64(input.phnum)},
 		{u64(Auxv_Type.AT_PAGESZ), ELF_PAGE_SIZE},
+		{u64(Auxv_Type.AT_BASE), input.interp_base},
 		{u64(Auxv_Type.AT_ENTRY), input.entry_vaddr},
+		{u64(Auxv_Type.AT_UID), input.uid},
+		{u64(Auxv_Type.AT_EUID), input.euid},
+		{u64(Auxv_Type.AT_GID), input.gid},
+		{u64(Auxv_Type.AT_EGID), input.egid},
+		{u64(Auxv_Type.AT_CLKTCK), ELF_CLKTCK},
+		{u64(Auxv_Type.AT_SECURE), 0},
 		{u64(Auxv_Type.AT_RANDOM), random_vaddr},
+		{u64(Auxv_Type.AT_EXECFN), execfn_vaddr},
 		{u64(Auxv_Type.AT_NULL), 0},
 	}
 	for pair in auxv_entries {

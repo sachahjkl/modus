@@ -1,0 +1,248 @@
+// Bounded process table, signal state, futex table, and execve staging for
+// Modus Linuxulator (src/md/features/linuxulator.md).
+#module linuxulator
+
+#import "modus:contract/linux_elf"
+
+// Plan value: bounded processes tracked in one Linuxulator session.
+MAX_PROCESSES :: 8
+// Format property: standard Linux x86-64 signal count (1..64).
+MAX_SIGNALS :: 64
+// Plan value: bounded futex wait keys tracked in one process.
+MAX_FUTEX_WAITERS :: 16
+// Plan value: bounded execve argument/environment vectors.
+MAX_EXEC_ARGS :: 16
+MAX_EXEC_ENVS :: 16
+MAX_EXEC_ARG_BYTES :: 128
+
+// Linux wait4 option flags.
+WNOHANG :: u64(1)
+WUNTRACED :: u64(2)
+
+// Standard Linux resource limits (RLIMIT_*).
+RLIMIT_CPU :: u64(0)
+RLIMIT_FSIZE :: u64(1)
+RLIMIT_DATA :: u64(2)
+RLIMIT_STACK :: u64(3)
+RLIMIT_CORE :: u64(4)
+RLIMIT_RSS :: u64(5)
+RLIMIT_NPROC :: u64(6)
+RLIMIT_NOFILE :: u64(7)
+RLIMIT_MEMLOCK :: u64(8)
+RLIMIT_AS :: u64(9)
+RLIMIT_LOCKS :: u64(10)
+RLIMIT_SIGPENDING :: u64(11)
+RLIMIT_MSGQUEUE :: u64(12)
+RLIMIT_NICE :: u64(13)
+RLIMIT_RTPRIO :: u64(14)
+RLIMIT_RTTIME :: u64(15)
+RLIM_NLIMITS :: 16
+RLIM_INFINITY :: max(u64)
+
+Process_State :: enum u8 {
+	Unused  = 0,
+	Running = 1,
+	Zombie  = 2,
+	Stopped = 3,
+}
+
+Process_Record :: struct {
+	state:           Process_State,
+	pid:             u64,
+	ppid:            u64,
+	tid:             u64,
+	exit_code:       i64,
+	exit_signal:     u32,
+	pending_signals: u64,
+}
+
+Process_Table :: struct {
+	slots:    [MAX_PROCESSES]Process_Record,
+	next_pid: u64,
+}
+
+Signal_Action_Entry :: struct {
+	handler:  u64,
+	flags:    u64,
+	restorer: u64,
+	mask:     u64,
+}
+
+Signal_State :: struct {
+	actions: [MAX_SIGNALS]Signal_Action_Entry,
+	mask:    u64,
+	pending: u64,
+}
+
+Futex_Waiter :: struct {
+	in_use: bool,
+	uaddr:  u64,
+	val:    u32,
+	tid:    u64,
+}
+
+Futex_Table :: struct {
+	waiters: [MAX_FUTEX_WAITERS]Futex_Waiter,
+}
+
+Rlimit_Pair :: struct {
+	cur: u64,
+	max: u64,
+}
+
+Pending_Fork :: struct {
+	active:          bool,
+	child_pid:       u64,
+	clone_flags:     u64,
+	child_stack:     u64,
+	parent_tid_ptr:  u64,
+	child_tid_ptr:   u64,
+	tls:             u64,
+}
+
+Pending_Exec :: struct {
+	active:    bool,
+	rel_path:  [MAX_PATH_BYTES]u8,
+	rel_len:   u16,
+	argv_buf:  [MAX_EXEC_ARGS][MAX_EXEC_ARG_BYTES]u8,
+	argv_lens: [MAX_EXEC_ARGS]u16,
+	argc:      int,
+	envp_buf:  [MAX_EXEC_ENVS][MAX_EXEC_ARG_BYTES]u8,
+	envp_lens: [MAX_EXEC_ENVS]u16,
+	envc:      int,
+}
+
+process_table_init :: proc "contextless" (pt: ^Process_Table) {
+	pt^ = {}
+	pt.next_pid = 2
+	pt.slots[0] = Process_Record{
+		state = .Running,
+		pid   = 1,
+		ppid  = 0,
+		tid   = 1,
+	}
+}
+
+process_alloc_child :: proc "contextless" (pt: ^Process_Table, ppid: u64) -> (pid: u64, ok: bool) {
+	for i in 0 ..< MAX_PROCESSES {
+		if pt.slots[i].state == .Unused {
+			pid = pt.next_pid
+			pt.next_pid += 1
+			pt.slots[i] = Process_Record{
+				state = .Running,
+				pid   = pid,
+				ppid  = ppid,
+				tid   = pid,
+			}
+			return pid, true
+		}
+	}
+	return 0, false
+}
+
+process_find :: proc "contextless" (pt: ^Process_Table, pid: u64) -> ^Process_Record {
+	for i in 0 ..< MAX_PROCESSES {
+		if pt.slots[i].state != .Unused && pt.slots[i].pid == pid {
+			return &pt.slots[i]
+		}
+	}
+	return nil
+}
+
+process_mark_zombie :: proc "contextless" (pt: ^Process_Table, pid: u64, exit_code: i64, exit_signal: u32 = 0) -> bool {
+	rec := process_find(pt, pid)
+	if rec == nil {
+		return false
+	}
+	rec.state = .Zombie
+	rec.exit_code = exit_code & 0xFF
+	rec.exit_signal = exit_signal
+	return true
+}
+
+// process_reap_child finds a matching child of `ppid` (`target_pid == -1` for any child).
+// Returns `(reaped_pid, wstatus, found_zombie, has_any_matching_child)`.
+process_reap_child :: proc "contextless" (
+	pt: ^Process_Table,
+	ppid: u64,
+	target_pid: i64,
+) -> (reaped_pid: u64, wstatus: u32, found_zombie: bool, has_matching: bool) {
+	for i in 0 ..< MAX_PROCESSES {
+		rec := &pt.slots[i]
+		if rec.state == .Unused || rec.ppid != ppid {
+			continue
+		}
+		if target_pid > 0 && rec.pid != u64(target_pid) {
+			continue
+		}
+		has_matching = true
+		if rec.state == .Zombie {
+			reaped_pid = rec.pid
+			if rec.exit_signal != 0 {
+				wstatus = rec.exit_signal & 0x7F
+			} else {
+				wstatus = u32((rec.exit_code & 0xFF) << 8)
+			}
+			rec^ = {}
+			return reaped_pid, wstatus, true, true
+		}
+	}
+	return 0, 0, false, has_matching
+}
+
+signal_state_init :: proc "contextless" (sig: ^Signal_State) {
+	sig^ = {}
+}
+
+signal_state_reset_on_exec :: proc "contextless" (sig: ^Signal_State) {
+	for i in 0 ..< MAX_SIGNALS {
+		// Preserve SIG_IGN (1) across execve; reset caught handlers to SIG_DFL (0).
+		if sig.actions[i].handler != 1 {
+			sig.actions[i] = {}
+		}
+	}
+}
+
+futex_table_init :: proc "contextless" (ft: ^Futex_Table) {
+	ft^ = {}
+}
+
+futex_add_waiter :: proc "contextless" (ft: ^Futex_Table, uaddr: u64, val: u32, tid: u64) -> bool {
+	for i in 0 ..< MAX_FUTEX_WAITERS {
+		if !ft.waiters[i].in_use {
+			ft.waiters[i] = Futex_Waiter{
+				in_use = true,
+				uaddr  = uaddr,
+				val    = val,
+				tid    = tid,
+			}
+			return true
+		}
+	}
+	return false
+}
+
+futex_wake :: proc "contextless" (ft: ^Futex_Table, uaddr: u64, max_wake: u32) -> i64 {
+	woken := i64(0)
+	for i in 0 ..< MAX_FUTEX_WAITERS {
+		if woken >= i64(max_wake) {
+			break
+		}
+		if ft.waiters[i].in_use && ft.waiters[i].uaddr == uaddr {
+			ft.waiters[i] = {}
+			woken += 1
+		}
+	}
+	return woken
+}
+
+default_rlimits :: proc "contextless" () -> [RLIM_NLIMITS]Rlimit_Pair {
+	out: [RLIM_NLIMITS]Rlimit_Pair
+	for i in 0 ..< RLIM_NLIMITS {
+		out[i] = Rlimit_Pair{cur = RLIM_INFINITY, max = RLIM_INFINITY}
+	}
+	out[RLIMIT_STACK] = Rlimit_Pair{cur = 8 * 1024 * 1024, max = RLIM_INFINITY}
+	out[RLIMIT_NOFILE] = Rlimit_Pair{cur = FD_TABLE_CAPACITY, max = FD_TABLE_CAPACITY}
+	out[RLIMIT_NPROC] = Rlimit_Pair{cur = MAX_PROCESSES, max = MAX_PROCESSES}
+	return out
+}

@@ -1,0 +1,658 @@
+// Live Linux x86-64 ELF64 runner and benchmark harness (`modustool run-linux`).
+//
+// Loads any static or PIE x86-64 Linux ELF64 binary from disk, mounts an
+// optional host `--root=<dir>` (or an empty in-memory workspace) into
+// `Linuxulator_Runtime`, executes it via `linuxulator_execute_elf`, streams
+// stdout/stderr directly to the host terminal, and optionally prints detailed
+// `--bench` throughput metrics.
+#module commands
+
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
+#import "modus:contract/linux_elf"
+sm :: #import "modus:contract/software_machine"
+linuxulator :: #import "sysmod:linuxulator"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/strconv"
+
+// Host Linux x86-64 syscall numbers used by the contextless host bridges.
+@(private = "file")
+HOST_SYS_READ          :: uintptr(0)
+@(private = "file")
+HOST_SYS_WRITE         :: uintptr(1)
+@(private = "file")
+HOST_SYS_OPEN          :: uintptr(2)
+@(private = "file")
+HOST_SYS_CLOSE         :: uintptr(3)
+@(private = "file")
+HOST_SYS_STAT          :: uintptr(4)
+@(private = "file")
+HOST_SYS_PREAD64       :: uintptr(17)
+@(private = "file")
+HOST_SYS_PWRITE64      :: uintptr(18)
+@(private = "file")
+HOST_SYS_TRUNCATE      :: uintptr(76)
+@(private = "file")
+HOST_SYS_FTRUNCATE     :: uintptr(77)
+@(private = "file")
+HOST_SYS_RENAME        :: uintptr(82)
+@(private = "file")
+HOST_SYS_MKDIR         :: uintptr(83)
+@(private = "file")
+HOST_SYS_RMDIR         :: uintptr(84)
+@(private = "file")
+HOST_SYS_UNLINK        :: uintptr(87)
+@(private = "file")
+HOST_SYS_READLINK      :: uintptr(89)
+@(private = "file")
+HOST_SYS_CLOCK_GETTIME :: uintptr(228)
+@(private = "file")
+HOST_SYS_GETRANDOM     :: uintptr(318)
+
+@(private = "file")
+HOST_O_RDONLY :: uintptr(0)
+@(private = "file")
+HOST_O_RDWR   :: uintptr(2)
+@(private = "file")
+HOST_O_CREAT  :: uintptr(0o100)
+@(private = "file")
+HOST_O_TRUNC  :: uintptr(0o1000)
+
+@(private = "file")
+HOST_S_IFMT  :: u32(0o170000)
+@(private = "file")
+HOST_S_IFDIR :: u32(0o040000)
+@(private = "file")
+HOST_S_IFREG :: u32(0o100000)
+
+@(private = "file")
+HOST_CLOCK_REALTIME  :: uintptr(0)
+@(private = "file")
+HOST_CLOCK_MONOTONIC :: uintptr(1)
+
+RUN_LINUX_DEFAULT_MAX_STEPS :: u64(1_000_000_000)
+RUN_LINUX_DEFAULT_RAM_MIB   :: 64
+
+// Parsed CLI options for `modustool run-linux`.
+Run_Linux_Options :: struct {
+	elf_path:      string,
+	root_dir:      string,
+	bench:         bool,
+	max_steps:     u64,
+	ram_mib:       int,
+	guest_args:    []string,
+	error_message: string,
+}
+
+// Execution and benchmark summary returned by `run_linux_execute`.
+Run_Linux_Summary :: struct {
+	ok:               bool,
+	elf_error:        linux_elf.Elf64_Error,
+	final_outcome:    sm.Step_Outcome,
+	exited:           bool,
+	exit_code:        i64,
+	load_time_us:     u64,
+	exec_time_ns:     u64,
+	instructions:     u64,
+	syscalls:         u64,
+	peak_guest_pages: u64,
+	fault_rip:        u64,
+	fault_bytes:      [16]u8,
+	fault_bytes_len:  int,
+	error_message:    string,
+}
+
+// Parses arguments following `modustool run-linux`.
+parse_run_linux_args :: proc(arena: ^memory.Arena, args: []string) -> Run_Linux_Options {
+	opts := Run_Linux_Options{
+		max_steps = RUN_LINUX_DEFAULT_MAX_STEPS,
+		ram_mib   = RUN_LINUX_DEFAULT_RAM_MIB,
+	}
+	guest := collections.array_make(string, 0, memory.arena_allocator(arena))
+	after_dash_dash := false
+	i := 0
+	for i < len(args) {
+		arg := args[i]
+		if after_dash_dash {
+			_ = collections.append(&guest, arg)
+			i += 1
+			continue
+		}
+		if arg == "--" {
+			after_dash_dash = true
+			i += 1
+			continue
+		}
+		if arg == "--bench" {
+			opts.bench = true
+		} else if arg == "--root" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--root` requires a directory argument"
+				return opts
+			}
+			i += 1
+			opts.root_dir = args[i]
+		} else if strings.has_prefix(arg, "--root=") {
+			val := arg[len("--root="):]
+			if len(val) == 0 {
+				opts.error_message = "`--root=` requires a non-empty directory path"
+				return opts
+			}
+			opts.root_dir = val
+		} else if strings.has_prefix(arg, "--max-steps=") {
+			parsed, ok := strconv.parse_i64(arg[len("--max-steps="):], 10)
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--max-steps=` expects a positive integer"
+				return opts
+			}
+			opts.max_steps = u64(parsed)
+		} else if strings.has_prefix(arg, "--ram-mib=") {
+			parsed, ok := strconv.parse_i64(arg[len("--ram-mib="):], 10)
+			if !ok || parsed <= 0 || parsed > 1024 {
+				opts.error_message = "`--ram-mib=` expects an integer between 1 and 1024"
+				return opts
+			}
+			opts.ram_mib = int(parsed)
+		} else if strings.has_prefix(arg, "-") {
+			msg := format.to_string("unknown run-linux option `{}`", arg, allocator = memory.arena_allocator(arena))
+			opts.error_message = msg if len(msg) > 0 else "unknown run-linux option"
+			return opts
+		} else if len(opts.elf_path) == 0 {
+			opts.elf_path = arg
+		} else {
+			_ = collections.append(&guest, arg)
+		}
+		i += 1
+	}
+	if len(opts.elf_path) == 0 {
+		opts.error_message = "run-linux requires an <elf-path> argument"
+		return opts
+	}
+	opts.guest_args = collections.to_slice(&guest)
+	return opts
+}
+
+// ============================================================================
+// Contextless host bridges for Console_Io_Ops, Clock_Ops, and Workspace_Fs_Ops
+// ============================================================================
+
+@(private = "file")
+host_read_stdin :: proc "contextless" (_: rawptr, dst: []u8) -> int {
+	if len(dst) == 0 do return 0
+	ret := i64(intrinsics.syscall(HOST_SYS_READ, uintptr(0), uintptr(&dst[0]), uintptr(len(dst))))
+	if ret < 0 do return 0
+	return int(ret)
+}
+
+@(private = "file")
+host_write_stdout :: proc "contextless" (_: rawptr, data: []u8) -> int {
+	if len(data) == 0 do return 0
+	written := 0
+	for written < len(data) {
+		ret := i64(intrinsics.syscall(HOST_SYS_WRITE, uintptr(1), uintptr(&data[written]), uintptr(len(data) - written)))
+		if ret <= 0 do break
+		written += int(ret)
+	}
+	return written
+}
+
+@(private = "file")
+host_write_stderr :: proc "contextless" (_: rawptr, data: []u8) -> int {
+	if len(data) == 0 do return 0
+	written := 0
+	for written < len(data) {
+		ret := i64(intrinsics.syscall(HOST_SYS_WRITE, uintptr(2), uintptr(&data[written]), uintptr(len(data) - written)))
+		if ret <= 0 do break
+		written += int(ret)
+	}
+	return written
+}
+
+@(private = "file")
+host_clock_gettime_ns :: proc "contextless" (clk_id: uintptr) -> u64 {
+	ts: [2]i64
+	ret := i64(intrinsics.syscall(HOST_SYS_CLOCK_GETTIME, clk_id, uintptr(&ts[0])))
+	if ret != 0 || ts[0] < 0 || ts[1] < 0 do return 0
+	return u64(ts[0]) * 1_000_000_000 + u64(ts[1])
+}
+
+@(private = "file")
+host_now_realtime_ns :: proc "contextless" (_: rawptr) -> u64 {
+	return host_clock_gettime_ns(HOST_CLOCK_REALTIME)
+}
+
+@(private = "file")
+host_now_monotonic_ns :: proc "contextless" (_: rawptr) -> u64 {
+	return host_clock_gettime_ns(HOST_CLOCK_MONOTONIC)
+}
+
+@(private = "file")
+host_fill_random :: proc "contextless" (_: rawptr, dst: []u8) -> int {
+	if len(dst) == 0 do return 0
+	ret := i64(intrinsics.syscall(HOST_SYS_GETRANDOM, uintptr(&dst[0]), uintptr(len(dst)), uintptr(0)))
+	if ret < 0 do return 0
+	return int(ret)
+}
+
+// Host directory workspace mounted at `--root=<dir>`.
+Host_Workspace_Fs :: struct {
+	root_dir: string,
+}
+
+// Joins `root_dir` and canonical relative `rel_path` into a NUL-terminated
+// stack buffer, refusing any `..` segment to keep access inside `root_dir`.
+@(private = "file")
+host_fs_join_cstr :: proc "contextless" (fs: ^Host_Workspace_Fs, rel_path: string, out: ^[1024]u8) -> bool {
+	if fs == nil || len(fs.root_dir) == 0 do return false
+	pos := 0
+	for i in 0 ..< len(fs.root_dir) {
+		if pos >= 1022 do return false
+		out[pos] = fs.root_dir[i]
+		pos += 1
+	}
+	// Strip trailing slash from root_dir unless it is "/".
+	for pos > 1 && out[pos - 1] == '/' {
+		pos -= 1
+	}
+	if len(rel_path) > 0 {
+		// Reject any `..` traversal component.
+		seg_start := 0
+		for i := 0; i <= len(rel_path); i += 1 {
+			if i == len(rel_path) || rel_path[i] == '/' {
+				seg := rel_path[seg_start:i]
+				if seg == ".." do return false
+				seg_start = i + 1
+			}
+		}
+		if pos > 0 && out[pos - 1] != '/' {
+			if pos >= 1022 do return false
+			out[pos] = '/'
+			pos += 1
+		}
+		start := 0
+		for start < len(rel_path) && rel_path[start] == '/' {
+			start += 1
+		}
+		for i in start ..< len(rel_path) {
+			if pos >= 1022 do return false
+			out[pos] = rel_path[i]
+			pos += 1
+		}
+	}
+	out[pos] = 0
+	return true
+}
+
+@(private = "file")
+host_errno_from_ret :: proc "contextless" (ret: i64) -> linux_elf.Linux_Errno {
+	if ret >= 0 do return linux_elf.Linux_Errno(0)
+	code := -ret
+	switch code {
+	case 1:  return .EPERM
+	case 2:  return .ENOENT
+	case 9:  return .EBADF
+	case 12: return .ENOMEM
+	case 13: return .EACCES
+	case 17: return .EEXIST
+	case 20: return .ENOTDIR
+	case 21: return .EISDIR
+	case 22: return .EINVAL
+	case 28: return .ENOSPC
+	case 36: return .ENAMETOOLONG
+	case 39: return .ENOTEMPTY
+	}
+	return .EIO
+}
+
+@(private = "file")
+host_fs_stat :: proc "contextless" (user_data: rawptr, rel_path: string) -> linuxulator.Workspace_Stat {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) {
+		return linuxulator.Workspace_Stat{kind = .Missing}
+	}
+	// Linux x86-64 `struct stat` is 144 bytes:
+	//   offset 8:  st_ino  (u64)
+	//   offset 24: st_mode (u32)
+	//   offset 48: st_size (i64)
+	st_buf: [144]u8
+	ret := i64(intrinsics.syscall(HOST_SYS_STAT, uintptr(&cpath[0]), uintptr(&st_buf[0])))
+	if ret != 0 {
+		return linuxulator.Workspace_Stat{kind = .Missing}
+	}
+	ino := byte_order.read_u64_little_endian(st_buf[:], 8)
+	mode := byte_order.read_u32_little_endian(st_buf[:], 24)
+	size_raw := i64(byte_order.read_u64_little_endian(st_buf[:], 48))
+	size := u64(size_raw) if size_raw > 0 else u64(0)
+	ft := mode & HOST_S_IFMT
+	if ft == HOST_S_IFDIR {
+		return linuxulator.Workspace_Stat{kind = .Directory, size = 0, ino = ino}
+	}
+	if ft == HOST_S_IFREG {
+		return linuxulator.Workspace_Stat{kind = .File, size = size, ino = ino}
+	}
+	return linuxulator.Workspace_Stat{kind = .Missing}
+}
+
+@(private = "file")
+host_fs_read :: proc "contextless" (
+	user_data: rawptr,
+	rel_path: string,
+	offset: u64,
+	dst: []u8,
+) -> (int, linux_elf.Linux_Errno) {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) do return 0, .EINVAL
+	fd := i64(intrinsics.syscall(HOST_SYS_OPEN, uintptr(&cpath[0]), HOST_O_RDONLY, uintptr(0)))
+	if fd < 0 do return 0, host_errno_from_ret(fd)
+	defer _ = intrinsics.syscall(HOST_SYS_CLOSE, uintptr(fd))
+	if len(dst) == 0 do return 0, linux_elf.Linux_Errno(0)
+	n := i64(intrinsics.syscall(HOST_SYS_PREAD64, uintptr(fd), uintptr(&dst[0]), uintptr(len(dst)), uintptr(offset)))
+	if n < 0 do return 0, host_errno_from_ret(n)
+	return int(n), linux_elf.Linux_Errno(0)
+}
+
+@(private = "file")
+host_fs_create :: proc "contextless" (
+	user_data: rawptr,
+	rel_path: string,
+	truncate: bool,
+) -> linux_elf.Linux_Errno {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) do return .EINVAL
+	flags := HOST_O_RDWR | HOST_O_CREAT
+	if truncate do flags |= HOST_O_TRUNC
+	fd := i64(intrinsics.syscall(HOST_SYS_OPEN, uintptr(&cpath[0]), flags, uintptr(0o644)))
+	if fd < 0 do return host_errno_from_ret(fd)
+	_ = intrinsics.syscall(HOST_SYS_CLOSE, uintptr(fd))
+	return linux_elf.Linux_Errno(0)
+}
+
+@(private = "file")
+host_fs_write :: proc "contextless" (
+	user_data: rawptr,
+	rel_path: string,
+	offset: u64,
+	data: []u8,
+	truncate: bool,
+) -> (int, linux_elf.Linux_Errno) {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) do return 0, .EINVAL
+	flags := HOST_O_RDWR | HOST_O_CREAT
+	if truncate do flags |= HOST_O_TRUNC
+	fd := i64(intrinsics.syscall(HOST_SYS_OPEN, uintptr(&cpath[0]), flags, uintptr(0o644)))
+	if fd < 0 do return 0, host_errno_from_ret(fd)
+	defer _ = intrinsics.syscall(HOST_SYS_CLOSE, uintptr(fd))
+	if len(data) == 0 do return 0, linux_elf.Linux_Errno(0)
+	n := i64(intrinsics.syscall(HOST_SYS_PWRITE64, uintptr(fd), uintptr(&data[0]), uintptr(len(data)), uintptr(offset)))
+	if n < 0 do return 0, host_errno_from_ret(n)
+	return int(n), linux_elf.Linux_Errno(0)
+}
+
+@(private = "file")
+host_fs_mkdir :: proc "contextless" (user_data: rawptr, rel_path: string) -> linux_elf.Linux_Errno {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) do return .EINVAL
+	ret := i64(intrinsics.syscall(HOST_SYS_MKDIR, uintptr(&cpath[0]), uintptr(0o755)))
+	return host_errno_from_ret(ret)
+}
+
+@(private = "file")
+host_fs_unlink :: proc "contextless" (user_data: rawptr, rel_path: string, is_dir: bool) -> linux_elf.Linux_Errno {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) do return .EINVAL
+	sys := HOST_SYS_RMDIR if is_dir else HOST_SYS_UNLINK
+	ret := i64(intrinsics.syscall(sys, uintptr(&cpath[0])))
+	return host_errno_from_ret(ret)
+}
+
+@(private = "file")
+host_fs_rename :: proc "contextless" (user_data: rawptr, old_rel: string, new_rel: string) -> linux_elf.Linux_Errno {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cold: [1024]u8
+	cnew: [1024]u8
+	if !host_fs_join_cstr(fs, old_rel, &cold) || !host_fs_join_cstr(fs, new_rel, &cnew) do return .EINVAL
+	ret := i64(intrinsics.syscall(HOST_SYS_RENAME, uintptr(&cold[0]), uintptr(&cnew[0])))
+	return host_errno_from_ret(ret)
+}
+
+@(private = "file")
+host_fs_truncate :: proc "contextless" (user_data: rawptr, rel_path: string, new_size: u64) -> linux_elf.Linux_Errno {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) do return .EINVAL
+	ret := i64(intrinsics.syscall(HOST_SYS_TRUNCATE, uintptr(&cpath[0]), uintptr(new_size)))
+	return host_errno_from_ret(ret)
+}
+
+@(private = "file")
+host_fs_readlink :: proc "contextless" (
+	user_data: rawptr,
+	rel_path: string,
+	out: ^[linuxulator.MAX_PATH_BYTES]u8,
+) -> (int, linux_elf.Linux_Errno) {
+	fs := (^Host_Workspace_Fs)(user_data)
+	cpath: [1024]u8
+	if !host_fs_join_cstr(fs, rel_path, &cpath) do return 0, .EINVAL
+	ret := i64(intrinsics.syscall(HOST_SYS_READLINK, uintptr(&cpath[0]), uintptr(&out[0]), uintptr(linuxulator.MAX_PATH_BYTES)))
+	if ret < 0 do return 0, host_errno_from_ret(ret)
+	return int(ret), linux_elf.Linux_Errno(0)
+}
+
+host_workspace_fs_ops :: proc(fs: ^Host_Workspace_Fs) -> linuxulator.Workspace_Fs_Ops {
+	return linuxulator.Workspace_Fs_Ops{
+		user_data     = fs,
+		stat_path     = host_fs_stat,
+		read_file     = host_fs_read,
+		write_file    = host_fs_write,
+		create_file   = host_fs_create,
+		mkdir         = host_fs_mkdir,
+		unlink        = host_fs_unlink,
+		rename_path   = host_fs_rename,
+		truncate_file = host_fs_truncate,
+		readlink      = host_fs_readlink,
+	}
+}
+
+// ============================================================================
+// Core execution engine + benchmark formatting
+// ============================================================================
+
+// Loads `opts.elf_path` from disk and runs it inside `Linuxulator_Runtime`.
+run_linux_execute :: proc(arena: ^memory.Arena, opts: Run_Linux_Options) -> Run_Linux_Summary {
+	summary: Run_Linux_Summary
+
+	t_load_start := os.monotonic_nanoseconds()
+	elf_bytes, read_ok := read_file_bytes(arena, opts.elf_path)
+	if !read_ok {
+		summary.error_message = "cannot read ELF file"
+		return summary
+	}
+	_, parse_err := linux_elf.elf64_parse(elf_bytes)
+	t_load_end := os.monotonic_nanoseconds()
+	load_ns := t_load_end - t_load_start
+	if load_ns < 0 do load_ns = 0
+	summary.load_time_us = u64(load_ns) / 1000
+	if parse_err != .None {
+		summary.elf_error = parse_err
+		summary.error_message = "invalid x86-64 ELF64 binary"
+		return summary
+	}
+
+	ram_bytes := opts.ram_mib * 1024 * 1024
+	if ram_bytes < 4 * 1024 * 1024 {
+		ram_bytes = 4 * 1024 * 1024
+	}
+	ram_slab, ram_ok := os.memory_allocate(ram_bytes)
+	if !ram_ok {
+		summary.error_message = "cannot allocate guest RAM"
+		return summary
+	}
+	defer _ = os.memory_free(ram_slab)
+
+	space_bytes, space_ok := memory.arena_allocate_bytes(arena, size_of(linuxulator.Linuxulator_Address_Space), align_of(linuxulator.Linuxulator_Address_Space))
+	rt_bytes, rt_ok := memory.arena_allocate_bytes(arena, size_of(linuxulator.Linuxulator_Runtime), align_of(linuxulator.Linuxulator_Runtime))
+	if !space_ok || !rt_ok {
+		summary.error_message = "cannot allocate runtime structures"
+		return summary
+	}
+	space := (^linuxulator.Linuxulator_Address_Space)(&space_bytes[0])
+	rt := (^linuxulator.Linuxulator_Runtime)(&rt_bytes[0])
+
+	if !linuxulator.address_space_init(space, ram_slab) {
+		summary.error_message = "failed to initialize guest address space"
+		return summary
+	}
+
+	linuxulator.linuxulator_runtime_init(rt)
+	rt.io = linuxulator.Console_Io_Ops{
+		read_stdin   = host_read_stdin,
+		write_stdout = host_write_stdout,
+		write_stderr = host_write_stderr,
+	}
+	rt.clock = linuxulator.Clock_Ops{
+		now_realtime_ns  = host_now_realtime_ns,
+		now_monotonic_ns = host_now_monotonic_ns,
+		fill_random      = host_fill_random,
+	}
+
+	host_fs: Host_Workspace_Fs
+	mem_fs: ^linuxulator.Memory_Workspace_Fs
+	if len(opts.root_dir) > 0 {
+		if !os.is_dir(opts.root_dir) {
+			summary.error_message = "`--root` path does not exist or is not a directory"
+			return summary
+		}
+		host_fs.root_dir = opts.root_dir
+		rt.fs = host_workspace_fs_ops(&host_fs)
+	} else {
+		mfs_bytes, mfs_ok := memory.arena_allocate_bytes(arena, size_of(linuxulator.Memory_Workspace_Fs), align_of(linuxulator.Memory_Workspace_Fs))
+		if !mfs_ok {
+			summary.error_message = "cannot allocate in-memory workspace"
+			return summary
+		}
+		mem_fs = (^linuxulator.Memory_Workspace_Fs)(&mfs_bytes[0])
+		linuxulator.memory_workspace_fs_init(mem_fs)
+		rt.fs = linuxulator.memory_workspace_fs_ops(mem_fs)
+	}
+
+	// Build guest argv: [elf_path, guest_args...].
+	argv_arr := collections.array_make(string, 1 + len(opts.guest_args), memory.arena_allocator(arena))
+	_ = collections.append(&argv_arr, opts.elf_path)
+	for a in opts.guest_args {
+		_ = collections.append(&argv_arr, a)
+	}
+	envp := [3]string{
+		"HOME=/",
+		"PATH=/bin:/usr/bin",
+		"TERM=xterm-256color",
+	}
+
+	t_exec_start := os.monotonic_nanoseconds()
+	res := linuxulator.linuxulator_execute_elf(
+		space,
+		rt,
+		elf_bytes,
+		collections.to_slice(&argv_arr),
+		envp[:],
+		opts.max_steps,
+	)
+	t_exec_end := os.monotonic_nanoseconds()
+	exec_ns := t_exec_end - t_exec_start
+	if exec_ns < 1 do exec_ns = 1
+
+	summary.elf_error = res.elf_error
+	summary.final_outcome = res.final_outcome
+	summary.exited = res.exited
+	summary.exit_code = res.exit_code
+	summary.exec_time_ns = u64(exec_ns)
+	summary.instructions = res.steps_executed if res.steps_executed > 0 else space.cpu.steps_executed
+	summary.syscalls = res.syscalls
+	if res.peak_pages > 0 {
+		summary.peak_guest_pages = res.peak_pages
+	} else if space.next_frame > sm.PAGE_SIZE {
+		summary.peak_guest_pages = (space.next_frame - sm.PAGE_SIZE) / sm.PAGE_SIZE
+	}
+	summary.fault_rip = space.cpu.rip
+	summary.ok = (res.elf_error == .None) && res.exited
+
+	if !summary.exited && res.elf_error == .None {
+		// Capture up to 16 instruction bytes at the faulting RIP for diagnostics.
+		for k in 0 ..< 16 {
+			b: [1]u8
+			r := sm.mmu_read_bytes(&space.cpu.tlb, space.ram, space.cr3, space.cpu.rip + u64(k), .User, .Read, b[:])
+			if r.status != .Ok do break
+			summary.fault_bytes[k] = b[0]
+			summary.fault_bytes_len = k + 1
+		}
+	}
+	return summary
+}
+
+@(private = "file")
+print_run_linux_bench :: proc(arena: ^memory.Arena, elf_path: string, s: Run_Linux_Summary) {
+	exec_ns := s.exec_time_ns
+	if exec_ns == 0 do exec_ns = 1
+
+	// Execution time in milliseconds with 3 decimal places.
+	exec_us := exec_ns / 1000
+	ms_whole := exec_us / 1000
+	ms_frac := exec_us % 1000
+
+	// MIPS = instructions / (exec_ns / 1e9) / 1e6 = (instructions * 1000) / exec_ns.
+	// Compute hundredths of MIPS: (instructions * 100_000) / exec_ns.
+	mips_x100 := (s.instructions * 100_000) / exec_ns
+	mips_whole := mips_x100 / 100
+	mips_frac := mips_x100 % 100
+
+	syscalls_per_sec := (s.syscalls * 1_000_000_000) / exec_ns
+
+	err_fmt(arena, "\n=== modustool run-linux bench: {} ===\n", elf_path)
+	err_fmt(arena, "  ELF load time      : {} us\n", s.load_time_us)
+	err_fmt(arena, "  Execution time     : {}.{:03} ms\n", ms_whole, ms_frac)
+	err_fmt(arena, "  Instructions       : {}\n", s.instructions)
+	err_fmt(arena, "  Throughput         : {}.{:02} MIPS\n", mips_whole, mips_frac)
+	err_fmt(arena, "  Syscalls           : {}\n", s.syscalls)
+	err_fmt(arena, "  Syscall rate       : {} syscalls/sec\n", syscalls_per_sec)
+	err_fmt(arena, "  Peak guest pages   : {} ({} KiB)\n", s.peak_guest_pages, s.peak_guest_pages * 4)
+	err_fmt(arena, "  Exit code          : {}\n", s.exit_code)
+}
+
+// Entry point for `modustool run-linux <elf-path> [--root=<dir>] [--bench] [-- <args...>]`.
+cmd_run_linux :: proc(arena: ^memory.Arena, args: []string) -> int {
+	opts := parse_run_linux_args(arena, args)
+	if len(opts.error_message) > 0 {
+		err_fmt(arena, "modustool: run-linux: {}\nUsage: modustool run-linux <elf-path> [--root=<dir>] [--bench] [--max-steps=<N>] [--ram-mib=<N>] [-- <args...>]\n", opts.error_message)
+		return EXIT_USAGE
+	}
+
+	s := run_linux_execute(arena, opts)
+	if len(s.error_message) > 0 {
+		err_fmt(arena, "modustool: run-linux: `{}`: {} (elf_error={})\n", opts.elf_path, s.error_message, u32(s.elf_error))
+		return EXIT_FAILURE
+	}
+	if opts.bench {
+		print_run_linux_bench(arena, opts.elf_path, s)
+	}
+	if !s.exited {
+		err_fmt(arena, "modustool: run-linux: `{}` stopped without exiting: outcome={} rip=0x{:x} instructions={} syscalls={}\n", opts.elf_path, u64(s.final_outcome), s.fault_rip, s.instructions, s.syscalls)
+		if s.fault_bytes_len > 0 {
+			err_str("  bytes at rip:")
+			for i in 0 ..< s.fault_bytes_len {
+				err_fmt(arena, " {:02x}", s.fault_bytes[i])
+			}
+			err_str("\n")
+		}
+		return EXIT_FAILURE
+	}
+	return int(s.exit_code & 0xFF)
+}
