@@ -12,7 +12,7 @@
       "$@"
   '';
 in {
-  system.stateVersion = "26.05";
+  system.stateVersion = "26.11";
 
   # Brand the guest OS identity as Modus Linux (NixOS-based).
   system.nixos = {
@@ -29,6 +29,7 @@ in {
 
   # Direct kernel + initrd boot without a disk bootloader.
   boot = {
+    kernelPackages = pkgs.linuxPackages_latest;
     loader.grub.enable = false;
     tmp.useTmpfs = true;
 
