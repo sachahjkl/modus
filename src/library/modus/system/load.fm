@@ -96,7 +96,7 @@ Mapping :: struct {
 	flags:      op.Map_Flags, // The access of the pages.
 }
 
-PREPARED_CAPACITY :: 64 // Two parts for each module: the code, and the fixed part for one base.
+PREPARED_CAPACITY :: 128 // Two parts for each module: the code, and the fixed part for one base.
 
 // The parts of a module for a loader (Module_Part).
 //   Code:  the segments with no Write: the code and the constants. The

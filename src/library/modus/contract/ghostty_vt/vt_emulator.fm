@@ -1,0 +1,1040 @@
+// Freestanding ANSI/VT100/xterm-256color/24-bit RGB terminal emulator state
+// machine backed by Fixed_Arena (src/md/features/ghostty_vt.md).
+//
+// Zero heap allocation, zero kernel calls, zero host imports. All grid and
+// scrollback storage comes from the caller's Fixed_Arena.
+#module ghostty_vt
+
+#import "modus:contract/enum_word"
+
+// Format property: maximum CSI parameters tracked in one sequence (ECMA-48).
+VT_MAX_CSI_PARAMS :: 16
+// Plan value: bounded window title buffer set via OSC 0 / OSC 2.
+VT_MAX_TITLE_BYTES :: 128
+// Plan value: upper bound on scrollback rows derived from max_scrollback_bytes.
+VT_MAX_SCROLLBACK_ROWS :: u32(4096)
+
+Color_Kind :: enum u8 {
+	Default       = 0,
+	Indexed_256   = 1,
+	Truecolor_Rgb = 2,
+}
+
+color_kind_of_word :: proc "contextless" (word: u64) -> (k: Color_Kind, ok: bool) {
+	return enum_word.member_of_word(Color_Kind, word)
+}
+
+Vt_Color :: struct {
+	kind: Color_Kind,
+	r:    u8, // Palette index (0..255) when kind == .Indexed_256, else red channel.
+	g:    u8,
+	b:    u8,
+}
+
+Vt_Attr :: enum u8 {
+	Bold          = 0,
+	Dim           = 1,
+	Italic        = 2,
+	Underline     = 3,
+	Inverse       = 4,
+	Strikethrough = 5,
+}
+
+Vt_Attr_Flags :: bit_set[Vt_Attr; u8]
+
+Vt_Style :: struct {
+	fg:    Vt_Color,
+	bg:    Vt_Color,
+	attrs: Vt_Attr_Flags,
+}
+
+Vt_Cell :: struct {
+	codepoint: rune,
+	fg:        Vt_Color,
+	bg:        Vt_Color,
+	attrs:     Vt_Attr_Flags,
+	width:     u8,
+}
+
+Vt_Cursor :: struct {
+	row:          u16,
+	col:          u16,
+	style:        Vt_Style,
+	pending_wrap: bool,
+}
+
+Parser_State :: enum u8 {
+	Ground              = 0,
+	Escape              = 1,
+	Escape_Intermediate = 2,
+	Csi_Entry           = 3,
+	Csi_Param           = 4,
+	Csi_Intermediate    = 5,
+	Osc_String          = 6,
+	Osc_Escape          = 7,
+}
+
+Vt_Emulator :: struct {
+	initialized:      bool,
+	arena:            Fixed_Arena,
+	cols:             u16,
+	rows:             u16,
+
+	primary_cells:    [^]Vt_Cell,
+	alt_cells:        [^]Vt_Cell,
+	grid_cell_count:  uint,
+
+	scrollback_cells: [^]Vt_Cell,
+	scrollback_cap:   u32, // Number of rows allocated in scrollback_cells.
+	scrollback_cols:  u16, // Column stride of scrollback_cells.
+	scrollback_head:  u32, // Next write row index in ring.
+	scrollback_count: u32, // Valid rows currently stored (0 ..= scrollback_cap).
+
+	using_alt_screen: bool,
+	cursor:           Vt_Cursor,
+	saved_cursor:     Vt_Cursor,
+	primary_saved:    Vt_Cursor,
+
+	scroll_top:       u16, // Inclusive top row of scroll region.
+	scroll_bottom:    u16, // Inclusive bottom row of scroll region.
+
+	auto_wrap:        bool,
+	cursor_visible:   bool,
+	bracketed_paste:  bool,
+
+	parser_state:     Parser_State,
+	csi_private:      bool,
+	csi_params:       [VT_MAX_CSI_PARAMS]u32,
+	csi_param_count:  int,
+	csi_has_param:    bool,
+	csi_overflow:     bool,
+
+	osc_code:         u32,
+	osc_parsing_code: bool,
+	osc_buf:          [VT_MAX_TITLE_BYTES]u8,
+	osc_len:          int,
+	title:            [VT_MAX_TITLE_BYTES]u8,
+	title_len:        int,
+
+	utf8_cp:          u32,
+	utf8_remaining:   u8,
+	utf8_min_cp:      u32,
+
+	bell_count:       u64,
+	dirty_generation: u64,
+}
+
+// vt_default_cell returns a blank space cell with the given style.
+vt_default_cell :: proc "contextless" (style: Vt_Style = {}) -> Vt_Cell {
+	return Vt_Cell{
+		codepoint = ' ',
+		fg        = style.fg,
+		bg        = style.bg,
+		attrs     = style.attrs,
+		width     = 1,
+	}
+}
+
+// vt_color_to_rgb resolves a Vt_Color into 24-bit RGB using the standard
+// xterm-256color palette (0..15 ANSI, 16..231 6x6x6 cube, 232..255 grayscale).
+vt_color_to_rgb :: proc "contextless" (color: Vt_Color, default_rgb: [3]u8) -> [3]u8 {
+	switch color.kind {
+	case .Default:
+		return default_rgb
+	case .Truecolor_Rgb:
+		return {color.r, color.g, color.b}
+	case .Indexed_256:
+		idx := color.r
+		if idx < 16 {
+			ANSI_16 := [16][3]u8{
+				{0x00, 0x00, 0x00}, {0xCD, 0x00, 0x00}, {0x00, 0xCD, 0x00}, {0xCD, 0xCD, 0x00},
+				{0x00, 0x00, 0xEE}, {0xCD, 0x00, 0xCD}, {0x00, 0xCD, 0xCD}, {0xE5, 0xE5, 0xE5},
+				{0x7F, 0x7F, 0x7F}, {0xFF, 0x00, 0x00}, {0x00, 0xFF, 0x00}, {0xFF, 0xFF, 0x00},
+				{0x5C, 0x5C, 0xFF}, {0xFF, 0x00, 0xFF}, {0x00, 0xFF, 0xFF}, {0xFF, 0xFF, 0xFF},
+			}
+			return ANSI_16[idx]
+		}
+		if idx < 232 {
+			cube := idx - 16
+			ri := cube / 36
+			gi := (cube / 6) % 6
+			bi := cube % 6
+			LEVELS := [6]u8{0x00, 0x5F, 0x87, 0xAF, 0xD7, 0xFF}
+			return {LEVELS[ri], LEVELS[gi], LEVELS[bi]}
+		}
+		gray := u8(8 + u16(idx - 232) * 10)
+		return {gray, gray, gray}
+	}
+	return default_rgb
+}
+
+// vt_required_arena_bytes computes the minimum backing buffer size needed to
+// initialize a Vt_Emulator for opts (primary + alt grids + scrollback + slack).
+vt_required_arena_bytes :: proc "contextless" (opts: Terminal_Options) -> (bytes: u64, refusal: Vt_Refusal) {
+	if ref := terminal_options_validate(opts); ref != .None {
+		return 0, ref
+	}
+	cell_size := u64(size_of(Vt_Cell))
+	grid_bytes := u64(opts.cols) * u64(opts.rows) * cell_size
+	row_bytes := u64(opts.cols) * cell_size
+	sb_rows := min(u64(VT_MAX_SCROLLBACK_ROWS), opts.max_scrollback_bytes / row_bytes)
+	sb_bytes := sb_rows * row_bytes
+	// Two grids (primary + alt) plus scrollback plus alignment overhead.
+	return 2 * grid_bytes + sb_bytes + 256, .None
+}
+
+@(private = "file")
+active_cells :: proc "contextless" (emu: ^Vt_Emulator) -> [^]Vt_Cell {
+	return emu.using_alt_screen ? emu.alt_cells : emu.primary_cells
+}
+
+@(private = "file")
+clear_cell_range :: proc "contextless" (cells: [^]Vt_Cell, start, count: uint, style: Vt_Style) {
+	blank := vt_default_cell(style)
+	for i in uint(0) ..< count {
+		cells[start + i] = blank
+	}
+}
+
+@(private = "file")
+vt_reset_state :: proc "contextless" (emu: ^Vt_Emulator) {
+	emu.using_alt_screen = false
+	emu.cursor = {}
+	emu.saved_cursor = {}
+	emu.primary_saved = {}
+	emu.scroll_top = 0
+	emu.scroll_bottom = emu.rows - 1
+	emu.auto_wrap = true
+	emu.cursor_visible = true
+	emu.bracketed_paste = false
+	emu.parser_state = .Ground
+	emu.csi_private = false
+	emu.csi_param_count = 0
+	emu.csi_has_param = false
+	emu.csi_overflow = false
+	emu.osc_code = 0
+	emu.osc_parsing_code = false
+	emu.osc_len = 0
+	emu.title_len = 0
+	emu.utf8_cp = 0
+	emu.utf8_remaining = 0
+	emu.utf8_min_cp = 0
+	clear_cell_range(emu.primary_cells, 0, emu.grid_cell_count, {})
+	clear_cell_range(emu.alt_cells, 0, emu.grid_cell_count, {})
+	emu.dirty_generation += 1
+}
+
+// vt_init initializes a freestanding Vt_Emulator backed entirely by backing.
+vt_init :: proc "contextless" (emu: ^Vt_Emulator, opts: Terminal_Options, backing: []u8) -> Vt_Refusal {
+	if emu == nil {
+		return .Nil_Input
+	}
+	emu^ = {}
+	if ref := terminal_options_validate(opts); ref != .None {
+		return ref
+	}
+	if ref := fixed_arena_init(&emu.arena, backing); ref != .None {
+		return ref
+	}
+	vtable := fixed_arena_allocator(&emu.arena)
+	cell_size := uint(size_of(Vt_Cell))
+	grid_cells := uint(opts.cols) * uint(opts.rows)
+	grid_bytes := grid_cells * cell_size
+
+	p_raw := vtable.alloc(vtable.ctx, grid_bytes, 4, 0)
+	if p_raw == nil {
+		return .Out_Of_Memory
+	}
+	a_raw := vtable.alloc(vtable.ctx, grid_bytes, 4, 0)
+	if a_raw == nil {
+		vtable.free(vtable.ctx, p_raw, grid_bytes, 4, 0)
+		return .Out_Of_Memory
+	}
+
+	row_bytes := u64(opts.cols) * u64(cell_size)
+	sb_rows := u32(min(u64(VT_MAX_SCROLLBACK_ROWS), opts.max_scrollback_bytes / row_bytes))
+	sb_ptr: [^]Vt_Cell = nil
+	if sb_rows > 0 {
+		sb_bytes := uint(sb_rows) * uint(opts.cols) * cell_size
+		s_raw := vtable.alloc(vtable.ctx, sb_bytes, 4, 0)
+		if s_raw == nil {
+			vtable.free(vtable.ctx, a_raw, grid_bytes, 4, 0)
+			vtable.free(vtable.ctx, p_raw, grid_bytes, 4, 0)
+			return .Out_Of_Memory
+		}
+		sb_ptr = ([^]Vt_Cell)(s_raw)
+		clear_cell_range(sb_ptr, 0, uint(sb_rows) * uint(opts.cols), {})
+	}
+
+	emu.initialized = true
+	emu.cols = opts.cols
+	emu.rows = opts.rows
+	emu.primary_cells = ([^]Vt_Cell)(p_raw)
+	emu.alt_cells = ([^]Vt_Cell)(a_raw)
+	emu.grid_cell_count = grid_cells
+	emu.scrollback_cells = sb_ptr
+	emu.scrollback_cap = sb_rows
+	emu.scrollback_cols = opts.cols
+	vt_reset_state(emu)
+	return .None
+}
+
+// vt_resize resizes the active primary and alternate grids, preserving visible
+// cell content in the overlapping top-left region and clamping the cursor and
+// scroll region. On OOM, the previous grid remains intact.
+vt_resize :: proc "contextless" (emu: ^Vt_Emulator, new_cols, new_rows: u16) -> Vt_Refusal {
+	if emu == nil || !emu.initialized {
+		return .Nil_Input
+	}
+	if new_cols < MIN_COLS || new_cols > MAX_COLS {
+		return .Invalid_Cols
+	}
+	if new_rows < MIN_ROWS || new_rows > MAX_ROWS {
+		return .Invalid_Rows
+	}
+	if new_cols == emu.cols && new_rows == emu.rows {
+		return .None
+	}
+
+	vtable := fixed_arena_allocator(&emu.arena)
+	cell_size := uint(size_of(Vt_Cell))
+	new_cells := uint(new_cols) * uint(new_rows)
+	new_bytes := new_cells * cell_size
+	old_bytes := emu.grid_cell_count * cell_size
+
+	p_raw := vtable.alloc(vtable.ctx, new_bytes, 4, 0)
+	if p_raw == nil {
+		return .Out_Of_Memory
+	}
+	a_raw := vtable.alloc(vtable.ctx, new_bytes, 4, 0)
+	if a_raw == nil {
+		vtable.free(vtable.ctx, p_raw, new_bytes, 4, 0)
+		return .Out_Of_Memory
+	}
+
+	new_primary := ([^]Vt_Cell)(p_raw)
+	new_alt := ([^]Vt_Cell)(a_raw)
+	clear_cell_range(new_primary, 0, new_cells, {})
+	clear_cell_range(new_alt, 0, new_cells, {})
+
+	copy_rows := min(uint(emu.rows), uint(new_rows))
+	copy_cols := min(uint(emu.cols), uint(new_cols))
+	for r in uint(0) ..< copy_rows {
+		old_base := r * uint(emu.cols)
+		new_base := r * uint(new_cols)
+		for c in uint(0) ..< copy_cols {
+			new_primary[new_base + c] = emu.primary_cells[old_base + c]
+			new_alt[new_base + c] = emu.alt_cells[old_base + c]
+		}
+	}
+
+	vtable.free(vtable.ctx, ([^]u8)(emu.alt_cells), old_bytes, 4, 0)
+	vtable.free(vtable.ctx, ([^]u8)(emu.primary_cells), old_bytes, 4, 0)
+
+	emu.primary_cells = new_primary
+	emu.alt_cells = new_alt
+	emu.grid_cell_count = new_cells
+	emu.cols = new_cols
+	emu.rows = new_rows
+	emu.scroll_top = 0
+	emu.scroll_bottom = new_rows - 1
+	if emu.cursor.row >= new_rows {
+		emu.cursor.row = new_rows - 1
+	}
+	if emu.cursor.col >= new_cols {
+		emu.cursor.col = new_cols - 1
+	}
+	emu.cursor.pending_wrap = false
+	emu.dirty_generation += 1
+	return .None
+}
+
+// vt_cell_at returns the cell at (row, col) of the active screen buffer.
+vt_cell_at :: proc "contextless" (emu: ^Vt_Emulator, row, col: u16) -> (cell: Vt_Cell, ok: bool) {
+	if emu == nil || !emu.initialized || row >= emu.rows || col >= emu.cols {
+		return {}, false
+	}
+	cells := active_cells(emu)
+	return cells[uint(row) * uint(emu.cols) + uint(col)], true
+}
+
+// vt_scrollback_cell reads a cell from the scrollback ring where
+// lines_above_top == 0 is the most recently scrolled-off line.
+vt_scrollback_cell :: proc "contextless" (emu: ^Vt_Emulator, lines_above_top: u32, col: u16) -> (cell: Vt_Cell, ok: bool) {
+	if emu == nil || !emu.initialized || emu.scrollback_cells == nil || lines_above_top >= emu.scrollback_count || col >= emu.scrollback_cols {
+		return {}, false
+	}
+	ring_row := (emu.scrollback_head + emu.scrollback_cap - 1 - lines_above_top) % emu.scrollback_cap
+	return emu.scrollback_cells[uint(ring_row) * uint(emu.scrollback_cols) + uint(col)], true
+}
+
+// vt_title returns the current window title set by OSC 0 or OSC 2.
+vt_title :: proc "contextless" (emu: ^Vt_Emulator) -> string {
+	if emu == nil || !emu.initialized || emu.title_len <= 0 {
+		return ""
+	}
+	return string(emu.title[:emu.title_len])
+}
+
+@(private = "file")
+push_scrollback_row :: proc "contextless" (emu: ^Vt_Emulator, row_idx: u16) {
+	if emu.scrollback_cells == nil || emu.scrollback_cap == 0 {
+		return
+	}
+	dst_base := uint(emu.scrollback_head) * uint(emu.scrollback_cols)
+	src_base := uint(row_idx) * uint(emu.cols)
+	blank := vt_default_cell({})
+	for c in uint(0) ..< uint(emu.scrollback_cols) {
+		if c < uint(emu.cols) {
+			emu.scrollback_cells[dst_base + c] = emu.primary_cells[src_base + c]
+		} else {
+			emu.scrollback_cells[dst_base + c] = blank
+		}
+	}
+	emu.scrollback_head = (emu.scrollback_head + 1) % emu.scrollback_cap
+	if emu.scrollback_count < emu.scrollback_cap {
+		emu.scrollback_count += 1
+	}
+}
+
+@(private = "file")
+scroll_region_up :: proc "contextless" (emu: ^Vt_Emulator, top, bottom, count: u16) {
+	if top > bottom || bottom >= emu.rows || count == 0 {
+		return
+	}
+	region_rows := bottom - top + 1
+	n := min(count, region_rows)
+	cells := active_cells(emu)
+	cols := uint(emu.cols)
+
+	if !emu.using_alt_screen && top == 0 && bottom == emu.rows - 1 {
+		for i in u16(0) ..< n {
+			push_scrollback_row(emu, i)
+		}
+	}
+	for r := top; r <= bottom - n; r += 1 {
+		dst := uint(r) * cols
+		src := uint(r + n) * cols
+		for c in uint(0) ..< cols {
+			cells[dst + c] = cells[src + c]
+		}
+	}
+	blank_style := Vt_Style{bg = emu.cursor.style.bg}
+	for r := bottom - n + 1; r <= bottom; r += 1 {
+		clear_cell_range(cells, uint(r) * cols, cols, blank_style)
+	}
+}
+
+@(private = "file")
+scroll_region_down :: proc "contextless" (emu: ^Vt_Emulator, top, bottom, count: u16) {
+	if top > bottom || bottom >= emu.rows || count == 0 {
+		return
+	}
+	region_rows := bottom - top + 1
+	n := min(count, region_rows)
+	cells := active_cells(emu)
+	cols := uint(emu.cols)
+
+	if bottom >= top + n {
+		for r := int(bottom); r >= int(top + n); r -= 1 {
+			dst := uint(r) * cols
+			src := uint(r - int(n)) * cols
+			for c in uint(0) ..< cols {
+				cells[dst + c] = cells[src + c]
+			}
+		}
+	}
+	blank_style := Vt_Style{bg = emu.cursor.style.bg}
+	for r in top ..< top + n {
+		clear_cell_range(cells, uint(r) * cols, cols, blank_style)
+	}
+}
+
+@(private = "file")
+line_feed :: proc "contextless" (emu: ^Vt_Emulator) {
+	emu.cursor.pending_wrap = false
+	if emu.cursor.row == emu.scroll_bottom {
+		scroll_region_up(emu, emu.scroll_top, emu.scroll_bottom, 1)
+	} else if emu.cursor.row + 1 < emu.rows {
+		emu.cursor.row += 1
+	}
+}
+
+@(private = "file")
+reverse_index :: proc "contextless" (emu: ^Vt_Emulator) {
+	emu.cursor.pending_wrap = false
+	if emu.cursor.row == emu.scroll_top {
+		scroll_region_down(emu, emu.scroll_top, emu.scroll_bottom, 1)
+	} else if emu.cursor.row > 0 {
+		emu.cursor.row -= 1
+	}
+}
+
+@(private = "file")
+put_codepoint :: proc "contextless" (emu: ^Vt_Emulator, cp: rune) {
+	if emu.cursor.pending_wrap {
+		if emu.auto_wrap {
+			emu.cursor.col = 0
+			line_feed(emu)
+		} else {
+			emu.cursor.pending_wrap = false
+		}
+	}
+	cells := active_cells(emu)
+	idx := uint(emu.cursor.row) * uint(emu.cols) + uint(emu.cursor.col)
+	cells[idx] = Vt_Cell{
+		codepoint = cp,
+		fg        = emu.cursor.style.fg,
+		bg        = emu.cursor.style.bg,
+		attrs     = emu.cursor.style.attrs,
+		width     = 1,
+	}
+	if emu.cursor.col + 1 < emu.cols {
+		emu.cursor.col += 1
+	} else if emu.auto_wrap {
+		emu.cursor.pending_wrap = true
+	}
+}
+
+@(private = "file")
+csi_param :: proc "contextless" (emu: ^Vt_Emulator, index: int, default_val: u32) -> u32 {
+	if index < 0 || index >= emu.csi_param_count {
+		return default_val
+	}
+	v := emu.csi_params[index]
+	return v == 0 ? default_val : v
+}
+
+@(private = "file")
+csi_param_raw :: proc "contextless" (emu: ^Vt_Emulator, index: int, default_val: u32) -> u32 {
+	if index < 0 || index >= emu.csi_param_count {
+		return default_val
+	}
+	return emu.csi_params[index]
+}
+
+@(private = "file")
+apply_sgr :: proc "contextless" (emu: ^Vt_Emulator) {
+	if emu.csi_param_count == 0 {
+		emu.cursor.style = {}
+		return
+	}
+	i := 0
+	for i < emu.csi_param_count {
+		p := emu.csi_params[i]
+		switch p {
+		case 0:
+			emu.cursor.style = {}
+		case 1:
+			emu.cursor.style.attrs += {.Bold}
+		case 2:
+			emu.cursor.style.attrs += {.Dim}
+		case 3:
+			emu.cursor.style.attrs += {.Italic}
+		case 4:
+			emu.cursor.style.attrs += {.Underline}
+		case 7:
+			emu.cursor.style.attrs += {.Inverse}
+		case 9:
+			emu.cursor.style.attrs += {.Strikethrough}
+		case 22:
+			emu.cursor.style.attrs -= {.Bold, .Dim}
+		case 23:
+			emu.cursor.style.attrs -= {.Italic}
+		case 24:
+			emu.cursor.style.attrs -= {.Underline}
+		case 27:
+			emu.cursor.style.attrs -= {.Inverse}
+		case 29:
+			emu.cursor.style.attrs -= {.Strikethrough}
+		case 30 ..= 37:
+			emu.cursor.style.fg = {kind = .Indexed_256, r = u8(p - 30)}
+		case 38:
+			if i + 2 < emu.csi_param_count && emu.csi_params[i + 1] == 5 {
+				emu.cursor.style.fg = {kind = .Indexed_256, r = u8(min(emu.csi_params[i + 2], 255))}
+				i += 2
+			} else if i + 4 < emu.csi_param_count && emu.csi_params[i + 1] == 2 {
+				emu.cursor.style.fg = {
+					kind = .Truecolor_Rgb,
+					r    = u8(min(emu.csi_params[i + 2], 255)),
+					g    = u8(min(emu.csi_params[i + 3], 255)),
+					b    = u8(min(emu.csi_params[i + 4], 255)),
+				}
+				i += 4
+			}
+		case 39:
+			emu.cursor.style.fg = {}
+		case 40 ..= 47:
+			emu.cursor.style.bg = {kind = .Indexed_256, r = u8(p - 40)}
+		case 48:
+			if i + 2 < emu.csi_param_count && emu.csi_params[i + 1] == 5 {
+				emu.cursor.style.bg = {kind = .Indexed_256, r = u8(min(emu.csi_params[i + 2], 255))}
+				i += 2
+			} else if i + 4 < emu.csi_param_count && emu.csi_params[i + 1] == 2 {
+				emu.cursor.style.bg = {
+					kind = .Truecolor_Rgb,
+					r    = u8(min(emu.csi_params[i + 2], 255)),
+					g    = u8(min(emu.csi_params[i + 3], 255)),
+					b    = u8(min(emu.csi_params[i + 4], 255)),
+				}
+				i += 4
+			}
+		case 49:
+			emu.cursor.style.bg = {}
+		case 90 ..= 97:
+			emu.cursor.style.fg = {kind = .Indexed_256, r = u8(p - 90 + 8)}
+		case 100 ..= 107:
+			emu.cursor.style.bg = {kind = .Indexed_256, r = u8(p - 100 + 8)}
+		}
+		i += 1
+	}
+}
+
+@(private = "file")
+apply_dec_private_mode :: proc "contextless" (emu: ^Vt_Emulator, enable: bool) {
+	for i in 0 ..< emu.csi_param_count {
+		switch emu.csi_params[i] {
+		case 7:
+			emu.auto_wrap = enable
+		case 25:
+			emu.cursor_visible = enable
+		case 47, 1047:
+			if enable && !emu.using_alt_screen {
+				emu.using_alt_screen = true
+				clear_cell_range(emu.alt_cells, 0, emu.grid_cell_count, {})
+			} else if !enable && emu.using_alt_screen {
+				emu.using_alt_screen = false
+			}
+		case 1049:
+			if enable {
+				if !emu.using_alt_screen {
+					emu.primary_saved = emu.cursor
+					emu.using_alt_screen = true
+				}
+				clear_cell_range(emu.alt_cells, 0, emu.grid_cell_count, {})
+				emu.cursor.row = 0
+				emu.cursor.col = 0
+				emu.cursor.pending_wrap = false
+				emu.scroll_top = 0
+				emu.scroll_bottom = emu.rows - 1
+			} else {
+				if emu.using_alt_screen {
+					emu.using_alt_screen = false
+					emu.cursor = emu.primary_saved
+					if emu.cursor.row >= emu.rows {
+						emu.cursor.row = emu.rows - 1
+					}
+					if emu.cursor.col >= emu.cols {
+						emu.cursor.col = emu.cols - 1
+					}
+					emu.scroll_top = 0
+					emu.scroll_bottom = emu.rows - 1
+				}
+			}
+		case 2004:
+			emu.bracketed_paste = enable
+		}
+	}
+}
+
+@(private = "file")
+dispatch_csi :: proc "contextless" (emu: ^Vt_Emulator, final_byte: u8) {
+	if emu.csi_private {
+		switch final_byte {
+		case 'h':
+			apply_dec_private_mode(emu, true)
+		case 'l':
+			apply_dec_private_mode(emu, false)
+		}
+		return
+	}
+
+	cells := active_cells(emu)
+	cols := uint(emu.cols)
+	blank_style := Vt_Style{bg = emu.cursor.style.bg}
+
+	switch final_byte {
+	case 'm':
+		apply_sgr(emu)
+	case 'A': // CUU: cursor up
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+		emu.cursor.row = emu.cursor.row > n ? emu.cursor.row - n : 0
+		emu.cursor.pending_wrap = false
+	case 'B': // CUD: cursor down
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+		emu.cursor.row = min(emu.cursor.row + n, emu.rows - 1)
+		emu.cursor.pending_wrap = false
+	case 'C': // CUF: cursor forward
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.cols)))
+		emu.cursor.col = min(emu.cursor.col + n, emu.cols - 1)
+		emu.cursor.pending_wrap = false
+	case 'D': // CUB: cursor backward
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.cols)))
+		emu.cursor.col = emu.cursor.col > n ? emu.cursor.col - n : 0
+		emu.cursor.pending_wrap = false
+	case 'E': // CNL: cursor next line
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+		emu.cursor.row = min(emu.cursor.row + n, emu.rows - 1)
+		emu.cursor.col = 0
+		emu.cursor.pending_wrap = false
+	case 'F': // CPL: cursor previous line
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+		emu.cursor.row = emu.cursor.row > n ? emu.cursor.row - n : 0
+		emu.cursor.col = 0
+		emu.cursor.pending_wrap = false
+	case 'G': // CHA: cursor horizontal absolute
+		col := u16(min(csi_param(emu, 0, 1), u32(emu.cols))) - 1
+		emu.cursor.col = col
+		emu.cursor.pending_wrap = false
+	case 'd': // VPA: vertical position absolute
+		row := u16(min(csi_param(emu, 0, 1), u32(emu.rows))) - 1
+		emu.cursor.row = row
+		emu.cursor.pending_wrap = false
+	case 'H', 'f': // CUP / HVP
+		row := u16(min(csi_param(emu, 0, 1), u32(emu.rows))) - 1
+		col := u16(min(csi_param(emu, 1, 1), u32(emu.cols))) - 1
+		emu.cursor.row = row
+		emu.cursor.col = col
+		emu.cursor.pending_wrap = false
+	case 's': // SCP
+		emu.saved_cursor = emu.cursor
+	case 'u': // RCP
+		emu.cursor = emu.saved_cursor
+		if emu.cursor.row >= emu.rows {
+			emu.cursor.row = emu.rows - 1
+		}
+		if emu.cursor.col >= emu.cols {
+			emu.cursor.col = emu.cols - 1
+		}
+	case 'J': // ED: erase display
+		mode := csi_param_raw(emu, 0, 0)
+		pos := uint(emu.cursor.row) * cols + uint(emu.cursor.col)
+		switch mode {
+		case 0:
+			clear_cell_range(cells, pos, emu.grid_cell_count - pos, blank_style)
+		case 1:
+			clear_cell_range(cells, 0, pos + 1, blank_style)
+		case 2:
+			clear_cell_range(cells, 0, emu.grid_cell_count, blank_style)
+		case 3:
+			clear_cell_range(cells, 0, emu.grid_cell_count, blank_style)
+			emu.scrollback_count = 0
+			emu.scrollback_head = 0
+		}
+	case 'K': // EL: erase line
+		mode := csi_param_raw(emu, 0, 0)
+		row_base := uint(emu.cursor.row) * cols
+		switch mode {
+		case 0:
+			clear_cell_range(cells, row_base + uint(emu.cursor.col), cols - uint(emu.cursor.col), blank_style)
+		case 1:
+			clear_cell_range(cells, row_base, uint(emu.cursor.col) + 1, blank_style)
+		case 2:
+			clear_cell_range(cells, row_base, cols, blank_style)
+		}
+	case 'L': // IL: insert lines
+		if emu.cursor.row >= emu.scroll_top && emu.cursor.row <= emu.scroll_bottom {
+			n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+			scroll_region_down(emu, emu.cursor.row, emu.scroll_bottom, n)
+		}
+	case 'M': // DL: delete lines
+		if emu.cursor.row >= emu.scroll_top && emu.cursor.row <= emu.scroll_bottom {
+			n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+			scroll_region_up(emu, emu.cursor.row, emu.scroll_bottom, n)
+		}
+	case 'S': // SU: scroll up
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+		scroll_region_up(emu, emu.scroll_top, emu.scroll_bottom, n)
+	case 'T': // SD: scroll down
+		n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
+		scroll_region_down(emu, emu.scroll_top, emu.scroll_bottom, n)
+	case '@': // ICH: insert blank characters
+		n := min(uint(csi_param(emu, 0, 1)), cols - uint(emu.cursor.col))
+		row_base := uint(emu.cursor.row) * cols
+		for c := int(cols) - 1; c >= int(uint(emu.cursor.col) + n); c -= 1 {
+			cells[row_base + uint(c)] = cells[row_base + uint(c) - n]
+		}
+		clear_cell_range(cells, row_base + uint(emu.cursor.col), n, blank_style)
+	case 'P': // DCH: delete characters
+		n := min(uint(csi_param(emu, 0, 1)), cols - uint(emu.cursor.col))
+		row_base := uint(emu.cursor.row) * cols
+		for c := uint(emu.cursor.col); c + n < cols; c += 1 {
+			cells[row_base + c] = cells[row_base + c + n]
+		}
+		clear_cell_range(cells, row_base + cols - n, n, blank_style)
+	case 'X': // ECH: erase characters
+		n := min(uint(csi_param(emu, 0, 1)), cols - uint(emu.cursor.col))
+		row_base := uint(emu.cursor.row) * cols
+		clear_cell_range(cells, row_base + uint(emu.cursor.col), n, blank_style)
+	case 'r': // DECSTBM: set top and bottom margins
+		top := u16(min(csi_param(emu, 0, 1), u32(emu.rows))) - 1
+		bottom := u16(min(csi_param(emu, 1, u32(emu.rows)), u32(emu.rows))) - 1
+		if top < bottom {
+			emu.scroll_top = top
+			emu.scroll_bottom = bottom
+			emu.cursor.row = 0
+			emu.cursor.col = 0
+			emu.cursor.pending_wrap = false
+		}
+	}
+}
+
+@(private = "file")
+finish_osc :: proc "contextless" (emu: ^Vt_Emulator) {
+	if !emu.osc_parsing_code && (emu.osc_code == 0 || emu.osc_code == 2) {
+		n := min(emu.osc_len, VT_MAX_TITLE_BYTES)
+		for i in 0 ..< n {
+			emu.title[i] = emu.osc_buf[i]
+		}
+		emu.title_len = n
+	}
+	emu.osc_code = 0
+	emu.osc_parsing_code = false
+	emu.osc_len = 0
+}
+
+@(private = "file")
+feed_ground_byte :: proc "contextless" (emu: ^Vt_Emulator, b: u8) {
+	if emu.utf8_remaining > 0 {
+		if (b & 0xC0) == 0x80 {
+			emu.utf8_cp = (emu.utf8_cp << 6) | u32(b & 0x3F)
+			emu.utf8_remaining -= 1
+			if emu.utf8_remaining == 0 {
+				cp := emu.utf8_cp
+				if cp < emu.utf8_min_cp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+					put_codepoint(emu, rune(0xFFFD))
+				} else {
+					put_codepoint(emu, rune(cp))
+				}
+			}
+			return
+		}
+		// Interrupted UTF-8 sequence: emit replacement and fall through to handle b.
+		emu.utf8_remaining = 0
+		put_codepoint(emu, rune(0xFFFD))
+	}
+
+	switch {
+	case b == 0x1B: // ESC
+		emu.parser_state = .Escape
+	case b == '\r':
+		emu.cursor.col = 0
+		emu.cursor.pending_wrap = false
+	case b == '\n' || b == '\v' || b == '\f':
+		line_feed(emu)
+	case b == '\b':
+		if emu.cursor.col > 0 {
+			emu.cursor.col -= 1
+		}
+		emu.cursor.pending_wrap = false
+	case b == '\t':
+		next_tab := ((emu.cursor.col / 8) + 1) * 8
+		emu.cursor.col = min(next_tab, emu.cols - 1)
+		emu.cursor.pending_wrap = false
+	case b == '\a':
+		emu.bell_count += 1
+	case b < 0x20 || b == 0x7F:
+		// Ignore other C0 controls and DEL.
+	case b < 0x80:
+		put_codepoint(emu, rune(b))
+	case (b & 0xE0) == 0xC0:
+		emu.utf8_cp = u32(b & 0x1F)
+		emu.utf8_remaining = 1
+		emu.utf8_min_cp = 0x80
+	case (b & 0xF0) == 0xE0:
+		emu.utf8_cp = u32(b & 0x0F)
+		emu.utf8_remaining = 2
+		emu.utf8_min_cp = 0x800
+	case (b & 0xF8) == 0xF0:
+		emu.utf8_cp = u32(b & 0x07)
+		emu.utf8_remaining = 3
+		emu.utf8_min_cp = 0x10000
+	case:
+		put_codepoint(emu, rune(0xFFFD))
+	}
+}
+
+// vt_feed_bytes advances the VT100/xterm state machine over every byte in data.
+vt_feed_bytes :: proc "contextless" (emu: ^Vt_Emulator, data: []u8) {
+	if emu == nil || !emu.initialized || len(data) == 0 {
+		return
+	}
+	for b in data {
+		switch emu.parser_state {
+		case .Ground:
+			feed_ground_byte(emu, b)
+
+		case .Escape:
+			switch b {
+			case '[':
+				emu.parser_state = .Csi_Entry
+				emu.csi_private = false
+				emu.csi_param_count = 0
+				emu.csi_has_param = false
+				emu.csi_overflow = false
+				emu.csi_params = {}
+			case ']':
+				emu.parser_state = .Osc_String
+				emu.osc_code = 0
+				emu.osc_parsing_code = true
+				emu.osc_len = 0
+			case '7':
+				emu.saved_cursor = emu.cursor
+				emu.parser_state = .Ground
+			case '8':
+				emu.cursor = emu.saved_cursor
+				if emu.cursor.row >= emu.rows {
+					emu.cursor.row = emu.rows - 1
+				}
+				if emu.cursor.col >= emu.cols {
+					emu.cursor.col = emu.cols - 1
+				}
+				emu.parser_state = .Ground
+			case 'D':
+				line_feed(emu)
+				emu.parser_state = .Ground
+			case 'E':
+				emu.cursor.col = 0
+				line_feed(emu)
+				emu.parser_state = .Ground
+			case 'M':
+				reverse_index(emu)
+				emu.parser_state = .Ground
+			case 'c':
+				vt_reset_state(emu)
+			case 0x20 ..= 0x2F:
+				emu.parser_state = .Escape_Intermediate
+			case:
+				emu.parser_state = .Ground
+			}
+
+		case .Escape_Intermediate:
+			if b >= 0x30 && b <= 0x7E {
+				emu.parser_state = .Ground
+			} else if b == 0x1B {
+				emu.parser_state = .Escape
+			}
+
+		case .Csi_Entry, .Csi_Param:
+			if b == 0x1B {
+				emu.parser_state = .Escape
+			} else if emu.parser_state == .Csi_Entry && b == '?' {
+				emu.csi_private = true
+				emu.parser_state = .Csi_Param
+			} else if b >= '0' && b <= '9' {
+				emu.parser_state = .Csi_Param
+				if !emu.csi_has_param {
+					if emu.csi_param_count < VT_MAX_CSI_PARAMS {
+						emu.csi_params[emu.csi_param_count] = 0
+						emu.csi_param_count += 1
+					} else {
+						emu.csi_overflow = true
+					}
+					emu.csi_has_param = true
+				}
+				if !emu.csi_overflow && emu.csi_param_count > 0 {
+					idx := emu.csi_param_count - 1
+					cur := emu.csi_params[idx]
+					if cur <= 65535 {
+						emu.csi_params[idx] = cur * 10 + u32(b - '0')
+					}
+				}
+			} else if b == ';' || b == ':' {
+				emu.parser_state = .Csi_Param
+				if !emu.csi_has_param && emu.csi_param_count < VT_MAX_CSI_PARAMS {
+					emu.csi_params[emu.csi_param_count] = 0
+					emu.csi_param_count += 1
+				}
+				if emu.csi_param_count < VT_MAX_CSI_PARAMS {
+					emu.csi_params[emu.csi_param_count] = 0
+					emu.csi_param_count += 1
+					emu.csi_has_param = true
+				} else {
+					emu.csi_overflow = true
+				}
+			} else if b >= 0x20 && b <= 0x2F {
+				emu.parser_state = .Csi_Intermediate
+			} else if b >= 0x40 && b <= 0x7E {
+				dispatch_csi(emu, b)
+				emu.parser_state = .Ground
+			} else if b < 0x20 {
+				// Execute C0 control in-band if needed, stay in CSI.
+			} else {
+				emu.parser_state = .Ground
+			}
+
+		case .Csi_Intermediate:
+			if b == 0x1B {
+				emu.parser_state = .Escape
+			} else if b >= 0x40 && b <= 0x7E {
+				emu.parser_state = .Ground
+			}
+
+		case .Osc_String:
+			if b == 0x07 { // BEL terminates OSC.
+				finish_osc(emu)
+				emu.parser_state = .Ground
+			} else if b == 0x1B {
+				emu.parser_state = .Osc_Escape
+			} else if emu.osc_parsing_code {
+				if b >= '0' && b <= '9' {
+					if emu.osc_code <= 65535 {
+						emu.osc_code = emu.osc_code * 10 + u32(b - '0')
+					}
+				} else if b == ';' {
+					emu.osc_parsing_code = false
+				} else {
+					emu.parser_state = .Ground
+				}
+			} else if emu.osc_len < VT_MAX_TITLE_BYTES {
+				emu.osc_buf[emu.osc_len] = b
+				emu.osc_len += 1
+			}
+
+		case .Osc_Escape:
+			if b == '\\' { // ST (ESC \) terminates OSC.
+				finish_osc(emu)
+			}
+			emu.parser_state = .Ground
+		}
+	}
+	emu.dirty_generation += 1
+}
+
+// vt_bracketed_paste_encode writes payload into out, wrapping it in
+// ESC[200~ ... ESC[201~ when the guest enabled bracketed paste (?2004h).
+// Returns ok = false without partial output when out is too small.
+vt_bracketed_paste_encode :: proc "contextless" (emu: ^Vt_Emulator, payload: []u8, out: []u8) -> (written: int, ok: bool) {
+	if emu == nil || !emu.initialized {
+		return 0, false
+	}
+	PREFIX :: "\x1b[200~"
+	SUFFIX :: "\x1b[201~"
+	if !emu.bracketed_paste {
+		if len(payload) > len(out) {
+			return 0, false
+		}
+		for b, i in payload {
+			out[i] = b
+		}
+		return len(payload), true
+	}
+	needed := len(PREFIX) + len(payload) + len(SUFFIX)
+	if needed > len(out) {
+		return 0, false
+	}
+	pos := 0
+	for i in 0 ..< len(PREFIX) {
+		out[pos] = PREFIX[i]
+		pos += 1
+	}
+	for b in payload {
+		out[pos] = b
+		pos += 1
+	}
+	for i in 0 ..< len(SUFFIX) {
+		out[pos] = SUFFIX[i]
+		pos += 1
+	}
+	return pos, true
+}

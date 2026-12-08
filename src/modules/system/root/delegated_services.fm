@@ -39,7 +39,7 @@ Delegated_Service_Slot :: struct {
 	stop_count:  u64,
 }
 
-STOP_NOTICE_RING_CAPACITY :: 32
+STOP_NOTICE_RING_CAPACITY :: 64
 
 Delegated_Stop_Notice :: struct {
 	sequence: u64,

@@ -8,6 +8,7 @@
 #import "modus:contract/byte_order"
 op :: #import "modus:contract/operation"
 #import "driver:pci"
+#import "modus:contract/pci_topology"
 #import "modus:contract/venus_vulkan"
 #import "driver:virtio"
 
@@ -192,10 +193,108 @@ venus_shm_window_and_corrupt_ring_fail_closed :: proc() -> int {
 	return 0
 }
 
+@(private = "file")
+gpu_passthrough_bar_msix_and_iommu_domain_validation :: proc() -> int {
+	if _, ok := gpu_vendor_of_word(0xDEAD); ok do return 70
+	if _, ok := passthrough_refusal_of_word(99); ok do return 71
+
+	ecam := pci_topology.Ecam_Region{
+		base_physical_address = 0xE000_0000,
+		start_bus             = 0,
+		end_bus               = 15,
+	}
+	nv_id := Pci_Gpu_Identity{
+		segment       = 0,
+		bus           = 1,
+		device        = 0,
+		function      = 0,
+		vendor_id     = u16(Gpu_Vendor.Nvidia),
+		device_id     = 0x2684,
+		class_code    = PCI_CLASS_DISPLAY_CONTROLLER,
+		subclass_code = 0x00,
+	}
+
+	dev: Gpu_Passthrough_Device
+	// Probe refusal edges.
+	if passthrough_probe(nil, ecam, nv_id) != .Nil_Input do return 72
+	bad_addr := nv_id
+	bad_addr.device = 32
+	if passthrough_probe(&dev, ecam, bad_addr) != .Bad_Pci_Address do return 73
+	bad_class := nv_id
+	bad_class.class_code = 0x02 // Network controller
+	if passthrough_probe(&dev, ecam, bad_class) != .Not_Display_Class do return 74
+	bad_vendor := nv_id
+	bad_vendor.vendor_id = 0x1234
+	if passthrough_probe(&dev, ecam, bad_vendor) != .Unsupported_Vendor do return 75
+	bad_bus := nv_id
+	bad_bus.bus = 32
+	if passthrough_probe(&dev, ecam, bad_bus) != .Ecam_Refused do return 76
+
+	// Valid NVIDIA probe computes exact 4 KiB ECAM page.
+	if passthrough_probe(&dev, ecam, nv_id) != .None do return 77
+	if dev.state != .Probed || dev.bdf != pci_bdf_of(1, 0, 0) do return 78
+	if dev.ecam_page_phys != 0xE010_0000 do return 79
+
+	// BAR refusal edges: bad slot, 64-bit at slot 5, non-pow2, unaligned, 32-bit > 4 GiB.
+	if passthrough_add_bar(&dev, 6, .Mmio_32, false, 0xF000_0000, 0x100_0000) != .Bad_Bar_Slot do return 80
+	if passthrough_add_bar(&dev, 5, .Mmio_64, true, 0x1_0000_0000, 0x1000_0000) != .Bad_Bar_Slot do return 81
+	if passthrough_add_bar(&dev, 0, .Mmio_32, false, 0xF000_0000, 0x3000) != .Bad_Bar_Geometry do return 82
+	if passthrough_add_bar(&dev, 0, .Mmio_32, false, 0xF000_1000, 0x100_0000) != .Bad_Bar_Geometry do return 83
+	if passthrough_add_bar(&dev, 0, .Mmio_32, false, 0x1_0000_0000, 0x100_0000) != .Bad_Bar_Geometry do return 84
+
+	// Valid BAR0 (16 MiB 32-bit MMIO registers) + BAR1/2 (256 MiB 64-bit prefetchable VRAM).
+	if passthrough_add_bar(&dev, 0, .Mmio_32, false, 0xF000_0000, 0x100_0000) != .None do return 85
+	if passthrough_add_bar(&dev, 1, .Mmio_64, true, 0x10_0000_0000, 0x1000_0000) != .None do return 86
+	// Slot 2 is upper half of BAR1 -> refused; overlapping BAR3 -> refused.
+	if passthrough_add_bar(&dev, 2, .Mmio_32, false, 0xF200_0000, 0x100_0000) != .Bad_Bar_Slot do return 87
+	if passthrough_add_bar(&dev, 3, .Mmio_32, false, 0xF080_0000, 0x80_0000) != .Bar_Overlap do return 88
+
+	f0, ok0 := passthrough_bar_map_flags(dev.bars[0])
+	f1, ok1 := passthrough_bar_map_flags(dev.bars[1])
+	_, ok2 := passthrough_bar_map_flags(dev.bars[2])
+	if !ok0 || f0 != (op.Map_Flags{.Write}) do return 89
+	if !ok1 || f1 != (op.Map_Flags{.Write, .Write_Combining}) do return 90
+	if ok2 do return 91
+
+	// MSI-X refusal edges: 0 vectors, unused BAR, unaligned offset, table/PBA overlap.
+	if passthrough_configure_msix(&dev, 0, 0, 0x1000, 0, 0x2000) != .Bad_Msix_Capability do return 92
+	if passthrough_configure_msix(&dev, 8, 4, 0x1000, 4, 0x2000) != .Bad_Msix_Capability do return 93
+	if passthrough_configure_msix(&dev, 8, 0, 0x1004, 0, 0x2000) != .Bad_Msix_Capability do return 94
+	if passthrough_configure_msix(&dev, 8, 0, 0x1000, 0, 0x1040) != .Bad_Msix_Capability do return 95
+	if passthrough_configure_msix(&dev, 8, 0, 0x1000, 0, 0x2000) != .None do return 96
+
+	// IOMMU DMA domain + IRTE binding.
+	iommu: pci_topology.Amd_Iommu_Table
+	pci_topology.amd_iommu_init(&iommu)
+	// Reserve [0x4000_0000, 0x4010_0000) as an IVMD range covering this GPU's BDF.
+	if !pci_topology.amd_iommu_add_ivmd(&iommu, 0x4000_0000, 0x4010_0000, dev.bdf, dev.bdf, true) do return 97
+
+	vecs := [2]u8{48, 49}
+	bad_vecs := [1]u8{16} // Vector < 32 refused.
+	// Refusals: domain 0, unaligned guest RAM, IVMD collision, bad IRQ vector.
+	if passthrough_attach_iommu_domain(&dev, &iommu, 0, 0x1000_0000, 0x1000_0000, vecs[:], 0) != .Bad_State do return 98
+	if passthrough_attach_iommu_domain(&dev, &iommu, 7, 0x1000_0001, 0x1000_0000, vecs[:], 0) != .Bad_Guest_Ram_Range do return 99
+	if passthrough_attach_iommu_domain(&dev, &iommu, 7, 0x3800_0000, 0x1000_0000, vecs[:], 0) != .Iommu_Dma_Refused do return 100
+	if passthrough_attach_iommu_domain(&dev, &iommu, 7, 0x1000_0000, 0x1000_0000, bad_vecs[:], 0) != .Iommu_Irq_Refused do return 101
+
+	// Valid attach + guest assignment.
+	if passthrough_attach_iommu_domain(&dev, &iommu, 7, 0x1000_0000, 0x1000_0000, vecs[:], 0) != .None do return 102
+	if dev.state != .Domain_Attached || dev.bound_vector_count != 2 do return 103
+	if passthrough_assign_to_guest(&dev, &iommu) != .None do return 104
+	if dev.state != .Guest_Assigned do return 105
+	// Unbound vector still refused by IOMMU (forged IRQ defense).
+	if pci_topology.amd_iommu_verify_interrupt(&iommu, dev.bdf, 50) != .Refuse_Forged_Irq do return 106
+
+	passthrough_detach(&dev)
+	if dev.state != .Unbound || dev.bound_vector_count != 0 do return 107
+	return 0
+}
+
 run_venus_runtime_tests :: proc() -> int {
 	if rc := venus_cache_map_flags_select_write_combining_and_refuse_none(); rc != 0 do return rc
 	if rc := venus_runtime_ring_init_client_submit_notify_and_reply_exchange(); rc != 0 do return rc
 	if rc := virtio_shared_memory_place_walks_short_caps_and_refuses_overflow(); rc != 0 do return rc
 	if rc := venus_shm_window_and_corrupt_ring_fail_closed(); rc != 0 do return rc
+	if rc := gpu_passthrough_bar_msix_and_iommu_domain_validation(); rc != 0 do return rc
 	return 0
 }

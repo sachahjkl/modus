@@ -125,8 +125,8 @@ stolen_time_log :: proc "contextless" () {
 		intrinsics.cpu_relax()
 	}
 	if stolen_time_absence != .None {
-		log("kernel: steal-time: disabled (", stolen_time.ABSENCE_TEXTS[stolen_time_absence], ")")
+		boot_log_row(.Hardware, .Off, "steal-time", stolen_time.ABSENCE_TEXTS[stolen_time_absence])
 		return
 	}
-	log("kernel: steal-time: enabled (", u64(intrinsics.atomic_load(&stolen_time_processors)), "/", u64(processor_count), " CPUs)")
+	boot_log_row(.Hardware, .Ok, "steal-time", u64(intrinsics.atomic_load(&stolen_time_processors)), "/", u64(processor_count), " CPUs")
 }

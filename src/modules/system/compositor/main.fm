@@ -345,8 +345,12 @@ Client :: struct {
 	given_name_length: int,
 	minimized:       bool,
 	// The workspace of the window: the screen shows it only while its
-	// workspace is shown (src/md/features/workspaces.md).
-	workspace:       bar.Workspace,
+	// workspace is shown (src/md/features/workspaces.md,
+	// src/md/features/tiling_window_manager.md).
+	workspace:        bar.Workspace,
+	workspace_index:  int,
+	tiling_hidden:    bool,
+	tiling_refit_due: bool,
 	maximized:       bool,
 	// Explicit snap zone of the window (cleared on drag, resize, or unmaximize)
 	// so cell-quantized windows keep their zone across bar moves.
@@ -475,6 +479,7 @@ session_reset :: proc "contextless" () {
 	tray_widget_close()
 	tray_others_close()
 	window_switcher_cancel()
+	tiling_shell_reset()
 	palette_close("")
 	palette_panel.recents = {}
 	palette_panel.recent_count = 0
@@ -1090,6 +1095,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					// Escape closed the preview of a group of the bar (desktop_features.odin).
 				case keyboard_desktop_key(u32(record.values[0]), character, record.values[2] != 0, u32(record.values[3])):
 					// A move or a resize of the window in front by keys, or the bar with the keys (keyboard_desktop.odin).
+				case tiling_shortcut_key(u32(record.values[0]), character, record.values[2] != 0, u32(record.values[3])):
+					// Super (Mod) tiling shortcuts, with bare Super tap opening the palette (tiling_shell.fm).
 				case palette_key(u32(record.values[0]), character, record.values[2] != 0, u32(record.values[3])):
 					// The palette took the key.
 				case clipboard_key(character, u32(record.values[3]), record.values[2] != 0):
@@ -1531,6 +1538,7 @@ window_leave :: proc "contextless" (index: int) {
 		surface_memory_end(&client.pictures, &client.pictures_memory) // window_resize.odin
 		surface_memory_end(&client.resize_pictures, &client.resize_memory)
 		desktop_window_closed(index) // desktop_features.odin
+		tiling_notify_window_closed(index) // tiling_shell.fm
 		if client.created {
 			window_grants_window_closed(system.name_of(client.title[:])) // powerbox_dialog.odin
 		}
@@ -1625,8 +1633,11 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	send(client, .Surface_Answer, {0 = u64(display.Surface_Answer_Kind.Create_Taken), 1 = 1, 2 = u64(given)})
 	client.created = true
 	// A window opens on the workspace that the screen shows
-	// (src/md/features/workspaces.md).
+	// (src/md/features/workspaces.md, src/md/features/tiling_window_manager.md).
 	client.workspace = desktop_workspace_shown
+	client.workspace_index = desktop_workspace_index
+	client.tiling_hidden = false
+	client.tiling_refit_due = false
 	desktop_window_opened(index) // desktop_features.odin
 	client.pictures, client.pictures_memory = pictures, memory
 	client.surface = {pixels = client.pictures, width = int(screen_width), height = int(screen_height), stride = int(screen_width)}
@@ -1677,6 +1688,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	palette_entries_refresh() // A window appeared.
 	taskbar_preview_dismiss()
 	windows_menu_rows_build() // start_menu.odin
+	tiling_notify_window_opened(index) // tiling_shell.fm
 }
 
 // lower moves a window to the back: a minimized window gives the focus to
@@ -1709,8 +1721,8 @@ raise :: proc "contextless" (position: int) -> bool {
 	at := position
 	// A window of another workspace shows its workspace first, which moves
 	// the places of the order (src/md/features/workspaces.md).
-	if clients[index].workspace != desktop_workspace_shown {
-		if !desktop_workspace_show(clients[index].workspace) {
+	if clients[index].workspace_index != desktop_workspace_index {
+		if !desktop_workspace_show_index(clients[index].workspace_index) {
 			return false
 		}
 		for place in 0 ..< order_count {
@@ -1721,6 +1733,7 @@ raise :: proc "contextless" (position: int) -> bool {
 		}
 	}
 	if at == order_count - 1 {
+		tiling_notify_focus_changed(index)
 		return true
 	}
 	pointer_lock_release(.Focus_Lost)
@@ -1731,6 +1744,7 @@ raise :: proc "contextless" (position: int) -> bool {
 	order[order_count - 1] = index
 	palette_entries_refresh() // Another window is in front.
 	taskbar_preview_dismiss()
+	tiling_notify_focus_changed(index)
 	return true
 }
 
@@ -1852,6 +1866,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	desktop_magnifier_track(i32(pointer_x), i32(pointer_y))
 	capture_popover_pointer_move(pointer_x, pointer_y)
 	tray_widgets_pointer_move(pointer_x, pointer_y) // tray_widgets.odin
+	tiling_bar_pointer_move(pointer_x, pointer_y) // tiling_shell.fm
 	desktop_notifications_pointer_move(pointer_x, pointer_y) // desktop_features.odin
 	desktop_taskbar_pointer_move(pointer_x, pointer_y)
 	if hovered := bar.button_at(bar_layout, pointer_x, pointer_y); hovered != bar_button_hovered {
@@ -1951,10 +1966,16 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if under == .Windows && was_open != .Windows {
 			menu_show(.Windows)
 		}
+		if was_open == .None && bar.inside_bar(bar_layout, pointer_x, pointer_y) && tiling_bar_press(pointer_x, pointer_y) {
+			return
+		}
 		if was_open == .None && bar.inside_bar(bar_layout, pointer_x, pointer_y) && desktop_taskbar_press(pointer_x, pointer_y) {
 			return
 		}
 		if was_open != .None || bar.inside_bar(bar_layout, pointer_x, pointer_y) {
+			return
+		}
+		if tiling_chrome_press(pointer_x, pointer_y) {
 			return
 		}
 		// Titlebar buttons (Close, Maximize, Minimize) take priority over the
@@ -2271,7 +2292,7 @@ rectangles_of_areas :: proc "contextless" (areas: []Rectangle, rectangles: []int
 // line, the borders, the title, the close button (docs/DESIGN.md, section
 // 9). By hand the same frame of 800 x 600 took 8.5 us, as 9 records 8.9 us
 // (one measure run, docs/INTERFACE.md, section 12).
-frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y: int, focus, pointer_over: bool) {
+frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y: int, focus, pointer_over: bool, tiled := false, focused_inactive := false) {
 	outer_width := client.width + 2 * BORDER
 	start := graphics.Color(focus ? graphics.colors.title : graphics.colors.title_quiet)
 	end := graphics.Color(focus ? graphics.colors.title_end : graphics.colors.title_quiet_end)
@@ -2282,18 +2303,35 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	// background shows between the frame and the surface.
 	parts := bar.frame_parts(x, y, client.width, client.height, BORDER, TITLE_HEIGHT)
 	title_part, bottom_part, left_part, right_part := parts[0], parts[1], parts[2], parts[3]
-	interface.draw_horizontal_gradient(table, title_part.left, title_part.top, title_part.right - title_part.left, 1, graphics.shade(start, 125), graphics.shade(end, 125))
-	interface.draw_horizontal_gradient(table, title_part.left, title_part.top + 1, title_part.right - title_part.left, title_part.bottom - title_part.top - 1, start, end)
-	interface.draw_horizontal_gradient(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, start, end)
-	interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, start)
-	interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, end)
+	title_text_color := focus ? graphics.COLOR_WHITE : graphics.colors.dim
+	if tiled {
+		// Classic i3 / sway default colors:
+		// focused: #285577 fill / #4c7899 border / #ffffff text;
+		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
+		// unfocused: #222222 fill / #333333 border / #888888 text.
+		fill_col := focus ? I3_FOCUSED_BG : (focused_inactive ? I3_INACTIVE_BG : I3_UNFOCUSED_BG)
+		border_col := focus ? I3_FOCUSED_BORDER : (focused_inactive ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BORDER)
+		title_text_color = (focus || focused_inactive) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+		start, end = fill_col, fill_col
+		interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
+		interface.draw_rectangle(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, border_col)
+		interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, border_col)
+		interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, border_col)
+		interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, border_col)
+	} else {
+		interface.draw_horizontal_gradient(table, title_part.left, title_part.top, title_part.right - title_part.left, 1, graphics.shade(start, 125), graphics.shade(end, 125))
+		interface.draw_horizontal_gradient(table, title_part.left, title_part.top + 1, title_part.right - title_part.left, title_part.bottom - title_part.top - 1, start, end)
+		interface.draw_horizontal_gradient(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, start, end)
+		interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, start)
+		interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, end)
+	}
 	// The icon of the module, then the title: a name, cut in its font to
 	// the room before visible titlebar controls. Fixed windows hide Maximize.
-	icon_color := focus ? graphics.COLOR_WHITE : graphics.colors.dim
+	icon_color := title_text_color
 	bar.icon_records(table, x + TITLE_ICON_X, y + (TITLE_HEIGHT - bar.ICON_SIZE) / 2, client.icon, icon_color, focus ? graphics.shade(graphics.colors.title, 170) : graphics.colors.dim)
 	buttons := bar.title_buttons_layout(x, outer_width, BORDER, CLOSE_SIZE, TITLE_CTRL_PITCH, TITLE_CTRL_MIN_LEFT, TITLE_TEXT_X, client.resizable, client.maximized)
 	title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), buttons.title_room)
-	interface.draw_text(table, x + TITLE_TEXT_X, y + 4, title, focus ? graphics.COLOR_WHITE : graphics.colors.dim, interface.FONT_INTERFACE)
+	interface.draw_text(table, x + TITLE_TEXT_X, y + 4, title, title_text_color, interface.FONT_INTERFACE)
 	base := graphics.Color(graphics.colors.stop_process_quiet)
 	cross_color := graphics.Color(graphics.colors.stop_process_quiet_mark)
 	if focus || pointer_over {
@@ -2503,8 +2541,8 @@ Screen_Part :: struct {
 
 // The parts of the screen: up to three for each window (its frame, its
 // surface, and its resize grip overlay), one for the outline of a resize,
-// then one for the bar.
-screen_parts: [3 * CLIENT_CAPACITY + 2]Screen_Part
+// one for tiling tab/stack headers, then one for the bar.
+screen_parts: [3 * CLIENT_CAPACITY + 3]Screen_Part
 screen_part_count: int
 // The list of one picture memory that the table has while it appends the
 // Picture record of one part: the record then names memory 0.
@@ -2599,7 +2637,12 @@ background_build :: proc "contextless" () {
 // the compositor.
 screen_draw_part :: proc "contextless" (table: ^interface.Draw_Table, first, count: int, picture_memory: []graphics.Color, canvas: graphics.Canvas, rectangles: []interface.Rectangle) {
 	refused: errors.Error_Record
-	if interface.draw_part_through_module(table, first, count, picture_memory, canvas, rectangles, false, 0, &refused) || screen_refusal_logged {
+	#if interface.DRAWING_THROUGH_MODULE {
+		if interface.draw_part_through_module(table, first, count, picture_memory, canvas, rectangles, false, 0, &refused) || screen_refusal_logged {
+			return
+		}
+	} else {
+		_, _, _, _, _, _ = table, first, count, picture_memory, canvas, rectangles
 		return
 	}
 	screen_refusal_logged = true
@@ -2682,7 +2725,10 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			interface.draw_rectangle(table, client.x + BORDER, client.y + TITLE_HEIGHT, client.width, client.height, graphics.colors.background)
 		}
 		if client.decoration != .Client {
-			frame_records(table, client, client.x, client.y, focus, client == pointer_close)
+			win_idx := order[position]
+			is_tiled := tiling_window_is_tiled(win_idx)
+			is_focused_inactive := is_tiled && !focus && tiling_window_is_focused_inactive(win_idx)
+			frame_records(table, client, client.x, client.y, focus, client == pointer_close, is_tiled, is_focused_inactive)
 		}
 		screen_part_end(first, nil, outer, true, true)
 		if !shows_surface {
@@ -2731,6 +2777,12 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			interface.draw_outline(table, outline.left, outline.top, outline.right - outline.left, outline.bottom - outline.top, RESIZE_OUTLINE_THICKNESS, graphics.colors.title)
 			screen_part_end(first, nil, screen_rectangle_of(outline.left, outline.top, outline.right - outline.left, outline.bottom - outline.top), true, true)
 		}
+	}
+	tiling_chrome_first := table.record_count
+	tiling_chrome_records(table)
+	if table.record_count > tiling_chrome_first {
+		work := tiling_work_rect()
+		screen_part_end(tiling_chrome_first, nil, screen_rectangle_of(work.x, work.y, work.width, work.height), true, true)
 	}
 	keyboard_first := table.record_count
 	if keyboard_box, keyboard_drawn := keyboard_window_records(table); keyboard_drawn { // keyboard_desktop.odin
@@ -2806,6 +2858,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	if wide_start, drawn := wide_grant_mark_records(table, tray_end); drawn {
 		tray_end = wide_start - TRAY_BADGE_GAP
 	}
+	tray_end = tiling_bar_records(table, tray_end) // tiling_shell.fm: workspace pills and layout badge.
 	desktop_taskbar_and_tray_records(table, tray_end) // desktop_features.odin
 	bar_focus_records(table) // keyboard_desktop.odin: after each item of the bar, so none covers the outline.
 

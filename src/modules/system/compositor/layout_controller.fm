@@ -1,0 +1,393 @@
+// Decoupled Layout_Controller interface and command protocol
+// (src/md/features/tiling_window_manager.md).
+//
+// The compositor notifies the active Layout_Controller with typed Layout_Event
+// records and applies the resulting Layout_Command records through one executor
+// (layout_commands_apply in tiling_shell.fm). The built-in i3 tiling engine
+// drives the compositor exclusively through this protocol so an external WM
+// module can later bind to the same event/command records over a ring.
+#module compositor
+
+Layout_Event_Kind :: enum u32 {
+	None              = 0,
+	Window_Opened     = 1,
+	Window_Closed     = 2,
+	Focus_Changed     = 3,
+	Work_Area_Changed = 4,
+}
+
+Layout_Event :: struct {
+	kind:      Layout_Event_Kind,
+	window:    int,
+	workspace: int,
+	work_area: Tiling_Rect,
+}
+
+Layout_Command_Kind :: enum u32 {
+	None                  = 0,
+	Set_Window_Rect       = 1,
+	Set_Window_Visibility = 2,
+	Set_Focus             = 3,
+	Set_Workspace         = 4,
+	Set_Layout_Mode       = 5,
+}
+
+Layout_Command :: struct {
+	kind:       Layout_Command_Kind,
+	window:     int,
+	rect:       Tiling_Rect,
+	visible:    bool,
+	workspace:  int,
+	mode:       Tiling_Mode,
+	next_split: Split_Direction,
+}
+
+LAYOUT_COMMAND_CAPACITY :: 256
+
+Layout_Command_List :: struct {
+	items: [LAYOUT_COMMAND_CAPACITY]Layout_Command,
+	count: int,
+}
+
+Layout_Controller_On_Event :: #type proc "contextless" (state: rawptr, event: Layout_Event, out: ^Layout_Command_List)
+
+Layout_Controller :: struct {
+	state:    rawptr,
+	on_event: Layout_Controller_On_Event,
+}
+
+layout_command_push :: proc "contextless" (out: ^Layout_Command_List, cmd: Layout_Command) -> bool {
+	if out == nil || out.count >= LAYOUT_COMMAND_CAPACITY {
+		return false
+	}
+	out.items[out.count] = cmd
+	out.count += 1
+	return true
+}
+
+layout_controller_dispatch :: proc "contextless" (controller: ^Layout_Controller, event: Layout_Event, out: ^Layout_Command_List) {
+	if out != nil {
+		out.count = 0
+	}
+	if controller == nil || controller.on_event == nil {
+		return
+	}
+	controller.on_event(controller.state, event, out)
+}
+
+// Built-in i3 tiling controller state wrapping Tiling_Manager plus cached work area.
+Tiling_Controller_State :: struct {
+	manager:   Tiling_Manager,
+	work_area: Tiling_Rect,
+}
+
+tiling_controller_init :: proc "contextless" (state: ^Tiling_Controller_State) -> Layout_Controller {
+	tiling_init(&state.manager)
+	state.work_area = {}
+	return {
+		state    = state,
+		on_event = tiling_controller_on_event,
+	}
+}
+
+// tiling_controller_emit_workspace_layout emits Set_Window_Visibility and
+// Set_Window_Rect commands for every window controlled by workspace ws.
+tiling_controller_emit_workspace_layout :: proc "contextless" (state: ^Tiling_Controller_State, ws: int, out: ^Layout_Command_List) {
+	if state == nil || !tiling_valid_workspace(ws) {
+		return
+	}
+	m := &state.manager
+	w := &m.workspaces[ws]
+	// In Floating mode without fullscreen, ensure all windows on ws are visible.
+	if w.mode == .Floating && w.fullscreen_window == TILING_NO_WINDOW {
+		for win in 0 ..< TILING_MAX_WINDOWS {
+			if m.window_present[win] && m.window_workspace[win] == ws {
+				_ = layout_command_push(out, {
+					kind    = .Set_Window_Visibility,
+					window  = win,
+					visible = true,
+				})
+			}
+		}
+		return
+	}
+	if state.work_area.width <= 0 || state.work_area.height <= 0 {
+		return
+	}
+	placements: [TILING_MAX_WINDOWS]Tiling_Placement
+	count := tiling_compute_layout(m, ws, state.work_area, placements[:])
+	for i in 0 ..< count {
+		p := placements[i]
+		_ = layout_command_push(out, {
+			kind    = .Set_Window_Visibility,
+			window  = p.window,
+			visible = p.visible,
+		})
+		if p.visible {
+			_ = layout_command_push(out, {
+				kind   = .Set_Window_Rect,
+				window = p.window,
+				rect   = p.rect,
+			})
+		}
+	}
+	// Floating windows on a non-floating workspace stay visible unless another window is fullscreen.
+	for win in 0 ..< TILING_MAX_WINDOWS {
+		if m.window_present[win] && m.window_workspace[win] == ws && m.floating[win] && win != w.fullscreen_window {
+			_ = layout_command_push(out, {
+				kind    = .Set_Window_Visibility,
+				window  = win,
+				visible = w.fullscreen_window == TILING_NO_WINDOW,
+			})
+		}
+	}
+}
+
+tiling_controller_emit_mode :: proc "contextless" (state: ^Tiling_Controller_State, ws: int, out: ^Layout_Command_List) {
+	if state == nil || !tiling_valid_workspace(ws) {
+		return
+	}
+	w := &state.manager.workspaces[ws]
+	_ = layout_command_push(out, {
+		kind       = .Set_Layout_Mode,
+		workspace  = ws,
+		mode       = w.mode,
+		next_split = w.next_split,
+	})
+}
+
+// tiling_controller_on_event implements Layout_Controller_On_Event for the built-in i3 engine.
+tiling_controller_on_event :: proc "contextless" (raw_state: rawptr, event: Layout_Event, out: ^Layout_Command_List) {
+	if raw_state == nil {
+		return
+	}
+	state := (^Tiling_Controller_State)(raw_state)
+	m := &state.manager
+	switch event.kind {
+	case .None:
+	case .Window_Opened:
+		ws := tiling_valid_workspace(event.workspace) ? event.workspace : m.active_workspace
+		if event.work_area.width > 0 && event.work_area.height > 0 {
+			state.work_area = event.work_area
+		}
+		if tiling_insert(m, ws, event.window) {
+			tiling_controller_emit_workspace_layout(state, ws, out)
+		}
+	case .Window_Closed:
+		ws := m.active_workspace
+		if tiling_valid_window(event.window) && m.window_present[event.window] {
+			ws = m.window_workspace[event.window]
+		}
+		tiling_remove(m, event.window)
+		if tiling_valid_workspace(ws) {
+			tiling_controller_emit_workspace_layout(state, ws, out)
+			if m.workspaces[ws].mode != .Floating && m.workspaces[ws].focused_window != TILING_NO_WINDOW {
+				_ = layout_command_push(out, {
+					kind   = .Set_Focus,
+					window = m.workspaces[ws].focused_window,
+				})
+			}
+		}
+	case .Focus_Changed:
+		if tiling_valid_window(event.window) && m.window_present[event.window] {
+			ws := m.window_workspace[event.window]
+			prev := tiling_valid_workspace(ws) ? m.workspaces[ws].focused_window : TILING_NO_WINDOW
+			tiling_focus_window(m, event.window)
+			if tiling_valid_workspace(ws) && m.workspaces[ws].focused_window != prev && (m.workspaces[ws].mode == .Tabbed || m.workspaces[ws].mode == .Stacked) {
+				tiling_controller_emit_workspace_layout(state, ws, out)
+			}
+		}
+	case .Work_Area_Changed:
+		state.work_area = event.work_area
+		tiling_controller_emit_workspace_layout(state, m.active_workspace, out)
+	}
+}
+
+// High-level i3 actions that emit Layout_Command records without touching compositor internals.
+
+tiling_controller_switch_workspace :: proc "contextless" (state: ^Tiling_Controller_State, ws: int, out: ^Layout_Command_List) -> bool {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil || !tiling_switch_workspace(&state.manager, ws) {
+		return false
+	}
+	_ = layout_command_push(out, {
+		kind      = .Set_Workspace,
+		workspace = ws,
+	})
+	tiling_controller_emit_mode(state, ws, out)
+	tiling_controller_emit_workspace_layout(state, ws, out)
+	return true
+}
+
+tiling_controller_move_window :: proc "contextless" (state: ^Tiling_Controller_State, window: int, target_ws: int, out: ^Layout_Command_List) -> bool {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil || !tiling_valid_window(window) || !state.manager.window_present[window] {
+		return false
+	}
+	old_ws := state.manager.window_workspace[window]
+	if !tiling_move_window_to_workspace(&state.manager, window, target_ws) {
+		return false
+	}
+	_ = tiling_switch_workspace(&state.manager, target_ws)
+	_ = layout_command_push(out, {
+		kind      = .Set_Workspace,
+		workspace = target_ws,
+	})
+	tiling_controller_emit_mode(state, target_ws, out)
+	if old_ws != target_ws && tiling_valid_workspace(old_ws) {
+		tiling_controller_emit_workspace_layout(state, old_ws, out)
+	}
+	tiling_controller_emit_workspace_layout(state, target_ws, out)
+	_ = layout_command_push(out, {
+		kind   = .Set_Focus,
+		window = window,
+	})
+	return true
+}
+
+tiling_controller_set_mode :: proc "contextless" (state: ^Tiling_Controller_State, mode: Tiling_Mode, out: ^Layout_Command_List) {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return
+	}
+	ws := state.manager.active_workspace
+	tiling_set_mode(&state.manager, ws, mode)
+	tiling_controller_emit_mode(state, ws, out)
+	tiling_controller_emit_workspace_layout(state, ws, out)
+}
+
+tiling_controller_toggle_mode :: proc "contextless" (state: ^Tiling_Controller_State, out: ^Layout_Command_List) {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return
+	}
+	ws := state.manager.active_workspace
+	tiling_toggle_mode(&state.manager, ws)
+	tiling_controller_emit_mode(state, ws, out)
+	tiling_controller_emit_workspace_layout(state, ws, out)
+}
+
+tiling_controller_cycle_mode :: proc "contextless" (state: ^Tiling_Controller_State, out: ^Layout_Command_List) {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return
+	}
+	ws := state.manager.active_workspace
+	tiling_cycle_mode(&state.manager, ws)
+	tiling_controller_emit_mode(state, ws, out)
+	tiling_controller_emit_workspace_layout(state, ws, out)
+}
+
+tiling_controller_set_split :: proc "contextless" (state: ^Tiling_Controller_State, dir: Split_Direction, out: ^Layout_Command_List) {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return
+	}
+	ws := state.manager.active_workspace
+	tiling_set_next_split(&state.manager, ws, dir)
+	tiling_controller_emit_mode(state, ws, out)
+}
+
+tiling_controller_toggle_split :: proc "contextless" (state: ^Tiling_Controller_State, out: ^Layout_Command_List) {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return
+	}
+	ws := state.manager.active_workspace
+	tiling_toggle_split(&state.manager, ws)
+	tiling_controller_emit_mode(state, ws, out)
+	tiling_controller_emit_workspace_layout(state, ws, out)
+}
+
+tiling_controller_focus_direction :: proc "contextless" (state: ^Tiling_Controller_State, dir: Tiling_Direction, out: ^Layout_Command_List) -> bool {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return false
+	}
+	ws := state.manager.active_workspace
+	target, ok := tiling_focus_direction(&state.manager, ws, dir, state.work_area)
+	if !ok {
+		return false
+	}
+	_ = layout_command_push(out, {
+		kind   = .Set_Focus,
+		window = target,
+	})
+	if state.manager.workspaces[ws].mode == .Tabbed || state.manager.workspaces[ws].mode == .Stacked {
+		tiling_controller_emit_workspace_layout(state, ws, out)
+	}
+	return true
+}
+
+tiling_controller_swap_direction :: proc "contextless" (state: ^Tiling_Controller_State, dir: Tiling_Direction, out: ^Layout_Command_List) -> bool {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return false
+	}
+	ws := state.manager.active_workspace
+	if !tiling_swap_direction(&state.manager, ws, dir, state.work_area) {
+		return false
+	}
+	tiling_controller_emit_workspace_layout(state, ws, out)
+	return true
+}
+
+tiling_controller_resize_split :: proc "contextless" (state: ^Tiling_Controller_State, dir: Tiling_Direction, out: ^Layout_Command_List) -> bool {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return false
+	}
+	ws := state.manager.active_workspace
+	if !tiling_resize_split(&state.manager, ws, dir, TILING_RATIO_STEP) {
+		return false
+	}
+	tiling_controller_emit_workspace_layout(state, ws, out)
+	return true
+}
+
+tiling_controller_toggle_floating :: proc "contextless" (state: ^Tiling_Controller_State, window: int, out: ^Layout_Command_List) -> bool {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil || !tiling_toggle_floating(&state.manager, window) {
+		return false
+	}
+	ws := state.manager.window_workspace[window]
+	tiling_controller_emit_workspace_layout(state, ws, out)
+	return true
+}
+
+tiling_controller_toggle_fullscreen :: proc "contextless" (state: ^Tiling_Controller_State, window: int, out: ^Layout_Command_List) -> bool {
+	if out != nil {
+		out.count = 0
+	}
+	if state == nil {
+		return false
+	}
+	ws := state.manager.active_workspace
+	if !tiling_toggle_fullscreen(&state.manager, ws, window) {
+		return false
+	}
+	tiling_controller_emit_workspace_layout(state, ws, out)
+	return true
+}

@@ -1709,7 +1709,12 @@ palette_refresh :: proc "contextless" () {
 	// screen is drawn again.
 	changed: interface.Damage
 	refused: errors.Error_Record
-	if !interface.difference_through_module(&palette_before, &palette_now, &changed, &refused) {
+	#if interface.DRAWING_THROUGH_MODULE {
+		if !interface.difference_through_module(&palette_before, &palette_now, &changed, &refused) {
+			damage_whole_screen()
+		}
+	} else {
+		_ = refused
 		damage_whole_screen()
 	}
 	for rectangle in changed.rectangles[:changed.count] {

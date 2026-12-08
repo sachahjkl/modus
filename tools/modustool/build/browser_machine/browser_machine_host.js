@@ -55,11 +55,19 @@ export const BOOT_INFO_OFFSETS = {
 };
 export const BOOT_INFO_SIZE = 448;
 // The offsets of the trust record (Boot_Trust) that the page writes, and the
-// word of File_Check that it writes there. A host test of the tool compares
-// each one with the contract.
-export const BOOT_TRUST_OFFSETS = { description_hash: 48, file_check: 216 };
+// words of Verifier, Signing_Key_Kind and File_Check that it writes there.
+// A host test of the tool compares each one with the contract.
+export const BOOT_TRUST_OFFSETS = { verifier: 0, key_kind: 8, description_hash: 48, file_check: 216 };
+export const Verifier = { None: 0, Boot_Program: 1, Firmware_And_Boot_Program: 2 };
+Object.freeze(Verifier);
+export const SigningKeyKind = { None: 0, Test: 1, Person: 2 };
+Object.freeze(SigningKeyKind);
 export const FileCheck = { None: 0, Boot_Program: 1, Root_Service_At_Load: 2 };
 Object.freeze(FileCheck);
+export const BOOT_IMAGE_FORMAT_MAGIC = "BOTIMAGE";
+export const BOOT_IMAGE_FORMAT_VERSION = 2;
+export const SYSTEM_DESCRIPTION_FORMAT_MAGIC = "SYSDESCR";
+export const SYSTEM_DESCRIPTION_FORMAT_VERSION = 2;
 export const FRAMEBUFFER_OFFSETS = { address: 0, width: 8, height: 12, pixels_per_line: 16, format: 20 };
 export const MEMORY_RANGE_OFFSETS = { start: 0, page_count: 8, kind: 16, reserved: 20 };
 export const MEMORY_RANGE_SIZE = 24;
@@ -587,10 +595,101 @@ export function physicalLayout({ kernelBytes, bootImageSize, framebufferWidth, f
   return { kernelEnd, record, memoryMap, bootImage, bootEnd, framebuffer, framebufferBytes, framebufferResizeControl, free, total };
 }
 
+function asciiNameOf(bytes, offset, length) {
+  let end = 0;
+  while (end < length && bytes[offset + end] !== 0) end += 1;
+  for (let i = end; i < length; i += 1) {
+    if (bytes[offset + i] !== 0) return null;
+  }
+  if (end === 0) return null;
+  let text = "";
+  for (let i = 0; i < end; i += 1) text += String.fromCharCode(bytes[offset + i]);
+  return text;
+}
+
+function bytesEqual(a, aOffset, b, bOffset, length) {
+  let diff = 0;
+  for (let i = 0; i < length; i += 1) diff |= a[aOffset + i] ^ b[bOffset + i];
+  return diff === 0;
+}
+
+function magicMatches(bytes, offset, magic) {
+  for (let i = 0; i < magic.length; i += 1) {
+    if (bytes[offset + i] !== magic.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+// verifyBootImage verifies in native JS that blake3(system_description) equals
+// trustDescriptionHash and that every module and resource in bootImage matches
+// its BLAKE3 hash and metadata in system_description. Returns true only when
+// every check succeeds, allowing writeBootRecord to set FileCheck.Boot_Program
+// so root skips re-hashing 10+ MiB inside emulated x86-64.
+export function verifyBootImage(bootImage, trustDescriptionHash) {
+  if (!(bootImage instanceof Uint8Array) || bootImage.byteLength < 24) return false;
+  if (!(trustDescriptionHash instanceof Uint8Array) || trustDescriptionHash.byteLength !== 32) return false;
+  const view = new DataView(bootImage.buffer, bootImage.byteOffset, bootImage.byteLength);
+  if (!magicMatches(bootImage, 0, BOOT_IMAGE_FORMAT_MAGIC)) return false;
+  if (view.getUint32(8, true) !== BOOT_IMAGE_FORMAT_VERSION) return false;
+  const moduleCount = view.getUint32(12, true);
+  const resourceCount = view.getUint32(16, true);
+  if (view.getUint32(20, true) !== 0 || resourceCount < 2) return false;
+  const totalEntries = moduleCount + resourceCount;
+  if (24 + totalEntries * 80 > bootImage.byteLength) return false;
+
+  const entrySlice = (index) => {
+    const base = 24 + index * 80;
+    const offset = Number(view.getBigUint64(base + 64, true));
+    const size = Number(view.getBigUint64(base + 72, true));
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < 0 || size < 0 || offset + size > bootImage.byteLength) {
+      return null;
+    }
+    return { base, offset, size, bytes: bootImage.subarray(offset, offset + size) };
+  };
+
+  const descEntry = entrySlice(moduleCount + resourceCount - 2);
+  const sigEntry = entrySlice(moduleCount + resourceCount - 1);
+  if (!descEntry || !sigEntry) return false;
+  if (asciiNameOf(bootImage, descEntry.base, 32) !== "system_description") return false;
+  if (asciiNameOf(bootImage, sigEntry.base, 32) !== "system_description_signature" || sigEntry.size !== 64) return false;
+
+  const description = descEntry.bytes;
+  if (!blake3HashesEqual(blake3Hash(description), trustDescriptionHash)) return false;
+  if (description.byteLength < 24) return false;
+  const descView = new DataView(description.buffer, description.byteOffset, description.byteLength);
+  if (!magicMatches(description, 0, SYSTEM_DESCRIPTION_FORMAT_MAGIC)) return false;
+  if (descView.getUint32(8, true) !== SYSTEM_DESCRIPTION_FORMAT_VERSION) return false;
+  const descEntryCount = descView.getUint32(12, true);
+  const securityVersion = descView.getUint32(16, true);
+  if (descView.getUint32(20, true) !== 0) return false;
+  if (descEntryCount < 1 || descEntryCount > 4096 || securityVersion < 1 || securityVersion > 64) return false;
+  if (description.byteLength !== 24 + descEntryCount * 80) return false;
+  const listedResources = resourceCount - 2;
+  if (descEntryCount - 1 !== moduleCount + listedResources) return false;
+
+  // Entry 0 of system_description is always the kernel.
+  if (descView.getUint32(24 + 32, true) !== 1 || descView.getUint32(24 + 36, true) !== 0) return false;
+  if (asciiNameOf(description, 24, 32) !== "kernel") return false;
+
+  for (let position = 0; position < descEntryCount - 1; position += 1) {
+    const descBase = 24 + (position + 1) * 80;
+    const expectedKind = position < moduleCount ? 2 : 3;
+    if (descView.getUint32(descBase + 32, true) !== expectedKind || descView.getUint32(descBase + 36, true) !== 0) return false;
+    const expectedSize = Number(descView.getBigUint64(descBase + 40, true));
+    const item = entrySlice(position);
+    if (!item || item.size !== expectedSize) return false;
+    if (!bytesEqual(bootImage, item.base, description, descBase, 32)) return false;
+    if (!bytesEqual(bootImage, item.base + 32, description, descBase + 48, 32)) return false;
+    const computed = blake3Hash(item.bytes);
+    if (!bytesEqual(computed, 0, description, descBase + 48, 32)) return false;
+  }
+  return true;
+}
+
 // writeBootRecord writes the boot record and its memory map: what the
 // boot program writes on a machine of x86-64. The memory of the kernel and
 // the framebuffer are in no range, as the firmware lists no device memory.
-export function writeBootRecord(memory, layout, { bootImageSize, framebufferWidth, framebufferHeight, startNanoseconds, trustDescriptionHash = null, keyboardLayoutHint = BrowserKeyboardLayoutHint.None }) {
+export function writeBootRecord(memory, layout, { bootImage = null, bootImageSize, framebufferWidth, framebufferHeight, startNanoseconds, trustDescriptionHash = null, keyboardLayoutHint = BrowserKeyboardLayoutHint.None }) {
   const view = new DataView(memory.buffer);
   const u64 = (address, value) => view.setBigUint64(address, BigInt(value), true);
   const u32 = (address, value) => view.setUint32(address, value, true);
@@ -640,14 +739,21 @@ export function writeBootRecord(memory, layout, { bootImageSize, framebufferWidt
   u64(field("cycles_loaded"), startNanoseconds);
   const vendor = new TextEncoder().encode("modus browser machine");
   new Uint8Array(memory.buffer, field("firmware_vendor"), vendor.length).set(vendor);
-  // The page verifies nothing: the verifier and the key kind stay None, and
-  // the record says that the root service checks each file at its first
-  // use, against the description whose hash the page gives
-  // (browser_machine.md, "The boot").
+  // When the boot image and its trusted description hash are present, verify
+  // every entry in native JS before entering the kernel so root can trust
+  // FileCheck.Boot_Program and skip re-hashing 10+ MiB inside emulated x86-64.
+  // If verification fails or bootImage is omitted, fall back to
+  // FileCheck.Root_Service_At_Load so root reports the exact fault.
   if (trustDescriptionHash && trustDescriptionHash.length === 32) {
     const trust = field("trust");
     new Uint8Array(memory.buffer, trust + BOOT_TRUST_OFFSETS.description_hash, 32).set(trustDescriptionHash);
-    u64(trust + BOOT_TRUST_OFFSETS.file_check, FileCheck.Root_Service_At_Load);
+    if (bootImage && verifyBootImage(bootImage, trustDescriptionHash)) {
+      u64(trust + BOOT_TRUST_OFFSETS.verifier, Verifier.Boot_Program);
+      u64(trust + BOOT_TRUST_OFFSETS.key_kind, SigningKeyKind.Test);
+      u64(trust + BOOT_TRUST_OFFSETS.file_check, FileCheck.Boot_Program);
+    } else {
+      u64(trust + BOOT_TRUST_OFFSETS.file_check, FileCheck.Root_Service_At_Load);
+    }
   }
   return layout.record;
 }
@@ -1597,6 +1703,7 @@ export class BrowserMachine {
     this.memory.grow((this.layout.total - this.memory.buffer.byteLength) / WEBASSEMBLY_PAGE_SIZE);
     new Uint8Array(this.memory.buffer, this.layout.bootImage, this.bootImage.length).set(this.bootImage);
     const record = writeBootRecord(this.memory, this.layout, {
+      bootImage: this.bootImage,
       bootImageSize: this.bootImage.length,
       framebufferWidth: this.framebufferWidth,
       framebufferHeight: this.framebufferHeight,

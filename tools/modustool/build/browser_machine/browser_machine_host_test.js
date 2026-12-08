@@ -594,6 +594,94 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
   expect(machine.keyboard.queue.length >= 3, "runtime layout hint wakes compositor via PS/2");
 }
 
+// Host-verified boot image check promotes Boot_Trust to FileCheck.Boot_Program
+// and falls back to FileCheck.Root_Service_At_Load on any mismatch.
+{
+  const enc = new TextEncoder();
+  const writeName = (buf, offset, name) => {
+    buf.fill(0, offset, offset + 32);
+    buf.set(enc.encode(name), offset);
+  };
+  const modPayload = enc.encode("synthetic-root-module-payload");
+  const modHash = host.blake3Hash(modPayload);
+  const sigPayload = new Uint8Array(64).fill(0x5a);
+  const sigHash = host.blake3Hash(sigPayload);
+
+  // Build system_description: 24-byte header + 2 entries (kernel + root).
+  const desc = new Uint8Array(24 + 2 * 80);
+  const descView = new DataView(desc.buffer);
+  desc.set(enc.encode(host.SYSTEM_DESCRIPTION_FORMAT_MAGIC), 0);
+  descView.setUint32(8, host.SYSTEM_DESCRIPTION_FORMAT_VERSION, true);
+  descView.setUint32(12, 2, true); // entry_count: kernel + root
+  descView.setUint32(16, 1, true); // security_version
+  descView.setUint32(20, 0, true);
+  writeName(desc, 24, "kernel");
+  descView.setUint32(24 + 32, 1, true); // Kernel
+  writeName(desc, 24 + 80, "root");
+  descView.setUint32(24 + 80 + 32, 2, true); // Module
+  descView.setBigUint64(24 + 80 + 40, BigInt(modPayload.byteLength), true);
+  desc.set(modHash, 24 + 80 + 48);
+  const descHash = host.blake3Hash(desc);
+
+  // Build boot_image: 24-byte header + 3 entries (root, description, signature) + payloads.
+  const modOff = 4096;
+  const descOff = 8192;
+  const sigOff = 12288;
+  const bootImage = new Uint8Array(16384);
+  const imgView = new DataView(bootImage.buffer);
+  bootImage.set(enc.encode(host.BOOT_IMAGE_FORMAT_MAGIC), 0);
+  imgView.setUint32(8, host.BOOT_IMAGE_FORMAT_VERSION, true);
+  imgView.setUint32(12, 1, true); // 1 module
+  imgView.setUint32(16, 2, true); // 2 resources (description + signature)
+  imgView.setUint32(20, 0, true);
+  const putImgEntry = (idx, name, hash, off, size) => {
+    const base = 24 + idx * 80;
+    writeName(bootImage, base, name);
+    bootImage.set(hash, base + 32);
+    imgView.setBigUint64(base + 64, BigInt(off), true);
+    imgView.setBigUint64(base + 72, BigInt(size), true);
+  };
+  putImgEntry(0, "root", modHash, modOff, modPayload.byteLength);
+  putImgEntry(1, "system_description", descHash, descOff, desc.byteLength);
+  putImgEntry(2, "system_description_signature", sigHash, sigOff, sigPayload.byteLength);
+  bootImage.set(modPayload, modOff);
+  bootImage.set(desc, descOff);
+  bootImage.set(sigPayload, sigOff);
+
+  expect(host.verifyBootImage(bootImage, descHash), "valid synthetic boot image passes host BLAKE3 verification");
+
+  const layout = host.physicalLayout({ kernelBytes: 65536, bootImageSize: bootImage.byteLength, framebufferWidth: 0, framebufferHeight: 0, memoryBytes: 16 * 1024 * 1024 });
+  const memory = { buffer: new ArrayBuffer(layout.total) };
+  host.writeBootRecord(memory, layout, {
+    bootImage,
+    bootImageSize: bootImage.byteLength,
+    framebufferWidth: 0,
+    framebufferHeight: 0,
+    startNanoseconds: 0n,
+    trustDescriptionHash: descHash,
+  });
+  const view = new DataView(memory.buffer);
+  const trustBase = layout.record + host.BOOT_INFO_OFFSETS.trust;
+  expect(view.getBigUint64(trustBase + host.BOOT_TRUST_OFFSETS.file_check, true) === BigInt(host.FileCheck.Boot_Program), "verified boot image sets FileCheck.Boot_Program");
+  expect(view.getBigUint64(trustBase + host.BOOT_TRUST_OFFSETS.verifier, true) === BigInt(host.Verifier.Boot_Program), "verified boot image sets Verifier.Boot_Program");
+  expect(view.getBigUint64(trustBase + host.BOOT_TRUST_OFFSETS.key_kind, true) === BigInt(host.SigningKeyKind.Test), "verified boot image sets SigningKeyKind.Test");
+
+  // Tamper one module byte -> host verification fails and falls back to Root_Service_At_Load.
+  const tampered = new Uint8Array(bootImage);
+  tampered[modOff] ^= 0xff;
+  expect(!host.verifyBootImage(tampered, descHash), "tampered module byte fails host BLAKE3 verification");
+  host.writeBootRecord(memory, layout, {
+    bootImage: tampered,
+    bootImageSize: tampered.byteLength,
+    framebufferWidth: 0,
+    framebufferHeight: 0,
+    startNanoseconds: 0n,
+    trustDescriptionHash: descHash,
+  });
+  expect(view.getBigUint64(trustBase + host.BOOT_TRUST_OFFSETS.file_check, true) === BigInt(host.FileCheck.Root_Service_At_Load), "tampered boot image falls back to FileCheck.Root_Service_At_Load");
+  expect(view.getBigUint64(trustBase + host.BOOT_TRUST_OFFSETS.verifier, true) === BigInt(host.Verifier.None), "tampered boot image leaves Verifier.None");
+}
+
 if (failures.length) {
   for (const failure of failures) console.log("failed: " + failure);
   process.exit(1);

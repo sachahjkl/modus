@@ -1223,7 +1223,7 @@ iommu_start :: proc "contextless" (boot: ^info.Boot_Info) {
 			register_bases[index] = ivrs.units[index].register_base
 		}
 	case:
-		log("kernel: iommu: disabled (no DMAR/IVRS ACPI table)")
+		boot_log_row(.Isolation, .Off, "iommu", "no DMAR/IVRS ACPI table")
 		return
 	}
 	configuration_table, configuration_table_size := acpi_table(boot.acpi_root, "MCFG")
@@ -1410,35 +1410,35 @@ iommu_start :: proc "contextless" (boot: ^info.Boot_Info) {
 		standing_count += item.used ? 1 : 0
 	}
 	iommu_in_use = true
-	log("kernel: IOMMU: translation on, ", u64(iommu_unit_count), " units, ", u64(walk.bus_count), " buses, ", standing_count, " devices with a reserved memory range: a device reaches only the memory that its service declared")
+	boot_log_row(.Isolation, .Ok, "iommu", iommu_vendor == .Intel ? string("VT-d") : string("AMD-Vi"), ", ", u64(iommu_unit_count), " units, ", u64(walk.bus_count), " buses, ", standing_count, " reserved")
 	per_microsecond := cycle_frequency / 1_000_000
 	round_trip_nanoseconds := per_microsecond == 0 ? 0 : round_trip_cycles * 1000 / per_microsecond
-	log("kernel: IOMMU: measure: one round trip of the queue of invalidations (the global invalidation of the first unit at the start), which a holder of the frame lock waits for at each invalidation: ", round_trip_cycles, " cycles, ", round_trip_nanoseconds, " ns")
+	boot_log_row(.Isolation, .Ok, "iommu-inv", round_trip_cycles, " cycles (", round_trip_nanoseconds, " ns)")
 	switch iommu_vendor {
 	case .Intel:
 		if !iommu_dmar.interrupt_remapping {
-			log("kernel: IOMMU: no interrupt remapping: the DMA remapping table does not allow it; a device can send any interrupt")
+			boot_log_row(.Isolation, .Off, "irq-remap", "DMAR does not allow it")
 			return
 		}
 		if !remapping {
-			log("kernel: IOMMU: no interrupt remapping: a unit does not offer it; a device can send any interrupt")
+			boot_log_row(.Isolation, .Off, "irq-remap", "unit does not offer it")
 			return
 		}
 		if !remapping_started {
-			log("kernel: IOMMU: no interrupt remapping: a unit did not take its interrupt table or did not turn remapping on; a device can send any interrupt")
+			boot_log_row(.Isolation, .Warn, "irq-remap", "unit did not turn remapping on")
 			return
 		}
 		iommu_interrupt_remapping = true
-		log("kernel: IOMMU: interrupt remapping on: a device sends only the message interrupts that its service was given")
+		boot_log_row(.Isolation, .Ok, "irq-remap", "on")
 	case .Amd:
 		// The entry of each device in the device table refuses each message
 		// from the moment the unit is on: remapping started with translation.
 		if !remapping {
-			log("kernel: IOMMU: no interrupt remapping: the I/O virtualization table names no IOAPIC; a device can send any interrupt")
+			boot_log_row(.Isolation, .Off, "irq-remap", "IVRS names no IOAPIC")
 			return
 		}
 		iommu_interrupt_remapping = true
-		log("kernel: IOMMU: interrupt remapping on: a device sends only the message interrupts that its service was given")
+		boot_log_row(.Isolation, .Ok, "irq-remap", "on")
 	}
 }
 

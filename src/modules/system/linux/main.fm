@@ -85,6 +85,7 @@ OUTPUT_BYTES_AT_ONCE :: 512
 
 machine: guest_os.Linux_Machine
 smp_runtime: Guest_Smp_Runtime
+vt_bridge: Linux_Vt_Bridge
 console: guest_os.Console_Line // The lines of hvc0, the shell: the window shows them.
 kernel_log: guest_os.Console_Line // The lines of the serial port, the log of the kernel: the log of the system takes them.
 guest_memory_pages: u64
@@ -178,7 +179,7 @@ input_forward :: proc "contextless" () {
 // answer is the line of the shell that it writes.
 window_resize :: proc "contextless" (columns, rows: int) {
 	wraps := guest_os.console_line_set_columns(&console, min(columns, guest_os.CONSOLE_LINE_BYTES))
-	sized := guest_os.linux_machine_console_resize(&machine, columns, rows)
+	sized := vt_bridge_resize(&vt_bridge, &machine, columns, rows)
 	system.log_fact(.Info, Window_Resized{columns = u64(columns), rows = u64(rows), taken = wraps && sized ? 1 : 0})
 }
 
@@ -211,6 +212,7 @@ console_drain :: proc "contextless" () {
 			started = true
 			terminal.status(&output, "", 0, 0)
 		}
+		vt_bridge_feed(&vt_bridge, buffer[:count])
 		for value in buffer[:count] {
 			switch guest_os.console_line_put(&console, value) {
 			case .None:
@@ -388,6 +390,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	guest_memory := guest_os.Guest_Memory{ram}
 	guest_os.linux_machine_start(&machine, guest_memory, nil, nil)
 	machine.waits_for_input = true
+	_ = vt_bridge_init(&vt_bridge, guest_os.VIRTIO_CONSOLE_DEFAULT_COLUMNS, guest_os.VIRTIO_CONSOLE_DEFAULT_ROWS)
 	places := guest_os.linux_machine_places()
 	registers, boot_refusal := guest_os.linux_boot_prepare(guest_memory, kernel, parsed, places[:], nil, archive, staging)
 	if boot_refusal != .None {

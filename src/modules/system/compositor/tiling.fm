@@ -1,0 +1,954 @@
+// Pure-data i3-style tiling layout engine (src/md/features/tiling_window_manager.md):
+// nine workspaces, BSP binary split tree with horizontal/vertical splits and
+// clamped split ratios, Tabbed, Stacked, and Floating modes, per-window floating
+// override, fullscreen toggle, directional focus, directional swap, and split resize.
+#module compositor
+
+TILING_WORKSPACE_COUNT :: 9
+TILING_MAX_WINDOWS :: 128
+// A binary tree with N leaves has at most 2*N - 1 nodes; 256 nodes hold up to
+// 128 tiled windows across all nine workspaces combined.
+TILING_MAX_NODES :: 256
+
+TILING_NO_NODE :: -1
+TILING_NO_WINDOW :: -1
+
+TILING_DEFAULT_RATIO :: f32(0.5)
+TILING_MIN_RATIO :: f32(0.15)
+TILING_MAX_RATIO :: f32(0.85)
+TILING_RATIO_STEP :: f32(0.05)
+
+TILING_GAP_INNER :: 6
+TILING_GAP_OUTER :: 6
+TILING_BORDER_WIDTH :: 2
+TILING_TAB_HEIGHT :: 22
+
+Tiling_Mode :: enum u8 {
+	Floating = 0, // Existing floating window behavior.
+	Tiling   = 1, // BSP binary split tree.
+	Tabbed   = 2, // Full work-area with horizontal tab strip at top.
+	Stacked  = 3, // Full work-area with stacked headers at top.
+}
+
+Split_Direction :: enum u8 {
+	Horizontal = 0, // Children side by side (left / right).
+	Vertical   = 1, // Children stacked (top / bottom).
+}
+
+Tiling_Direction :: enum u8 {
+	Left  = 0,
+	Right = 1,
+	Up    = 2,
+	Down  = 3,
+}
+
+Tiling_Node_Kind :: enum u8 {
+	Free  = 0,
+	Leaf  = 1,
+	Split = 2,
+}
+
+Tiling_Rect :: struct {
+	x, y, width, height: int,
+}
+
+Tiling_Node :: struct {
+	kind:      Tiling_Node_Kind,
+	parent:    int,
+	left:      int,
+	right:     int,
+	window:    int,
+	direction: Split_Direction,
+	ratio:     f32,
+}
+
+Tiling_Workspace :: struct {
+	mode:              Tiling_Mode,
+	next_split:        Split_Direction,
+	root:              int,
+	focused_window:    int,
+	fullscreen_window: int,
+}
+
+Tiling_Placement :: struct {
+	window:  int,
+	rect:    Tiling_Rect,
+	visible: bool,
+	focused: bool,
+}
+
+Tiling_Manager :: struct {
+	workspaces:       [TILING_WORKSPACE_COUNT]Tiling_Workspace,
+	active_workspace: int,
+	nodes:            [TILING_MAX_NODES]Tiling_Node,
+	floating:         [TILING_MAX_WINDOWS]bool,
+	window_workspace: [TILING_MAX_WINDOWS]int,
+	window_present:   [TILING_MAX_WINDOWS]bool,
+}
+
+// tiling_init initializes the manager with workspace 1 in Tiling (Horizontal)
+// mode, workspaces 2..9 in Floating mode, and an empty node pool.
+tiling_init :: proc "contextless" (m: ^Tiling_Manager) {
+	m^ = {}
+	for i in 0 ..< TILING_WORKSPACE_COUNT {
+		m.workspaces[i] = {
+			mode              = i == 0 ? .Tiling : .Floating,
+			next_split        = .Horizontal,
+			root              = TILING_NO_NODE,
+			focused_window    = TILING_NO_WINDOW,
+			fullscreen_window = TILING_NO_WINDOW,
+		}
+	}
+	for i in 0 ..< TILING_MAX_NODES {
+		m.nodes[i] = {
+			kind   = .Free,
+			parent = TILING_NO_NODE,
+			left   = TILING_NO_NODE,
+			right  = TILING_NO_NODE,
+			window = TILING_NO_WINDOW,
+			ratio  = TILING_DEFAULT_RATIO,
+		}
+	}
+}
+
+tiling_valid_workspace :: proc "contextless" (ws: int) -> bool {
+	return ws >= 0 && ws < TILING_WORKSPACE_COUNT
+}
+
+tiling_valid_window :: proc "contextless" (window: int) -> bool {
+	return window >= 0 && window < TILING_MAX_WINDOWS
+}
+
+@(private = "file")
+tiling_node_alloc :: proc "contextless" (m: ^Tiling_Manager) -> int {
+	for i in 0 ..< TILING_MAX_NODES {
+		if m.nodes[i].kind == .Free {
+			m.nodes[i] = {
+				kind      = .Leaf,
+				parent    = TILING_NO_NODE,
+				left      = TILING_NO_NODE,
+				right     = TILING_NO_NODE,
+				window    = TILING_NO_WINDOW,
+				direction = .Horizontal,
+				ratio     = TILING_DEFAULT_RATIO,
+			}
+			return i
+		}
+	}
+	return TILING_NO_NODE
+}
+
+@(private = "file")
+tiling_node_free :: proc "contextless" (m: ^Tiling_Manager, idx: int) {
+	if idx < 0 || idx >= TILING_MAX_NODES {
+		return
+	}
+	m.nodes[idx] = {
+		kind   = .Free,
+		parent = TILING_NO_NODE,
+		left   = TILING_NO_NODE,
+		right  = TILING_NO_NODE,
+		window = TILING_NO_WINDOW,
+		ratio  = TILING_DEFAULT_RATIO,
+	}
+}
+
+// tiling_find_leaf returns the node index of the leaf holding window, or TILING_NO_NODE.
+tiling_find_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int) -> int {
+	if !tiling_valid_workspace(ws) || !tiling_valid_window(window) {
+		return TILING_NO_NODE
+	}
+	root := m.workspaces[ws].root
+	if root == TILING_NO_NODE {
+		return TILING_NO_NODE
+	}
+	stack: [TILING_MAX_NODES]int
+	sp := 0
+	stack[sp] = root
+	sp += 1
+	for sp > 0 {
+		sp -= 1
+		idx := stack[sp]
+		if idx < 0 || idx >= TILING_MAX_NODES {
+			continue
+		}
+		node := &m.nodes[idx]
+		if node.kind == .Leaf {
+			if node.window == window {
+				return idx
+			}
+		} else if node.kind == .Split {
+			if node.right != TILING_NO_NODE && sp < TILING_MAX_NODES {
+				stack[sp] = node.right
+				sp += 1
+			}
+			if node.left != TILING_NO_NODE && sp < TILING_MAX_NODES {
+				stack[sp] = node.left
+				sp += 1
+			}
+		}
+	}
+	return TILING_NO_NODE
+}
+
+// tiling_first_leaf returns the leftmost leaf node in workspace ws, or TILING_NO_NODE.
+@(private = "file")
+tiling_first_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int) -> int {
+	if !tiling_valid_workspace(ws) {
+		return TILING_NO_NODE
+	}
+	idx := m.workspaces[ws].root
+	for idx != TILING_NO_NODE && m.nodes[idx].kind == .Split {
+		idx = m.nodes[idx].left
+	}
+	return idx
+}
+
+// tiling_collect_leaves writes all tiled window indices in workspace ws in left-to-right tree order.
+tiling_collect_leaves :: proc "contextless" (m: ^Tiling_Manager, ws: int, out: []int) -> int {
+	if !tiling_valid_workspace(ws) || len(out) == 0 {
+		return 0
+	}
+	root := m.workspaces[ws].root
+	if root == TILING_NO_NODE {
+		return 0
+	}
+	stack: [TILING_MAX_NODES]int
+	sp := 0
+	stack[sp] = root
+	sp += 1
+	count := 0
+	for sp > 0 && count < len(out) {
+		sp -= 1
+		idx := stack[sp]
+		if idx < 0 || idx >= TILING_MAX_NODES {
+			continue
+		}
+		node := &m.nodes[idx]
+		if node.kind == .Leaf {
+			out[count] = node.window
+			count += 1
+		} else if node.kind == .Split {
+			if node.right != TILING_NO_NODE && sp < TILING_MAX_NODES {
+				stack[sp] = node.right
+				sp += 1
+			}
+			if node.left != TILING_NO_NODE && sp < TILING_MAX_NODES {
+				stack[sp] = node.left
+				sp += 1
+			}
+		}
+	}
+	return count
+}
+
+// tiling_tree_insert_leaf inserts window into workspace ws's BSP tree.
+@(private = "file")
+tiling_tree_insert_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int) -> bool {
+	if !tiling_valid_workspace(ws) || !tiling_valid_window(window) {
+		return false
+	}
+	if tiling_find_leaf(m, ws, window) != TILING_NO_NODE {
+		return true
+	}
+	w := &m.workspaces[ws]
+	if w.root == TILING_NO_NODE {
+		leaf := tiling_node_alloc(m)
+		if leaf == TILING_NO_NODE {
+			return false
+		}
+		m.nodes[leaf].kind = .Leaf
+		m.nodes[leaf].window = window
+		m.nodes[leaf].parent = TILING_NO_NODE
+		w.root = leaf
+		w.focused_window = window
+		return true
+	}
+	target := TILING_NO_NODE
+	if w.focused_window != TILING_NO_WINDOW {
+		target = tiling_find_leaf(m, ws, w.focused_window)
+	}
+	if target == TILING_NO_NODE {
+		target = tiling_first_leaf(m, ws)
+	}
+	if target == TILING_NO_NODE {
+		return false
+	}
+	split_idx := tiling_node_alloc(m)
+	if split_idx == TILING_NO_NODE {
+		return false
+	}
+	new_leaf := tiling_node_alloc(m)
+	if new_leaf == TILING_NO_NODE {
+		tiling_node_free(m, split_idx)
+		return false
+	}
+	old_parent := m.nodes[target].parent
+	m.nodes[split_idx] = {
+		kind      = .Split,
+		parent    = old_parent,
+		left      = target,
+		right     = new_leaf,
+		window    = TILING_NO_WINDOW,
+		direction = w.next_split,
+		ratio     = TILING_DEFAULT_RATIO,
+	}
+	m.nodes[new_leaf] = {
+		kind   = .Leaf,
+		parent = split_idx,
+		left   = TILING_NO_NODE,
+		right  = TILING_NO_NODE,
+		window = window,
+		ratio  = TILING_DEFAULT_RATIO,
+	}
+	m.nodes[target].parent = split_idx
+	if old_parent == TILING_NO_NODE {
+		w.root = split_idx
+	} else if m.nodes[old_parent].left == target {
+		m.nodes[old_parent].left = split_idx
+	} else {
+		m.nodes[old_parent].right = split_idx
+	}
+	w.focused_window = window
+	return true
+}
+
+// tiling_tree_remove_leaf detaches window from workspace ws's BSP tree.
+@(private = "file")
+tiling_tree_remove_leaf :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int) -> bool {
+	if !tiling_valid_workspace(ws) || !tiling_valid_window(window) {
+		return false
+	}
+	leaf := tiling_find_leaf(m, ws, window)
+	if leaf == TILING_NO_NODE {
+		return false
+	}
+	w := &m.workspaces[ws]
+	parent := m.nodes[leaf].parent
+	if parent == TILING_NO_NODE {
+		w.root = TILING_NO_NODE
+		tiling_node_free(m, leaf)
+	} else {
+		grand := m.nodes[parent].parent
+		sibling := m.nodes[parent].left == leaf ? m.nodes[parent].right : m.nodes[parent].left
+		if sibling != TILING_NO_NODE {
+			m.nodes[sibling].parent = grand
+		}
+		if grand == TILING_NO_NODE {
+			w.root = sibling
+		} else if m.nodes[grand].left == parent {
+			m.nodes[grand].left = sibling
+		} else {
+			m.nodes[grand].right = sibling
+		}
+		tiling_node_free(m, leaf)
+		tiling_node_free(m, parent)
+	}
+	if w.focused_window == window {
+		first := tiling_first_leaf(m, ws)
+		w.focused_window = first != TILING_NO_NODE ? m.nodes[first].window : TILING_NO_WINDOW
+	}
+	return true
+}
+
+// tiling_insert tracks window on workspace ws and inserts it into the BSP tree unless floating.
+tiling_insert :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int) -> bool {
+	if !tiling_valid_workspace(ws) || !tiling_valid_window(window) {
+		return false
+	}
+	if m.window_present[window] {
+		old_ws := m.window_workspace[window]
+		if old_ws == ws {
+			if !m.floating[window] && tiling_find_leaf(m, ws, window) == TILING_NO_NODE {
+				return tiling_tree_insert_leaf(m, ws, window)
+			}
+			return true
+		}
+		return tiling_move_window_to_workspace(m, window, ws)
+	}
+	m.window_present[window] = true
+	m.window_workspace[window] = ws
+	if !m.floating[window] {
+		if !tiling_tree_insert_leaf(m, ws, window) {
+			m.floating[window] = true
+		}
+	}
+	return true
+}
+
+// tiling_remove removes window from the manager and from its workspace's BSP tree.
+tiling_remove :: proc "contextless" (m: ^Tiling_Manager, window: int) {
+	if !tiling_valid_window(window) || !m.window_present[window] {
+		return
+	}
+	ws := m.window_workspace[window]
+	if tiling_valid_workspace(ws) {
+		if m.workspaces[ws].fullscreen_window == window {
+			m.workspaces[ws].fullscreen_window = TILING_NO_WINDOW
+		}
+		_ = tiling_tree_remove_leaf(m, ws, window)
+	}
+	m.window_present[window] = false
+	m.floating[window] = false
+	m.window_workspace[window] = 0
+}
+
+// tiling_switch_workspace switches the active workspace (0..8).
+tiling_switch_workspace :: proc "contextless" (m: ^Tiling_Manager, ws: int) -> bool {
+	if !tiling_valid_workspace(ws) {
+		return false
+	}
+	m.active_workspace = ws
+	return true
+}
+
+// tiling_move_window_to_workspace moves a tracked window to target_ws while preserving its floating state.
+tiling_move_window_to_workspace :: proc "contextless" (m: ^Tiling_Manager, window: int, target_ws: int) -> bool {
+	if !tiling_valid_window(window) || !tiling_valid_workspace(target_ws) || !m.window_present[window] {
+		return false
+	}
+	old_ws := m.window_workspace[window]
+	if old_ws == target_ws {
+		return true
+	}
+	was_floating := m.floating[window]
+	if tiling_valid_workspace(old_ws) {
+		if m.workspaces[old_ws].fullscreen_window == window {
+			m.workspaces[old_ws].fullscreen_window = TILING_NO_WINDOW
+		}
+		_ = tiling_tree_remove_leaf(m, old_ws, window)
+	}
+	m.window_workspace[window] = target_ws
+	if !was_floating {
+		_ = tiling_tree_insert_leaf(m, target_ws, window)
+	}
+	return true
+}
+
+// tiling_focus_window records window as the focused tiled window on its workspace.
+tiling_focus_window :: proc "contextless" (m: ^Tiling_Manager, window: int) {
+	if !tiling_valid_window(window) || !m.window_present[window] || m.floating[window] {
+		return
+	}
+	ws := m.window_workspace[window]
+	if tiling_valid_workspace(ws) && tiling_find_leaf(m, ws, window) != TILING_NO_NODE {
+		m.workspaces[ws].focused_window = window
+	}
+}
+
+// tiling_toggle_floating toggles per-window floating override on window (Mod+Shift+Space).
+tiling_toggle_floating :: proc "contextless" (m: ^Tiling_Manager, window: int) -> bool {
+	if !tiling_valid_window(window) || !m.window_present[window] {
+		return false
+	}
+	ws := m.window_workspace[window]
+	if !tiling_valid_workspace(ws) {
+		return false
+	}
+	if m.floating[window] {
+		m.floating[window] = false
+		return tiling_tree_insert_leaf(m, ws, window)
+	}
+	_ = tiling_tree_remove_leaf(m, ws, window)
+	m.floating[window] = true
+	return true
+}
+
+// tiling_toggle_fullscreen toggles fullscreen on window in workspace ws (Mod+f).
+tiling_toggle_fullscreen :: proc "contextless" (m: ^Tiling_Manager, ws: int, window: int) -> bool {
+	if !tiling_valid_workspace(ws) || !tiling_valid_window(window) || !m.window_present[window] {
+		return false
+	}
+	w := &m.workspaces[ws]
+	if w.fullscreen_window == window {
+		w.fullscreen_window = TILING_NO_WINDOW
+	} else {
+		w.fullscreen_window = window
+	}
+	return true
+}
+
+// tiling_set_next_split sets the split direction for the next inserted window (Mod+h / Mod+v).
+tiling_set_next_split :: proc "contextless" (m: ^Tiling_Manager, ws: int, dir: Split_Direction) {
+	if !tiling_valid_workspace(ws) {
+		return
+	}
+	m.workspaces[ws].next_split = dir
+}
+
+// tiling_toggle_split toggles next_split and flips the focused tile's parent split direction (Mod+e).
+tiling_toggle_split :: proc "contextless" (m: ^Tiling_Manager, ws: int) {
+	if !tiling_valid_workspace(ws) {
+		return
+	}
+	w := &m.workspaces[ws]
+	w.next_split = w.next_split == .Horizontal ? .Vertical : .Horizontal
+	if w.focused_window != TILING_NO_WINDOW {
+		leaf := tiling_find_leaf(m, ws, w.focused_window)
+		if leaf != TILING_NO_NODE {
+			parent := m.nodes[leaf].parent
+			if parent != TILING_NO_NODE && m.nodes[parent].kind == .Split {
+				m.nodes[parent].direction = m.nodes[parent].direction == .Horizontal ? .Vertical : .Horizontal
+			}
+		}
+	}
+}
+
+// tiling_set_mode sets the layout mode of workspace ws (Mod+w / Mod+s).
+tiling_set_mode :: proc "contextless" (m: ^Tiling_Manager, ws: int, mode: Tiling_Mode) {
+	if !tiling_valid_workspace(ws) {
+		return
+	}
+	m.workspaces[ws].mode = mode
+}
+
+// tiling_toggle_mode toggles workspace ws between Floating and Tiling (Mod+t).
+tiling_toggle_mode :: proc "contextless" (m: ^Tiling_Manager, ws: int) {
+	if !tiling_valid_workspace(ws) {
+		return
+	}
+	w := &m.workspaces[ws]
+	w.mode = w.mode == .Floating ? .Tiling : .Floating
+}
+
+// tiling_cycle_mode cycles Floating -> Tiling -> Tabbed -> Stacked -> Floating.
+tiling_cycle_mode :: proc "contextless" (m: ^Tiling_Manager, ws: int) {
+	if !tiling_valid_workspace(ws) {
+		return
+	}
+	w := &m.workspaces[ws]
+	switch w.mode {
+	case .Floating:
+		w.mode = .Tiling
+	case .Tiling:
+		w.mode = .Tabbed
+	case .Tabbed:
+		w.mode = .Stacked
+	case .Stacked:
+		w.mode = .Floating
+	}
+}
+
+// tiling_mode_badge returns the short bar label for a workspace mode and split direction.
+tiling_mode_badge :: proc "contextless" (mode: Tiling_Mode, next_split: Split_Direction) -> string {
+	switch mode {
+	case .Floating:
+		return "FLT"
+	case .Tiling:
+		return next_split == .Horizontal ? "H" : "V"
+	case .Tabbed:
+		return "TAB"
+	case .Stacked:
+		return "STK"
+	}
+	return "FLT"
+}
+
+// tiling_workspace_occupied reports whether any tracked window belongs to workspace ws.
+tiling_workspace_occupied :: proc "contextless" (m: ^Tiling_Manager, ws: int) -> bool {
+	if !tiling_valid_workspace(ws) {
+		return false
+	}
+	for i in 0 ..< TILING_MAX_WINDOWS {
+		if m.window_present[i] && m.window_workspace[i] == ws {
+			return true
+		}
+	}
+	return false
+}
+
+// tiling_workspace_window_count returns the number of tracked windows on workspace ws.
+tiling_workspace_window_count :: proc "contextless" (m: ^Tiling_Manager, ws: int) -> int {
+	if !tiling_valid_workspace(ws) {
+		return 0
+	}
+	count := 0
+	for i in 0 ..< TILING_MAX_WINDOWS {
+		if m.window_present[i] && m.window_workspace[i] == ws {
+			count += 1
+		}
+	}
+	return count
+}
+
+// tiling_is_window_tiled reports whether window is currently laid out by tiling on its workspace.
+tiling_is_window_tiled :: proc "contextless" (m: ^Tiling_Manager, window: int) -> bool {
+	if !tiling_valid_window(window) || !m.window_present[window] || m.floating[window] {
+		return false
+	}
+	ws := m.window_workspace[window]
+	if !tiling_valid_workspace(ws) {
+		return false
+	}
+	return m.workspaces[ws].mode != .Floating
+}
+
+// tiling_compute_bsp_rects recursively computes BSP tile rectangles for node_idx.
+@(private = "file")
+tiling_compute_bsp_rects :: proc "contextless" (
+	m: ^Tiling_Manager,
+	node_idx: int,
+	rect: Tiling_Rect,
+	focused_window: int,
+	out: []Tiling_Placement,
+	count: ^int,
+) {
+	if node_idx == TILING_NO_NODE || node_idx < 0 || node_idx >= TILING_MAX_NODES || count^ >= len(out) {
+		return
+	}
+	node := &m.nodes[node_idx]
+	if node.kind == .Leaf {
+		out[count^] = {
+			window  = node.window,
+			rect    = rect,
+			visible = true,
+			focused = node.window == focused_window,
+		}
+		count^ += 1
+		return
+	}
+	if node.kind != .Split {
+		return
+	}
+	ratio := clamp(node.ratio, TILING_MIN_RATIO, TILING_MAX_RATIO)
+	if node.direction == .Horizontal {
+		avail := max(2, rect.width - TILING_GAP_INNER)
+		left_w := clamp(int(f32(avail) * ratio), 1, avail - 1)
+		right_w := max(1, avail - left_w)
+		left_rect := Tiling_Rect{rect.x, rect.y, left_w, rect.height}
+		right_rect := Tiling_Rect{rect.x + left_w + TILING_GAP_INNER, rect.y, right_w, rect.height}
+		tiling_compute_bsp_rects(m, node.left, left_rect, focused_window, out, count)
+		tiling_compute_bsp_rects(m, node.right, right_rect, focused_window, out, count)
+	} else {
+		avail := max(2, rect.height - TILING_GAP_INNER)
+		top_h := clamp(int(f32(avail) * ratio), 1, avail - 1)
+		bot_h := max(1, avail - top_h)
+		top_rect := Tiling_Rect{rect.x, rect.y, rect.width, top_h}
+		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + TILING_GAP_INNER, rect.width, bot_h}
+		tiling_compute_bsp_rects(m, node.left, top_rect, focused_window, out, count)
+		tiling_compute_bsp_rects(m, node.right, bot_rect, focused_window, out, count)
+	}
+}
+
+// tiling_compute_layout computes target outer rectangles and visibility for tiled
+// (and fullscreen) windows on workspace ws inside work_area.
+tiling_compute_layout :: proc "contextless" (
+	m: ^Tiling_Manager,
+	ws: int,
+	work_area: Tiling_Rect,
+	out: []Tiling_Placement,
+) -> int {
+	if !tiling_valid_workspace(ws) || len(out) == 0 || work_area.width <= 0 || work_area.height <= 0 {
+		return 0
+	}
+	w := &m.workspaces[ws]
+	// Fullscreen overrides all layout modes for that window.
+	if w.fullscreen_window != TILING_NO_WINDOW && tiling_valid_window(w.fullscreen_window) && m.window_present[w.fullscreen_window] && m.window_workspace[w.fullscreen_window] == ws {
+		leaves: [TILING_MAX_WINDOWS]int
+		leaf_count := tiling_collect_leaves(m, ws, leaves[:])
+		count := 0
+		fs_emitted := false
+		for i in 0 ..< leaf_count {
+			if count >= len(out) {
+				break
+			}
+			win := leaves[i]
+			is_fs := win == w.fullscreen_window
+			if is_fs {
+				fs_emitted = true
+			}
+			out[count] = {
+				window  = win,
+				rect    = work_area,
+				visible = is_fs,
+				focused = is_fs,
+			}
+			count += 1
+		}
+		if !fs_emitted && count < len(out) {
+			// Fullscreen window is floating.
+			out[count] = {
+				window  = w.fullscreen_window,
+				rect    = work_area,
+				visible = true,
+				focused = true,
+			}
+			count += 1
+		}
+		return count
+	}
+	if w.mode == .Floating || w.root == TILING_NO_NODE {
+		return 0
+	}
+	inner := Tiling_Rect{
+		x      = work_area.x + TILING_GAP_OUTER,
+		y      = work_area.y + TILING_GAP_OUTER,
+		width  = max(1, work_area.width - 2 * TILING_GAP_OUTER),
+		height = max(1, work_area.height - 2 * TILING_GAP_OUTER),
+	}
+	switch w.mode {
+	case .Floating:
+		return 0
+	case .Tiling:
+		count := 0
+		tiling_compute_bsp_rects(m, w.root, inner, w.focused_window, out, &count)
+		return count
+	case .Tabbed:
+		leaves: [TILING_MAX_WINDOWS]int
+		leaf_count := tiling_collect_leaves(m, ws, leaves[:])
+		if leaf_count == 0 {
+			return 0
+		}
+		active := w.focused_window
+		active_found := false
+		for i in 0 ..< leaf_count {
+			if leaves[i] == active {
+				active_found = true
+				break
+			}
+		}
+		if !active_found {
+			active = leaves[0]
+		}
+		strip_h := min(TILING_TAB_HEIGHT, max(0, inner.height - 1))
+		content := Tiling_Rect{
+			x      = inner.x,
+			y      = inner.y + strip_h,
+			width  = inner.width,
+			height = max(1, inner.height - strip_h),
+		}
+		count := min(leaf_count, len(out))
+		for i in 0 ..< count {
+			win := leaves[i]
+			out[i] = {
+				window  = win,
+				rect    = content,
+				visible = win == active,
+				focused = win == active,
+			}
+		}
+		return count
+	case .Stacked:
+		leaves: [TILING_MAX_WINDOWS]int
+		leaf_count := tiling_collect_leaves(m, ws, leaves[:])
+		if leaf_count == 0 {
+			return 0
+		}
+		active := w.focused_window
+		active_found := false
+		for i in 0 ..< leaf_count {
+			if leaves[i] == active {
+				active_found = true
+				break
+			}
+		}
+		if !active_found {
+			active = leaves[0]
+		}
+		header_h := min(leaf_count * TILING_TAB_HEIGHT, max(0, inner.height - 1))
+		content := Tiling_Rect{
+			x      = inner.x,
+			y      = inner.y + header_h,
+			width  = inner.width,
+			height = max(1, inner.height - header_h),
+		}
+		count := min(leaf_count, len(out))
+		for i in 0 ..< count {
+			win := leaves[i]
+			out[i] = {
+				window  = win,
+				rect    = content,
+				visible = win == active,
+				focused = win == active,
+			}
+		}
+		return count
+	}
+	return 0
+}
+
+// tiling_find_neighbor finds the neighbor tiled window in direction dir from focused_window.
+tiling_find_neighbor :: proc "contextless" (
+	m: ^Tiling_Manager,
+	ws: int,
+	dir: Tiling_Direction,
+	work_area: Tiling_Rect,
+) -> (neighbor: int, ok: bool) {
+	if !tiling_valid_workspace(ws) {
+		return TILING_NO_WINDOW, false
+	}
+	w := &m.workspaces[ws]
+	if w.root == TILING_NO_NODE || w.mode == .Floating {
+		return TILING_NO_WINDOW, false
+	}
+	if w.mode == .Tabbed || w.mode == .Stacked {
+		leaves: [TILING_MAX_WINDOWS]int
+		leaf_count := tiling_collect_leaves(m, ws, leaves[:])
+		if leaf_count <= 1 {
+			return TILING_NO_WINDOW, false
+		}
+		cur := 0
+		for i in 0 ..< leaf_count {
+			if leaves[i] == w.focused_window {
+				cur = i
+				break
+			}
+		}
+		step := (dir == .Right || dir == .Down) ? 1 : -1
+		next := cur + step
+		if next < 0 || next >= leaf_count {
+			return TILING_NO_WINDOW, false
+		}
+		return leaves[next], true
+	}
+	placements: [TILING_MAX_WINDOWS]Tiling_Placement
+	count := tiling_compute_layout(m, ws, work_area, placements[:])
+	if count <= 1 {
+		return TILING_NO_WINDOW, false
+	}
+	cur_idx := -1
+	for i in 0 ..< count {
+		if placements[i].window == w.focused_window {
+			cur_idx = i
+			break
+		}
+	}
+	if cur_idx < 0 {
+		return placements[0].window, true
+	}
+	cur := placements[cur_idx].rect
+	cx := cur.x + cur.width / 2
+	cy := cur.y + cur.height / 2
+	best_window := TILING_NO_WINDOW
+	best_score := max(int)
+	for i in 0 ..< count {
+		if i == cur_idx {
+			continue
+		}
+		r := placements[i].rect
+		ox := r.x + r.width / 2
+		oy := r.y + r.height / 2
+		dx := ox - cx
+		dy := oy - cy
+		valid := false
+		primary := 0
+		secondary := 0
+		overlap := false
+		switch dir {
+		case .Left:
+			valid = dx < 0
+			primary = -dx
+			secondary = abs(dy)
+			overlap = r.y < cur.y + cur.height && cur.y < r.y + r.height
+		case .Right:
+			valid = dx > 0
+			primary = dx
+			secondary = abs(dy)
+			overlap = r.y < cur.y + cur.height && cur.y < r.y + r.height
+		case .Up:
+			valid = dy < 0
+			primary = -dy
+			secondary = abs(dx)
+			overlap = r.x < cur.x + cur.width && cur.x < r.x + r.width
+		case .Down:
+			valid = dy > 0
+			primary = dy
+			secondary = abs(dx)
+			overlap = r.x < cur.x + cur.width && cur.x < r.x + r.width
+		}
+		if !valid {
+			continue
+		}
+		// Prefer neighbors that overlap along the orthogonal axis.
+		penalty := overlap ? 0 : 1_000_000
+		score := penalty + primary + secondary * 2
+		if score < best_score {
+			best_score = score
+			best_window = placements[i].window
+		}
+	}
+	if best_window == TILING_NO_WINDOW {
+		return TILING_NO_WINDOW, false
+	}
+	return best_window, true
+}
+
+// tiling_focus_direction moves focus to the directional neighbor in workspace ws.
+tiling_focus_direction :: proc "contextless" (
+	m: ^Tiling_Manager,
+	ws: int,
+	dir: Tiling_Direction,
+	work_area: Tiling_Rect,
+) -> (target: int, ok: bool) {
+	neighbor, found := tiling_find_neighbor(m, ws, dir, work_area)
+	if !found {
+		return TILING_NO_WINDOW, false
+	}
+	m.workspaces[ws].focused_window = neighbor
+	return neighbor, true
+}
+
+// tiling_swap_direction swaps the focused window with its directional neighbor in the BSP tree.
+tiling_swap_direction :: proc "contextless" (
+	m: ^Tiling_Manager,
+	ws: int,
+	dir: Tiling_Direction,
+	work_area: Tiling_Rect,
+) -> bool {
+	if !tiling_valid_workspace(ws) {
+		return false
+	}
+	focused := m.workspaces[ws].focused_window
+	if focused == TILING_NO_WINDOW {
+		return false
+	}
+	neighbor, found := tiling_find_neighbor(m, ws, dir, work_area)
+	if !found || neighbor == focused {
+		return false
+	}
+	leaf_a := tiling_find_leaf(m, ws, focused)
+	leaf_b := tiling_find_leaf(m, ws, neighbor)
+	if leaf_a == TILING_NO_NODE || leaf_b == TILING_NO_NODE {
+		return false
+	}
+	m.nodes[leaf_a].window = neighbor
+	m.nodes[leaf_b].window = focused
+	// Focused window stays focused in its new slot.
+	m.workspaces[ws].focused_window = focused
+	return true
+}
+
+// tiling_resize_split adjusts the nearest ancestor split matching dir's axis by delta (clamped 0.15..0.85).
+tiling_resize_split :: proc "contextless" (
+	m: ^Tiling_Manager,
+	ws: int,
+	dir: Tiling_Direction,
+	delta: f32 = TILING_RATIO_STEP,
+) -> bool {
+	if !tiling_valid_workspace(ws) {
+		return false
+	}
+	w := &m.workspaces[ws]
+	if w.mode != .Tiling || w.focused_window == TILING_NO_WINDOW {
+		return false
+	}
+	leaf := tiling_find_leaf(m, ws, w.focused_window)
+	if leaf == TILING_NO_NODE {
+		return false
+	}
+	wanted_axis: Split_Direction = (dir == .Left || dir == .Right) ? .Horizontal : .Vertical
+	signed_delta := (dir == .Right || dir == .Down) ? delta : -delta
+	cur := m.nodes[leaf].parent
+	for cur != TILING_NO_NODE {
+		if m.nodes[cur].kind == .Split && m.nodes[cur].direction == wanted_axis {
+			next_ratio := clamp(m.nodes[cur].ratio + signed_delta, TILING_MIN_RATIO, TILING_MAX_RATIO)
+			if next_ratio == m.nodes[cur].ratio {
+				return false
+			}
+			m.nodes[cur].ratio = next_ratio
+			return true
+		}
+		cur = m.nodes[cur].parent
+	}
+	return false
+}

@@ -1,0 +1,422 @@
+#+build !freestanding
+#+build !modus
+#module storage_service
+
+#import "std:testing"
+#import "modus:contract/blake3"
+format :: #import "modus:contract/store"
+ws :: #import "modus:contract/storage_workspace"
+#import "modus:contract/tree_hash"
+
+// Static test fixtures so multi-megabyte pools never sit on the test stack.
+@(private = "file")
+test_ws_engine: Workspace_Engine
+
+@(private = "file")
+test_ws_work: Workspace_Snapshot_Work
+
+@(private = "file")
+MEM_STORE_OBJECT_CAPACITY :: 128
+
+@(private = "file")
+MEM_STORE_MAX_OBJECT_BYTES :: 16384
+
+@(private = "file")
+Mem_Object :: struct {
+	used:   bool,
+	hash:   blake3.Hash,
+	length: int,
+	data:   [MEM_STORE_MAX_OBJECT_BYTES]u8,
+}
+
+@(private = "file")
+Mem_Store :: struct {
+	objects: [MEM_STORE_OBJECT_CAPACITY]Mem_Object,
+	count:   int,
+	writes:  int,
+}
+
+@(private = "file")
+test_mem_store: Mem_Store
+
+@(private = "file")
+mem_store_reset :: proc(store: ^Mem_Store) {
+	for i in 0 ..< MEM_STORE_OBJECT_CAPACITY {
+		store.objects[i].used = false
+		store.objects[i].length = 0
+	}
+	store.count = 0
+	store.writes = 0
+}
+
+@(private = "file")
+mem_store_find :: proc "contextless" (store: ^Mem_Store, hash: blake3.Hash) -> int {
+	for i in 0 ..< MEM_STORE_OBJECT_CAPACITY {
+		if store.objects[i].used && store.objects[i].hash == hash {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+mem_has_object :: proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash) -> (exists: bool, ok: bool) {
+	store := (^Mem_Store)(backend.data)
+	return mem_store_find(store, hash) >= 0, true
+}
+
+@(private = "file")
+mem_read_object :: proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash, buffer: []u8) -> (length: int, found: bool, ok: bool) {
+	store := (^Mem_Store)(backend.data)
+	idx := mem_store_find(store, hash)
+	if idx < 0 {
+		return 0, false, true
+	}
+	obj := &store.objects[idx]
+	if obj.length > len(buffer) {
+		return obj.length, true, false
+	}
+	copy(buffer[:obj.length], obj.data[:obj.length])
+	return obj.length, true, true
+}
+
+@(private = "file")
+mem_write_object :: proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash, data: []u8) -> bool {
+	store := (^Mem_Store)(backend.data)
+	if len(data) > MEM_STORE_MAX_OBJECT_BYTES {
+		return false
+	}
+	if idx := mem_store_find(store, hash); idx >= 0 {
+		return true
+	}
+	for i in 0 ..< MEM_STORE_OBJECT_CAPACITY {
+		if !store.objects[i].used {
+			store.objects[i].used = true
+			store.objects[i].hash = hash
+			store.objects[i].length = len(data)
+			copy(store.objects[i].data[:len(data)], data)
+			store.count += 1
+			store.writes += 1
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+mem_backend_make :: proc(store: ^Mem_Store) -> Workspace_Snapshot_Backend {
+	return {
+		has_object   = mem_has_object,
+		read_object  = mem_read_object,
+		write_object = mem_write_object,
+		data         = store,
+	}
+}
+
+@(private = "file")
+test_owner :: proc(tag: u8) -> (owner: [format.NAME_CAPACITY]u8) {
+	owner[0] = 'p'
+	owner[1] = tag
+	return owner
+}
+
+@(test)
+test_workspace_lifecycle_and_owner_isolation :: proc(t: ^testing.T) {
+	workspace_engine_reset(&test_ws_engine)
+	owner_a := test_owner('A')
+	owner_b := test_owner('B')
+
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner_a, "editor") == .Ok)
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner_a, "editor") == .Workspace_Exists)
+	// Same workspace name under a different owner is isolated and allowed.
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner_b, "editor") == .Ok)
+
+	_, s1 := workspace_engine_write_file(&test_ws_engine, owner_a, "editor", "note.txt", transmute([]u8)string("from A"))
+	_, s2 := workspace_engine_write_file(&test_ws_engine, owner_b, "editor", "note.txt", transmute([]u8)string("from B"))
+	testing.expect(t, s1 == .Ok && s2 == .Ok)
+
+	buf: [64]u8
+	n_a, r_a := workspace_engine_read_file(&test_ws_engine, owner_a, "editor", "note.txt", buf[:])
+	testing.expect(t, r_a == .Ok && string(buf[:n_a]) == "from A")
+	n_b, r_b := workspace_engine_read_file(&test_ws_engine, owner_b, "editor", "note.txt", buf[:])
+	testing.expect(t, r_b == .Ok && string(buf[:n_b]) == "from B")
+
+	// Deleting owner_a's workspace must not affect owner_b, and deleting both
+	// returns every node and block to the free pools.
+	testing.expect(t, workspace_engine_delete(&test_ws_engine, owner_a, "editor") == .Ok)
+	testing.expect(t, workspace_engine_delete(&test_ws_engine, owner_a, "editor") == .Workspace_Absent)
+	n_b2, r_b2 := workspace_engine_read_file(&test_ws_engine, owner_b, "editor", "note.txt", buf[:])
+	testing.expect(t, r_b2 == .Ok && string(buf[:n_b2]) == "from B")
+
+	testing.expect(t, workspace_engine_delete(&test_ws_engine, owner_b, "editor") == .Ok)
+	testing.expect(t, test_ws_engine.free_node_count == WORKSPACE_NODE_CAPACITY)
+	testing.expect(t, test_ws_engine.free_block_count == WORKSPACE_BLOCK_CAPACITY)
+}
+
+@(test)
+test_workspace_path_rejection :: proc(t: ^testing.T) {
+	workspace_engine_reset(&test_ws_engine)
+	owner := test_owner('P')
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "work") == .Ok)
+
+	bad_paths := [?]string{
+		"",
+		"..",
+		".",
+		"/leading",
+		"trailing/",
+		"a//b",
+		"a/../b",
+		"a/./b",
+		"has\x00nul",
+		"has\nnewline",
+	}
+	for p in bad_paths {
+		_, ms := workspace_engine_mkdir(&test_ws_engine, owner, "work", p, false)
+		testing.expectf(t, ms == .Invalid_Path, "mkdir should reject %q, got %v", p, ms)
+		_, ws_st := workspace_engine_write_file(&test_ws_engine, owner, "work", p, transmute([]u8)string("x"))
+		testing.expectf(t, ws_st == .Invalid_Path, "write_file should reject %q, got %v", p, ws_st)
+	}
+}
+
+@(test)
+test_workspace_inplace_overwrites_zero_leaks :: proc(t: ^testing.T) {
+	workspace_engine_reset(&test_ws_engine)
+	mem_store_reset(&test_mem_store)
+	owner := test_owner('E')
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "code") == .Ok)
+	_, mk_st := workspace_engine_mkdir(&test_ws_engine, owner, "code", "src/app", true)
+	testing.expect(t, mk_st == .Ok)
+
+	// Prepare payloads of varying block counts: 0, 1, 3, and 2 blocks.
+	big: [3000]u8
+	for i in 0 ..< len(big) {
+		big[i] = u8((i * 31) & 0xFF)
+	}
+	small := "hello world"
+
+	prev_gen: u64 = 0
+	for iter in 0 ..< 50 {
+		payload: []u8
+		switch iter % 4 {
+		case 0:
+			payload = big[:3000] // 3 blocks
+		case 1:
+			payload = transmute([]u8)small // 1 block
+		case 2:
+			payload = nil // 0 blocks
+		case 3:
+			payload = big[:2048] // 2 blocks
+		}
+		gen, st := workspace_engine_write_file(&test_ws_engine, owner, "code", "src/app/main.fm", payload)
+		testing.expect(t, st == .Ok && gen > prev_gen)
+		prev_gen = gen
+	}
+
+	// Final iteration (iter = 49, 49 % 4 == 1) wrote `small` (1 block).
+	expected_blocks := WORKSPACE_BLOCK_CAPACITY - 1
+	testing.expectf(t, test_ws_engine.free_block_count == expected_blocks, "block leak: expected %d free, got %d", expected_blocks, test_ws_engine.free_block_count)
+	// Immutable store was never touched during 50 keystroke edits.
+	testing.expect(t, test_mem_store.writes == 0)
+
+	// Read back and verify stat + Buffer_Too_Small behavior.
+	tiny: [4]u8
+	req_size, small_st := workspace_engine_read_file(&test_ws_engine, owner, "code", "src/app/main.fm", tiny[:])
+	testing.expect(t, small_st == .Buffer_Too_Small && req_size == len(small))
+
+	out: [64]u8
+	read_n, read_st := workspace_engine_read_file(&test_ws_engine, owner, "code", "src/app/main.fm", out[:])
+	testing.expect(t, read_st == .Ok && string(out[:read_n]) == small)
+
+	st_info, st_ok := workspace_engine_stat(&test_ws_engine, owner, "code", "src/app/main.fm")
+	testing.expect(t, st_ok == .Ok && st_info.kind == i64(ws.Entry_Kind.File) && st_info.size == i64(len(small)) && st_info.entry_count == 0 && u64(st_info.generation) == prev_gen)
+}
+
+@(test)
+test_workspace_sorted_list_rename_and_remove :: proc(t: ^testing.T) {
+	workspace_engine_reset(&test_ws_engine)
+	owner := test_owner('R')
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "fm") == .Ok)
+
+	// Create entries out of alphabetical order.
+	_, s1 := workspace_engine_write_file(&test_ws_engine, owner, "fm", "zeta.txt", transmute([]u8)string("z"))
+	_, s2 := workspace_engine_mkdir(&test_ws_engine, owner, "fm", "alpha", false)
+	_, s3 := workspace_engine_write_file(&test_ws_engine, owner, "fm", "Beta.txt", transmute([]u8)string("B"))
+	_, s4 := workspace_engine_write_file(&test_ws_engine, owner, "fm", "alpha/child.txt", transmute([]u8)string("c"))
+	testing.expect(t, s1 == .Ok && s2 == .Ok && s3 == .Ok && s4 == .Ok)
+
+	// list_dir on root "" must return strict UTF-8 byte order: "Beta.txt" < "alpha" < "zeta.txt".
+	entries: [8]ws.Dir_Entry
+	count, list_st := workspace_engine_list_dir(&test_ws_engine, owner, "fm", "", entries[:])
+	testing.expect(t, list_st == .Ok && count == 3)
+	testing.expect(t, ws.dir_entry_name(&entries[0]) == "Beta.txt" && entries[0].kind == i64(ws.Entry_Kind.File))
+	testing.expect(t, ws.dir_entry_name(&entries[1]) == "alpha" && entries[1].kind == i64(ws.Entry_Kind.Directory))
+	testing.expect(t, ws.dir_entry_name(&entries[2]) == "zeta.txt" && entries[2].kind == i64(ws.Entry_Kind.File))
+
+	// Rename cycle detection: moving "alpha" into "alpha/sub" must be refused.
+	_, cyc_st := workspace_engine_rename(&test_ws_engine, owner, "fm", "alpha", "alpha/sub")
+	testing.expect(t, cyc_st == .Rename_Cycle)
+
+	// Rename onto existing target must be refused.
+	_, dup_st := workspace_engine_rename(&test_ws_engine, owner, "fm", "zeta.txt", "Beta.txt")
+	testing.expect(t, dup_st == .Already_Exists)
+
+	// Rename onto self succeeds as no-op.
+	_, self_st := workspace_engine_rename(&test_ws_engine, owner, "fm", "zeta.txt", "zeta.txt")
+	testing.expect(t, self_st == .Ok)
+
+	// Move directory "alpha" to "moved" and verify child moved with it.
+	_, mv_st := workspace_engine_rename(&test_ws_engine, owner, "fm", "alpha", "moved")
+	testing.expect(t, mv_st == .Ok)
+	buf: [16]u8
+	n, rd_st := workspace_engine_read_file(&test_ws_engine, owner, "fm", "moved/child.txt", buf[:])
+	testing.expect(t, rd_st == .Ok && string(buf[:n]) == "c")
+
+	// Non-recursive remove on non-empty dir fails; recursive remove succeeds and frees blocks.
+	_, rm_fail := workspace_engine_remove(&test_ws_engine, owner, "fm", "moved", false)
+	testing.expect(t, rm_fail == .Directory_Not_Empty)
+	_, rm_ok := workspace_engine_remove(&test_ws_engine, owner, "fm", "moved", true)
+	testing.expect(t, rm_ok == .Ok)
+
+	// Root stat should now show 2 remaining entries ("Beta.txt" and "zeta.txt").
+	root_stat, rs_ok := workspace_engine_stat(&test_ws_engine, owner, "fm", "")
+	testing.expect(t, rs_ok == .Ok && root_stat.kind == i64(ws.Entry_Kind.Directory) && root_stat.entry_count == 2)
+}
+
+@(test)
+test_workspace_snapshot_determinism_and_dedup :: proc(t: ^testing.T) {
+	workspace_engine_reset(&test_ws_engine)
+	mem_store_reset(&test_mem_store)
+	backend := mem_backend_make(&test_mem_store)
+	owner := test_owner('S')
+
+	// Workspace A: edit, overwrite, rename, delete temp files before snapshotting.
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "ws-a") == .Ok)
+	_, _ = workspace_engine_mkdir(&test_ws_engine, owner, "ws-a", "src/lib", true)
+	_, _ = workspace_engine_mkdir(&test_ws_engine, owner, "ws-a", "empty_dir", false)
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-a", "src/tmp.txt", transmute([]u8)string("draft 1"))
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-a", "src/tmp.txt", transmute([]u8)string("final main"))
+	_, _ = workspace_engine_rename(&test_ws_engine, owner, "ws-a", "src/tmp.txt", "src/main.fm")
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-a", "src/lib/util.fm", transmute([]u8)string("helper"))
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-a", "empty.bin", nil)
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-a", "scratch.tmp", transmute([]u8)string("delete me"))
+	_, _ = workspace_engine_remove(&test_ws_engine, owner, "ws-a", "scratch.tmp", false)
+
+	snap_a, st_a := workspace_engine_snapshot(&test_ws_engine, &test_ws_work, owner, "ws-a", &backend)
+	testing.expect(t, st_a == .Ok)
+	testing.expect(t, snap_a.files_hashed == 3)
+	testing.expect(t, snap_a.blobs_written == 3 && snap_a.blobs_reused == 0)
+	// Directories: root, empty_dir, src, src/lib -> 4 trees.
+	testing.expect(t, snap_a.trees_written == 4 && snap_a.trees_reused == 0)
+
+	// Second snapshot without edits must reuse every blob and every tree node.
+	snap_a2, st_a2 := workspace_engine_snapshot(&test_ws_engine, &test_ws_work, owner, "ws-a", &backend)
+	testing.expect(t, st_a2 == .Ok && snap_a2.root_hash == snap_a.root_hash)
+	testing.expect(t, snap_a2.blobs_written == 0 && snap_a2.blobs_reused == 3)
+	testing.expect(t, snap_a2.trees_written == 0 && snap_a2.trees_reused == 4)
+
+	// Workspace B: construct the exact same final state cleanly in a different order.
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "ws-b") == .Ok)
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-b", "empty.bin", nil)
+	_, _ = workspace_engine_mkdir(&test_ws_engine, owner, "ws-b", "empty_dir", false)
+	_, _ = workspace_engine_mkdir(&test_ws_engine, owner, "ws-b", "src/lib", true)
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-b", "src/lib/util.fm", transmute([]u8)string("helper"))
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "ws-b", "src/main.fm", transmute([]u8)string("final main"))
+
+	snap_b, st_b := workspace_engine_snapshot(&test_ws_engine, &test_ws_work, owner, "ws-b", &backend)
+	testing.expect(t, st_b == .Ok && snap_b.root_hash == snap_a.root_hash)
+	testing.expect(t, snap_b.blobs_written == 0 && snap_b.trees_written == 0)
+
+	// Verify root object stored in Mem_Store is a valid canonical MODTREEC tree.
+	root_idx := mem_store_find(&test_mem_store, snap_a.root_hash)
+	testing.expect(t, root_idx >= 0)
+	root_bytes := test_mem_store.objects[root_idx].data[:test_mem_store.objects[root_idx].length]
+	computed_root, refusal := tree_hash.tree_hash(root_bytes)
+	testing.expect(t, refusal == .None && computed_root == snap_a.root_hash)
+}
+
+@(test)
+test_workspace_restore_roundtrip_and_fail_closed_corruption :: proc(t: ^testing.T) {
+	workspace_engine_reset(&test_ws_engine)
+	mem_store_reset(&test_mem_store)
+	backend := mem_backend_make(&test_mem_store)
+	owner := test_owner('T')
+
+	// Build source workspace with nested files, multi-block binary data, empty file, empty dir.
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "src") == .Ok)
+	_, _ = workspace_engine_mkdir(&test_ws_engine, owner, "src", "a/b", true)
+	_, _ = workspace_engine_mkdir(&test_ws_engine, owner, "src", "empty_dir", false)
+	payload: [2500]u8
+	for i in 0 ..< len(payload) {
+		payload[i] = u8((i * 17 + 5) & 0xFF)
+	}
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "src", "a/b/data.bin", payload[:])
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "src", "a/empty.txt", nil)
+
+	snap, snap_st := workspace_engine_snapshot(&test_ws_engine, &test_ws_work, owner, "src", &backend)
+	testing.expect(t, snap_st == .Ok)
+
+	// Restore into a fresh workspace and verify exact byte-for-byte roundtrip + hash identity.
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "dst") == .Ok)
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "dst", "old.txt", transmute([]u8)string("stale"))
+
+	_, rest_st := workspace_engine_restore(&test_ws_engine, &test_ws_work, owner, "dst", snap.root_hash, &backend)
+	testing.expect(t, rest_st == .Ok)
+
+	// Stale file is gone; restored files and empty dir are present.
+	read_buf: [3000]u8
+	_, old_st := workspace_engine_read_file(&test_ws_engine, owner, "dst", "old.txt", read_buf[:])
+	testing.expect(t, old_st == .Absent)
+
+	n, bin_st := workspace_engine_read_file(&test_ws_engine, owner, "dst", "a/b/data.bin", read_buf[:])
+	testing.expect(t, bin_st == .Ok && n == len(payload))
+	for i in 0 ..< len(payload) {
+		if read_buf[i] != payload[i] {
+			testing.fail(t)
+			break
+		}
+	}
+	empty_stat, es_ok := workspace_engine_stat(&test_ws_engine, owner, "dst", "empty_dir")
+	testing.expect(t, es_ok == .Ok && empty_stat.kind == i64(ws.Entry_Kind.Directory) && empty_stat.entry_count == 0)
+
+	// Re-snapshotting the restored workspace produces the exact same root hash.
+	resnap, resnap_st := workspace_engine_snapshot(&test_ws_engine, &test_ws_work, owner, "dst", &backend)
+	testing.expect(t, resnap_st == .Ok && resnap.root_hash == snap.root_hash)
+
+	// Fail-closed corruption test: put sentinel file in "guard" workspace, corrupt
+	// the stored leaf blob in Mem_Store, and verify restore refuses WITHOUT
+	// modifying "guard".
+	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "guard") == .Ok)
+	_, _ = workspace_engine_write_file(&test_ws_engine, owner, "guard", "keep.txt", transmute([]u8)string("must survive"))
+
+	blob_hash := blake3.hash(payload[:])
+	blob_idx := mem_store_find(&test_mem_store, blob_hash)
+	testing.expect(t, blob_idx >= 0)
+	test_mem_store.objects[blob_idx].data[42] ~= 0xFF // Corrupt one byte.
+
+	_, corrupt_st := workspace_engine_restore(&test_ws_engine, &test_ws_work, owner, "guard", snap.root_hash, &backend)
+	testing.expect(t, corrupt_st == .Corrupt_Snapshot)
+
+	// Sentinel file in "guard" must be 100% untouched.
+	kn, keep_st := workspace_engine_read_file(&test_ws_engine, owner, "guard", "keep.txt", read_buf[:])
+	testing.expect(t, keep_st == .Ok && string(read_buf[:kn]) == "must survive")
+
+	// Missing blob test: remove blob from store and verify restore returns .Absent
+	// while still preserving "guard".
+	test_mem_store.objects[blob_idx].used = false
+	_, missing_st := workspace_engine_restore(&test_ws_engine, &test_ws_work, owner, "guard", snap.root_hash, &backend)
+	testing.expect(t, missing_st == .Absent)
+	kn2, keep_st2 := workspace_engine_read_file(&test_ws_engine, owner, "guard", "keep.txt", read_buf[:])
+	testing.expect(t, keep_st2 == .Ok && string(read_buf[:kn2]) == "must survive")
+}
+
+run_workspace_test :: proc() -> int {
+	state: testing.T
+	test_workspace_lifecycle_and_owner_isolation(&state)
+	test_workspace_path_rejection(&state)
+	test_workspace_inplace_overwrites_zero_leaks(&state)
+	test_workspace_sorted_list_rename_and_remove(&state)
+	test_workspace_snapshot_determinism_and_dedup(&state)
+	test_workspace_restore_roundtrip_and_fail_closed_corruption(&state)
+	return state.failed
+}

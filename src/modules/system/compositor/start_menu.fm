@@ -320,11 +320,16 @@ start_action_do :: proc "contextless" (action: bar.Start_Action) {
 
 // The heading of the menu of the windows on each workspace.
 @(rodata)
-workspace_headings := [bar.Workspace]string {
-	.One   = "Workspace 1",
-	.Two   = "Workspace 2",
-	.Three = "Workspace 3",
-	.Four  = "Workspace 4",
+workspace_headings := [TILING_WORKSPACE_COUNT]string {
+	"Workspace 1",
+	"Workspace 2",
+	"Workspace 3",
+	"Workspace 4",
+	"Workspace 5",
+	"Workspace 6",
+	"Workspace 7",
+	"Workspace 8",
+	"Workspace 9",
 }
 
 // windows_menu_records appends the menu of the windows: a heading with the
@@ -339,7 +344,8 @@ windows_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	menu_card_records(table, x, y, width, height)
 	heading_y := y + bar.BORDER + (bar.TITLE - graphics.CELL_HEIGHT) / 2
 	// The heading names the shown workspace: the menu lists its windows only.
-	interface.draw_text(table, x + bar.BORDER + bar.WINDOWS_ICON_X, heading_y, workspace_headings[desktop_workspace_shown], graphics.colors.dim, interface.FONT_CAPTION)
+	ws_heading := tiling_valid_workspace(desktop_workspace_index) ? workspace_headings[desktop_workspace_index] : workspace_headings[0]
+	interface.draw_text(table, x + bar.BORDER + bar.WINDOWS_ICON_X, heading_y, ws_heading, graphics.colors.dim, interface.FONT_CAPTION)
 	count: interface.Text_Builder
 	interface.draw_text_right(table, x + width - bar.BORDER - bar.PADDING, heading_y, interface.number_text(&count, u64(windows_menu_listed)), graphics.colors.text)
 	interface.draw_rectangle(table, x + bar.BORDER + bar.PADDING, y + bar.BORDER + bar.TITLE - 4, width - 2 * bar.BORDER - 2 * bar.PADDING, 1, graphics.colors.track)

@@ -13,9 +13,10 @@ op :: #import "modus:contract/operation"
 // boot image (info.File_Check). This service takes the system description
 // of the boot image only when its hash is the one of the record, then:
 //
-// - Boot_Program: the boot program verified the description signature and
-//   every hash before the kernel. This service checks every module and
-//   resource again, once, before it starts the first process.
+// - Boot_Program: the boot program (or browser host) verified the description
+//   and every file hash before the kernel. This service verifies the
+//   description hash and the image tables against it without re-hashing every
+//   file byte, then marks all listed entries checked.
 // - Root_Service_At_Load (a browser machine): nothing checked the files;
 //   this service checks the table of the image against the description,
 //   and its own module, then hashes each other file at its first load or
@@ -116,7 +117,7 @@ trust_check :: proc "contextless" () {
 		fail(verifier == .None ? "the system description is not the one whose hash the boot record gives" : "the system description is not the one that the boot program verified", .Wrong_State)
 	}
 	start := system.nanoseconds()
-	result := file_check == .Root_Service_At_Load ? system_description.image_check_without_bytes(description, image) : system_description.image_check(description, image)
+	result := system_description.image_check_without_bytes(description, image)
 	if result.fault == .None && file_check == .Root_Service_At_Load {
 		// This service runs from its own entry: it is the first file that
 		// the check at the first use hashes.
@@ -168,9 +169,9 @@ trust_check :: proc "contextless" () {
 	check_time := value_kinds.Time_In_Microseconds(spent / 1000)
 	switch file_check {
 	case .Boot_Program:
-		// The entries that image_check hashed: each module and each resource
-		// but the two last, the description, which it hashed apart, and its
-		// signature, which it does not read.
+		// The boot program (or browser host) already hashed each module and
+		// resource against the system description before the kernel started,
+		// and image_check_without_bytes verified the table and stated hashes.
 		listed := len(system.image_entries(image)) + max(len(system.image_resources(image)) - 2, 0)
 		for place in 0 ..< min(listed, system.IMAGE_CHECK_CAPACITY) {
 			image_checks.checked[place] = true

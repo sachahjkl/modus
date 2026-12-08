@@ -1,0 +1,238 @@
+#+build !freestanding
+#module compositor
+
+_ft :: #import "std:testing"
+#import "std:testing"
+
+@(test)
+tiling_workspaces_and_modes :: proc(t: ^testing.T) {
+	m: Tiling_Manager
+	tiling_init(&m)
+	testing.expect_value(t, m.active_workspace, 0)
+	testing.expect_value(t, m.workspaces[0].mode, Tiling_Mode.Tiling)
+	testing.expect_value(t, m.workspaces[0].next_split, Split_Direction.Horizontal)
+	for ws in 1 ..< TILING_WORKSPACE_COUNT {
+		testing.expect_value(t, m.workspaces[ws].mode, Tiling_Mode.Floating)
+		testing.expect(t, !tiling_workspace_occupied(&m, ws))
+	}
+	testing.expect(t, !tiling_workspace_occupied(&m, 0))
+	testing.expect(t, tiling_switch_workspace(&m, 8))
+	testing.expect_value(t, m.active_workspace, 8)
+	testing.expect(t, !tiling_switch_workspace(&m, -1))
+	testing.expect(t, !tiling_switch_workspace(&m, 9))
+	testing.expect_value(t, m.active_workspace, 8)
+
+	// Toggle Tiling <-> Floating and check mode badges.
+	testing.expect_value(t, tiling_mode_badge(m.workspaces[0].mode, m.workspaces[0].next_split), "H")
+	tiling_toggle_mode(&m, 0)
+	testing.expect_value(t, m.workspaces[0].mode, Tiling_Mode.Floating)
+	testing.expect_value(t, tiling_mode_badge(.Floating, .Horizontal), "FLT")
+	tiling_toggle_mode(&m, 0)
+	testing.expect_value(t, m.workspaces[0].mode, Tiling_Mode.Tiling)
+	tiling_set_next_split(&m, 0, .Vertical)
+	testing.expect_value(t, tiling_mode_badge(m.workspaces[0].mode, m.workspaces[0].next_split), "V")
+	tiling_set_mode(&m, 0, .Tabbed)
+	testing.expect_value(t, tiling_mode_badge(m.workspaces[0].mode, m.workspaces[0].next_split), "TAB")
+	tiling_set_mode(&m, 0, .Stacked)
+	testing.expect_value(t, tiling_mode_badge(m.workspaces[0].mode, m.workspaces[0].next_split), "STK")
+	tiling_cycle_mode(&m, 0)
+	testing.expect_value(t, m.workspaces[0].mode, Tiling_Mode.Floating)
+}
+
+@(test)
+tiling_bsp_split_and_gaps :: proc(t: ^testing.T) {
+	m: Tiling_Manager
+	tiling_init(&m)
+	tiling_set_mode(&m, 0, .Tiling)
+	work := Tiling_Rect{0, 32, 1000, 600}
+	placements: [16]Tiling_Placement
+
+	// Single window fills work area minus outer gaps.
+	testing.expect(t, tiling_insert(&m, 0, 1))
+	testing.expect(t, tiling_workspace_occupied(&m, 0))
+	n := tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 1)
+	testing.expect_value(t, placements[0].window, 1)
+	testing.expect_value(t, placements[0].rect, Tiling_Rect{6, 38, 988, 588})
+	testing.expect(t, placements[0].visible)
+	testing.expect(t, placements[0].focused)
+
+	// Horizontal split of two windows with inner gap.
+	tiling_set_next_split(&m, 0, .Horizontal)
+	testing.expect(t, tiling_insert(&m, 0, 2))
+	n = tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 2)
+	// avail = 988 - 6 = 982, half = 491 each.
+	testing.expect_value(t, placements[0].window, 1)
+	testing.expect_value(t, placements[0].rect, Tiling_Rect{6, 38, 491, 588})
+	testing.expect_value(t, placements[1].window, 2)
+	testing.expect_value(t, placements[1].rect, Tiling_Rect{6 + 491 + 6, 38, 491, 588})
+	testing.expect(t, placements[1].focused)
+
+	// Vertical split of window 2 creates a 3-pane layout.
+	tiling_set_next_split(&m, 0, .Vertical)
+	testing.expect(t, tiling_insert(&m, 0, 3))
+	n = tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 3)
+	// Right column split vertically: avail_h = 588 - 6 = 582, half = 291 each.
+	testing.expect_value(t, placements[1].window, 2)
+	testing.expect_value(t, placements[1].rect, Tiling_Rect{503, 38, 491, 291})
+	testing.expect_value(t, placements[2].window, 3)
+	testing.expect_value(t, placements[2].rect, Tiling_Rect{503, 38 + 291 + 6, 491, 291})
+}
+
+@(test)
+tiling_focus_swap_and_resize :: proc(t: ^testing.T) {
+	m: Tiling_Manager
+	tiling_init(&m)
+	tiling_set_mode(&m, 0, .Tiling)
+	work := Tiling_Rect{0, 0, 1000, 600}
+
+	testing.expect(t, tiling_insert(&m, 0, 10))
+	tiling_set_next_split(&m, 0, .Horizontal)
+	testing.expect(t, tiling_insert(&m, 0, 20))
+	// Focus is on 20 (right). Moving focus left selects 10.
+	target, ok := tiling_focus_direction(&m, 0, .Left, work)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, 10)
+	testing.expect_value(t, m.workspaces[0].focused_window, 10)
+
+	// Swap 10 right with 20: 10 moves to right slot, stays focused.
+	testing.expect(t, tiling_swap_direction(&m, 0, .Right, work))
+	placements: [8]Tiling_Placement
+	n := tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 2)
+	testing.expect_value(t, placements[0].window, 20)
+	testing.expect_value(t, placements[1].window, 10)
+	testing.expect_value(t, m.workspaces[0].focused_window, 10)
+
+	// Resize split right by +0.05, then clamp at max 0.85 and min 0.15.
+	testing.expect(t, tiling_resize_split(&m, 0, .Right, TILING_RATIO_STEP))
+	root := m.workspaces[0].root
+	testing.expect(t, m.nodes[root].ratio > 0.54 && m.nodes[root].ratio < 0.56)
+	for _ in 0 ..< 20 {
+		_ = tiling_resize_split(&m, 0, .Right, TILING_RATIO_STEP)
+	}
+	testing.expect(t, m.nodes[root].ratio >= TILING_MAX_RATIO - 0.001 && m.nodes[root].ratio <= TILING_MAX_RATIO + 0.001)
+	for _ in 0 ..< 30 {
+		_ = tiling_resize_split(&m, 0, .Left, TILING_RATIO_STEP)
+	}
+	testing.expect(t, m.nodes[root].ratio >= TILING_MIN_RATIO - 0.001 && m.nodes[root].ratio <= TILING_MIN_RATIO + 0.001)
+}
+
+@(test)
+tiling_tabbed_stacked_floating_and_fullscreen :: proc(t: ^testing.T) {
+	m: Tiling_Manager
+	tiling_init(&m)
+	work := Tiling_Rect{0, 32, 800, 600}
+	placements: [8]Tiling_Placement
+
+	testing.expect(t, tiling_insert(&m, 0, 1))
+	testing.expect(t, tiling_insert(&m, 0, 2))
+
+	// Tabbed: only active window visible, shifted down by TILING_TAB_HEIGHT.
+	tiling_set_mode(&m, 0, .Tabbed)
+	n := tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 2)
+	testing.expect(t, !placements[0].visible)
+	testing.expect(t, placements[1].visible)
+	testing.expect_value(t, placements[1].rect.y, 32 + TILING_GAP_OUTER + TILING_TAB_HEIGHT)
+
+	// Stacked: shifted down by 2 * TILING_TAB_HEIGHT.
+	tiling_set_mode(&m, 0, .Stacked)
+	n = tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 2)
+	testing.expect_value(t, placements[1].rect.y, 32 + TILING_GAP_OUTER + 2 * TILING_TAB_HEIGHT)
+
+	// Fullscreen overrides layout and uses full work area.
+	testing.expect(t, tiling_toggle_fullscreen(&m, 0, 2))
+	n = tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 2)
+	testing.expect(t, !placements[0].visible)
+	testing.expect(t, placements[1].visible)
+	testing.expect_value(t, placements[1].rect, work)
+	testing.expect(t, tiling_toggle_fullscreen(&m, 0, 2))
+
+	// Per-window floating toggle removes window 2 from BSP tree.
+	tiling_set_mode(&m, 0, .Tiling)
+	testing.expect(t, tiling_toggle_floating(&m, 2))
+	testing.expect(t, m.floating[2])
+	n = tiling_compute_layout(&m, 0, work, placements[:])
+	testing.expect_value(t, n, 1)
+	testing.expect_value(t, placements[0].window, 1)
+
+	// Moving window 1 to workspace 5 updates occupancy and removes it from workspace 0.
+	testing.expect(t, tiling_move_window_to_workspace(&m, 1, 4))
+	testing.expect(t, tiling_workspace_occupied(&m, 4))
+	testing.expect_value(t, tiling_workspace_window_count(&m, 0), 1) // window 2 still floating on ws 0
+	testing.expect_value(t, tiling_workspace_window_count(&m, 4), 1)
+	tiling_remove(&m, 1)
+	tiling_remove(&m, 2)
+	testing.expect(t, !tiling_workspace_occupied(&m, 0))
+	testing.expect(t, !tiling_workspace_occupied(&m, 4))
+}
+
+@(test)
+layout_controller_protocol_events_and_commands :: proc(t: ^testing.T) {
+	state: Tiling_Controller_State
+	ctrl := tiling_controller_init(&state)
+	cmds: Layout_Command_List
+	work := Tiling_Rect{0, 32, 1000, 600}
+
+	// Work_Area_Changed stores work area; empty workspace 0 emits no rect commands.
+	layout_controller_dispatch(&ctrl, {kind = .Work_Area_Changed, workspace = 0, work_area = work}, &cmds)
+	testing.expect_value(t, cmds.count, 0)
+	testing.expect_value(t, state.manager.workspaces[0].mode, Tiling_Mode.Tiling)
+
+	// Switch to Tiling mode via controller emits Set_Layout_Mode.
+	tiling_controller_set_mode(&state, .Tiling, &cmds)
+	testing.expect(t, cmds.count >= 1)
+	testing.expect_value(t, cmds.items[0].kind, Layout_Command_Kind.Set_Layout_Mode)
+	testing.expect_value(t, cmds.items[0].mode, Tiling_Mode.Tiling)
+
+	// Window_Opened emits Set_Window_Visibility + Set_Window_Rect.
+	layout_controller_dispatch(&ctrl, {kind = .Window_Opened, window = 3, workspace = 0, work_area = work}, &cmds)
+	testing.expect_value(t, cmds.count, 2)
+	testing.expect_value(t, cmds.items[0].kind, Layout_Command_Kind.Set_Window_Visibility)
+	testing.expect(t, cmds.items[0].visible)
+	testing.expect_value(t, cmds.items[1].kind, Layout_Command_Kind.Set_Window_Rect)
+	testing.expect_value(t, cmds.items[1].window, 3)
+	testing.expect_value(t, cmds.items[1].rect, Tiling_Rect{6, 38, 988, 588})
+
+	// Second window splits horizontally and emits rects for both windows.
+	layout_controller_dispatch(&ctrl, {kind = .Window_Opened, window = 4, workspace = 0, work_area = work}, &cmds)
+	testing.expect_value(t, cmds.count, 4)
+
+	// Directional focus emits Set_Focus command.
+	testing.expect(t, tiling_controller_focus_direction(&state, .Left, &cmds))
+	testing.expect_value(t, cmds.count, 1)
+	testing.expect_value(t, cmds.items[0].kind, Layout_Command_Kind.Set_Focus)
+	testing.expect_value(t, cmds.items[0].window, 3)
+
+	// Switching to workspace 5 emits Set_Workspace and Set_Layout_Mode.
+	testing.expect(t, tiling_controller_switch_workspace(&state, 4, &cmds))
+	testing.expect(t, cmds.count >= 2)
+	testing.expect_value(t, cmds.items[0].kind, Layout_Command_Kind.Set_Workspace)
+	testing.expect_value(t, cmds.items[0].workspace, 4)
+	testing.expect_value(t, cmds.items[1].kind, Layout_Command_Kind.Set_Layout_Mode)
+
+	// Window_Closed on workspace 0 retiles remaining window and emits Set_Focus.
+	layout_controller_dispatch(&ctrl, {kind = .Window_Closed, window = 3, workspace = 0, work_area = work}, &cmds)
+	found_focus := false
+	for i in 0 ..< cmds.count {
+		if cmds.items[i].kind == .Set_Focus && cmds.items[i].window == 4 {
+			found_focus = true
+		}
+	}
+	testing.expect(t, found_focus)
+}
+
+run_tiling_test :: proc() -> int {
+	state: _ft.T
+	tiling_workspaces_and_modes(&state)
+	tiling_bsp_split_and_gaps(&state)
+	tiling_focus_swap_and_resize(&state)
+	tiling_tabbed_stacked_floating_and_fullscreen(&state)
+	layout_controller_protocol_events_and_commands(&state)
+	return state.failed
+}

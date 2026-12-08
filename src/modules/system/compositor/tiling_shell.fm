@@ -1,0 +1,637 @@
+// Compositor integration for the i3-style tiling window manager and workspace
+// status bar (src/md/features/tiling_window_manager.md).
+//
+// All layout mutations flow through Layout_Controller -> Layout_Command_List ->
+// layout_commands_apply so the built-in i3 engine is completely decoupled from
+// compositor window internals.
+#module compositor
+
+#import "internal:compositor/bar"
+#import "modus:contract/ring"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+
+tiling_controller_state: Tiling_Controller_State
+layout_controller: Layout_Controller
+tiling_shell_ready: bool
+layout_applying: bool
+
+// Classic i3 / sway default visual palette for tiled frames, tabs, and bar pills.
+I3_FOCUSED_BG       :: graphics.Color(0x285577) // #285577 steel-blue fill
+I3_FOCUSED_BORDER   :: graphics.Color(0x4C7899) // #4c7899 crisp border & accent
+I3_FOCUSED_TEXT     :: graphics.Color(0xFFFFFF) // #ffffff text
+I3_INACTIVE_BG      :: graphics.Color(0x5F676A) // #5f676a focused-inactive fill
+I3_INACTIVE_BORDER  :: graphics.Color(0x333333) // #333333 border
+I3_UNFOCUSED_BG     :: graphics.Color(0x222222) // #222222 unfocused fill
+I3_UNFOCUSED_BORDER :: graphics.Color(0x333333) // #333333 border
+I3_UNFOCUSED_TEXT   :: graphics.Color(0x888888) // #888888 muted text
+
+// Super key chord tracking: a bare tap opens the palette; holding Super with
+// another key runs a tiling shortcut and suppresses the palette on release.
+tiling_super_held: bool
+tiling_super_chord_used: bool
+tiling_kept_key: u32
+
+// Bar hit-test rectangles recorded during each frame draw so pointer hover and
+// clicks match the rendered pills on both horizontal and vertical bar edges.
+tiling_bar_ws_hits: [TILING_WORKSPACE_COUNT]Tiling_Rect
+tiling_bar_ws_visible: [TILING_WORKSPACE_COUNT]bool
+tiling_bar_mode_hit: Tiling_Rect
+tiling_bar_mode_visible: bool
+tiling_bar_hovered_ws := -1
+tiling_bar_hovered_mode: bool
+
+// Tabbed / Stacked header hit-test rectangles.
+tiling_tab_hits: [CLIENT_CAPACITY]Tiling_Rect
+tiling_tab_windows: [CLIENT_CAPACITY]int
+tiling_tab_count: int
+
+tiling_work_rect :: proc "contextless" () -> Tiling_Rect {
+	work := bar.work_box(bar_layout)
+	return {work.x, work.y, work.width, work.height}
+}
+
+tiling_shell_init :: proc "contextless" () {
+	layout_controller = tiling_controller_init(&tiling_controller_state)
+	tiling_shell_ready = true
+	tiling_notify_work_area_changed()
+}
+
+tiling_shell_reset :: proc "contextless" () {
+	tiling_super_held = false
+	tiling_super_chord_used = false
+	tiling_kept_key = 0
+	tiling_bar_hovered_ws = -1
+	tiling_bar_hovered_mode = false
+	tiling_tab_count = 0
+}
+
+tiling_notify_window_opened :: proc "contextless" (index: int) {
+	if !tiling_shell_ready || index < 0 || index >= CLIENT_CAPACITY {
+		return
+	}
+	cmds: Layout_Command_List
+	layout_controller_dispatch(&layout_controller, {
+		kind      = .Window_Opened,
+		window    = index,
+		workspace = clients[index].workspace_index,
+		work_area = tiling_work_rect(),
+	}, &cmds)
+	layout_commands_apply(&cmds)
+}
+
+tiling_notify_window_closed :: proc "contextless" (index: int) {
+	if !tiling_shell_ready || index < 0 || index >= CLIENT_CAPACITY {
+		return
+	}
+	cmds: Layout_Command_List
+	layout_controller_dispatch(&layout_controller, {
+		kind      = .Window_Closed,
+		window    = index,
+		workspace = clients[index].workspace_index,
+		work_area = tiling_work_rect(),
+	}, &cmds)
+	layout_commands_apply(&cmds)
+}
+
+tiling_notify_focus_changed :: proc "contextless" (index: int) {
+	if !tiling_shell_ready || layout_applying || index < 0 || index >= CLIENT_CAPACITY {
+		return
+	}
+	cmds: Layout_Command_List
+	layout_controller_dispatch(&layout_controller, {
+		kind      = .Focus_Changed,
+		window    = index,
+		workspace = clients[index].workspace_index,
+		work_area = tiling_work_rect(),
+	}, &cmds)
+	layout_commands_apply(&cmds)
+}
+
+tiling_notify_work_area_changed :: proc "contextless" () {
+	if !tiling_shell_ready {
+		return
+	}
+	cmds: Layout_Command_List
+	layout_controller_dispatch(&layout_controller, {
+		kind      = .Work_Area_Changed,
+		workspace = desktop_workspace_index,
+		work_area = tiling_work_rect(),
+	}, &cmds)
+	layout_commands_apply(&cmds)
+}
+
+tiling_refit_after_answer :: proc "contextless" (client: ^Client) {
+	if !tiling_shell_ready || client == nil || !client.tiling_refit_due || window_waits_for_answer(client) {
+		return
+	}
+	client.tiling_refit_due = false
+	cmds: Layout_Command_List
+	tiling_controller_emit_workspace_layout(&tiling_controller_state, client.workspace_index, &cmds)
+	layout_commands_apply(&cmds)
+}
+
+// tiling_window_is_tiled reports whether client index is currently tiled on its workspace.
+tiling_window_is_tiled :: proc "contextless" (index: int) -> bool {
+	if !tiling_shell_ready {
+		return false
+	}
+	return tiling_is_window_tiled(&tiling_controller_state.manager, index)
+}
+
+// tiling_window_is_focused_inactive reports whether client index is its
+// workspace's active tiled leaf while another window (such as a floating window)
+// currently holds keyboard focus.
+tiling_window_is_focused_inactive :: proc "contextless" (index: int) -> bool {
+	if !tiling_shell_ready || !tiling_valid_window(index) {
+		return false
+	}
+	m := &tiling_controller_state.manager
+	if !m.window_present[index] || m.floating[index] {
+		return false
+	}
+	ws := m.window_workspace[index]
+	return tiling_valid_workspace(ws) && m.workspaces[ws].focused_window == index
+}
+
+// layout_commands_apply is the sole compositor executor for Layout_Command records.
+layout_commands_apply :: proc "contextless" (cmds: ^Layout_Command_List) {
+	if cmds == nil || cmds.count == 0 {
+		return
+	}
+	was_applying := layout_applying
+	layout_applying = true
+	defer layout_applying = was_applying
+
+	for i in 0 ..< cmds.count {
+		cmd := cmds.items[i]
+		switch cmd.kind {
+		case .None:
+		case .Set_Window_Visibility:
+			if cmd.window >= 0 && cmd.window < CLIENT_CAPACITY && clients[cmd.window].created {
+				hidden := !cmd.visible
+				if clients[cmd.window].tiling_hidden != hidden {
+					clients[cmd.window].tiling_hidden = hidden
+					damage_whole_screen()
+				}
+			}
+		case .Set_Window_Rect:
+			if cmd.window >= 0 && cmd.window < CLIENT_CAPACITY && clients[cmd.window].created {
+				client := &clients[cmd.window]
+				if cmd.rect.width > 0 && cmd.rect.height > 0 {
+					outer_w, outer_h := window_outer_size(client)
+					if client.x != cmd.rect.x || client.y != cmd.rect.y || outer_w != cmd.rect.width || outer_h != cmd.rect.height {
+						client.maximized = false
+						client.snap_zone = .Floating
+						client.bar_refit_due = false
+						if window_waits_for_answer(client) {
+							damage_window(client)
+							client.x, client.y = cmd.rect.x, cmd.rect.y
+							client.tiling_refit_due = true
+							damage_window(client)
+						} else {
+							client.tiling_refit_due = false
+							window_frame_take(client, cmd.rect.x, cmd.rect.y, cmd.rect.width, cmd.rect.height)
+						}
+					}
+				}
+			}
+		case .Set_Focus:
+			if cmd.window >= 0 && cmd.window < CLIENT_CAPACITY && clients[cmd.window].created {
+				for pos in 0 ..< order_count {
+					if order[pos] == cmd.window {
+						_ = raise(pos)
+						break
+					}
+				}
+			}
+		case .Set_Workspace:
+			if tiling_valid_workspace(cmd.workspace) {
+				desktop_workspace_apply_index(cmd.workspace)
+			}
+		case .Set_Layout_Mode:
+			damage_bar()
+			damage_whole_screen()
+		}
+	}
+}
+
+// tiling_workspace_of_key maps digit keys 1..9 (both character and PS/2 scan code)
+// to workspace index 0..8 so Mod+1..9 and Mod+Shift+1..9 work across layouts.
+@(private = "file")
+tiling_workspace_of_key :: proc "contextless" (code: u32, character: rune) -> (ws: int, ok: bool) {
+	switch character {
+	case '1', '!':
+		return 0, true
+	case '2', '@':
+		return 1, true
+	case '3', '#':
+		return 2, true
+	case '4', '$':
+		return 3, true
+	case '5', '%':
+		return 4, true
+	case '6', '^':
+		return 5, true
+	case '7', '&':
+		return 6, true
+	case '8', '*':
+		return 7, true
+	case '9', '(':
+		return 8, true
+	}
+	// PS/2 set-1 scan codes for top-row digits 1..9 are 0x02..0x0A.
+	if code >= 0x02 && code <= 0x0A {
+		return int(code - 0x02), true
+	}
+	return 0, false
+}
+
+// tiling_direction_of_key maps arrow keys and i3 home-row keys (j/k/l/;) to Tiling_Direction.
+@(private = "file")
+tiling_direction_of_key :: proc "contextless" (code: u32, character: rune) -> (dir: Tiling_Direction, ok: bool) {
+	switch code {
+	case display.KEY_LEFT:
+		return .Left, true
+	case display.KEY_RIGHT:
+		return .Right, true
+	case display.KEY_UP:
+		return .Up, true
+	case display.KEY_DOWN:
+		return .Down, true
+	}
+	switch character {
+	case 'j', 'J':
+		return .Left, true
+	case 'k', 'K':
+		return .Down, true
+	case 'l', 'L':
+		return .Up, true
+	case ';', ':':
+		return .Right, true
+	}
+	return .Left, false
+}
+
+// tiling_shortcut_key handles Super (Mod) chord shortcuts and preserves bare
+// Super tap to open the command palette.
+tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: bool, modifiers: u32) -> bool {
+	if !tiling_shell_ready || !desktop_features_ready {
+		return false
+	}
+	// While the palette is open, let palette_key handle Super (to close) and all typing.
+	if palette_is_open() {
+		if code == display.KEY_SUPER && !pressed {
+			tiling_super_held = false
+			tiling_super_chord_used = false
+		}
+		return false
+	}
+	if code == display.KEY_SUPER {
+		if pressed {
+			tiling_super_held = true
+			tiling_super_chord_used = false
+		} else {
+			was_held := tiling_super_held
+			used := tiling_super_chord_used
+			tiling_super_held = false
+			tiling_super_chord_used = false
+			if was_held && !used {
+				_ = palette_key(display.KEY_SUPER, 0, true, 0)
+			}
+		}
+		return true
+	}
+	if !pressed {
+		if tiling_kept_key != 0 && code == tiling_kept_key {
+			tiling_kept_key = 0
+			return true
+		}
+		return false
+	}
+	if !tiling_super_held {
+		return false
+	}
+
+	shift := modifiers & display.MODIFIER_SHIFT != 0
+	ctrl := modifiers & display.MODIFIER_CONTROL != 0
+	cmds: Layout_Command_List
+	handled := false
+
+	// Mod+1..9: switch workspace; Mod+Shift+1..9: move focused window to workspace.
+	if ws, is_ws := tiling_workspace_of_key(code, character); is_ws && !ctrl {
+		if !shift {
+			_ = desktop_workspace_show_index(ws)
+		} else if front, ok := front_window_shown(); ok {
+			_ = desktop_window_workspace_move_index(front, ws)
+		}
+		handled = true
+	} else if dir, is_dir := tiling_direction_of_key(code, character); is_dir {
+		if ctrl {
+			_ = tiling_controller_resize_split(&tiling_controller_state, dir, &cmds)
+		} else if shift {
+			_ = tiling_controller_swap_direction(&tiling_controller_state, dir, &cmds)
+		} else {
+			_ = tiling_controller_focus_direction(&tiling_controller_state, dir, &cmds)
+		}
+		layout_commands_apply(&cmds)
+		handled = true
+	} else if code == display.KEY_ENTER && !shift && !ctrl {
+		// Mod+Return: launch console.
+		packed := system.name_pack("console")
+		system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+		handled = true
+	} else if code == display.KEY_SPACE && shift && !ctrl {
+		// Mod+Shift+Space: toggle floating on focused window.
+		if front, ok := front_window_shown(); ok {
+			if tiling_controller_toggle_floating(&tiling_controller_state, front, &cmds) {
+				layout_commands_apply(&cmds)
+			}
+		}
+		handled = true
+	} else if !ctrl {
+		switch character {
+		case 'h', 'H':
+			if !shift {
+				tiling_controller_set_split(&tiling_controller_state, .Horizontal, &cmds)
+				layout_commands_apply(&cmds)
+				handled = true
+			}
+		case 'v', 'V':
+			if !shift {
+				tiling_controller_set_split(&tiling_controller_state, .Vertical, &cmds)
+				layout_commands_apply(&cmds)
+				handled = true
+			}
+		case 'e', 'E':
+			if !shift {
+				tiling_controller_toggle_split(&tiling_controller_state, &cmds)
+				layout_commands_apply(&cmds)
+				handled = true
+			}
+		case 'w', 'W':
+			if !shift {
+				tiling_controller_set_mode(&tiling_controller_state, .Tabbed, &cmds)
+				layout_commands_apply(&cmds)
+				handled = true
+			}
+		case 's', 'S':
+			if !shift {
+				tiling_controller_set_mode(&tiling_controller_state, .Stacked, &cmds)
+				layout_commands_apply(&cmds)
+				handled = true
+			}
+		case 't', 'T':
+			if !shift {
+				tiling_controller_toggle_mode(&tiling_controller_state, &cmds)
+				layout_commands_apply(&cmds)
+				handled = true
+			}
+		case 'f', 'F':
+			if !shift {
+				if front, ok := front_window_shown(); ok {
+					if tiling_controller_toggle_fullscreen(&tiling_controller_state, front, &cmds) {
+						layout_commands_apply(&cmds)
+					}
+				}
+				handled = true
+			}
+		case 'q', 'Q':
+			if shift {
+				if front, ok := front_window_shown(); ok {
+					window_close_ask(&clients[front])
+				}
+				handled = true
+			}
+		case 'd', 'D':
+			if !shift {
+				tiling_super_chord_used = true
+				tiling_kept_key = code
+				_ = palette_key(display.KEY_SUPER, 0, true, 0)
+				return true
+			}
+		}
+	}
+
+	if handled {
+		tiling_super_chord_used = true
+		tiling_kept_key = code
+		return true
+	}
+	return false
+}
+
+// tiling_bar_records renders the layout mode pill (H / V / TAB / STK / FLT) and
+// workspace pills (active highlighted, occupied dimmed, empty hidden) into the
+// bar right before the tray items, returning the new tray_end.
+tiling_bar_records :: proc "contextless" (table: ^interface.Draw_Table, end: int) -> int {
+	tiling_bar_ws_visible = {}
+	tiling_bar_mode_visible = false
+	if !tiling_shell_ready || !desktop_features_ready {
+		return end
+	}
+	m := &tiling_controller_state.manager
+	active_ws := m.active_workspace
+	w := &m.workspaces[active_ws]
+	tray_end := end
+
+	// 1. Layout badge pill (H / V / TAB / STK / FLT) in classic i3 style:
+	// #222222 fill, #333333 border, #4c7899 accent text.
+	badge := tiling_mode_badge(w.mode, w.next_split)
+	badge_text_w := interface.text_measured_width(table, interface.FONT_INTERFACE, badge)
+	badge_w := max(26, badge_text_w + 12)
+	room := bar.tray_room(bar_layout, tray_end, TASKBAR_TRAY_GAP)
+	if badge_w <= room {
+		bx, by, bstart := bar.tray_item(bar_layout, tray_end, badge_w, bar.TRAY_HEIGHT)
+		tiling_bar_mode_hit = {bx, by, badge_w, bar.TRAY_HEIGHT}
+		tiling_bar_mode_visible = true
+		bg := tiling_bar_hovered_mode ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BG
+		interface.draw_rectangle(table, bx, by, badge_w, bar.TRAY_HEIGHT, bg)
+		interface.draw_outline(table, bx, by, badge_w, bar.TRAY_HEIGHT, 1, I3_UNFOCUSED_BORDER)
+		interface.draw_text(table, bx + (badge_w - badge_text_w) / 2, by + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, badge, I3_FOCUSED_BORDER, interface.FONT_INTERFACE)
+		tray_end = bstart - TRAY_BADGE_GAP
+	}
+
+	// 2. Workspace pills 1..9 (draw 9 down to 1 so horizontal bar reads left-to-right 1..9).
+	WS_PILL_WIDTH :: 22
+	WS_PILL_GAP :: 2
+	for ws := TILING_WORKSPACE_COUNT - 1; ws >= 0; ws -= 1 {
+		is_active := ws == active_ws
+		is_occupied := tiling_workspace_occupied(m, ws)
+		if !is_active && !is_occupied {
+			continue
+		}
+		ws_room := bar.tray_room(bar_layout, tray_end, TASKBAR_TRAY_GAP)
+		if WS_PILL_WIDTH > ws_room {
+			break
+		}
+		px, py, pstart := bar.tray_item(bar_layout, tray_end, WS_PILL_WIDTH, bar.TRAY_HEIGHT)
+		tiling_bar_ws_hits[ws] = {px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT}
+		tiling_bar_ws_visible[ws] = true
+		hovered := tiling_bar_hovered_ws == ws
+		digit := u8('1' + ws)
+		if is_active {
+			// Active workspace: #285577 fill, #4c7899 1px border, #ffffff text.
+			bg := hovered ? I3_FOCUSED_BORDER : I3_FOCUSED_BG
+			interface.draw_rectangle(table, px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT, bg)
+			interface.draw_outline(table, px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT, 1, I3_FOCUSED_BORDER)
+			interface.draw_character(table, px + (WS_PILL_WIDTH - graphics.CELL_WIDTH) / 2, py + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, digit, I3_FOCUSED_TEXT)
+		} else {
+			// Occupied inactive workspace: #333333 fill, #888888 text.
+			bg := hovered ? I3_INACTIVE_BG : I3_INACTIVE_BORDER
+			fg := hovered ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+			interface.draw_rectangle(table, px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT, bg)
+			interface.draw_outline(table, px, py, WS_PILL_WIDTH, bar.TRAY_HEIGHT, 1, I3_UNFOCUSED_BORDER)
+			interface.draw_character(table, px + (WS_PILL_WIDTH - graphics.CELL_WIDTH) / 2, py + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, digit, fg)
+		}
+		tray_end = pstart - WS_PILL_GAP
+	}
+	return tray_end - TRAY_BADGE_GAP
+}
+
+tiling_bar_pointer_move :: proc "contextless" (x, y: int) {
+	if !tiling_shell_ready || !desktop_features_ready {
+		return
+	}
+	next_ws := -1
+	for ws in 0 ..< TILING_WORKSPACE_COUNT {
+		if !tiling_bar_ws_visible[ws] {
+			continue
+		}
+		r := tiling_bar_ws_hits[ws]
+		if inside(x, y, r.x, r.y, r.width, r.height) {
+			next_ws = ws
+			break
+		}
+	}
+	next_mode := tiling_bar_mode_visible && inside(x, y, tiling_bar_mode_hit.x, tiling_bar_mode_hit.y, tiling_bar_mode_hit.width, tiling_bar_mode_hit.height)
+	if next_ws != tiling_bar_hovered_ws || next_mode != tiling_bar_hovered_mode {
+		tiling_bar_hovered_ws = next_ws
+		tiling_bar_hovered_mode = next_mode
+		damage_bar()
+	}
+}
+
+// tiling_bar_press handles clicks on the workspace pills and layout mode pill.
+tiling_bar_press :: proc "contextless" (x, y: int) -> bool {
+	if !tiling_shell_ready || !desktop_features_ready {
+		return false
+	}
+	if tiling_bar_mode_visible && inside(x, y, tiling_bar_mode_hit.x, tiling_bar_mode_hit.y, tiling_bar_mode_hit.width, tiling_bar_mode_hit.height) {
+		cmds: Layout_Command_List
+		tiling_controller_cycle_mode(&tiling_controller_state, &cmds)
+		layout_commands_apply(&cmds)
+		return true
+	}
+	for ws in 0 ..< TILING_WORKSPACE_COUNT {
+		if !tiling_bar_ws_visible[ws] {
+			continue
+		}
+		r := tiling_bar_ws_hits[ws]
+		if inside(x, y, r.x, r.y, r.width, r.height) {
+			_ = desktop_workspace_show_index(ws)
+			return true
+		}
+	}
+	return false
+}
+
+// tiling_chrome_records draws the horizontal tab strip (Tabbed mode) or
+// stacked title headers (Stacked mode) above the active tiled window.
+tiling_chrome_records :: proc "contextless" (table: ^interface.Draw_Table) {
+	tiling_tab_count = 0
+	if !tiling_shell_ready || !desktop_features_ready {
+		return
+	}
+	m := &tiling_controller_state.manager
+	ws := m.active_workspace
+	w := &m.workspaces[ws]
+	if (w.mode != .Tabbed && w.mode != .Stacked) || w.fullscreen_window != TILING_NO_WINDOW {
+		return
+	}
+	leaves: [TILING_MAX_WINDOWS]int
+	leaf_count := tiling_collect_leaves(m, ws, leaves[:])
+	if leaf_count == 0 {
+		return
+	}
+	work := tiling_work_rect()
+	inner_x := work.x + TILING_GAP_OUTER
+	inner_y := work.y + TILING_GAP_OUTER
+	inner_w := max(1, work.width - 2 * TILING_GAP_OUTER)
+	active := w.focused_window
+	front_idx, has_front := front_window_shown()
+	if w.mode == .Tabbed {
+		tab_w := max(1, inner_w / leaf_count)
+		for i in 0 ..< leaf_count {
+			win := leaves[i]
+			if win < 0 || win >= CLIENT_CAPACITY || !clients[win].created {
+				continue
+			}
+			tx := inner_x + i * tab_w
+			tw := (i == leaf_count - 1) ? max(1, inner_x + inner_w - tx) : tab_w
+			is_active := win == active
+			is_focused := is_active && has_front && front_idx == win
+			bg := is_focused ? I3_FOCUSED_BG : (is_active ? I3_INACTIVE_BG : I3_UNFOCUSED_BG)
+			border := is_focused ? I3_FOCUSED_BORDER : (is_active ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BORDER)
+			fg := (is_focused || is_active) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+			interface.draw_rectangle(table, tx, inner_y, tw, TILING_TAB_HEIGHT, bg)
+			interface.draw_outline(table, tx, inner_y, tw, TILING_TAB_HEIGHT, 1, border)
+			name := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(clients[win].title[:]), max(0, tw - 12))
+			interface.draw_text(table, tx + 6, inner_y + (TILING_TAB_HEIGHT - graphics.CELL_HEIGHT) / 2, name, fg, interface.FONT_INTERFACE)
+			if tiling_tab_count < CLIENT_CAPACITY {
+				tiling_tab_hits[tiling_tab_count] = {tx, inner_y, tw, TILING_TAB_HEIGHT}
+				tiling_tab_windows[tiling_tab_count] = win
+				tiling_tab_count += 1
+			}
+		}
+	} else {
+		// Stacked: one full-width header row per tiled window.
+		for i in 0 ..< leaf_count {
+			win := leaves[i]
+			if win < 0 || win >= CLIENT_CAPACITY || !clients[win].created {
+				continue
+			}
+			ty := inner_y + i * TILING_TAB_HEIGHT
+			is_active := win == active
+			is_focused := is_active && has_front && front_idx == win
+			bg := is_focused ? I3_FOCUSED_BG : (is_active ? I3_INACTIVE_BG : I3_UNFOCUSED_BG)
+			border := is_focused ? I3_FOCUSED_BORDER : (is_active ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BORDER)
+			fg := (is_focused || is_active) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+			interface.draw_rectangle(table, inner_x, ty, inner_w, TILING_TAB_HEIGHT, bg)
+			interface.draw_outline(table, inner_x, ty, inner_w, TILING_TAB_HEIGHT, 1, border)
+			name := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(clients[win].title[:]), max(0, inner_w - 16))
+			interface.draw_text(table, inner_x + 8, ty + (TILING_TAB_HEIGHT - graphics.CELL_HEIGHT) / 2, name, fg, interface.FONT_INTERFACE)
+			if tiling_tab_count < CLIENT_CAPACITY {
+				tiling_tab_hits[tiling_tab_count] = {inner_x, ty, inner_w, TILING_TAB_HEIGHT}
+				tiling_tab_windows[tiling_tab_count] = win
+				tiling_tab_count += 1
+			}
+		}
+	}
+}
+
+// tiling_chrome_press focuses the clicked window in Tabbed or Stacked header strips.
+tiling_chrome_press :: proc "contextless" (x, y: int) -> bool {
+	if !tiling_shell_ready || tiling_tab_count == 0 {
+		return false
+	}
+	for i in 0 ..< tiling_tab_count {
+		r := tiling_tab_hits[i]
+		if inside(x, y, r.x, r.y, r.width, r.height) {
+			win := tiling_tab_windows[i]
+			if win >= 0 && win < CLIENT_CAPACITY && clients[win].created {
+				tiling_notify_focus_changed(win)
+				for pos in 0 ..< order_count {
+					if order[pos] == win {
+						_ = raise(pos)
+						break
+					}
+				}
+			}
+			return true
+		}
+	}
+	return false
+}

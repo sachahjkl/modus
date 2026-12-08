@@ -122,6 +122,7 @@ entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 		machine_stop(.Start_Failed)
 	}
 	boot_record = boot^
+	boot_log_header()
 	stage_cycles[.Firmware] = boot.cycles_start
 	stage_cycles[.Boot_Program_Load] = boot.cycles_loaded
 	memory_start(boot)
@@ -136,10 +137,14 @@ entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 	strategy_start()
 	processors_start(boot)
 	stage_end(.Kernel_Processors)
-	log("kernel: ", u64(processor_count), " processors")
+	boot_log_row(.Hardware, .Ok, "cpus", u64(processor_count))
 	stolen_time_log()
-	log("kernel: free memory ", Size{free_frames * PAGE_SIZE >> 20, .Mebibytes})
-	log("kernel: framebuffer ", u64(boot.framebuffer.width), "x", u64(boot.framebuffer.height), " at ", Hex(boot.framebuffer.address))
+	boot_log_row(.Hardware, .Ok, "memory", Size{free_frames * PAGE_SIZE >> 20, .Mebibytes}, " free")
+	if boot.framebuffer.width != 0 && boot.framebuffer.height != 0 {
+		boot_log_row(.Hardware, .Ok, "display", u64(boot.framebuffer.width), "x", u64(boot.framebuffer.height), " at ", Hex(boot.framebuffer.address))
+	} else {
+		boot_log_row(.Hardware, .Off, "display", "none")
+	}
 	#if KERNEL_EDGE_COUNTERS {
 		edge_counters_start()
 	}

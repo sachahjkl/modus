@@ -1,0 +1,95 @@
+#+build !freestanding
+#+build !modus
+#module storage_workspace
+
+#import "std:testing"
+#import "modus:contract/store"
+
+@(test)
+test_enum_word_borders :: proc(t: ^testing.T) {
+	kind, ok := entry_kind_of_word(u64(Entry_Kind.File))
+	testing.expect(t, ok && kind == .File)
+
+	kind, ok = entry_kind_of_word(u64(Entry_Kind.Directory))
+	testing.expect(t, ok && kind == .Directory)
+
+	_, ok = entry_kind_of_word(99)
+	testing.expect(t, !ok)
+
+	status, s_ok := workspace_status_of_word(u64(Workspace_Status.Rename_Cycle))
+	testing.expect(t, s_ok && status == .Rename_Cycle)
+
+	_, s_ok = workspace_status_of_word(255)
+	testing.expect(t, !s_ok)
+}
+
+@(test)
+test_workspace_name_validation :: proc(t: ^testing.T) {
+	testing.expect(t, workspace_name_valid("editor"))
+	testing.expect(t, workspace_name_valid("build-out_2"))
+	testing.expect(t, !workspace_name_valid(""))
+	testing.expect(t, !workspace_name_valid("."))
+	testing.expect(t, !workspace_name_valid(".."))
+	testing.expect(t, !workspace_name_valid("a/b"))
+	testing.expect(t, !workspace_name_valid("a\x00b"))
+	testing.expect(t, !workspace_name_valid("line\nbreak"))
+
+	// Exactly 64 bytes is accepted; 65 bytes is refused.
+	exact: [WORKSPACE_NAME_CAPACITY]u8
+	for i in 0 ..< len(exact) {
+		exact[i] = 'a'
+	}
+	testing.expect(t, workspace_name_valid(string(exact[:])))
+
+	too_long: [WORKSPACE_NAME_CAPACITY + 1]u8
+	for i in 0 ..< len(too_long) {
+		too_long[i] = 'a'
+	}
+	testing.expect(t, !workspace_name_valid(string(too_long[:])))
+}
+
+@(test)
+test_workspace_path_validation_and_split :: proc(t: ^testing.T) {
+	// Root empty path handling.
+	count, problem := workspace_path_validate("", true)
+	testing.expect(t, problem == .None && count == 0)
+
+	count, problem = workspace_path_validate("", false)
+	testing.expect(t, problem == .Empty && count == 0)
+
+	// Valid nested path.
+	segments: [PATH_DEPTH_LIMIT]string
+	count, problem = workspace_path_split("src/app/main.fm", &segments, false)
+	testing.expect(t, problem == .None && count == 3)
+	testing.expect(t, segments[0] == "src")
+	testing.expect(t, segments[1] == "app")
+	testing.expect(t, segments[2] == "main.fm")
+
+	// Rejected paths: traversal, absolute, trailing slash, empty segment, NUL, control.
+	bad_paths := [?]struct {
+		path:     string,
+		expected: store.Object_Path_Problem,
+	}{
+		{"/etc/passwd", .Leading_Slash},
+		{"src/", .Trailing_Slash},
+		{"src//main.fm", .Empty_Segment},
+		{"..", .Dot_Segment},
+		{".", .Dot_Segment},
+		{"src/../secret", .Dot_Segment},
+		{"src/./main.fm", .Dot_Segment},
+		{"src/a\x00b", .Bad_Byte},
+		{"src/bad\tname", .Bad_Byte},
+	}
+	for tc in bad_paths {
+		_, got := workspace_path_validate(tc.path, false)
+		testing.expectf(t, got == tc.expected, "path %q: expected %v, got %v", tc.path, tc.expected, got)
+	}
+}
+
+run_storage_workspace_test :: proc() -> int {
+	state: testing.T
+	test_enum_word_borders(&state)
+	test_workspace_name_validation(&state)
+	test_workspace_path_validation_and_split(&state)
+	return state.failed
+}

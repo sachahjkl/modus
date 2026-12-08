@@ -1,0 +1,170 @@
+// Shared-framebuffer GUI window surface descriptor and dirty-rectangle damage
+// tracker for presenting Linux graphical applications (such as Chromium or
+// Wayland/X11 clients) into a modus compositor surface
+// (src/md/features/linux_workstation_guest.md).
+#module linux_shell
+
+#import "modus:contract/enum_word"
+
+// Format property: 4 bytes per pixel for BGRA8888 and XRGB8888 linear surfaces.
+GUI_BYTES_PER_PIXEL :: u64(4)
+// Format property: 4 KiB page alignment required for shared memory objects.
+GUI_SURFACE_PAGE_BYTES :: u64(4096)
+// Plan value: maximum logical surface dimension (8K UHD).
+GUI_SURFACE_MAX_WIDTH :: u32(7680)
+GUI_SURFACE_MAX_HEIGHT :: u32(4320)
+
+Gui_Pixel_Format :: enum u8 {
+	Bgra_8888 = 1,
+	Xrgb_8888 = 2,
+}
+
+gui_pixel_format_of_word :: proc "contextless" (word: u64) -> (format: Gui_Pixel_Format, ok: bool) {
+	return enum_word.member_of_word(Gui_Pixel_Format, word)
+}
+
+Gui_Surface_Refusal :: enum u8 {
+	None                 = 0,
+	Nil_Input            = 1,
+	Invalid_Dimensions   = 2,
+	Bad_Format           = 3,
+	Bad_Stride           = 4,
+	Unaligned_Backing    = 5,
+	Backing_Too_Small    = 6,
+	Damage_Out_Of_Bounds = 7,
+}
+
+gui_surface_refusal_of_word :: proc "contextless" (word: u64) -> (r: Gui_Surface_Refusal, ok: bool) {
+	return enum_word.member_of_word(Gui_Surface_Refusal, word)
+}
+
+Gui_Damage_Rect :: struct {
+	x:      u32,
+	y:      u32,
+	width:  u32,
+	height: u32,
+}
+
+// Linux_Gui_Surface tracks one double-buffered shared-memory linear framebuffer
+// exchanged between a Linux guest display bridge and a modus window surface.
+Linux_Gui_Surface :: struct {
+	initialized:        bool,
+	width:              u32,
+	height:             u32,
+	stride_bytes:       u32,
+	format:             Gui_Pixel_Format,
+	frame_bytes:        u64,
+	backing_bytes:      u64,
+	front_offset:       u64,
+	back_offset:        u64,
+	has_damage:         bool,
+	pending_damage:     Gui_Damage_Rect,
+	present_generation: u64,
+	frames_presented:   u64,
+}
+
+// gui_surface_init validates guest-supplied framebuffer geometry and partitions
+// a page-aligned double-buffered shared memory region into front and back buffers.
+gui_surface_init :: proc "contextless" (
+	surface: ^Linux_Gui_Surface,
+	width, height, stride_bytes: u32,
+	format: Gui_Pixel_Format,
+	backing_bytes: u64,
+) -> Gui_Surface_Refusal {
+	if surface == nil {
+		return .Nil_Input
+	}
+	surface^ = {}
+	if width == 0 || height == 0 || width > GUI_SURFACE_MAX_WIDTH || height > GUI_SURFACE_MAX_HEIGHT {
+		return .Invalid_Dimensions
+	}
+	switch format {
+	case .Bgra_8888, .Xrgb_8888:
+	case:
+		return .Bad_Format
+	}
+	min_stride := u64(width) * GUI_BYTES_PER_PIXEL
+	if u64(stride_bytes) < min_stride || (stride_bytes & 3) != 0 {
+		return .Bad_Stride
+	}
+	if backing_bytes == 0 || (backing_bytes & (GUI_SURFACE_PAGE_BYTES - 1)) != 0 {
+		return .Unaligned_Backing
+	}
+	raw_frame := u64(stride_bytes) * u64(height)
+	aligned_frame := (raw_frame + GUI_SURFACE_PAGE_BYTES - 1) &~ (GUI_SURFACE_PAGE_BYTES - 1)
+	if aligned_frame == 0 || aligned_frame > backing_bytes / 2 {
+		return .Backing_Too_Small
+	}
+
+	surface.initialized = true
+	surface.width = width
+	surface.height = height
+	surface.stride_bytes = stride_bytes
+	surface.format = format
+	surface.frame_bytes = aligned_frame
+	surface.backing_bytes = backing_bytes
+	surface.front_offset = 0
+	surface.back_offset = aligned_frame
+	return .None
+}
+
+// gui_surface_mark_damage validates that rect lies strictly inside the surface
+// without 32-bit overflow and merges it into the pending damage bounding box.
+gui_surface_mark_damage :: proc "contextless" (surface: ^Linux_Gui_Surface, rect: Gui_Damage_Rect) -> Gui_Surface_Refusal {
+	if surface == nil || !surface.initialized {
+		return .Nil_Input
+	}
+	if rect.width == 0 || rect.height == 0 {
+		return .Damage_Out_Of_Bounds
+	}
+	if u64(rect.x) + u64(rect.width) > u64(surface.width) || u64(rect.y) + u64(rect.height) > u64(surface.height) {
+		return .Damage_Out_Of_Bounds
+	}
+	if !surface.has_damage {
+		surface.pending_damage = rect
+		surface.has_damage = true
+		return .None
+	}
+	cur := surface.pending_damage
+	x0 := min(cur.x, rect.x)
+	y0 := min(cur.y, rect.y)
+	x1 := max(cur.x + cur.width, rect.x + rect.width)
+	y1 := max(cur.y + cur.height, rect.y + rect.height)
+	surface.pending_damage = {
+		x      = x0,
+		y      = y0,
+		width  = x1 - x0,
+		height = y1 - y0,
+	}
+	return .None
+}
+
+// gui_surface_present_commit flips front and back buffer offsets, clears
+// pending damage, and returns the committed damage rectangle and new generation.
+// Returns presented = false when no damage is pending.
+gui_surface_present_commit :: proc "contextless" (surface: ^Linux_Gui_Surface) -> (damage: Gui_Damage_Rect, generation: u64, presented: bool) {
+	if surface == nil || !surface.initialized || !surface.has_damage {
+		return {}, 0, false
+	}
+	damage = surface.pending_damage
+	surface.has_damage = false
+	surface.pending_damage = {}
+	surface.front_offset, surface.back_offset = surface.back_offset, surface.front_offset
+	surface.present_generation += 1
+	surface.frames_presented += 1
+	return damage, surface.present_generation, true
+}
+
+// gui_surface_pixel_offset computes the bounds-checked byte offset of pixel
+// (x, y) in either the back buffer (write target) or front buffer (scanout).
+gui_surface_pixel_offset :: proc "contextless" (surface: ^Linux_Gui_Surface, x, y: u32, back_buffer: bool) -> (offset: u64, ok: bool) {
+	if surface == nil || !surface.initialized || x >= surface.width || y >= surface.height {
+		return 0, false
+	}
+	base := back_buffer ? surface.back_offset : surface.front_offset
+	off := base + u64(y) * u64(surface.stride_bytes) + u64(x) * GUI_BYTES_PER_PIXEL
+	if off + GUI_BYTES_PER_PIXEL > surface.backing_bytes {
+		return 0, false
+	}
+	return off, true
+}

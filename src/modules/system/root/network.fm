@@ -43,7 +43,7 @@ QUIC_ECHO_PORT :: 4433 // The UDP port of quic_echo: the port of the examples of
 //           module file from the web server that QEMU gives that address.
 //   quic_echo  a datagram endpoint with a listen grant: the UDP port 4433,
 //           and the remotes that send a datagram of 1200 bytes to it.
-PLAN_ENDPOINT_CAPACITY :: 32
+PLAN_ENDPOINT_CAPACITY :: 64
 
 Plan_Endpoint_Rule :: struct {
 	active: bool,

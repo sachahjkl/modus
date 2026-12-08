@@ -60,8 +60,151 @@ ghostty_vt_options_and_fixed_arena_allocator :: proc(t: ^testing.T) {
 	testing.expect_value(t, arena.active_blocks, 0)
 }
 
+@(private = "file")
+test_vt_backing: [128 * 1024]u8
+
+@(test)
+ghostty_vt_sgr_truecolor_and_256color :: proc(t: ^testing.T) {
+	_, bad_ck := color_kind_of_word(99)
+	testing.expect(t, !bad_ck)
+
+	emu: Vt_Emulator
+	opts := Terminal_Options{cols = 20, rows = 4, max_scrollback_bytes = 0}
+	testing.expect_value(t, vt_init(nil, opts, test_vt_backing[:]), Vt_Refusal.Nil_Input)
+	testing.expect_value(t, vt_init(&emu, {0, 4, 0}, test_vt_backing[:]), Vt_Refusal.Invalid_Cols)
+	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:128]), Vt_Refusal.Out_Of_Memory)
+	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:]), Vt_Refusal.None)
+
+	// Truecolor RGB fg + 256-color bg + bold/underline, then reset.
+	seq := "\x1b[1;4;38;2;12;34;56;48;5;196mA\x1b[22;38;5;240mB\x1b[0mC"
+	vt_feed_bytes(&emu, transmute([]u8)seq)
+
+	c0, ok0 := vt_cell_at(&emu, 0, 0)
+	testing.expect(t, ok0)
+	testing.expect_value(t, c0.codepoint, rune('A'))
+	testing.expect_value(t, c0.fg, Vt_Color{kind = .Truecolor_Rgb, r = 12, g = 34, b = 56})
+	testing.expect_value(t, c0.bg, Vt_Color{kind = .Indexed_256, r = 196})
+	testing.expect(t, .Bold in c0.attrs && .Underline in c0.attrs)
+	testing.expect_value(t, vt_color_to_rgb(c0.fg, {0, 0, 0}), [3]u8{12, 34, 56})
+	testing.expect_value(t, vt_color_to_rgb(c0.bg, {0, 0, 0}), [3]u8{0xFF, 0x00, 0x00})
+
+	c1, ok1 := vt_cell_at(&emu, 0, 1)
+	testing.expect(t, ok1)
+	testing.expect_value(t, c1.codepoint, rune('B'))
+	testing.expect(t, !(.Bold in c1.attrs) && .Underline in c1.attrs)
+	testing.expect_value(t, c1.fg, Vt_Color{kind = .Indexed_256, r = 240})
+	testing.expect_value(t, vt_color_to_rgb(c1.fg, {0, 0, 0}), [3]u8{88, 88, 88})
+
+	c2, ok2 := vt_cell_at(&emu, 0, 2)
+	testing.expect(t, ok2)
+	testing.expect_value(t, c2.codepoint, rune('C'))
+	testing.expect_value(t, c2.fg.kind, Color_Kind.Default)
+	testing.expect_value(t, c2.bg.kind, Color_Kind.Default)
+	testing.expect_value(t, c2.attrs, Vt_Attr_Flags{})
+}
+
+@(test)
+ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize :: proc(t: ^testing.T) {
+	emu: Vt_Emulator
+	row_bytes := u64(10) * u64(size_of(Vt_Cell))
+	opts := Terminal_Options{cols = 10, rows = 3, max_scrollback_bytes = row_bytes * 4}
+	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:]), Vt_Refusal.None)
+
+	// Cursor positioning, erase line, and scrollback capture.
+	vt_feed_bytes(&emu, transmute([]u8)string("L0\r\nL1\r\nL2\r\nL3\r\nL4"))
+	testing.expect_value(t, emu.scrollback_count, u32(2))
+	sb0, sb0_ok := vt_scrollback_cell(&emu, 0, 1) // Most recent scrolled-off line: "L1"
+	sb1, sb1_ok := vt_scrollback_cell(&emu, 1, 1) // Older line: "L0"
+	testing.expect(t, sb0_ok && sb0.codepoint == '1')
+	testing.expect(t, sb1_ok && sb1.codepoint == '0')
+	_, sb_oob := vt_scrollback_cell(&emu, 2, 0)
+	testing.expect(t, !sb_oob)
+
+	// Primary screen now shows L2, L3, L4. Position cursor at (2, 3) and save via ?1049h.
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[2;3H"))
+	testing.expect_value(t, emu.cursor.row, u16(1))
+	testing.expect_value(t, emu.cursor.col, u16(2))
+
+	// Switch to alt screen (?1049h): cleared, cursor at (0,0), does not push scrollback.
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?1049hALT\x1b[2;1H\x1b[2K\x1b[1;2H\x1b[1P"))
+	testing.expect(t, emu.using_alt_screen)
+	alt0, _ := vt_cell_at(&emu, 0, 0)
+	alt1, _ := vt_cell_at(&emu, 0, 1)
+	testing.expect_value(t, alt0.codepoint, rune('A'))
+	testing.expect_value(t, alt1.codepoint, rune('T')) // 'L' deleted by CSI 1 P
+
+	// Leave alt screen (?1049l): restores primary content and saved cursor (1, 2).
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?1049l"))
+	testing.expect(t, !emu.using_alt_screen)
+	testing.expect_value(t, emu.cursor.row, u16(1))
+	testing.expect_value(t, emu.cursor.col, u16(2))
+	p0, _ := vt_cell_at(&emu, 0, 1)
+	testing.expect_value(t, p0.codepoint, rune('2')) // "L2"
+
+	// Bracketed paste mode (?2004h / ?2004l) and OSC 2 title.
+	out: [32]u8
+	payload := [4]u8{'t', 'e', 's', 't'}
+	n, ok := vt_bracketed_paste_encode(&emu, payload[:], out[:])
+	testing.expect(t, ok && string(out[:n]) == "test")
+
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?2004h\x1b]2;vim - main.fm\x07"))
+	testing.expect(t, emu.bracketed_paste)
+	testing.expect_value(t, vt_title(&emu), "vim - main.fm")
+	_, too_small := vt_bracketed_paste_encode(&emu, payload[:], out[:8])
+	testing.expect(t, !too_small)
+	n, ok = vt_bracketed_paste_encode(&emu, payload[:], out[:])
+	testing.expect(t, ok && string(out[:n]) == "\x1b[200~test\x1b[201~")
+
+	// Resize preserves top-left cells and refuses out-of-range dimensions.
+	testing.expect_value(t, vt_resize(&emu, 0, 5), Vt_Refusal.Invalid_Cols)
+	testing.expect_value(t, vt_resize(&emu, 12, 0), Vt_Refusal.Invalid_Rows)
+	testing.expect_value(t, vt_resize(&emu, 16, 6), Vt_Refusal.None)
+	testing.expect_value(t, emu.cols, u16(16))
+	testing.expect_value(t, emu.rows, u16(6))
+	r0, r0_ok := vt_cell_at(&emu, 0, 1)
+	testing.expect(t, r0_ok && r0.codepoint == '2')
+}
+
+@(test)
+ghostty_vt_utf8_decoding_and_invalid_sequences :: proc(t: ^testing.T) {
+	emu: Vt_Emulator
+	opts := Terminal_Options{cols = 16, rows = 2, max_scrollback_bytes = 0}
+	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:]), Vt_Refusal.None)
+
+	// Valid 2-byte (é U+00E9), 3-byte (€ U+20AC), 4-byte (🚀 U+1F680),
+	// followed by overlong 2-byte (0xC0 0xAF) and lone continuation (0x80) -> U+FFFD.
+	stream := [?]u8{
+		0xC3, 0xA9,             // é
+		0xE2, 0x82, 0xAC,       // €
+		0xF0, 0x9F, 0x9A, 0x80, // 🚀
+		0xC0, 0xAF,             // overlong -> U+FFFD
+		0x80,                   // stray continuation -> U+FFFD
+		'Z',
+	}
+	// Feed byte-by-byte to exercise streaming UTF-8 state across boundaries.
+	for i in 0 ..< len(stream) {
+		vt_feed_bytes(&emu, stream[i:i + 1])
+	}
+
+	c0, _ := vt_cell_at(&emu, 0, 0)
+	c1, _ := vt_cell_at(&emu, 0, 1)
+	c2, _ := vt_cell_at(&emu, 0, 2)
+	c3, _ := vt_cell_at(&emu, 0, 3)
+	c4, _ := vt_cell_at(&emu, 0, 4)
+	c5, _ := vt_cell_at(&emu, 0, 5)
+	testing.expect_value(t, c0.codepoint, rune(0x00E9))
+	testing.expect_value(t, c1.codepoint, rune(0x20AC))
+	testing.expect_value(t, c2.codepoint, rune(0x1F680))
+	testing.expect_value(t, c3.codepoint, rune(0xFFFD))
+	testing.expect_value(t, c4.codepoint, rune(0xFFFD))
+	testing.expect_value(t, c5.codepoint, rune('Z'))
+}
+
 run_ghostty_vt_test :: proc() -> int {
 	state: _ft.T
 	ghostty_vt_options_and_fixed_arena_allocator(&state)
+	ghostty_vt_sgr_truecolor_and_256color(&state)
+	ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize(&state)
+	ghostty_vt_utf8_decoding_and_invalid_sequences(&state)
 	return state.failed
 }

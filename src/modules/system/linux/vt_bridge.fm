@@ -1,0 +1,74 @@
+// Interactive PTY/VT bridge connecting the Linux guest's virtio-console (hvc0)
+// byte stream to the freestanding ghostty_vt emulator
+// (src/md/features/linux_workstation_guest.md; src/md/features/ghostty_vt.md).
+#module linux_shell
+
+#import "modus:contract/ghostty_vt"
+#import "modus:contract/guest_os"
+
+// Plan value: fixed arena backing primary + alt grids + scrollback + resize
+// headroom for one interactive Linux terminal session (256 KiB).
+LINUX_VT_ARENA_BYTES :: 256 * 1024
+// Plan value: default scrollback depth in rows for interactive Linux sessions.
+LINUX_VT_SCROLLBACK_ROWS :: u64(64)
+// Plan value: staging buffer for one bracketed-paste sequence pushed atomically
+// into Pending_Input.
+LINUX_VT_PASTE_STAGING_BYTES :: PENDING_INPUT_BYTES
+
+Linux_Vt_Bridge :: struct {
+	emu:     ghostty_vt.Vt_Emulator,
+	backing: [LINUX_VT_ARENA_BYTES]u8,
+}
+
+// vt_bridge_init initializes bridge with (cols, rows) and bounded scrollback.
+vt_bridge_init :: proc "contextless" (bridge: ^Linux_Vt_Bridge, cols, rows: u16) -> ghostty_vt.Vt_Refusal {
+	if bridge == nil {
+		return .Nil_Input
+	}
+	scrollback_bytes := u64(cols) * u64(size_of(ghostty_vt.Vt_Cell)) * LINUX_VT_SCROLLBACK_ROWS
+	opts := ghostty_vt.Terminal_Options{
+		cols                 = cols,
+		rows                 = rows,
+		max_scrollback_bytes = scrollback_bytes,
+	}
+	return ghostty_vt.vt_init(&bridge.emu, opts, bridge.backing[:])
+}
+
+// vt_bridge_feed feeds raw bytes emitted by the Linux guest on hvc0 into the
+// VT100/xterm-256color/truecolor state machine.
+vt_bridge_feed :: proc "contextless" (bridge: ^Linux_Vt_Bridge, data: []u8) {
+	if bridge == nil || !bridge.emu.initialized || len(data) == 0 {
+		return
+	}
+	ghostty_vt.vt_feed_bytes(&bridge.emu, data)
+}
+
+// vt_bridge_resize updates the VT emulator grid and the guest virtio-console
+// dimensions together so SIGWINCH and the local grid remain in lockstep.
+vt_bridge_resize :: proc "contextless" (bridge: ^Linux_Vt_Bridge, machine: ^guest_os.Linux_Machine, cols, rows: int) -> bool {
+	if bridge == nil || !bridge.emu.initialized || cols <= 0 || rows <= 0 || cols > int(ghostty_vt.MAX_COLS) || rows > int(ghostty_vt.MAX_ROWS) {
+		return false
+	}
+	if ghostty_vt.vt_resize(&bridge.emu, u16(cols), u16(rows)) != .None {
+		return false
+	}
+	if machine != nil {
+		return guest_os.linux_machine_console_resize(machine, cols, rows)
+	}
+	return true
+}
+
+// vt_bridge_push_paste frames payload with bracketed paste markers when the
+// Linux guest enabled DEC private mode ?2004h, and pushes the whole sequence
+// atomically into pending (refusing without partial writes if full).
+vt_bridge_push_paste :: proc "contextless" (bridge: ^Linux_Vt_Bridge, pending: ^Pending_Input, payload: []u8) -> bool {
+	if bridge == nil || !bridge.emu.initialized || pending == nil {
+		return false
+	}
+	staging: [LINUX_VT_PASTE_STAGING_BYTES]u8
+	written, ok := ghostty_vt.vt_bracketed_paste_encode(&bridge.emu, payload, staging[:])
+	if !ok {
+		return false
+	}
+	return pending_push(pending, staging[:written])
+}

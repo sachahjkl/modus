@@ -303,9 +303,9 @@ guest_processor_setup :: proc "contextless" (cpu: ^Processor) {
 			}
 		}
 		if guest_support.ready {
-			log("kernel: svm: NPT, ", u64(guest_support.identifiers), " ASIDs", guest_support.flush_by_identifier ? string(", flush-by-ASID") : string(", full TLB flush"))
+			boot_log_row(.Isolation, .Ok, "svm", "NPT, ", u64(guest_support.identifiers), " ASIDs", guest_support.flush_by_identifier ? string(", flush-by-ASID") : string(", full TLB flush"))
 		} else {
-			log("kernel: svm: disabled (", guest_support.refusal, ")")
+			boot_log_row(.Isolation, .Off, "svm", guest_support.refusal)
 		}
 	} else if intrinsics.atomic_load(&guest_support.ready) {
 		other := guest_support_read()

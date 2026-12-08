@@ -1,0 +1,372 @@
+// PCIe GPU passthrough descriptor, BAR/MSI-X validation, and AMD-Vi IOMMU DMA
+// domain assignment state machine for assigning a physical NVIDIA/AMD/Intel
+// display controller to a Linux guest (src/md/features/gpu_access.md;
+// src/md/features/linux_workstation_guest.md).
+//
+// Pure freestanding logic built over modus:contract/pci_topology: zero heap
+// allocation, zero kernel calls, copy-then-check validation at every border.
+#module gpu_device_service
+
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
+#import "modus:contract/pci_topology"
+
+// Format property: PCI type-0 configuration header defines six 32-bit BAR slots.
+PCI_BAR_COUNT :: 6
+// Format property: PCI display controller base class code.
+PCI_CLASS_DISPLAY_CONTROLLER :: u8(0x03)
+// Format property: minimum MMIO BAR window mapped as a page (4 KiB).
+PCI_BAR_MIN_BYTES :: u64(4096)
+// Format property: MSI-X capability supports 1..2048 16-byte table entries.
+MSIX_MAX_VECTORS :: u16(2048)
+MSIX_ENTRY_BYTES :: u64(16)
+// Plan value: maximum MSI-X vectors bound into one guest passthrough domain.
+PASSTHROUGH_MAX_BOUND_VECTORS :: 32
+
+Gpu_Vendor :: enum u16 {
+	Amd    = 0x1002,
+	Nvidia = 0x10DE,
+	Virtio = 0x1AF4,
+	Intel  = 0x8086,
+}
+
+gpu_vendor_of_word :: proc "contextless" (word: u64) -> (v: Gpu_Vendor, ok: bool) {
+	return enum_word.member_of_word(Gpu_Vendor, word)
+}
+
+Gpu_Bar_Kind :: enum u8 {
+	Unused  = 0,
+	Mmio_32 = 1,
+	Mmio_64 = 2,
+}
+
+Passthrough_State :: enum u8 {
+	Unbound         = 0,
+	Probed          = 1,
+	Domain_Attached = 2,
+	Guest_Assigned  = 3,
+}
+
+Passthrough_Refusal :: enum u8 {
+	None                  = 0,
+	Nil_Input             = 1,
+	Bad_State             = 2,
+	Bad_Pci_Address       = 3,
+	Not_Display_Class     = 4,
+	Unsupported_Vendor    = 5,
+	Bad_Bar_Slot          = 6,
+	Bad_Bar_Geometry      = 7,
+	Bar_Overlap           = 8,
+	Bad_Msix_Capability   = 9,
+	Iommu_Dma_Refused     = 10,
+	Iommu_Irq_Refused     = 11,
+	Bad_Guest_Ram_Range   = 12,
+	Ecam_Refused          = 13,
+}
+
+passthrough_refusal_of_word :: proc "contextless" (word: u64) -> (r: Passthrough_Refusal, ok: bool) {
+	return enum_word.member_of_word(Passthrough_Refusal, word)
+}
+
+Pci_Gpu_Identity :: struct {
+	segment:       u16,
+	bus:           u8,
+	device:        u8,
+	function:      u8,
+	vendor_id:     u16,
+	device_id:     u16,
+	class_code:    u8,
+	subclass_code: u8,
+}
+
+Gpu_Bar_Descriptor :: struct {
+	kind:          Gpu_Bar_Kind,
+	prefetchable:  bool,
+	upper_half:    bool, // True for the odd high-dword slot of a 64-bit BAR.
+	physical_base: u64,
+	size_bytes:    u64,
+}
+
+Msix_Capability :: struct {
+	configured:   bool,
+	table_size:   u16,
+	table_bar:    u8,
+	table_offset: u32,
+	pba_bar:      u8,
+	pba_offset:   u32,
+}
+
+Gpu_Passthrough_Device :: struct {
+	state:               Passthrough_State,
+	identity:            Pci_Gpu_Identity,
+	bdf:                 u16,
+	ecam_page_phys:      u64,
+	bars:                [PCI_BAR_COUNT]Gpu_Bar_Descriptor,
+	msix:                Msix_Capability,
+	iommu_domain_id:     u16,
+	guest_ram_phys_base: u64,
+	guest_ram_bytes:     u64,
+	bound_vectors:       [PASSTHROUGH_MAX_BOUND_VECTORS]u8,
+	bound_vector_count:  int,
+}
+
+// pci_bdf_of encodes (bus, device, function) into a 16-bit PCIe Requester ID.
+pci_bdf_of :: proc "contextless" (bus, device, function: u8) -> u16 {
+	return (u16(bus) << 8) | (u16(device & 0x1F) << 3) | u16(function & 0x07)
+}
+
+// passthrough_bar_map_flags selects kernel Memory_Map flags for a validated BAR:
+// prefetchable VRAM BARs use Write_Combining, MMIO register BARs use Write only.
+passthrough_bar_map_flags :: proc "contextless" (bar: Gpu_Bar_Descriptor) -> (flags: op.Map_Flags, ok: bool) {
+	switch bar.kind {
+	case .Unused:
+		return {}, false
+	case .Mmio_32, .Mmio_64:
+		if bar.upper_half || bar.size_bytes == 0 {
+			return {}, false
+		}
+		if bar.prefetchable {
+			return {.Write, .Write_Combining}, true
+		}
+		return {.Write}, true
+	}
+	return {}, false
+}
+
+// passthrough_probe validates a physical GPU's PCI identity, display class,
+// supported vendor, and dedicated 4 KiB ECAM configuration page inside ecam.
+passthrough_probe :: proc "contextless" (
+	dev: ^Gpu_Passthrough_Device,
+	ecam: pci_topology.Ecam_Region,
+	id: Pci_Gpu_Identity,
+) -> Passthrough_Refusal {
+	if dev == nil {
+		return .Nil_Input
+	}
+	dev^ = {}
+	if id.device >= pci_topology.ECAM_DEVICES_PER_BUS || id.function >= pci_topology.ECAM_FUNCTIONS_PER_DEVICE {
+		return .Bad_Pci_Address
+	}
+	if id.class_code != PCI_CLASS_DISPLAY_CONTROLLER {
+		return .Not_Display_Class
+	}
+	if _, vendor_ok := gpu_vendor_of_word(u64(id.vendor_id)); !vendor_ok {
+		return .Unsupported_Vendor
+	}
+	ecam_page, ecam_ref := pci_topology.ecam_function_page_address(ecam, id.bus, id.device, id.function)
+	if ecam_ref != .None {
+		return .Ecam_Refused
+	}
+
+	dev.state = .Probed
+	dev.identity = id
+	dev.bdf = pci_bdf_of(id.bus, id.device, id.function)
+	dev.ecam_page_phys = ecam_page
+	return .None
+}
+
+// passthrough_add_bar validates and registers one 32-bit or 64-bit MMIO BAR:
+// power-of-two size >= 4 KiB, natural alignment, no u64 overflow, 32-bit BARs
+// below 4 GiB, 64-bit BAR slot pair available, and disjoint from existing BARs.
+passthrough_add_bar :: proc "contextless" (
+	dev: ^Gpu_Passthrough_Device,
+	slot: int,
+	kind: Gpu_Bar_Kind,
+	prefetchable: bool,
+	physical_base: u64,
+	size_bytes: u64,
+) -> Passthrough_Refusal {
+	if dev == nil {
+		return .Nil_Input
+	}
+	if dev.state != .Probed {
+		return .Bad_State
+	}
+	if slot < 0 || slot >= PCI_BAR_COUNT || kind == .Unused {
+		return .Bad_Bar_Slot
+	}
+	if dev.bars[slot].kind != .Unused || dev.bars[slot].upper_half {
+		return .Bad_Bar_Slot
+	}
+	if kind == .Mmio_64 {
+		if slot + 1 >= PCI_BAR_COUNT || dev.bars[slot + 1].kind != .Unused || dev.bars[slot + 1].upper_half {
+			return .Bad_Bar_Slot
+		}
+	}
+	// Power-of-two size >= 4 KiB, naturally aligned physical_base, no overflow.
+	if size_bytes < PCI_BAR_MIN_BYTES || (size_bytes & (size_bytes - 1)) != 0 {
+		return .Bad_Bar_Geometry
+	}
+	if physical_base == 0 || (physical_base & (size_bytes - 1)) != 0 || physical_base > max(u64) - size_bytes {
+		return .Bad_Bar_Geometry
+	}
+	if kind == .Mmio_32 && physical_base + size_bytes > (u64(1) << 32) {
+		return .Bad_Bar_Geometry
+	}
+
+	new_end := physical_base + size_bytes
+	for b in dev.bars {
+		if b.kind != .Unused && !b.upper_half {
+			b_end := b.physical_base + b.size_bytes
+			if !(new_end <= b.physical_base || physical_base >= b_end) {
+				return .Bar_Overlap
+			}
+		}
+	}
+
+	dev.bars[slot] = {
+		kind          = kind,
+		prefetchable  = prefetchable,
+		physical_base = physical_base,
+		size_bytes    = size_bytes,
+	}
+	if kind == .Mmio_64 {
+		dev.bars[slot + 1] = {
+			kind       = .Mmio_64,
+			upper_half = true,
+		}
+	}
+	return .None
+}
+
+// passthrough_configure_msix validates that the MSI-X vector table and PBA sit
+// 8-byte aligned within active BARs and do not overlap each other.
+passthrough_configure_msix :: proc "contextless" (
+	dev: ^Gpu_Passthrough_Device,
+	table_size: u16,
+	table_bar: u8,
+	table_offset: u32,
+	pba_bar: u8,
+	pba_offset: u32,
+) -> Passthrough_Refusal {
+	if dev == nil {
+		return .Nil_Input
+	}
+	if dev.state != .Probed {
+		return .Bad_State
+	}
+	if table_size == 0 || table_size > MSIX_MAX_VECTORS {
+		return .Bad_Msix_Capability
+	}
+	if int(table_bar) >= PCI_BAR_COUNT || int(pba_bar) >= PCI_BAR_COUNT {
+		return .Bad_Msix_Capability
+	}
+	tbar := dev.bars[table_bar]
+	pbar := dev.bars[pba_bar]
+	if tbar.kind == .Unused || tbar.upper_half || pbar.kind == .Unused || pbar.upper_half {
+		return .Bad_Msix_Capability
+	}
+	if (table_offset & 7) != 0 || (pba_offset & 7) != 0 {
+		return .Bad_Msix_Capability
+	}
+	table_bytes := u64(table_size) * MSIX_ENTRY_BYTES
+	pba_qwords := (u64(table_size) + 63) / 64
+	pba_bytes := pba_qwords * 8
+
+	t_start := u64(table_offset)
+	p_start := u64(pba_offset)
+	if t_start > tbar.size_bytes || table_bytes > tbar.size_bytes - t_start {
+		return .Bad_Msix_Capability
+	}
+	if p_start > pbar.size_bytes || pba_bytes > pbar.size_bytes - p_start {
+		return .Bad_Msix_Capability
+	}
+	if table_bar == pba_bar {
+		t_end := t_start + table_bytes
+		p_end := p_start + pba_bytes
+		if !(t_end <= p_start || p_end <= t_start) {
+			return .Bad_Msix_Capability
+		}
+	}
+
+	dev.msix = {
+		configured   = true,
+		table_size   = table_size,
+		table_bar    = table_bar,
+		table_offset = table_offset,
+		pba_bar      = pba_bar,
+		pba_offset   = pba_offset,
+	}
+	return .None
+}
+
+// passthrough_attach_iommu_domain validates that the guest's physical RAM
+// window [guest_ram_phys_base, +guest_ram_bytes) is page-aligned and does not
+// collide with any AMD-Vi IVMD reserved range for this GPU's BDF, then binds
+// the requested MSI-X vectors into the IOMMU interrupt remapping table.
+passthrough_attach_iommu_domain :: proc "contextless" (
+	dev: ^Gpu_Passthrough_Device,
+	iommu: ^pci_topology.Amd_Iommu_Table,
+	domain_id: u16,
+	guest_ram_phys_base: u64,
+	guest_ram_bytes: u64,
+	irq_vectors: []u8,
+	dest_apic: u8,
+) -> Passthrough_Refusal {
+	if dev == nil || iommu == nil {
+		return .Nil_Input
+	}
+	if dev.state != .Probed || !dev.msix.configured || domain_id == 0 {
+		return .Bad_State
+	}
+	if guest_ram_bytes == 0 || (guest_ram_phys_base & 0xFFF) != 0 || (guest_ram_bytes & 0xFFF) != 0 || guest_ram_phys_base > max(u64) - guest_ram_bytes {
+		return .Bad_Guest_Ram_Range
+	}
+	if pci_topology.amd_iommu_dma_allowed(iommu, dev.bdf, guest_ram_phys_base, guest_ram_bytes) != .Allow {
+		return .Iommu_Dma_Refused
+	}
+	if len(irq_vectors) == 0 || len(irq_vectors) > PASSTHROUGH_MAX_BOUND_VECTORS || len(irq_vectors) > int(dev.msix.table_size) {
+		return .Iommu_Irq_Refused
+	}
+	// Pre-check all vectors before mutating the IOMMU IRTE table.
+	if iommu.irte_count + len(irq_vectors) > pci_topology.MAX_IOMMU_IRTE {
+		return .Iommu_Irq_Refused
+	}
+	for vec in irq_vectors {
+		if vec < 32 {
+			return .Iommu_Irq_Refused
+		}
+	}
+	for vec, i in irq_vectors {
+		if !pci_topology.amd_iommu_bind_irq(iommu, dev.bdf, vec, dest_apic) {
+			return .Iommu_Irq_Refused
+		}
+		dev.bound_vectors[i] = vec
+	}
+	dev.bound_vector_count = len(irq_vectors)
+	dev.iommu_domain_id = domain_id
+	dev.guest_ram_phys_base = guest_ram_phys_base
+	dev.guest_ram_bytes = guest_ram_bytes
+	dev.state = .Domain_Attached
+	return .None
+}
+
+// passthrough_assign_to_guest verifies every bound MSI-X interrupt through the
+// IOMMU table and transitions the device from Domain_Attached to Guest_Assigned.
+passthrough_assign_to_guest :: proc "contextless" (
+	dev: ^Gpu_Passthrough_Device,
+	iommu: ^pci_topology.Amd_Iommu_Table,
+) -> Passthrough_Refusal {
+	if dev == nil || iommu == nil {
+		return .Nil_Input
+	}
+	if dev.state != .Domain_Attached || dev.bound_vector_count == 0 {
+		return .Bad_State
+	}
+	for i in 0 ..< dev.bound_vector_count {
+		if pci_topology.amd_iommu_verify_interrupt(iommu, dev.bdf, dev.bound_vectors[i]) != .Allow {
+			return .Iommu_Irq_Refused
+		}
+	}
+	dev.state = .Guest_Assigned
+	return .None
+}
+
+// passthrough_detach resets a passthrough device back to Unbound so it cannot
+// be reused without re-probing and re-validating its IOMMU domain.
+passthrough_detach :: proc "contextless" (dev: ^Gpu_Passthrough_Device) {
+	if dev == nil {
+		return
+	}
+	dev^ = {}
+}

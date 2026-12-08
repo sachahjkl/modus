@@ -2,6 +2,7 @@
 
 #import "std:memory"
 #import "std:testing"
+#import "modus:contract/ghostty_vt"
 gb :: #import "modus:contract/guest_builder"
 #import "modus:contract/guest_os"
 op :: #import "modus:contract/operation"
@@ -130,6 +131,8 @@ test_too_long_buf: [PENDING_INPUT_BYTES + 1]u8
 test_guest_ram: [256 * 1024]u8
 @(private = "file")
 test_smp_runtime: Guest_Smp_Runtime
+@(private = "file")
+test_vt_bridge: Linux_Vt_Bridge
 
 @(private = "file")
 scripted_take :: proc "contextless" (machine: ^guest_os.Linux_Machine, bytes: []u8) -> (taken: int) {
@@ -288,6 +291,83 @@ guest_smp_prepare_madt_and_vcpu_scheduling :: proc(t: ^testing.T) {
 	testing.expect(t, !guest_smp_has_live_vcpu(rt))
 }
 
+@(private = "file")
+vt_bridge_handles_tui_sgr_bracketed_paste_and_resize :: proc(t: ^testing.T) {
+	test_vt_bridge = {}
+	bridge := &test_vt_bridge
+	testing.expect_value(t, vt_bridge_init(nil, 80, 24), ghostty_vt.Vt_Refusal.Nil_Input)
+	testing.expect_value(t, vt_bridge_init(bridge, 0, 24), ghostty_vt.Vt_Refusal.Invalid_Cols)
+	testing.expect_value(t, vt_bridge_init(bridge, 80, 24), ghostty_vt.Vt_Refusal.None)
+
+	// Feed a TUI sequence: alt-screen + truecolor SGR + bracketed paste on.
+	tui := "\x1b[?1049h\x1b[?2004h\x1b[38;2;10;200;50mHTOP\x1b[0m"
+	vt_bridge_feed(bridge, transmute([]u8)tui)
+	testing.expect(t, bridge.emu.using_alt_screen)
+	testing.expect(t, bridge.emu.bracketed_paste)
+	cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, 0, 0)
+	testing.expect(t, ok && cell.codepoint == 'H')
+	testing.expect_value(t, cell.fg, ghostty_vt.Vt_Color{kind = .Truecolor_Rgb, r = 10, g = 200, b = 50})
+
+	// Bracketed paste pushes atomically into Pending_Input.
+	test_pending_input = {}
+	paste := [3]u8{'f', 'o', 'o'}
+	testing.expect(t, vt_bridge_push_paste(bridge, &test_pending_input, paste[:]))
+	testing.expect_value(t, test_pending_input.count, len("\x1b[200~foo\x1b[201~"))
+
+	// Resize updates both emulator and Linux_Machine virtio-console dimensions.
+	test_linux_machine = {}
+	guest_os.linux_machine_start(&test_linux_machine, {}, nil, nil)
+	testing.expect(t, !vt_bridge_resize(bridge, &test_linux_machine, 0, 24))
+	testing.expect(t, vt_bridge_resize(bridge, &test_linux_machine, 100, 30))
+	testing.expect_value(t, bridge.emu.cols, u16(100))
+	testing.expect_value(t, bridge.emu.rows, u16(30))
+}
+
+@(private = "file")
+gui_surface_validates_framebuffer_and_damage_present :: proc(t: ^testing.T) {
+	_, bad_fmt := gui_pixel_format_of_word(99)
+	testing.expect(t, !bad_fmt)
+	_, bad_ref := gui_surface_refusal_of_word(99)
+	testing.expect(t, !bad_ref)
+
+	surf: Linux_Gui_Surface
+	// 1280x720 BGRA8888 = 3,686,400 bytes per frame (900 pages); double-buffered = 7,372,800 bytes.
+	frame_bytes := u64(1280) * 4 * 720
+	double_bytes := frame_bytes * 2
+
+	// Refusal edges: nil, zero dims, oversized dims, bad stride, unaligned backing, too-small backing.
+	testing.expect_value(t, gui_surface_init(nil, 1280, 720, 1280 * 4, .Bgra_8888, double_bytes), Gui_Surface_Refusal.Nil_Input)
+	testing.expect_value(t, gui_surface_init(&surf, 0, 720, 1280 * 4, .Bgra_8888, double_bytes), Gui_Surface_Refusal.Invalid_Dimensions)
+	testing.expect_value(t, gui_surface_init(&surf, GUI_SURFACE_MAX_WIDTH + 1, 720, (GUI_SURFACE_MAX_WIDTH + 1) * 4, .Bgra_8888, double_bytes), Gui_Surface_Refusal.Invalid_Dimensions)
+	testing.expect_value(t, gui_surface_init(&surf, 1280, 720, 1280 * 4 - 4, .Bgra_8888, double_bytes), Gui_Surface_Refusal.Bad_Stride)
+	testing.expect_value(t, gui_surface_init(&surf, 1280, 720, 1280 * 4 + 2, .Bgra_8888, double_bytes), Gui_Surface_Refusal.Bad_Stride)
+	testing.expect_value(t, gui_surface_init(&surf, 1280, 720, 1280 * 4, .Bgra_8888, double_bytes + 123), Gui_Surface_Refusal.Unaligned_Backing)
+	testing.expect_value(t, gui_surface_init(&surf, 1280, 720, 1280 * 4, .Bgra_8888, frame_bytes), Gui_Surface_Refusal.Backing_Too_Small)
+	testing.expect(t, !surf.initialized)
+
+	// Valid init and damage refusal edges (zero rect, OOB, u32 wraparound).
+	testing.expect_value(t, gui_surface_init(&surf, 1280, 720, 1280 * 4, .Bgra_8888, double_bytes), Gui_Surface_Refusal.None)
+	testing.expect_value(t, gui_surface_mark_damage(&surf, {0, 0, 0, 10}), Gui_Surface_Refusal.Damage_Out_Of_Bounds)
+	testing.expect_value(t, gui_surface_mark_damage(&surf, {1200, 0, 81, 10}), Gui_Surface_Refusal.Damage_Out_Of_Bounds)
+	testing.expect_value(t, gui_surface_mark_damage(&surf, {max(u32) - 5, 0, 10, 10}), Gui_Surface_Refusal.Damage_Out_Of_Bounds)
+	_, _, empty_present := gui_surface_present_commit(&surf)
+	testing.expect(t, !empty_present)
+
+	// Union of two disjoint damage rects + double-buffer flip.
+	testing.expect_value(t, gui_surface_mark_damage(&surf, {10, 20, 100, 50}), Gui_Surface_Refusal.None)
+	testing.expect_value(t, gui_surface_mark_damage(&surf, {200, 100, 50, 40}), Gui_Surface_Refusal.None)
+	back_off, off_ok := gui_surface_pixel_offset(&surf, 10, 20, true)
+	testing.expect(t, off_ok && back_off == frame_bytes + 20 * 1280 * 4 + 10 * 4)
+	_, oob_ok := gui_surface_pixel_offset(&surf, 1280, 0, true)
+	testing.expect(t, !oob_ok)
+
+	dmg, gen, presented := gui_surface_present_commit(&surf)
+	testing.expect(t, presented && gen == 1)
+	testing.expect_value(t, dmg, Gui_Damage_Rect{x = 10, y = 20, width = 240, height = 120})
+	testing.expect_value(t, surf.front_offset, frame_bytes)
+	testing.expect_value(t, surf.back_offset, u64(0))
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -297,5 +377,7 @@ run_linux_tests :: proc() -> int {
 	key_bytes_of_moving_in_a_line(&t)
 	pending_input_paces_a_paste(&t)
 	guest_smp_prepare_madt_and_vcpu_scheduling(&t)
+	vt_bridge_handles_tui_sgr_bracketed_paste_and_resize(&t)
+	gui_surface_validates_framebuffer_and_damage_present(&t)
 	return t.failed
 }

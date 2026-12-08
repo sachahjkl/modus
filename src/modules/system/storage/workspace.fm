@@ -1,0 +1,1780 @@
+#module storage_service
+
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+format :: #import "modus:contract/store"
+ws :: #import "modus:contract/storage_workspace"
+#import "modus:contract/tree_hash"
+#import "internal:storage/immutable_tree"
+#import "modus:system"
+
+// Unversioned mutable workspaces and explicit BLAKE3 snapshot/restore bridge
+// for the storage service (src/md/features/workspace_storage.md).
+//
+// Workspaces provide named hierarchical directories with strict relative paths
+// and fast in-place block overwrites without creating immutable version history
+// on every edit. `workspace_snapshot` freezes a workspace into the canonical
+// `modus:contract/tree_hash` (MODTREEC) BLAKE3 object store, and
+// `workspace_restore` verifies and materializes a snapshot hash back into a
+// mutable workspace.
+
+WORKSPACE_CAPACITY       :: 16   // Maximum named workspaces across active callers.
+WORKSPACE_NODE_CAPACITY  :: 1024 // Maximum total file and directory nodes across workspaces.
+WORKSPACE_BLOCK_SIZE     :: 1024 // Bytes per mutable data block.
+WORKSPACE_BLOCK_CAPACITY :: 1024 // Maximum mutable data blocks (1 MiB total pool).
+
+// One named workspace owned by one store owner.
+Workspace :: struct {
+	used:        bool,
+	owner:       [format.NAME_CAPACITY]u8,
+	name_length: u8,
+	name:        [ws.WORKSPACE_NAME_CAPACITY]u8,
+	root_node:   i32,
+	generation:  u64,
+}
+
+// One file or directory node inside a workspace.
+Workspace_Node :: struct {
+	used:         bool,
+	kind:         ws.Entry_Kind,
+	name_length:  u8,
+	name:         [ws.ENTRY_NAME_CAPACITY]u8,
+	parent:       i32, // -1 for workspace root.
+	first_child:  i32, // Head of UTF-8 sorted child list (-1 for none).
+	next_sibling: i32, // Next sibling in parent's sorted child list (-1 for none).
+	child_count:  u32, // Direct children count for directories.
+	size:         u32, // Byte length for files.
+	first_block:  i32, // Head of mutable block chain (-1 for empty file or directory).
+	generation:   u64, // Monotonic mutation counter of this node.
+}
+
+// Fixed-capacity engine holding all mutable workspaces, nodes, and data blocks.
+// Zero-initialized state is valid; `workspace_engine_ensure_init` initializes
+// free lists lazily on first use.
+Workspace_Engine :: struct {
+	initialized:     bool,
+	workspaces:      [WORKSPACE_CAPACITY]Workspace,
+	nodes:           [WORKSPACE_NODE_CAPACITY]Workspace_Node,
+	node_free_next:  [WORKSPACE_NODE_CAPACITY]i32,
+	free_node_head:  i32,
+	free_node_count: int,
+	block_next:      [WORKSPACE_BLOCK_CAPACITY]i32,
+	free_block_head: i32,
+	free_block_count: int,
+	blocks:          [WORKSPACE_BLOCK_CAPACITY][WORKSPACE_BLOCK_SIZE]u8,
+}
+
+// Pluggable immutable BLAKE3 object backend for workspace_snapshot and
+// workspace_restore. Live storage exports wire this to the caller's immutable
+// store place; host tests wire it to an in-memory BLAKE3 store.
+Workspace_Snapshot_Backend :: struct {
+	has_object:   proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash) -> (exists: bool, ok: bool),
+	read_object:  proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash, buffer: []u8) -> (length: int, found: bool, ok: bool),
+	write_object: proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash, data: []u8) -> bool,
+	data:         rawptr,
+}
+
+@(private = "file")
+Snapshot_Frame :: struct {
+	node_idx:    i32,
+	next_child:  i32,
+	entry_base:  int,
+	entry_count: int,
+}
+
+@(private = "file")
+Restore_Frame :: struct {
+	dir_node_idx: i32, // Used in Phase 2 only; -1 in Phase 1.
+	entry_base:   int,
+	entry_count:  int,
+	next_index:   int,
+}
+
+// Caller-owned scratch workspace for workspace_snapshot and workspace_restore
+// so multi-megabyte buffers never live on the stack.
+Workspace_Snapshot_Work :: struct {
+	entries:        [WORKSPACE_NODE_CAPACITY]tree_hash.Tree_Entry,
+	io_buf:         [tree_hash.MAX_ENCODED_TREE_BYTES]u8,
+	snap_frames:    [ws.PATH_DEPTH_LIMIT + 1]Snapshot_Frame,
+	restore_frames: [ws.PATH_DEPTH_LIMIT + 1]Restore_Frame,
+}
+
+// Row returned by the workspace_list_dir export, matching Listed in main.fm.
+Workspace_Listed :: struct {
+	name_offset: i64,
+	name_count:  i64,
+	kind:        i64,
+	size:        i64,
+	generation:  i64,
+}
+#assert(size_of(Workspace_Listed) == 40)
+
+// Dedicated static engine and snapshot work buffer for the live storage service.
+workspace_engine: Workspace_Engine
+workspace_snapshot_work: Workspace_Snapshot_Work
+
+// ---------------------------------------------------------------------
+// Engine pool initialization and allocation helpers.
+
+workspace_engine_reset :: proc "contextless" (engine: ^Workspace_Engine) {
+	for i in 0 ..< WORKSPACE_CAPACITY {
+		engine.workspaces[i] = {}
+	}
+	for i in 0 ..< WORKSPACE_NODE_CAPACITY {
+		engine.nodes[i] = {}
+		engine.node_free_next[i] = i + 1 < WORKSPACE_NODE_CAPACITY ? i32(i + 1) : -1
+	}
+	engine.free_node_head = 0
+	engine.free_node_count = WORKSPACE_NODE_CAPACITY
+	for i in 0 ..< WORKSPACE_BLOCK_CAPACITY {
+		engine.block_next[i] = i + 1 < WORKSPACE_BLOCK_CAPACITY ? i32(i + 1) : -1
+	}
+	engine.free_block_head = 0
+	engine.free_block_count = WORKSPACE_BLOCK_CAPACITY
+	engine.initialized = true
+}
+
+@(private = "file")
+workspace_engine_ensure_init :: proc "contextless" (engine: ^Workspace_Engine) {
+	if !engine.initialized {
+		workspace_engine_reset(engine)
+	}
+}
+
+@(private = "file")
+ws_node_alloc :: proc "contextless" (engine: ^Workspace_Engine) -> i32 {
+	if engine.free_node_head < 0 {
+		return -1
+	}
+	idx := engine.free_node_head
+	engine.free_node_head = engine.node_free_next[idx]
+	engine.node_free_next[idx] = -1
+	engine.free_node_count -= 1
+	engine.nodes[idx] = {
+		used         = true,
+		parent       = -1,
+		first_child  = -1,
+		next_sibling = -1,
+		first_block  = -1,
+	}
+	return idx
+}
+
+@(private = "file")
+ws_node_free :: proc "contextless" (engine: ^Workspace_Engine, idx: i32) {
+	if idx < 0 || int(idx) >= WORKSPACE_NODE_CAPACITY || !engine.nodes[idx].used {
+		return
+	}
+	engine.nodes[idx] = {}
+	engine.node_free_next[idx] = engine.free_node_head
+	engine.free_node_head = idx
+	engine.free_node_count += 1
+}
+
+@(private = "file")
+ws_block_alloc :: proc "contextless" (engine: ^Workspace_Engine) -> i32 {
+	if engine.free_block_head < 0 {
+		return -1
+	}
+	idx := engine.free_block_head
+	engine.free_block_head = engine.block_next[idx]
+	engine.block_next[idx] = -1
+	engine.free_block_count -= 1
+	return idx
+}
+
+@(private = "file")
+ws_block_free_chain :: proc "contextless" (engine: ^Workspace_Engine, head: i32) {
+	cur := head
+	for cur >= 0 {
+		next := engine.block_next[cur]
+		engine.block_next[cur] = engine.free_block_head
+		engine.free_block_head = cur
+		engine.free_block_count += 1
+		cur = next
+	}
+}
+
+@(private = "file")
+ws_blocks_for_size :: proc "contextless" (size: int) -> int {
+	if size <= 0 {
+		return 0
+	}
+	return (size + WORKSPACE_BLOCK_SIZE - 1) / WORKSPACE_BLOCK_SIZE
+}
+
+@(private = "file")
+ws_node_name :: proc "contextless" (node: ^Workspace_Node) -> string {
+	return string(node.name[:node.name_length])
+}
+
+@(private = "file")
+ws_find_workspace :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, name: string) -> int {
+	for i in 0 ..< WORKSPACE_CAPACITY {
+		item := &engine.workspaces[i]
+		if !item.used {
+			continue
+		}
+		if item.owner == owner && int(item.name_length) == len(name) && string(item.name[:item.name_length]) == name {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+ws_find_child :: proc "contextless" (engine: ^Workspace_Engine, dir_idx: i32, name: string) -> i32 {
+	target := transmute([]u8)name
+	cur := engine.nodes[dir_idx].first_child
+	for cur >= 0 {
+		node := &engine.nodes[cur]
+		order := tree_hash.compare_name_bytes(node.name[:node.name_length], target)
+		if order == 0 {
+			return cur
+		}
+		if order > 0 {
+			return -1
+		}
+		cur = node.next_sibling
+	}
+	return -1
+}
+
+// ws_insert_child_sorted inserts child_idx into parent_idx's sibling list in
+// strict UTF-8 byte order. Caller must verify no duplicate exists first.
+@(private = "file")
+ws_insert_child_sorted :: proc "contextless" (engine: ^Workspace_Engine, parent_idx: i32, child_idx: i32) {
+	child := &engine.nodes[child_idx]
+	child.parent = parent_idx
+	child_name := child.name[:child.name_length]
+	prev := i32(-1)
+	cur := engine.nodes[parent_idx].first_child
+	for cur >= 0 {
+		if tree_hash.compare_name_bytes(child_name, engine.nodes[cur].name[:engine.nodes[cur].name_length]) < 0 {
+			break
+		}
+		prev = cur
+		cur = engine.nodes[cur].next_sibling
+	}
+	child.next_sibling = cur
+	if prev < 0 {
+		engine.nodes[parent_idx].first_child = child_idx
+	} else {
+		engine.nodes[prev].next_sibling = child_idx
+	}
+	engine.nodes[parent_idx].child_count += 1
+}
+
+@(private = "file")
+ws_unlink_child :: proc "contextless" (engine: ^Workspace_Engine, parent_idx: i32, child_idx: i32) {
+	prev := i32(-1)
+	cur := engine.nodes[parent_idx].first_child
+	for cur >= 0 {
+		if cur == child_idx {
+			if prev < 0 {
+				engine.nodes[parent_idx].first_child = engine.nodes[cur].next_sibling
+			} else {
+				engine.nodes[prev].next_sibling = engine.nodes[cur].next_sibling
+			}
+			engine.nodes[cur].next_sibling = -1
+			engine.nodes[cur].parent = -1
+			if engine.nodes[parent_idx].child_count > 0 {
+				engine.nodes[parent_idx].child_count -= 1
+			}
+			return
+		}
+		prev = cur
+		cur = engine.nodes[cur].next_sibling
+	}
+}
+
+// ws_free_subtree iteratively frees node_idx and every descendant file/directory
+// along with all of their mutable data blocks.
+@(private = "file")
+ws_free_subtree :: proc "contextless" (engine: ^Workspace_Engine, root_idx: i32) {
+	stack: [ws.PATH_DEPTH_LIMIT + 2]i32
+	sp := 0
+	stack[sp] = root_idx
+	sp += 1
+	for sp > 0 {
+		idx := stack[sp - 1]
+		node := &engine.nodes[idx]
+		if node.kind == .Directory && node.first_child >= 0 {
+			child := node.first_child
+			node.first_child = engine.nodes[child].next_sibling
+			engine.nodes[child].next_sibling = -1
+			stack[sp] = child
+			sp += 1
+			continue
+		}
+		sp -= 1
+		if node.kind == .File && node.first_block >= 0 {
+			ws_block_free_chain(engine, node.first_block)
+			node.first_block = -1
+		}
+		ws_node_free(engine, idx)
+	}
+}
+
+// ws_count_subtree counts all nodes and blocks currently owned under root_idx
+// (excluding root_idx itself). Used by workspace_restore Phase 1 capacity check.
+@(private = "file")
+ws_count_subtree_children :: proc "contextless" (engine: ^Workspace_Engine, root_idx: i32) -> (node_count: int, block_count: int) {
+	stack: [ws.PATH_DEPTH_LIMIT + 2]i32
+	sp := 0
+	cur := engine.nodes[root_idx].first_child
+	for cur >= 0 {
+		stack[sp] = cur
+		sp += 1
+		for sp > 0 {
+			sp -= 1
+			idx := stack[sp]
+			node := &engine.nodes[idx]
+			node_count += 1
+			if node.kind == .File {
+				block_count += ws_blocks_for_size(int(node.size))
+			} else if node.kind == .Directory {
+				child := node.first_child
+				for child >= 0 {
+					stack[sp] = child
+					sp += 1
+					child = engine.nodes[child].next_sibling
+				}
+			}
+		}
+		cur = engine.nodes[cur].next_sibling
+	}
+	return node_count, block_count
+}
+
+// ws_resolve_path walks segments[0..count] starting from root_idx.
+@(private = "file")
+ws_resolve_path :: proc "contextless" (engine: ^Workspace_Engine, root_idx: i32, segments: []string) -> (node_idx: i32, status: ws.Workspace_Status) {
+	cur := root_idx
+	for seg in segments {
+		if engine.nodes[cur].kind != .Directory {
+			return -1, .Not_A_Directory
+		}
+		next := ws_find_child(engine, cur, seg)
+		if next < 0 {
+			return -1, .Absent
+		}
+		cur = next
+	}
+	return cur, .Ok
+}
+
+// ws_write_node_bytes writes data into node_idx in place, reusing existing
+// blocks, allocating additional blocks if growing, and returning excess blocks
+// if shrinking. Capacity is verified before any byte is modified.
+@(private = "file")
+ws_write_node_bytes :: proc "contextless" (engine: ^Workspace_Engine, node_idx: i32, data: []u8) -> ws.Workspace_Status {
+	node := &engine.nodes[node_idx]
+	old_blocks := ws_blocks_for_size(int(node.size))
+	need_blocks := ws_blocks_for_size(len(data))
+	if need_blocks > old_blocks && (need_blocks - old_blocks) > engine.free_block_count {
+		return .Capacity_Exceeded
+	}
+	if need_blocks == 0 {
+		if node.first_block >= 0 {
+			ws_block_free_chain(engine, node.first_block)
+			node.first_block = -1
+		}
+		node.size = 0
+		return .Ok
+	}
+	// Walk existing blocks and overwrite in place; allocate more if needed.
+	offset := 0
+	prev := i32(-1)
+	cur := node.first_block
+	for block_i in 0 ..< need_blocks {
+		if cur < 0 {
+			cur = ws_block_alloc(engine)
+			if prev < 0 {
+				node.first_block = cur
+			} else {
+				engine.block_next[prev] = cur
+			}
+		}
+		chunk := min(len(data) - offset, WORKSPACE_BLOCK_SIZE)
+		copy(engine.blocks[cur][:chunk], data[offset:offset + chunk])
+		offset += chunk
+		prev = cur
+		cur = engine.block_next[cur]
+	}
+	// Release any trailing blocks when the file shrank.
+	if prev >= 0 && cur >= 0 {
+		engine.block_next[prev] = -1
+		ws_block_free_chain(engine, cur)
+	}
+	node.size = u32(len(data))
+	return .Ok
+}
+
+@(private = "file")
+ws_read_node_bytes :: proc "contextless" (engine: ^Workspace_Engine, node_idx: i32, out: []u8) -> int {
+	node := &engine.nodes[node_idx]
+	total := int(node.size)
+	if total == 0 {
+		return 0
+	}
+	offset := 0
+	cur := node.first_block
+	for cur >= 0 && offset < total {
+		chunk := min(total - offset, WORKSPACE_BLOCK_SIZE)
+		copy(out[offset:offset + chunk], engine.blocks[cur][:chunk])
+		offset += chunk
+		cur = engine.block_next[cur]
+	}
+	return offset
+}
+
+// ---------------------------------------------------------------------
+// Core engine operations (testable directly on host and invoked by exports).
+
+workspace_engine_create :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, name: string) -> ws.Workspace_Status {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(name) {
+		return .Invalid_Name
+	}
+	if ws_find_workspace(engine, owner, name) >= 0 {
+		return .Workspace_Exists
+	}
+	slot := -1
+	for i in 0 ..< WORKSPACE_CAPACITY {
+		if !engine.workspaces[i].used {
+			slot = i
+			break
+		}
+	}
+	if slot < 0 {
+		return .Capacity_Exceeded
+	}
+	root := ws_node_alloc(engine)
+	if root < 0 {
+		return .Capacity_Exceeded
+	}
+	engine.nodes[root].kind = .Directory
+	engine.nodes[root].generation = 1
+	item := &engine.workspaces[slot]
+	item.used = true
+	item.owner = owner
+	item.name_length = u8(len(name))
+	copy(item.name[:], transmute([]u8)name)
+	item.root_node = root
+	item.generation = 1
+	return .Ok
+}
+
+workspace_engine_delete :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, name: string) -> ws.Workspace_Status {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(name) {
+		return .Invalid_Name
+	}
+	slot := ws_find_workspace(engine, owner, name)
+	if slot < 0 {
+		return .Workspace_Absent
+	}
+	root := engine.workspaces[slot].root_node
+	ws_free_subtree(engine, root)
+	engine.workspaces[slot] = {}
+	return .Ok
+}
+
+workspace_engine_mkdir :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, workspace_name: string, path: string, recursive: bool) -> (generation: u64, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return 0, .Invalid_Name
+	}
+	segments: [ws.PATH_DEPTH_LIMIT]string
+	count, problem := ws.workspace_path_split(path, &segments, false)
+	if problem != .None {
+		return 0, .Invalid_Path
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return 0, .Workspace_Absent
+	}
+	workspace := &engine.workspaces[slot]
+	if !recursive {
+		parent_idx, resolve_status := ws_resolve_path(engine, workspace.root_node, segments[:count - 1])
+		if resolve_status != .Ok {
+			return 0, resolve_status
+		}
+		if engine.nodes[parent_idx].kind != .Directory {
+			return 0, .Not_A_Directory
+		}
+		leaf := segments[count - 1]
+		if ws_find_child(engine, parent_idx, leaf) >= 0 {
+			return 0, .Already_Exists
+		}
+		node_idx := ws_node_alloc(engine)
+		if node_idx < 0 {
+			return 0, .Capacity_Exceeded
+		}
+		workspace.generation += 1
+		node := &engine.nodes[node_idx]
+		node.kind = .Directory
+		node.name_length = u8(len(leaf))
+		copy(node.name[:], transmute([]u8)leaf)
+		node.generation = workspace.generation
+		ws_insert_child_sorted(engine, parent_idx, node_idx)
+		engine.nodes[parent_idx].generation = workspace.generation
+		return workspace.generation, .Ok
+	}
+	// Recursive mkdir: first verify no prefix collides with a file and count needed nodes.
+	cur := workspace.root_node
+	missing_from := count
+	for i in 0 ..< count {
+		if engine.nodes[cur].kind != .Directory {
+			return 0, .Not_A_Directory
+		}
+		next := ws_find_child(engine, cur, segments[i])
+		if next < 0 {
+			missing_from = i
+			break
+		}
+		if engine.nodes[next].kind != .Directory {
+			return 0, .Not_A_Directory
+		}
+		cur = next
+	}
+	if missing_from == count {
+		return workspace.generation, .Ok
+	}
+	needed := count - missing_from
+	if needed > engine.free_node_count {
+		return 0, .Capacity_Exceeded
+	}
+	workspace.generation += 1
+	for i in missing_from ..< count {
+		node_idx := ws_node_alloc(engine)
+		node := &engine.nodes[node_idx]
+		node.kind = .Directory
+		node.name_length = u8(len(segments[i]))
+		copy(node.name[:], transmute([]u8)segments[i])
+		node.generation = workspace.generation
+		ws_insert_child_sorted(engine, cur, node_idx)
+		engine.nodes[cur].generation = workspace.generation
+		cur = node_idx
+	}
+	return workspace.generation, .Ok
+}
+
+workspace_engine_write_file :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, workspace_name: string, path: string, data: []u8) -> (generation: u64, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return 0, .Invalid_Name
+	}
+	segments: [ws.PATH_DEPTH_LIMIT]string
+	count, problem := ws.workspace_path_split(path, &segments, false)
+	if problem != .None {
+		return 0, .Invalid_Path
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return 0, .Workspace_Absent
+	}
+	workspace := &engine.workspaces[slot]
+	parent_idx, resolve_status := ws_resolve_path(engine, workspace.root_node, segments[:count - 1])
+	if resolve_status != .Ok {
+		return 0, resolve_status
+	}
+	if engine.nodes[parent_idx].kind != .Directory {
+		return 0, .Not_A_Directory
+	}
+	leaf := segments[count - 1]
+	existing := ws_find_child(engine, parent_idx, leaf)
+	if existing >= 0 {
+		if engine.nodes[existing].kind != .File {
+			return 0, .Not_A_File
+		}
+		if write_status := ws_write_node_bytes(engine, existing, data); write_status != .Ok {
+			return 0, write_status
+		}
+		workspace.generation += 1
+		engine.nodes[existing].generation = workspace.generation
+		return workspace.generation, .Ok
+	}
+	// New file: check node and block capacity before allocating anything.
+	if engine.free_node_count < 1 || ws_blocks_for_size(len(data)) > engine.free_block_count {
+		return 0, .Capacity_Exceeded
+	}
+	node_idx := ws_node_alloc(engine)
+	node := &engine.nodes[node_idx]
+	node.kind = .File
+	node.name_length = u8(len(leaf))
+	copy(node.name[:], transmute([]u8)leaf)
+	if write_status := ws_write_node_bytes(engine, node_idx, data); write_status != .Ok {
+		ws_node_free(engine, node_idx)
+		return 0, write_status
+	}
+	workspace.generation += 1
+	node.generation = workspace.generation
+	ws_insert_child_sorted(engine, parent_idx, node_idx)
+	engine.nodes[parent_idx].generation = workspace.generation
+	return workspace.generation, .Ok
+}
+
+workspace_engine_read_file :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, workspace_name: string, path: string, out: []u8) -> (size: int, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return 0, .Invalid_Name
+	}
+	segments: [ws.PATH_DEPTH_LIMIT]string
+	count, problem := ws.workspace_path_split(path, &segments, false)
+	if problem != .None {
+		return 0, .Invalid_Path
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return 0, .Workspace_Absent
+	}
+	node_idx, resolve_status := ws_resolve_path(engine, engine.workspaces[slot].root_node, segments[:count])
+	if resolve_status != .Ok {
+		return 0, resolve_status
+	}
+	if engine.nodes[node_idx].kind != .File {
+		return 0, .Not_A_File
+	}
+	file_size := int(engine.nodes[node_idx].size)
+	if len(out) < file_size {
+		return file_size, .Buffer_Too_Small
+	}
+	return ws_read_node_bytes(engine, node_idx, out), .Ok
+}
+
+workspace_engine_rename :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, workspace_name: string, from_path: string, to_path: string) -> (generation: u64, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return 0, .Invalid_Name
+	}
+	from_segs: [ws.PATH_DEPTH_LIMIT]string
+	from_count, from_problem := ws.workspace_path_split(from_path, &from_segs, false)
+	if from_problem != .None {
+		return 0, .Invalid_Path
+	}
+	to_segs: [ws.PATH_DEPTH_LIMIT]string
+	to_count, to_problem := ws.workspace_path_split(to_path, &to_segs, false)
+	if to_problem != .None {
+		return 0, .Invalid_Path
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return 0, .Workspace_Absent
+	}
+	workspace := &engine.workspaces[slot]
+	from_parent, from_parent_status := ws_resolve_path(engine, workspace.root_node, from_segs[:from_count - 1])
+	if from_parent_status != .Ok {
+		return 0, from_parent_status
+	}
+	if engine.nodes[from_parent].kind != .Directory {
+		return 0, .Not_A_Directory
+	}
+	src_idx := ws_find_child(engine, from_parent, from_segs[from_count - 1])
+	if src_idx < 0 {
+		return 0, .Absent
+	}
+	if from_path == to_path {
+		return workspace.generation, .Ok
+	}
+	to_parent, to_parent_status := ws_resolve_path(engine, workspace.root_node, to_segs[:to_count - 1])
+	if to_parent_status != .Ok {
+		return 0, to_parent_status
+	}
+	if engine.nodes[to_parent].kind != .Directory {
+		return 0, .Not_A_Directory
+	}
+	to_leaf := to_segs[to_count - 1]
+	if ws_find_child(engine, to_parent, to_leaf) >= 0 {
+		return 0, .Already_Exists
+	}
+	// Prevent moving a directory into itself or any of its descendants.
+	if engine.nodes[src_idx].kind == .Directory {
+		walk := to_parent
+		for walk >= 0 {
+			if walk == src_idx {
+				return 0, .Rename_Cycle
+			}
+			walk = engine.nodes[walk].parent
+		}
+	}
+	ws_unlink_child(engine, from_parent, src_idx)
+	node := &engine.nodes[src_idx]
+	node.name = {}
+	node.name_length = u8(len(to_leaf))
+	copy(node.name[:], transmute([]u8)to_leaf)
+	workspace.generation += 1
+	node.generation = workspace.generation
+	ws_insert_child_sorted(engine, to_parent, src_idx)
+	engine.nodes[from_parent].generation = workspace.generation
+	engine.nodes[to_parent].generation = workspace.generation
+	return workspace.generation, .Ok
+}
+
+workspace_engine_remove :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, workspace_name: string, path: string, recursive: bool) -> (generation: u64, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return 0, .Invalid_Name
+	}
+	segments: [ws.PATH_DEPTH_LIMIT]string
+	count, problem := ws.workspace_path_split(path, &segments, false)
+	if problem != .None {
+		return 0, .Invalid_Path
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return 0, .Workspace_Absent
+	}
+	workspace := &engine.workspaces[slot]
+	parent_idx, parent_status := ws_resolve_path(engine, workspace.root_node, segments[:count - 1])
+	if parent_status != .Ok {
+		return 0, parent_status
+	}
+	if engine.nodes[parent_idx].kind != .Directory {
+		return 0, .Not_A_Directory
+	}
+	target_idx := ws_find_child(engine, parent_idx, segments[count - 1])
+	if target_idx < 0 {
+		return 0, .Absent
+	}
+	if engine.nodes[target_idx].kind == .Directory && engine.nodes[target_idx].child_count > 0 && !recursive {
+		return 0, .Directory_Not_Empty
+	}
+	ws_unlink_child(engine, parent_idx, target_idx)
+	ws_free_subtree(engine, target_idx)
+	workspace.generation += 1
+	engine.nodes[parent_idx].generation = workspace.generation
+	return workspace.generation, .Ok
+}
+
+workspace_engine_list_dir :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, workspace_name: string, path: string, out: []ws.Dir_Entry) -> (count: int, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return 0, .Invalid_Name
+	}
+	segments: [ws.PATH_DEPTH_LIMIT]string
+	seg_count, problem := ws.workspace_path_split(path, &segments, true)
+	if problem != .None {
+		return 0, .Invalid_Path
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return 0, .Workspace_Absent
+	}
+	dir_idx, resolve_status := ws_resolve_path(engine, engine.workspaces[slot].root_node, segments[:seg_count])
+	if resolve_status != .Ok {
+		return 0, resolve_status
+	}
+	if engine.nodes[dir_idx].kind != .Directory {
+		return 0, .Not_A_Directory
+	}
+	total := int(engine.nodes[dir_idx].child_count)
+	if len(out) < total {
+		return total, .Buffer_Too_Small
+	}
+	written := 0
+	cur := engine.nodes[dir_idx].first_child
+	for cur >= 0 {
+		node := &engine.nodes[cur]
+		entry := ws.Dir_Entry {
+			kind        = i64(node.kind),
+			size        = node.kind == .File ? i64(node.size) : 0,
+			generation  = i64(node.generation),
+			name_length = i64(node.name_length),
+		}
+		copy(entry.name[:node.name_length], node.name[:node.name_length])
+		out[written] = entry
+		written += 1
+		cur = node.next_sibling
+	}
+	return written, .Ok
+}
+
+workspace_engine_stat :: proc "contextless" (engine: ^Workspace_Engine, owner: [format.NAME_CAPACITY]u8, workspace_name: string, path: string) -> (stat: ws.Entry_Stat, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return {}, .Invalid_Name
+	}
+	segments: [ws.PATH_DEPTH_LIMIT]string
+	seg_count, problem := ws.workspace_path_split(path, &segments, true)
+	if problem != .None {
+		return {}, .Invalid_Path
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return {}, .Workspace_Absent
+	}
+	node_idx, resolve_status := ws_resolve_path(engine, engine.workspaces[slot].root_node, segments[:seg_count])
+	if resolve_status != .Ok {
+		return {}, resolve_status
+	}
+	node := &engine.nodes[node_idx]
+	return ws.Entry_Stat {
+		kind        = i64(node.kind),
+		size        = node.kind == .File ? i64(node.size) : 0,
+		entry_count = node.kind == .Directory ? i64(node.child_count) : 0,
+		generation  = i64(node.generation),
+	}, .Ok
+}
+
+// ---------------------------------------------------------------------
+// Snapshot & Restore bridge to the immutable content-addressed BLAKE3 store.
+
+workspace_engine_snapshot :: proc "contextless" (
+	engine: ^Workspace_Engine,
+	work: ^Workspace_Snapshot_Work,
+	owner: [format.NAME_CAPACITY]u8,
+	workspace_name: string,
+	backend: ^Workspace_Snapshot_Backend,
+) -> (result: ws.Snapshot_Result, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return {}, .Invalid_Name
+	}
+	if work == nil || backend == nil || backend.has_object == nil || backend.write_object == nil {
+		return {}, .Backend_Error
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return {}, .Workspace_Absent
+	}
+	root_idx := engine.workspaces[slot].root_node
+	sp := 0
+	entry_top := 0
+	work.snap_frames[sp] = {
+		node_idx    = root_idx,
+		next_child  = engine.nodes[root_idx].first_child,
+		entry_base  = 0,
+		entry_count = 0,
+	}
+	sp += 1
+
+	for sp > 0 {
+		frame := &work.snap_frames[sp - 1]
+		if frame.next_child >= 0 {
+			child_idx := frame.next_child
+			frame.next_child = engine.nodes[child_idx].next_sibling
+			child := &engine.nodes[child_idx]
+			if child.kind == .File {
+				if entry_top >= len(work.entries) {
+					return {}, .Capacity_Exceeded
+				}
+				file_size := int(child.size)
+				if file_size > len(work.io_buf) {
+					return {}, .Capacity_Exceeded
+				}
+				ws_read_node_bytes(engine, child_idx, work.io_buf[:file_size])
+				file_hash := blake3.hash(work.io_buf[:file_size])
+				result.files_hashed += 1
+				exists, has_ok := backend.has_object(backend, file_hash)
+				if !has_ok {
+					return {}, .Backend_Error
+				}
+				if exists {
+					result.blobs_reused += 1
+				} else {
+					if !backend.write_object(backend, file_hash, work.io_buf[:file_size]) {
+						return {}, .Backend_Error
+					}
+					result.blobs_written += 1
+				}
+				tree_entry, refusal := tree_hash.tree_entry_make(.Object, ws_node_name(child), file_hash)
+				if refusal != .None {
+					return {}, .Invalid_Path
+				}
+				work.entries[entry_top] = tree_entry
+				entry_top += 1
+				frame.entry_count += 1
+			} else if child.kind == .Directory {
+				if sp >= len(work.snap_frames) {
+					return {}, .Capacity_Exceeded
+				}
+				work.snap_frames[sp] = {
+					node_idx    = child_idx,
+					next_child  = child.first_child,
+					entry_base  = entry_top,
+					entry_count = 0,
+				}
+				sp += 1
+			}
+			continue
+		}
+
+		// All children of frame.node_idx have been hashed; encode this directory node.
+		entries_slice := work.entries[frame.entry_base:frame.entry_base + frame.entry_count]
+		encoded_len, encode_refusal := tree_hash.tree_encode(entries_slice, work.io_buf[:])
+		if encode_refusal != .None {
+			return {}, .Capacity_Exceeded
+		}
+		dir_hash, hash_refusal := tree_hash.tree_hash(work.io_buf[:encoded_len])
+		if hash_refusal != .None {
+			return {}, .Corrupt_Snapshot
+		}
+		exists, has_ok := backend.has_object(backend, dir_hash)
+		if !has_ok {
+			return {}, .Backend_Error
+		}
+		if exists {
+			result.trees_reused += 1
+		} else {
+			if !backend.write_object(backend, dir_hash, work.io_buf[:encoded_len]) {
+				return {}, .Backend_Error
+			}
+			result.trees_written += 1
+		}
+
+		finished_node := frame.node_idx
+		entry_top = frame.entry_base
+		sp -= 1
+		if sp == 0 {
+			result.root_hash = dir_hash
+			return result, .Ok
+		}
+		if entry_top >= len(work.entries) {
+			return {}, .Capacity_Exceeded
+		}
+		parent_frame := &work.snap_frames[sp - 1]
+		dir_entry, entry_refusal := tree_hash.tree_entry_make(.Tree, ws_node_name(&engine.nodes[finished_node]), dir_hash)
+		if entry_refusal != .None {
+			return {}, .Invalid_Path
+		}
+		work.entries[entry_top] = dir_entry
+		entry_top += 1
+		parent_frame.entry_count += 1
+	}
+	return result, .Ok
+}
+
+// ws_load_verified_tree reads a canonical MODTREEC object by hash, validates
+// its encoding and exact domain-separated BLAKE3 hash, and appends its decoded
+// entries into work.entries starting at entry_top.
+@(private = "file")
+ws_load_verified_tree :: proc "contextless" (
+	work: ^Workspace_Snapshot_Work,
+	backend: ^Workspace_Snapshot_Backend,
+	hash: blake3.Hash,
+	entry_top: int,
+) -> (entry_count: int, status: ws.Workspace_Status) {
+	length, found, ok := backend.read_object(backend, hash, work.io_buf[:])
+	if !ok {
+		return 0, .Backend_Error
+	}
+	if !found {
+		return 0, .Absent
+	}
+	if length < 0 || length > len(work.io_buf) {
+		return 0, .Corrupt_Snapshot
+	}
+	canonical := work.io_buf[:length]
+	computed, hash_refusal := tree_hash.tree_hash(canonical)
+	if hash_refusal != .None || computed != hash {
+		return 0, .Corrupt_Snapshot
+	}
+	count := tree_hash.tree_entry_count(canonical)
+	if entry_top + count > len(work.entries) {
+		return 0, .Capacity_Exceeded
+	}
+	offset := tree_hash.HEADER_SIZE
+	for i in 0 ..< count {
+		entry, next_off, entry_ok := tree_hash.tree_entry_next(canonical, offset)
+		if !entry_ok {
+			return 0, .Corrupt_Snapshot
+		}
+		work.entries[entry_top + i] = entry
+		offset = next_off
+	}
+	return count, .Ok
+}
+
+// workspace_engine_restore performs a two-phase fail-closed restore:
+// Phase 1 verifies every tree node, every leaf blob hash, and total workspace
+// capacity without modifying the target workspace.
+// Phase 2 clears the target workspace and materializes the verified snapshot.
+workspace_engine_restore :: proc "contextless" (
+	engine: ^Workspace_Engine,
+	work: ^Workspace_Snapshot_Work,
+	owner: [format.NAME_CAPACITY]u8,
+	workspace_name: string,
+	root_hash: blake3.Hash,
+	backend: ^Workspace_Snapshot_Backend,
+) -> (generation: u64, status: ws.Workspace_Status) {
+	workspace_engine_ensure_init(engine)
+	if !ws.workspace_name_valid(workspace_name) {
+		return 0, .Invalid_Name
+	}
+	if work == nil || backend == nil || backend.read_object == nil {
+		return 0, .Backend_Error
+	}
+	slot := ws_find_workspace(engine, owner, workspace_name)
+	if slot < 0 {
+		return 0, .Workspace_Absent
+	}
+
+	// Phase 1: Validate every tree node, verify every blob BLAKE3 hash, and
+	// measure exact node and block requirements.
+	needed_nodes := 0
+	needed_blocks := 0
+	root_count, root_status := ws_load_verified_tree(work, backend, root_hash, 0)
+	if root_status != .Ok {
+		return 0, root_status
+	}
+	sp := 0
+	entry_top := root_count
+	work.restore_frames[sp] = {
+		dir_node_idx = -1,
+		entry_base   = 0,
+		entry_count  = root_count,
+		next_index   = 0,
+	}
+	sp += 1
+
+	for sp > 0 {
+		frame := &work.restore_frames[sp - 1]
+		if frame.next_index >= frame.entry_count {
+			entry_top = frame.entry_base
+			sp -= 1
+			continue
+		}
+		entry := work.entries[frame.entry_base + frame.next_index]
+		frame.next_index += 1
+
+		switch entry.kind {
+		case .Object:
+			length, found, ok := backend.read_object(backend, entry.hash, work.io_buf[:])
+			if !ok {
+				return 0, .Backend_Error
+			}
+			if !found {
+				return 0, .Absent
+			}
+			if length < 0 || length > len(work.io_buf) {
+				return 0, .Corrupt_Snapshot
+			}
+			if blake3.hash(work.io_buf[:length]) != entry.hash {
+				return 0, .Corrupt_Snapshot
+			}
+			needed_nodes += 1
+			needed_blocks += ws_blocks_for_size(length)
+		case .Tree, .Part:
+			if sp >= len(work.restore_frames) {
+				return 0, .Capacity_Exceeded
+			}
+			if entry.kind == .Tree {
+				needed_nodes += 1
+			}
+			sub_count, sub_status := ws_load_verified_tree(work, backend, entry.hash, entry_top)
+			if sub_status != .Ok {
+				return 0, sub_status
+			}
+			work.restore_frames[sp] = {
+				dir_node_idx = -1,
+				entry_base   = entry_top,
+				entry_count  = sub_count,
+				next_index   = 0,
+			}
+			entry_top += sub_count
+			sp += 1
+		}
+	}
+
+	// Verify capacity before touching the target workspace.
+	workspace := &engine.workspaces[slot]
+	existing_nodes, existing_blocks := ws_count_subtree_children(engine, workspace.root_node)
+	if needed_nodes > engine.free_node_count + existing_nodes {
+		return 0, .Capacity_Exceeded
+	}
+	if needed_blocks > engine.free_block_count + existing_blocks {
+		return 0, .Capacity_Exceeded
+	}
+
+	// Phase 2: Clear current workspace contents and materialize verified snapshot.
+	root_idx := workspace.root_node
+	for engine.nodes[root_idx].first_child >= 0 {
+		child := engine.nodes[root_idx].first_child
+		ws_unlink_child(engine, root_idx, child)
+		ws_free_subtree(engine, child)
+	}
+	workspace.generation += 1
+	engine.nodes[root_idx].generation = workspace.generation
+
+	root_count, root_status = ws_load_verified_tree(work, backend, root_hash, 0)
+	if root_status != .Ok {
+		return 0, root_status
+	}
+	sp = 0
+	entry_top = root_count
+	work.restore_frames[sp] = {
+		dir_node_idx = root_idx,
+		entry_base   = 0,
+		entry_count  = root_count,
+		next_index   = 0,
+	}
+	sp += 1
+
+	for sp > 0 {
+		frame := &work.restore_frames[sp - 1]
+		if frame.next_index >= frame.entry_count {
+			entry_top = frame.entry_base
+			sp -= 1
+			continue
+		}
+		entry := work.entries[frame.entry_base + frame.next_index]
+		frame.next_index += 1
+
+		switch entry.kind {
+		case .Object:
+			length, found, ok := backend.read_object(backend, entry.hash, work.io_buf[:])
+			if !ok || !found {
+				return 0, .Backend_Error
+			}
+			node_idx := ws_node_alloc(engine)
+			if node_idx < 0 {
+				return 0, .Capacity_Exceeded
+			}
+			node := &engine.nodes[node_idx]
+			node.kind = .File
+			node.name_length = entry.name_length
+			copy(node.name[:entry.name_length], entry.name[:entry.name_length])
+			node.generation = workspace.generation
+			if write_status := ws_write_node_bytes(engine, node_idx, work.io_buf[:length]); write_status != .Ok {
+				ws_node_free(engine, node_idx)
+				return 0, write_status
+			}
+			ws_insert_child_sorted(engine, frame.dir_node_idx, node_idx)
+		case .Tree:
+			dir_idx := ws_node_alloc(engine)
+			if dir_idx < 0 {
+				return 0, .Capacity_Exceeded
+			}
+			node := &engine.nodes[dir_idx]
+			node.kind = .Directory
+			node.name_length = entry.name_length
+			copy(node.name[:entry.name_length], entry.name[:entry.name_length])
+			node.generation = workspace.generation
+			ws_insert_child_sorted(engine, frame.dir_node_idx, dir_idx)
+			sub_count, sub_status := ws_load_verified_tree(work, backend, entry.hash, entry_top)
+			if sub_status != .Ok {
+				return 0, sub_status
+			}
+			work.restore_frames[sp] = {
+				dir_node_idx = dir_idx,
+				entry_base   = entry_top,
+				entry_count  = sub_count,
+				next_index   = 0,
+			}
+			entry_top += sub_count
+			sp += 1
+		case .Part:
+			sub_count, sub_status := ws_load_verified_tree(work, backend, entry.hash, entry_top)
+			if sub_status != .Ok {
+				return 0, sub_status
+			}
+			work.restore_frames[sp] = {
+				dir_node_idx = frame.dir_node_idx,
+				entry_base   = entry_top,
+				entry_count  = sub_count,
+				next_index   = 0,
+			}
+			entry_top += sub_count
+			sp += 1
+		}
+	}
+	return workspace.generation, .Ok
+}
+
+// ---------------------------------------------------------------------
+// Storage service C-ABI exports wiring workspace_engine to callers and
+// the immutable BLAKE3 store.
+
+@(private = "file")
+ws_status_refusal :: proc "contextless" (status: ws.Workspace_Status, error: ^errors.Error_Record, argument: i64) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	switch status {
+	case .Ok:
+		return .Succeeded, 0
+	case .Invalid_Name, .Invalid_Path:
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, argument)
+	case .Workspace_Absent, .Absent:
+		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Objects, argument)
+	case .Workspace_Exists, .Already_Exists:
+		return call_outcome.fail(error, .Name_Already_Taken, .Exists, .Objects, argument)
+	case .Not_A_Directory, .Not_A_File, .Directory_Not_Empty, .Rename_Cycle:
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Trees, argument)
+	case .Buffer_Too_Small:
+		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, argument)
+	case .Capacity_Exceeded:
+		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Trees, argument)
+	case .Corrupt_Snapshot:
+		return call_outcome.fail(error, .Data_Damaged, .Damaged, .Trees, argument)
+	case .Backend_Error:
+		return call_outcome.fail(error, .Callee_Unavailable, .Device)
+	}
+	return call_outcome.fail(error, .Data_Damaged, .Damaged, .Trees, argument)
+}
+
+@(private = "file")
+ws_copy_string :: proc "contextless" (given: string, out: []u8) -> (copied: string, ok: bool) {
+	if len(given) > len(out) {
+		return "", false
+	}
+	n := copy(out, transmute([]u8)given)
+	return string(out[:n]), true
+}
+
+@(private = "file")
+ws_owner_of :: proc "contextless" (name: string) -> (owner: [format.NAME_CAPACITY]u8) {
+	copy(owner[:], transmute([]u8)name)
+	return owner
+}
+
+@(private = "file")
+Workspace_Store_Context :: struct {
+	caller:      ^Caller,
+	target_path: ^Path,
+}
+
+@(private = "file")
+ws_hex_key :: proc "contextless" (hash: blake3.Hash) -> (kept: Kept_Name) {
+	hex := immutable_tree.hash_to_hex(hash)
+	kept.key = format.entry_name(string(hex[:]))
+	kept.count = immutable_tree.HASH_HEX_LENGTH
+	return kept
+}
+
+@(private = "file")
+ws_store_has_object :: proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash) -> (exists: bool, ok: bool) {
+	ctx := (^Workspace_Store_Context)(backend.data)
+	store_index := store_find(ctx.target_path.store.name)
+	if store_index < 0 {
+		return false, true
+	}
+	if store_damaged[store_index] {
+		return false, false
+	}
+	kept := ws_hex_key(hash)
+	value, outcome := entry_of(store_index, path_names(ctx.target_path), kept.key)
+	switch outcome {
+	case .Found:
+		return value.kind == u64(format.Entry_Kind.Object), true
+	case .Absent:
+		return false, true
+	case .Wrong, .Device:
+		return false, false
+	}
+	return false, false
+}
+
+@(private = "file")
+ws_store_read_object :: proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash, buffer: []u8) -> (length: int, found: bool, ok: bool) {
+	ctx := (^Workspace_Store_Context)(backend.data)
+	store_index := store_find(ctx.target_path.store.name)
+	if store_index < 0 {
+		return 0, false, true
+	}
+	if store_damaged[store_index] {
+		return 0, false, false
+	}
+	kept := ws_hex_key(hash)
+	value, outcome := entry_of(store_index, path_names(ctx.target_path), kept.key)
+	switch outcome {
+	case .Found:
+	case .Absent:
+		return 0, false, true
+	case .Wrong, .Device:
+		return 0, false, false
+	}
+	if value.kind != u64(format.Entry_Kind.Object) {
+		return 0, false, true
+	}
+	if value.size > u64(len(buffer)) {
+		return int(min(value.size, u64(max(int)))), true, false
+	}
+	read_err: errors.Error_Record
+	read_bytes, read_outcome := state_read(store_index, current_state(&value), 0, buffer[:value.size], &read_err, 2)
+	if read_outcome != .Succeeded {
+		return 0, true, false
+	}
+	return int(read_bytes), true, true
+}
+
+@(private = "file")
+ws_store_write_object :: proc "contextless" (backend: ^Workspace_Snapshot_Backend, hash: blake3.Hash, data: []u8) -> bool {
+	ctx := (^Workspace_Store_Context)(backend.data)
+	kept := ws_hex_key(hash)
+	write_err: errors.Error_Record
+	_, result := object_change(
+		ctx.target_path.store,
+		path_names(ctx.target_path),
+		kept,
+		.Write,
+		data,
+		{},
+		reaches_whole_store(ctx.caller),
+		&write_err,
+		2,
+	)
+	return result == .Succeeded
+}
+
+// workspace_create creates a new named mutable unversioned workspace owned by
+// the caller's store.
+//
+// **Error kinds**
+//
+// - `No_Grant` (Grant_Or_Right_Missing: no store or read-only connection);
+// - `Bad_Value` (Argument_Refused: invalid workspace name);
+// - `Exists` (Name_Already_Taken: workspace name already exists);
+// - `Full` (Budget_Or_Capacity_Exhausted: workspace or node pool exhausted).
+@(export, link_name = "workspace_create")
+workspace_create :: proc "c" (name: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	if caller.read_only {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, ok := ws_copy_string(name^, name_buf[:])
+	if !ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	status := workspace_engine_create(&workspace_engine, ws_owner_of(caller.store.name), ws_name)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 1)
+	}
+	return .Succeeded, 0
+}
+
+// workspace_delete removes a named mutable workspace and frees all of its
+// nodes and mutable data blocks.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid workspace name);
+// - `Absent` (Nothing_Has_That_Name: workspace does not exist).
+@(export, link_name = "workspace_delete")
+workspace_delete :: proc "c" (name: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	if caller.read_only {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, ok := ws_copy_string(name^, name_buf[:])
+	if !ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	status := workspace_engine_delete(&workspace_engine, ws_owner_of(caller.store.name), ws_name)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 1)
+	}
+	return .Succeeded, 0
+}
+
+// workspace_mkdir creates a directory at a strict relative path inside a named
+// workspace. When `recursive` is non-zero, missing parent directories are
+// created too.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid workspace name, invalid path, or parent is a file);
+// - `Absent` (Nothing_Has_That_Name: workspace or parent directory absent);
+// - `Exists` (Name_Already_Taken: target already exists when recursive is 0);
+// - `Full` (Budget_Or_Capacity_Exhausted: node pool exhausted).
+@(export, link_name = "workspace_mkdir")
+workspace_mkdir :: proc "c" (workspace: ^string, path: ^string, recursive: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	if caller.read_only {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	path_buf: [ws.PATH_LIMIT]u8
+	rel_path, path_ok := ws_copy_string(path^, path_buf[:])
+	if !path_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2)
+	}
+	gen, status := workspace_engine_mkdir(&workspace_engine, ws_owner_of(caller.store.name), ws_name, rel_path, recursive != 0)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 2)
+	}
+	return .Succeeded, i64(gen)
+}
+
+// workspace_write_file creates or overwrites a file in place inside a named
+// workspace without creating immutable version history.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid name, invalid path, or target is a directory);
+// - `Absent` (Nothing_Has_That_Name: workspace or parent directory absent);
+// - `Full` (Budget_Or_Capacity_Exhausted: node or block pool exhausted).
+@(export, link_name = "workspace_write_file")
+workspace_write_file :: proc "c" (workspace: ^string, path: ^string, data: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	if caller.read_only {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	path_buf: [ws.PATH_LIMIT]u8
+	rel_path, path_ok := ws_copy_string(path^, path_buf[:])
+	if !path_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2)
+	}
+	gen, status := workspace_engine_write_file(&workspace_engine, ws_owner_of(caller.store.name), ws_name, rel_path, transmute([]u8)data^)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 2)
+	}
+	return .Succeeded, i64(gen)
+}
+
+// workspace_read_file reads a file from a named workspace into `result`.
+// Returns the byte count, or the required size when `result` is too small.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid name, invalid path, or target is a directory);
+// - `Absent` (Nothing_Has_That_Name: workspace or file absent).
+@(export, link_name = "workspace_read_file")
+workspace_read_file :: proc "c" (workspace: ^string, path: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	path_buf: [ws.PATH_LIMIT]u8
+	rel_path, path_ok := ws_copy_string(path^, path_buf[:])
+	if !path_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2)
+	}
+	size, status := workspace_engine_read_file(&workspace_engine, ws_owner_of(caller.store.name), ws_name, rel_path, result^)
+	if status == .Buffer_Too_Small {
+		return .Succeeded, i64(size)
+	}
+	if status != .Ok {
+		return ws_status_refusal(status, error, 2)
+	}
+	return .Succeeded, i64(size)
+}
+
+// workspace_rename moves or renames a file or directory within a named
+// workspace, refusing existing targets and directory cycles.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid name, invalid path, or directory cycle);
+// - `Absent` (Nothing_Has_That_Name: workspace, source, or destination parent absent);
+// - `Exists` (Name_Already_Taken: destination already exists).
+@(export, link_name = "workspace_rename")
+workspace_rename :: proc "c" (workspace: ^string, from_path: ^string, to_path: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	if caller.read_only {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	from_buf: [ws.PATH_LIMIT]u8
+	from_rel, from_ok := ws_copy_string(from_path^, from_buf[:])
+	if !from_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2)
+	}
+	to_buf: [ws.PATH_LIMIT]u8
+	to_rel, to_ok := ws_copy_string(to_path^, to_buf[:])
+	if !to_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 3)
+	}
+	gen, status := workspace_engine_rename(&workspace_engine, ws_owner_of(caller.store.name), ws_name, from_rel, to_rel)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 2)
+	}
+	return .Succeeded, i64(gen)
+}
+
+// workspace_remove removes a file or directory from a named workspace.
+// Non-empty directories require `recursive` non-zero.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid name, invalid path, or non-empty directory with recursive 0);
+// - `Absent` (Nothing_Has_That_Name: workspace or target absent).
+@(export, link_name = "workspace_remove")
+workspace_remove :: proc "c" (workspace: ^string, path: ^string, recursive: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	if caller.read_only {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	path_buf: [ws.PATH_LIMIT]u8
+	rel_path, path_ok := ws_copy_string(path^, path_buf[:])
+	if !path_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2)
+	}
+	gen, status := workspace_engine_remove(&workspace_engine, ws_owner_of(caller.store.name), ws_name, rel_path, recursive != 0)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 2)
+	}
+	return .Succeeded, i64(gen)
+}
+
+// workspace_list_dir lists direct children of a directory (empty path for the
+// workspace root) in canonical UTF-8 byte order.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid name, invalid path, or target is a file);
+// - `Absent` (Nothing_Has_That_Name: workspace or directory absent).
+@(export, link_name = "workspace_list_dir")
+workspace_list_dir :: proc "c" (
+	workspace: ^string,
+	path: ^string,
+	rows: ^system.Table_To_Append(Workspace_Listed),
+	names: ^system.Bytes_To_Append,
+	error: ^errors.Error_Record,
+) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	path_buf: [ws.PATH_LIMIT]u8
+	rel_path, path_ok := ws_copy_string(path^, path_buf[:])
+	if !path_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2)
+	}
+	workspace_engine_ensure_init(&workspace_engine)
+	if !ws.workspace_name_valid(ws_name) {
+		return ws_status_refusal(.Invalid_Name, error, 1)
+	}
+	segments: [ws.PATH_DEPTH_LIMIT]string
+	seg_count, problem := ws.workspace_path_split(rel_path, &segments, true)
+	if problem != .None {
+		return ws_status_refusal(.Invalid_Path, error, 2)
+	}
+	slot := ws_find_workspace(&workspace_engine, ws_owner_of(caller.store.name), ws_name)
+	if slot < 0 {
+		return ws_status_refusal(.Workspace_Absent, error, 1)
+	}
+	dir_idx, resolve_status := ws_resolve_path(&workspace_engine, workspace_engine.workspaces[slot].root_node, segments[:seg_count])
+	if resolve_status != .Ok {
+		return ws_status_refusal(resolve_status, error, 2)
+	}
+	if workspace_engine.nodes[dir_idx].kind != .Directory {
+		return ws_status_refusal(.Not_A_Directory, error, 2)
+	}
+	written: i64 = 0
+	cur := workspace_engine.nodes[dir_idx].first_child
+	for cur >= 0 {
+		node := &workspace_engine.nodes[cur]
+		if rows.count >= rows.capacity || names.count + u64(node.name_length) > names.capacity {
+			break
+		}
+		name_offset := system.bytes_append(names, node.name[:node.name_length])
+		system.table_append(rows, Workspace_Listed {
+			name_offset = i64(name_offset),
+			name_count  = i64(node.name_length),
+			kind        = i64(node.kind),
+			size        = node.kind == .File ? i64(node.size) : 0,
+			generation  = i64(node.generation),
+		})
+		written += 1
+		cur = node.next_sibling
+	}
+	return .Succeeded, written
+}
+
+// workspace_stat returns metadata for a file or directory (empty path for the
+// workspace root) in `result`.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value` (Argument_Refused: invalid name or path);
+// - `Absent` (Nothing_Has_That_Name: workspace or entry absent).
+@(export, link_name = "workspace_stat")
+workspace_stat :: proc "c" (workspace: ^string, path: ^string, result: ^[]ws.Entry_Stat, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	path_buf: [ws.PATH_LIMIT]u8
+	rel_path, path_ok := ws_copy_string(path^, path_buf[:])
+	if !path_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2)
+	}
+	stat, status := workspace_engine_stat(&workspace_engine, ws_owner_of(caller.store.name), ws_name, rel_path)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 2)
+	}
+	if len(result^) < 1 {
+		return .Succeeded, 1
+	}
+	result^[0] = stat
+	return .Succeeded, 1
+}
+
+// workspace_snapshot hashes the named workspace bottom-up into canonical
+// immutable BLAKE3 tree and blob objects stored under `target_place`, and
+// writes the 32-byte root `blake3.Hash` into `result`.
+//
+// **Error kinds**
+//
+// - `No_Grant` (Grant_Or_Right_Missing: no store, read-only connection, or target_place not own store);
+// - `Bad_Value` (Argument_Refused: invalid workspace name);
+// - `Absent` (Argument_Refused, Nothing_Has_That_Name: workspace or target_place absent);
+// - `Full`, `Device`, `Damaged`.
+@(export, link_name = "workspace_snapshot")
+workspace_snapshot :: proc "c" (workspace: ^string, target_place: i64, result: ^[]u8, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller: Caller
+	caller_of(&caller)
+	if refused, refusal := change_refusal(&caller, error); refused {
+		return refusal, 0
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	target_path: Path
+	if !place_path(&caller, target_place, &target_path, error, 2) {
+		return .Argument_Refused, 0
+	}
+	if !target_path.own {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store, 2)
+	}
+	if len(result^) < blake3.HASH_SIZE {
+		return .Succeeded, blake3.HASH_SIZE
+	}
+	ctx := Workspace_Store_Context {
+		caller      = &caller,
+		target_path = &target_path,
+	}
+	backend := Workspace_Snapshot_Backend {
+		has_object   = ws_store_has_object,
+		read_object  = ws_store_read_object,
+		write_object = ws_store_write_object,
+		data         = &ctx,
+	}
+	snap, status := workspace_engine_snapshot(&workspace_engine, &workspace_snapshot_work, ws_owner_of(caller.store.name), ws_name, &backend)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 1)
+	}
+	copy(result^[:blake3.HASH_SIZE], snap.root_hash[:])
+	return .Succeeded, blake3.HASH_SIZE
+}
+
+// workspace_restore validates and materializes an immutable snapshot identified
+// by its 64-byte lowercase hex BLAKE3 root hash under `source_place` into the
+// named mutable workspace. Failed restores leave the workspace unchanged.
+//
+// **Error kinds**
+//
+// - `No_Grant`;
+// - `Bad_Value`, `Bad_Byte`, `Empty` (Argument_Refused: invalid workspace name or hex hash);
+// - `Absent` (Nothing_Has_That_Name: workspace, source_place, or snapshot object absent);
+// - `Damaged` (Data_Damaged: snapshot tree or leaf blob failed cryptographic verification);
+// - `Full`, `Device`.
+@(export, link_name = "workspace_restore")
+workspace_restore :: proc "c" (workspace: ^string, source_place: i64, hash_hex: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if refused, refusal := disk_unopened_refusal(error); refused {
+		return refusal, 0
+	}
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.store.limit == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	if caller.read_only {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Changes)
+	}
+	name_buf: [ws.WORKSPACE_NAME_CAPACITY]u8
+	ws_name, name_ok := ws_copy_string(workspace^, name_buf[:])
+	if !name_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1)
+	}
+	source_path: Path
+	if !place_path(&caller, source_place, &source_path, error, 2) {
+		return .Argument_Refused, 0
+	}
+	hex_buf: [immutable_tree.HASH_HEX_LENGTH]u8
+	hex_str, hex_copy_ok := ws_copy_string(hash_hex^, hex_buf[:])
+	if !hex_copy_ok || len(hex_str) != immutable_tree.HASH_HEX_LENGTH {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3, i64(len(hash_hex^)), immutable_tree.HASH_HEX_LENGTH)
+	}
+	root_hash, hash_ok := immutable_tree.hex_to_hash(transmute([]u8)hex_str)
+	if !hash_ok {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Byte, .Bytes, 3)
+	}
+	ctx := Workspace_Store_Context {
+		caller      = &caller,
+		target_path = &source_path,
+	}
+	backend := Workspace_Snapshot_Backend {
+		has_object  = ws_store_has_object,
+		read_object = ws_store_read_object,
+		data        = &ctx,
+	}
+	gen, status := workspace_engine_restore(&workspace_engine, &workspace_snapshot_work, ws_owner_of(caller.store.name), ws_name, root_hash, &backend)
+	if status != .Ok {
+		return ws_status_refusal(status, error, 3)
+	}
+	return .Succeeded, i64(gen)
+}

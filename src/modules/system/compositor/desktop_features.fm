@@ -70,8 +70,10 @@ workspace_move_labels := [bar.Workspace]string {
 	.Four  = "Move to workspace 4",
 }
 
-// The workspace that the screen shows (src/md/features/workspaces.md).
+// The workspace that the screen shows (src/md/features/workspaces.md,
+// src/md/features/tiling_window_manager.md): 0..8 for workspaces 1..9.
 desktop_workspace_shown: bar.Workspace
+desktop_workspace_index: int
 desktop_notifications: notifications.Notification_Queue
 notification_hovered_active: bool
 notification_hovered_slot: int
@@ -200,6 +202,7 @@ desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Posi
 		}
 	}
 	system.log_fact(.Info, Bar_Edge_Shown{edge = value_kinds.text_field(bar_edge_names[bar_layout.edge], BAR_EDGE_FIELD_BYTES)})
+	tiling_notify_work_area_changed()
 	damage_whole_screen()
 }
 
@@ -216,6 +219,7 @@ desktop_features_init :: proc "contextless" () {
 	desktop_shell.tray_set(&desktop_tray, .Locale, true, false, "EN")
 	desktop_context_menu = {}
 	desktop_features_ready = true
+	tiling_shell_init()
 }
 
 // desktop_locale_tray_sync keeps the bar locale badge aligned with the active
@@ -252,6 +256,7 @@ desktop_features_resize :: proc "contextless" () {
 	if desktop_magnifier.enabled {
 		desktop_magnifier_focus_logical(pointer_x, pointer_y)
 	}
+	tiling_notify_work_area_changed()
 }
 
 desktop_window_opened :: proc "contextless" (index: int) {
@@ -848,17 +853,17 @@ window_in_front :: proc "contextless" (index: int) -> bool {
 }
 
 // window_shown says whether the screen shows a window: on the shown
-// workspace and not minimized. A window that the screen does not show takes
-// no press, no key and no pointer event (src/md/features/workspaces.md).
+// workspace, not minimized, and not hidden by Tabbed/Stacked/Fullscreen tiling.
+// A window that the screen does not show takes no press, no key and no pointer event.
 window_shown :: proc "contextless" (client: ^Client) -> bool {
-	return !client.minimized && client.workspace == desktop_workspace_shown
+	return !client.minimized && !client.tiling_hidden && client.workspace_index == desktop_workspace_index
 }
 
 // window_listed says whether the lists of the desktop name a window: the
 // menu of the windows, the plates and the switcher. A minimized window of
 // the shown workspace is listed, so the principal can restore it.
 window_listed :: proc "contextless" (client: ^Client) -> bool {
-	return client.created && client.workspace == desktop_workspace_shown
+	return client.created && client.workspace_index == desktop_workspace_index
 }
 
 // front_window_shown gives the client of the window in front when the
@@ -1237,24 +1242,20 @@ desktop_magnifier_sample :: proc "contextless" (dst_x, dst_y: int) -> graphics.C
 	return color
 }
 
-// desktop_workspace_show shows a workspace. Its windows go in front of the
-// others in the order, each group in its order, so the window that had the
-// focus on that workspace has it again (src/md/features/workspaces.md).
-// false: a drag holds a window, and would go on with a window that the
-// screen no longer shows.
-desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool {
-	if !desktop_features_ready || workspace_refused_during_drag(workspace) {
-		return false
-	}
-	if workspace == desktop_workspace_shown {
-		return true
+// desktop_workspace_apply_index applies a workspace switch command from Layout_Controller.
+desktop_workspace_apply_index :: proc "contextless" (ws: int) {
+	if !tiling_valid_workspace(ws) || ws == desktop_workspace_index {
+		return
 	}
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
 	// A mode of the arrow keys keeps what it did, as a press of the pointer
 	// does: its window leaves the screen.
 	keyboard_window_end(true)
-	desktop_workspace_shown = workspace
+	desktop_workspace_index = ws
+	if ws < len(bar.Workspace) {
+		desktop_workspace_shown = bar.Workspace(ws)
+	}
 	workspace_order_apply()
 	// What names a window of the workspace that leaves the screen closes.
 	window_switcher_cancel()
@@ -1272,7 +1273,39 @@ desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool 
 	windows_menu_rows_build() // start_menu.odin
 	palette_entries_refresh()
 	damage_whole_screen()
-	system.log_fact(.Info, Workspace_Shown{workspace = u64(bar.workspace_number(workspace))})
+	system.log_fact(.Info, Workspace_Shown{workspace = u64(ws + 1)})
+}
+
+// desktop_workspace_show_index switches to workspace ws (0..8) through Layout_Controller.
+desktop_workspace_show_index :: proc "contextless" (ws: int) -> bool {
+	if !desktop_features_ready || !tiling_valid_workspace(ws) || workspace_refused_during_drag_index(ws) {
+		return false
+	}
+	if ws == desktop_workspace_index {
+		return true
+	}
+	cmds: Layout_Command_List
+	if !tiling_controller_switch_workspace(&tiling_controller_state, ws, &cmds) {
+		return false
+	}
+	layout_commands_apply(&cmds)
+	return true
+}
+
+// desktop_workspace_show shows a workspace. Its windows go in front of the
+// others in the order, each group in its order, so the window that had the
+// focus on that workspace has it again (src/md/features/workspaces.md).
+// false: a drag holds a window, and would go on with a window that the
+// screen no longer shows.
+desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool {
+	return desktop_workspace_show_index(int(workspace))
+}
+
+workspace_refused_during_drag_index :: proc "contextless" (ws: int) -> bool {
+	if ws == desktop_workspace_index || (dragging < 0 && resizing < 0) {
+		return false
+	}
+	system.log_fact(.Info, Workspace_Refused_During_Drag{workspace = u64(ws + 1)})
 	return true
 }
 
@@ -1280,24 +1313,61 @@ desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool 
 // and logs the refusal of the workspace: the drag would go on with a window
 // that the screen no longer shows. The workspace already shown is no change.
 workspace_refused_during_drag :: proc "contextless" (workspace: bar.Workspace) -> bool {
-	if workspace == desktop_workspace_shown || (dragging < 0 && resizing < 0) {
-		return false
-	}
-	system.log_fact(.Info, Workspace_Refused_During_Drag{workspace = u64(bar.workspace_number(workspace))})
-	return true
+	return workspace_refused_during_drag_index(int(workspace))
 }
 
 // workspace_order_apply puts the windows of the shown workspace in front of
-// the others in the order, each group in its order (bar.workspace_order).
+// the others in the order, each group in its order.
 workspace_order_apply :: proc "contextless" () {
-	workspace_of: [CLIENT_CAPACITY]bar.Workspace
-	for &client, index in clients {
-		workspace_of[index] = client.workspace
-	}
 	ordered: [CLIENT_CAPACITY]int
-	if bar.workspace_order(order[:order_count], workspace_of[:], desktop_workspace_shown, ordered[:]) {
-		copy(order[:order_count], ordered[:order_count])
+	count := 0
+	for i in 0 ..< order_count {
+		idx := order[i]
+		if clients[idx].workspace_index != desktop_workspace_index {
+			ordered[count] = idx
+			count += 1
+		}
 	}
+	for i in 0 ..< order_count {
+		idx := order[i]
+		if clients[idx].workspace_index == desktop_workspace_index {
+			ordered[count] = idx
+			count += 1
+		}
+	}
+	copy(order[:order_count], ordered[:order_count])
+}
+
+// desktop_window_workspace_move_index moves a window to workspace ws (0..8)
+// through Layout_Controller, shows that workspace, and brings the window to front.
+desktop_window_workspace_move_index :: proc "contextless" (index: int, ws: int) -> bool {
+	if !desktop_features_ready || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created || !tiling_valid_workspace(ws) || workspace_refused_during_drag_index(ws) {
+		return false
+	}
+	client := &clients[index]
+	if client.workspace_index == ws {
+		return true
+	}
+	client.workspace_index = ws
+	if ws < len(bar.Workspace) {
+		client.workspace = bar.Workspace(ws)
+	}
+	client.minimized = false
+	client.tiling_hidden = false
+	system.log_fact(.Info, Window_Moved_To_Workspace{window = window_field(client.title[:]), workspace = u64(ws + 1)})
+	cmds: Layout_Command_List
+	if tiling_controller_move_window(&tiling_controller_state, index, ws, &cmds) {
+		layout_commands_apply(&cmds)
+	} else {
+		_ = desktop_workspace_show_index(ws)
+		for position in 0 ..< order_count {
+			if order[position] == index {
+				_ = raise(position)
+				break
+			}
+		}
+	}
+	return true
 }
 
 // desktop_window_workspace_move moves a window to a workspace, shows that
@@ -1305,24 +1375,7 @@ workspace_order_apply :: proc "contextless" () {
 // the window went, and the window keeps the focus. A move to the workspace
 // of the window changes nothing.
 desktop_window_workspace_move :: proc "contextless" (index: int, workspace: bar.Workspace) -> bool {
-	if !desktop_features_ready || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created || workspace_refused_during_drag(workspace) {
-		return false
-	}
-	client := &clients[index]
-	if client.workspace == workspace {
-		return true
-	}
-	client.workspace = workspace
-	system.log_fact(.Info, Window_Moved_To_Workspace{window = window_field(client.title[:]), workspace = u64(bar.workspace_number(workspace))})
-	_ = desktop_workspace_show(workspace)
-	client.minimized = false
-	for position in 0 ..< order_count {
-		if order[position] == index {
-			raise(position)
-			break
-		}
-	}
-	return true
+	return desktop_window_workspace_move_index(index, int(workspace))
 }
 
 // desktop_snap_window gives client the frame of a zone of the work area.
@@ -1441,6 +1494,7 @@ desktop_restore_size_after_answer :: proc "contextless" (client: ^Client) {
 			_ = desktop_snap_window(client, client.snap_zone)
 		}
 	}
+	tiling_refit_after_answer(client)
 }
 
 // desktop_restore_under_pointer gives a maximized window that a drag of its

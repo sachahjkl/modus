@@ -328,10 +328,12 @@ extended_state_log :: proc "contextless" () {
 	avx := .Avx in extended_state_components ? ", AVX" : ""
 	avx_512 := AVX_512_COMPONENTS <= extended_state_components ? ", AVX-512" : ""
 	how := "xsaveopt"
+	status := Boot_Log_Status.Ok
 	if extended_state_xsaveopt_proof_failed {
 		how = "fxsave: a proof of xsaveopt failed"
+		status = .Warn
 	} else if extended_state_form == .Fxsave {
 		how = "fxsave: the processor has no xsave or no xsaveopt"
 	}
-	log("kernel: fpu: x87, SSE", avx, avx_512, " (", how, ", ", Size{extended_state_size, .Bytes}, "/", Size{EXTENDED_STATE_CAPACITY, .Bytes}, ")")
+	boot_log_row(.Hardware, status, "fpu", "x87, SSE", avx, avx_512, " (", how, ", ", Size{extended_state_size, .Bytes}, "/", Size{EXTENDED_STATE_CAPACITY, .Bytes}, ")")
 }

@@ -1,0 +1,3 @@
+type: Added
+
+**Instant browser boot, i3/sway tiling desktop, mutable workspaces, freestanding `ghostty_vt`, and structured boot log.** Added host-verified `FileCheck.Boot_Program` (cutting Web Console boot from 123 s to 2.4 s and Web Desktop from 257 s to 17.2 s), classic i3/sway tiling WM with decoupled `Layout_Controller` and 9 workspaces, unversioned mutable workspace mode with BLAKE3 snapshot/restore in `storage`, freestanding `ghostty_vt` VT100/truecolor emulator bridged to `linux`, double-buffered `Linux_Gui_Surface` and `Gpu_Passthrough_Device` validators, raised workstation limits in `root`, and structured Sectioned Boot Report logging in `modulus`.

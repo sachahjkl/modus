@@ -1,0 +1,140 @@
+// Contract types, closed status enums, and pure relative path validation for
+// mutable unversioned workspaces in the storage service
+// (src/md/features/workspace_storage.md).
+//
+// Every routine is pure, contextless, and allocates no memory.
+#module storage_workspace
+
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/store"
+#import "modus:contract/tree_hash"
+
+// Maximum length in bytes of a workspace name.
+WORKSPACE_NAME_CAPACITY :: 64
+
+// Maximum byte length of a workspace relative path (matches store.OBJECT_PATH_LIMIT).
+PATH_LIMIT :: store.OBJECT_PATH_LIMIT
+
+// Maximum directory depth of a workspace relative path (matches store.OBJECT_PATH_DEPTH_LIMIT).
+PATH_DEPTH_LIMIT :: store.OBJECT_PATH_DEPTH_LIMIT
+
+// Maximum byte length of one entry name inside a workspace (matches store.ENTRY_NAME_CAPACITY).
+ENTRY_NAME_CAPACITY :: store.ENTRY_NAME_CAPACITY
+
+// Closed set of entry kinds inside a mutable workspace. File (1) and Directory (2)
+// match store.Entry_Kind (Object = 1, Tree = 2) and tree_hash.Tree_Entry_Kind.
+Entry_Kind :: enum u8 {
+	None      = 0,
+	File      = 1,
+	Directory = 2,
+}
+
+// Closed set of outcomes returned by mutable workspace operations.
+// Explicit values allow crossing a contract border through workspace_status_of_word.
+Workspace_Status :: enum u8 {
+	Ok                  = 0,
+	Invalid_Name        = 1,  // Workspace name is empty, overlong, or has forbidden bytes.
+	Invalid_Path        = 2,  // Relative path has leading/trailing '/', "//", ".", "..", NUL, control bytes, invalid UTF-8, or exceeds bounds.
+	Workspace_Absent    = 3,  // Named workspace does not exist for this owner.
+	Workspace_Exists    = 4,  // Named workspace already exists for this owner.
+	Absent              = 5,  // Target path or required parent directory does not exist.
+	Already_Exists      = 6,  // Target entry already exists where creation or rename requires absence.
+	Not_A_Directory     = 7,  // An intermediate path segment or target is a file where a directory is required.
+	Not_A_File          = 8,  // Target is a directory where a file is required.
+	Directory_Not_Empty = 9,  // Non-recursive remove targeted a directory with children.
+	Rename_Cycle        = 10, // Rename attempted to move a directory into itself or one of its descendants.
+	Buffer_Too_Small    = 11, // Caller buffer cannot hold the file bytes or directory entries.
+	Capacity_Exceeded   = 12, // Fixed workspace, node, block, or entry limit reached.
+	Corrupt_Snapshot    = 13, // Snapshot tree encoding, domain-separated tree hash, or leaf blob hash failed verification.
+	Backend_Error       = 14, // Immutable store backend reported a read, write, or device failure.
+}
+
+// Metadata returned by workspace_stat. Zero padding, 8-byte aligned.
+Entry_Stat :: struct {
+	kind:        i64, // Entry_Kind as word (1 = File, 2 = Directory).
+	size:        i64, // Byte length for File; 0 for Directory.
+	entry_count: i64, // Direct child count for Directory; 0 for File.
+	generation:  i64, // Monotonic mutation counter of the entry.
+}
+#assert(size_of(Entry_Stat) == 32)
+
+// One directory entry returned by workspace_list_dir in memory. Zero padding, 8-byte aligned.
+Dir_Entry :: struct {
+	kind:        i64, // Entry_Kind as word (1 = File, 2 = Directory).
+	size:        i64, // Byte length for File; 0 for Directory.
+	generation:  i64, // Monotonic mutation counter of the entry.
+	name_length: i64, // Active byte length in name (1 ..= ENTRY_NAME_CAPACITY).
+	name:        [ENTRY_NAME_CAPACITY + 1]u8, // UTF-8 name bytes followed by zero padding.
+}
+#assert(size_of(Dir_Entry) == 288)
+
+// Summary returned by workspace_snapshot. Zero padding, 8-byte aligned.
+Snapshot_Result :: struct {
+	root_hash:     blake3.Hash, // 32-byte domain-separated BLAKE3 root tree hash.
+	files_hashed:  i64,         // Total file nodes hashed in this snapshot.
+	blobs_written: i64,         // Leaf blobs newly written to the immutable store.
+	blobs_reused:  i64,         // Identical leaf blobs already present in the immutable store.
+	trees_written: i64,         // Canonical MODTREEC tree nodes newly written.
+	trees_reused:  i64,         // Identical MODTREEC tree nodes already present.
+}
+#assert(size_of(Snapshot_Result) == 72)
+
+// entry_kind_of_word converts a transport word into an Entry_Kind member,
+// refusing any word that names no member.
+entry_kind_of_word :: proc "contextless" (word: u64) -> (kind: Entry_Kind, ok: bool) {
+	return enum_word.member_of_word(Entry_Kind, word)
+}
+
+// workspace_status_of_word converts a transport word into a Workspace_Status
+// member, refusing any word that names no member.
+workspace_status_of_word :: proc "contextless" (word: u64) -> (status: Workspace_Status, ok: bool) {
+	return enum_word.member_of_word(Workspace_Status, word)
+}
+
+// dir_entry_name returns the active UTF-8 slice of a Dir_Entry name.
+dir_entry_name :: proc "contextless" (entry: ^Dir_Entry) -> string {
+	if entry == nil || entry.name_length <= 0 {
+		return ""
+	}
+	length := min(int(entry.name_length), ENTRY_NAME_CAPACITY)
+	return string(entry.name[:length])
+}
+
+// workspace_name_valid checks that name is a valid workspace identifier:
+// 1 to WORKSPACE_NAME_CAPACITY bytes of valid non-control UTF-8 with no '/',
+// no NUL byte, and neither "." nor "..".
+workspace_name_valid :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 || len(name) > WORKSPACE_NAME_CAPACITY {
+		return false
+	}
+	return tree_hash.tree_name_validate(transmute([]u8)name) == .None
+}
+
+// workspace_path_validate validates a POSIX-like relative workspace path by
+// delegating to store.object_path_validate. When allow_empty_root is true,
+// an empty string "" is accepted as the workspace root with segment_count 0.
+workspace_path_validate :: proc "contextless" (path: string, allow_empty_root: bool) -> (segment_count: int, problem: store.Object_Path_Problem) {
+	if len(path) == 0 {
+		if allow_empty_root {
+			return 0, .None
+		}
+		return 0, .Empty
+	}
+	count, refusal, _, _ := store.object_path_validate(path)
+	return count, refusal
+}
+
+// workspace_path_split validates path and fills out[:count] with zero-allocation
+// segment slices. When allow_empty_root is true and path is empty, returns
+// count 0 and problem .None.
+workspace_path_split :: proc "contextless" (path: string, out: ^[PATH_DEPTH_LIMIT]string, allow_empty_root: bool) -> (count: int, problem: store.Object_Path_Problem) {
+	if len(path) == 0 {
+		if allow_empty_root {
+			return 0, .None
+		}
+		return 0, .Empty
+	}
+	segment_count, refusal, _, _ := store.object_path_split(path, out)
+	return segment_count, refusal
+}
