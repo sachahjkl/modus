@@ -1,0 +1,192 @@
+// Typed dmenu launcher for i3 mode: zero stdin text parsing, pure typed records.
+// Filters up to DMENU_MAX_ITEMS typed Dmenu_Item entries by case-insensitive
+// substring match and returns the exact accepted Dmenu_Item.value.
+#module compositor
+
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+
+DMENU_MAX_ITEMS   :: 64
+DMENU_QUERY_LIMIT :: 64
+DMENU_BAR_HEIGHT  :: 24
+
+Dmenu_Status :: enum u8 {
+	Closed    = 0,
+	Open      = 1,
+	Accepted  = 2,
+	Cancelled = 3,
+}
+
+Dmenu_Item :: struct {
+	label:  string,
+	detail: string,
+	value:  u64,
+}
+
+Dmenu_State :: struct {
+	status:        Dmenu_Status,
+	prompt:        string,
+	items:         [DMENU_MAX_ITEMS]Dmenu_Item,
+	item_count:    int,
+	filtered:      [DMENU_MAX_ITEMS]int,
+	filtered_count: int,
+	selected:      int,
+	query:         [DMENU_QUERY_LIMIT]u8,
+	query_len:     int,
+	accepted_item: Dmenu_Item,
+}
+
+@(private = "file")
+dmenu_ascii_lower :: proc "contextless" (b: u8) -> u8 {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+@(private = "file")
+dmenu_contains_ci :: proc "contextless" (haystack: string, needle: []u8) -> bool {
+	if len(needle) == 0 {
+		return true
+	}
+	hb := transmute([]u8)haystack
+	if len(needle) > len(hb) {
+		return false
+	}
+	limit := len(hb) - len(needle) + 1
+	for start in 0 ..< limit {
+		matched := true
+		for i in 0 ..< len(needle) {
+			if dmenu_ascii_lower(hb[start + i]) != dmenu_ascii_lower(needle[i]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+dmenu_filter :: proc "contextless" (s: ^Dmenu_State) {
+	if s == nil {
+		return
+	}
+	s.filtered_count = 0
+	q := s.query[:s.query_len]
+	for i in 0 ..< s.item_count {
+		item := s.items[i]
+		if dmenu_contains_ci(item.label, q) || dmenu_contains_ci(item.detail, q) {
+			s.filtered[s.filtered_count] = i
+			s.filtered_count += 1
+		}
+	}
+	if s.filtered_count == 0 {
+		s.selected = 0
+	} else if s.selected >= s.filtered_count {
+		s.selected = s.filtered_count - 1
+	} else if s.selected < 0 {
+		s.selected = 0
+	}
+}
+
+dmenu_open :: proc "contextless" (s: ^Dmenu_State, prompt: string, items: []Dmenu_Item) {
+	if s == nil {
+		return
+	}
+	s^ = {}
+	s.status = .Open
+	s.prompt = prompt
+	count := min(len(items), DMENU_MAX_ITEMS)
+	for i in 0 ..< count {
+		s.items[i] = items[i]
+	}
+	s.item_count = count
+	dmenu_filter(s)
+}
+
+dmenu_key :: proc "contextless" (s: ^Dmenu_State, code: u32, character: rune) -> Dmenu_Status {
+	if s == nil || s.status != .Open {
+		return s != nil ? s.status : .Closed
+	}
+	switch {
+	case code == display.KEY_ESCAPE:
+		s.status = .Cancelled
+	case code == display.KEY_ENTER || character == '\n':
+		if s.filtered_count > 0 && s.selected >= 0 && s.selected < s.filtered_count {
+			s.accepted_item = s.items[s.filtered[s.selected]]
+			s.status = .Accepted
+		} else {
+			s.status = .Cancelled
+		}
+	case code == display.KEY_UP || code == display.KEY_LEFT:
+		if s.filtered_count > 0 {
+			s.selected = (s.selected + s.filtered_count - 1) % s.filtered_count
+		}
+	case code == display.KEY_DOWN || code == display.KEY_RIGHT || code == display.KEY_TAB:
+		if s.filtered_count > 0 {
+			s.selected = (s.selected + 1) % s.filtered_count
+		}
+	case code == display.KEY_BACKSPACE || character == 8:
+		if s.query_len > 0 {
+			s.query_len -= 1
+			s.selected = 0
+			dmenu_filter(s)
+		}
+	case character >= 32 && character < 127:
+		if s.query_len < DMENU_QUERY_LIMIT {
+			s.query[s.query_len] = u8(character)
+			s.query_len += 1
+			s.selected = 0
+			dmenu_filter(s)
+		}
+	}
+	return s.status
+}
+
+// dmenu_draw renders the classic single-line top dmenu bar in i3 colors (#222222 / #285577).
+dmenu_draw :: proc "contextless" (s: ^Dmenu_State, table: ^interface.Draw_Table, screen_width: int) {
+	if s == nil || table == nil || s.status != .Open || screen_width <= 0 {
+		return
+	}
+	interface.draw_rectangle(table, 0, 0, screen_width, DMENU_BAR_HEIGHT, I3_UNFOCUSED_BG)
+	text_y := (DMENU_BAR_HEIGHT - graphics.CELL_HEIGHT) / 2
+	cursor_x := 0
+	if len(s.prompt) > 0 {
+		pw := len(s.prompt) * graphics.CELL_WIDTH + 16
+		interface.draw_rectangle(table, cursor_x, 0, pw, DMENU_BAR_HEIGHT, I3_FOCUSED_BG)
+		interface.draw_text(table, cursor_x + 8, text_y, s.prompt, I3_FOCUSED_TEXT)
+		cursor_x += pw
+	}
+	// Query field.
+	query_w := max(120, (s.query_len + 2) * graphics.CELL_WIDTH + 12)
+	if cursor_x + query_w > screen_width {
+		query_w = max(0, screen_width - cursor_x)
+	}
+	if s.query_len > 0 {
+		_ = interface.draw_text(table, cursor_x + 6, text_y, string(s.query[:s.query_len]), I3_FOCUSED_TEXT)
+	}
+	caret_x := cursor_x + 6 + s.query_len * graphics.CELL_WIDTH
+	if caret_x + 2 < cursor_x + query_w {
+		interface.draw_rectangle(table, caret_x, text_y, 2, graphics.CELL_HEIGHT, I3_FOCUSED_BORDER)
+	}
+	cursor_x += query_w
+
+	// Horizontal candidate strip.
+	for i in 0 ..< s.filtered_count {
+		item := s.items[s.filtered[i]]
+		iw := len(item.label) * graphics.CELL_WIDTH + 16
+		if cursor_x + iw > screen_width {
+			break
+		}
+		is_sel := i == s.selected
+		if is_sel {
+			interface.draw_rectangle(table, cursor_x, 0, iw, DMENU_BAR_HEIGHT, I3_FOCUSED_BG)
+		}
+		fg := is_sel ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+		interface.draw_text(table, cursor_x + 8, text_y, item.label, fg)
+		cursor_x += iw
+	}
+}

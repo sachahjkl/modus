@@ -2879,9 +2879,14 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		prompt = "Recovery key  "
 		enter_name, clears = "Done", false
 	}
-	x := interface.draw_text(table, 12, 12, label, graphics.colors.dim)
-	interface.draw_text(table, x, 12, subject, graphics.colors.text)
-	x = interface.draw_text(table, 12, 48, prompt, graphics.colors.dim)
+	// Crisp dark login manager header strip with subtle #4c7899 accent hairline.
+	interface.draw_rectangle(table, 0, 0, WIDTH, 34, graphics.Color(0x161B22))
+	interface.draw_rectangle(table, 0, 34, WIDTH, 1, graphics.Color(0x285577))
+	x := interface.draw_text(table, 12, 9, label, graphics.colors.dim)
+	interface.draw_text(table, x, 9, subject, graphics.COLOR_WHITE)
+	interface.draw_text(table, WIDTH - 12 - 5 * graphics.CELL_WIDTH, 9, "modus", graphics.Color(0x4C7899))
+
+	x = interface.draw_text(table, 12, 50, prompt, graphics.colors.dim)
 	of_the_machine: bool
 	switch mode {
 	case .Machine_Unlock, .Machine_Create_First, .Machine_Create_Again, .Machine_Recovery, .Recovery_Shown, .Machine_Reseal_First, .Machine_Reseal_Again, .Machine_Reseal_Result:
@@ -2902,58 +2907,63 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		// after a prompt of 14 cells fit in the window. Its element name
 		// gives a machine test its place.
 		shown := string(recovery_text[:])
-		interface.draw_text(table, x, 48, shown, graphics.colors.text)
-		interface.element_name(&frame, {x, 48, len(shown) * graphics.CELL_WIDTH, graphics.CELL_HEIGHT}, "recovery_key")
+		interface.draw_text(table, x, 50, shown, graphics.colors.text)
+		interface.element_name(&frame, {x, 50, len(shown) * graphics.CELL_WIDTH, graphics.CELL_HEIGHT}, "recovery_key")
 	case .Change_Result, .Machine_Reseal_Result, .Write_Result:
 		// Nothing is typed: the sentence of the end is the message below.
 	case .Machine_Recovery, .Principal_Recovery:
 		// The recovery key typed is drawn: it is copied from paper, and its
 		// user checks it. At most RECOVERY_TYPED_LIMIT cells: it fits.
-		end := interface.draw_text(table, x, 48, string(typed[:typed_count]), graphics.colors.text)
-		interface.draw_rectangle(table, end + 2, 48, 2, 16, graphics.colors.text)
+		end := interface.draw_text(table, x, 50, string(typed[:typed_count]), graphics.colors.text)
+		interface.draw_rectangle(table, end + 2, 50, 2, 16, graphics.colors.text)
 	case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Machine_Create_First, .Machine_Create_Again, .Machine_Reseal_First, .Machine_Reseal_Again, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Done:
-		// One dot for each character typed: the passphrase itself is never
-		// drawn.
+		// Recessed dark passphrase field with dots and cursor.
+		field_w := max(120, WIDTH - x - 12)
+		field_border := !session_picker_focused ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
+		interface.draw_rectangle(table, x, 46, field_w, 24, graphics.Color(0x0E131B))
+		interface.draw_outline(table, x, 46, field_w, 24, 1, field_border)
 		dots := text_encoding.character_count(typed[:typed_count])
-		for index in 0 ..< dots {
-			interface.draw_rectangle(table, x + 2 + index * 10, 54, 6, 6, graphics.colors.text)
+		max_dots := max(0, (field_w - 16) / 10)
+		shown_dots := min(dots, max_dots)
+		for index in 0 ..< shown_dots {
+			interface.draw_rectangle(table, x + 8 + index * 10, 55, 6, 6, graphics.COLOR_WHITE)
 		}
-		interface.draw_rectangle(table, x + 2 + dots * 10, 48, 2, 16, graphics.colors.text)
+		interface.draw_rectangle(table, x + 8 + shown_dots * 10, 50, 2, 16, graphics.Color(0x4C7899))
 	}
 	if message != "" {
-		interface.draw_text(table, 12, 84, message, message_failed ? graphics.colors.failed : graphics.colors.process)
+		interface.draw_text(table, 12, 82, message, message_failed ? graphics.colors.failed : graphics.colors.process)
 	}
 	session_i3_box = {}
 	session_floating_box = {}
 	if session_picker_visible() {
-		SESSION_Y :: 112
-		SESSION_H :: 22
-		I3_PILL_W :: 44
-		FLOAT_PILL_W :: 164
+		SESSION_Y :: 110
+		SESSION_H :: 24
+		I3_PILL_W :: 56
+		FLOAT_PILL_W :: 96
 		PILL_GAP :: 8
-		sx := interface.draw_text(table, 12, SESSION_Y + 3, "Session  ", graphics.colors.dim)
+		sx := interface.draw_text(table, 12, SESSION_Y + 4, "Session:  ", graphics.colors.dim)
 		session_i3_box = {sx, SESSION_Y, I3_PILL_W, SESSION_H}
 		session_floating_box = {sx + I3_PILL_W + PILL_GAP, SESSION_Y, FLOAT_PILL_W, SESSION_H}
 
 		i3_active := session_mode == .I3
-		i3_bg := i3_active ? graphics.Color(0x285577) : graphics.colors.card_bottom
-		i3_border := i3_active ? graphics.Color(0x4C7899) : graphics.colors.track
+		i3_bg := i3_active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
+		i3_border := i3_active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
 		i3_fg := i3_active ? graphics.COLOR_WHITE : graphics.colors.dim
 		i3_bw := (i3_active && session_picker_focused) ? 2 : 1
 		interface.draw_rectangle(table, session_i3_box.x, session_i3_box.y, session_i3_box.width, session_i3_box.height, i3_bg)
 		interface.draw_outline(table, session_i3_box.x, session_i3_box.y, session_i3_box.width, session_i3_box.height, i3_bw, i3_border)
-		interface.draw_text(table, session_i3_box.x + (session_i3_box.width - 2 * graphics.CELL_WIDTH) / 2, SESSION_Y + 3, "i3", i3_fg)
+		interface.draw_text(table, session_i3_box.x + (session_i3_box.width - 2 * graphics.CELL_WIDTH) / 2, SESSION_Y + 4, "i3", i3_fg)
 
 		fl_active := session_mode == .Floating
-		fl_bg := fl_active ? graphics.Color(0x285577) : graphics.colors.card_bottom
-		fl_border := fl_active ? graphics.Color(0x4C7899) : graphics.colors.track
+		fl_bg := fl_active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
+		fl_border := fl_active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
 		fl_fg := fl_active ? graphics.COLOR_WHITE : graphics.colors.dim
 		fl_bw := (fl_active && session_picker_focused) ? 2 : 1
 		interface.draw_rectangle(table, session_floating_box.x, session_floating_box.y, session_floating_box.width, session_floating_box.height, fl_bg)
 		interface.draw_outline(table, session_floating_box.x, session_floating_box.y, session_floating_box.width, session_floating_box.height, fl_bw, fl_border)
-		interface.draw_text(table, session_floating_box.x + (session_floating_box.width - 18 * graphics.CELL_WIDTH) / 2, SESSION_Y + 3, "Desktop (Floating)", fl_fg)
+		interface.draw_text(table, session_floating_box.x + (session_floating_box.width - 7 * graphics.CELL_WIDTH) / 2, SESSION_Y + 4, "Desktop", fl_fg)
 
-		interface.draw_text(table, session_floating_box.x + session_floating_box.width + 12, SESSION_Y + 3, "F2", graphics.colors.dim)
+		interface.draw_text(table, session_floating_box.x + session_floating_box.width + 12, SESSION_Y + 4, "F2", graphics.colors.dim)
 	}
 	switch {
 	case mode == .Write_Result || mode == .Write_Unknown:

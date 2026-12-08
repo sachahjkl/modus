@@ -581,7 +581,21 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 	}
 	floats: [CALL_FLOATS]u64
 	out: [CALL_RESULTS]u64
-	export_call(address, &prepared.arguments, &floats, &out)
+	if function.error_record != 0 {
+		// Formula's proc "c" passes a hidden sret pointer in arg0 (rdi) for
+		// multi-value returns `(Call_Outcome, i64)`, shifting all arguments by 1.
+		sret: [2]u64
+		shifted: [CALL_INTEGERS]u64
+		shifted[0] = u64(uintptr(&sret))
+		for i in 0 ..< CALL_INTEGERS - 1 {
+			shifted[i + 1] = prepared.arguments[i]
+		}
+		export_call(address, &shifted, &floats, &out)
+		out[0] = sret[0]
+		out[1] = sret[1]
+	} else {
+		export_call(address, &prepared.arguments, &floats, &out)
+	}
 	value, outcome_word := isolated.export_answer(function, {out[0], out[1]})
 	if outcome_word == 0 {
 		isolated.result_store(function, &prepared, region)

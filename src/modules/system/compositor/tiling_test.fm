@@ -3,6 +3,7 @@
 
 _ft :: #import "std:testing"
 #import "modus:contract/draw_record"
+#import "modus:display"
 #import "modus:interface"
 #import "std:testing"
 
@@ -285,6 +286,123 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	testing.expect(t, float_texts >= 2)
 }
 
+@(test)
+tiling_i3_work_area_and_bottom_i3bar :: proc(t: ^testing.T) {
+	// i3 work area starts at y = 0 (zero top taskbar) and reserves bottom 24 px for i3bar.
+	work := tiling_i3_work_rect(1280, 720)
+	testing.expect_value(t, work, Tiling_Rect{0, 0, 1280, 720 - I3BAR_HEIGHT})
+	testing.expect_value(t, work.y, 0)
+	testing.expect_value(t, I3BAR_HEIGHT, 24)
+
+	bar_r := tiling_i3bar_rect(1280, 720)
+	testing.expect_value(t, bar_r, Tiling_Rect{0, 696, 1280, 24})
+
+	// Verify tiling_i3bar_draw places all bar records inside y >= 696 (bottom i3bar only).
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_ready, saved_i3, saved_resize := tiling_shell_ready, tiling_session_i3, tiling_resize_mode
+	defer {
+		desktop_width, desktop_height = saved_w, saved_h
+		tiling_shell_ready, tiling_session_i3, tiling_resize_mode = saved_ready, saved_i3, saved_resize
+	}
+	desktop_width, desktop_height = 1280, 720
+	tiling_shell_init()
+	tiling_session_i3 = true
+	tiling_resize_mode = true
+
+	recs: [64]interface.Draw_Record
+	txt: [256]u8
+	tbl := interface.Draw_Table{records = recs[:], text = txt[:]}
+	tiling_i3bar_draw(&tbl, 65_000)
+	testing.expect(t, tbl.record_count >= 5)
+	min_top := i32(696 * draw_record.UNITS_PER_PIXEL)
+	for i in 0 ..< tbl.record_count {
+		testing.expect(t, tbl.records[i].top >= min_top, "i3bar must draw only in the bottom 24 px strip")
+	}
+}
+
+@(test)
+tiling_mod_r_resize_mode_and_mod_right_drag :: proc(t: ^testing.T) {
+	// Key direction mapping for Mod+r resize mode (arrows + h/j/k/l).
+	dir, ok := tiling_resize_mode_key_direction(display.KEY_LEFT, 0)
+	testing.expect(t, ok && dir == .Left)
+	dir, ok = tiling_resize_mode_key_direction(display.KEY_RIGHT, 0)
+	testing.expect(t, ok && dir == .Right)
+	dir, ok = tiling_resize_mode_key_direction(0, 'h')
+	testing.expect(t, ok && dir == .Left)
+	dir, ok = tiling_resize_mode_key_direction(0, 'j')
+	testing.expect(t, ok && dir == .Down)
+	dir, ok = tiling_resize_mode_key_direction(0, 'k')
+	testing.expect(t, ok && dir == .Up)
+	dir, ok = tiling_resize_mode_key_direction(0, 'l')
+	testing.expect(t, ok && dir == .Right)
+
+	// Mod+Right-drag adjusts enclosing horizontal and vertical BSP splits smoothly.
+	m: Tiling_Manager
+	tiling_init(&m)
+	work := tiling_i3_work_rect(1000, 624) // 1000x600 work area
+	testing.expect(t, tiling_insert(&m, 0, 1))
+	tiling_set_next_split(&m, 0, .Horizontal)
+	testing.expect(t, tiling_insert(&m, 0, 2))
+	root := m.workspaces[0].root
+	before_ratio := m.nodes[root].ratio
+	testing.expect(t, tiling_mod_right_drag_step(&m, 0, 100, 0, work))
+	testing.expect(t, m.nodes[root].ratio > before_ratio + 0.09 && m.nodes[root].ratio < before_ratio + 0.11)
+	testing.expect(t, tiling_mod_right_drag_step(&m, 0, -200, 0, work))
+	testing.expect(t, m.nodes[root].ratio < before_ratio)
+
+	// Mod+r enters resize mode, Escape exits it cleanly.
+	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	defer {
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_feat
+		tiling_resize_mode = false
+		tiling_super_held = false
+	}
+	tiling_shell_init()
+	desktop_features_ready = true
+	tiling_resize_mode = false
+	testing.expect(t, tiling_shortcut_key(display.KEY_SUPER, 0, true, 0))
+	testing.expect(t, tiling_shortcut_key(0, 'r', true, 0))
+	testing.expect(t, tiling_resize_mode)
+	testing.expect(t, tiling_shortcut_key(display.KEY_SUPER, 0, false, 0))
+	testing.expect(t, tiling_shortcut_key(display.KEY_ESCAPE, 0, true, 0))
+	testing.expect(t, !tiling_resize_mode)
+}
+
+@(test)
+typed_dmenu_filtering_navigation_and_value :: proc(t: ^testing.T) {
+	items := [4]Dmenu_Item{
+		{label = "terminal", detail = "shell", value = 101},
+		{label = "browser", detail = "web", value = 202},
+		{label = "files", detail = "manager", value = 303},
+		{label = "text-editor", detail = "code", value = 404},
+	}
+	s: Dmenu_State
+	dmenu_open(&s, "run", items[:])
+	testing.expect_value(t, s.status, Dmenu_Status.Open)
+	testing.expect_value(t, s.filtered_count, 4)
+
+	// Case-insensitive substring filter "TE" matches "terminal" and "text-editor".
+	testing.expect_value(t, dmenu_key(&s, 0, 'T'), Dmenu_Status.Open)
+	testing.expect_value(t, dmenu_key(&s, 0, 'E'), Dmenu_Status.Open)
+	testing.expect_value(t, s.filtered_count, 2)
+	testing.expect_value(t, s.items[s.filtered[0]].value, u64(101))
+	testing.expect_value(t, s.items[s.filtered[1]].value, u64(404))
+
+	// Navigate Down to "text-editor" and press Enter -> exact typed value 404.
+	testing.expect_value(t, dmenu_key(&s, display.KEY_DOWN, 0), Dmenu_Status.Open)
+	testing.expect_value(t, s.selected, 1)
+	testing.expect_value(t, dmenu_key(&s, display.KEY_ENTER, '\n'), Dmenu_Status.Accepted)
+	testing.expect_value(t, s.accepted_item.value, u64(404))
+	testing.expect_value(t, s.accepted_item.label, "text-editor")
+
+	// Escape cancels cleanly.
+	dmenu_open(&s, "run", items[:])
+	testing.expect_value(t, dmenu_key(&s, display.KEY_UP, 0), Dmenu_Status.Open)
+	testing.expect_value(t, s.selected, 3)
+	testing.expect_value(t, dmenu_key(&s, display.KEY_ESCAPE, 0), Dmenu_Status.Cancelled)
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -293,5 +411,8 @@ run_tiling_test :: proc() -> int {
 	tiling_tabbed_stacked_floating_and_fullscreen(&state)
 	layout_controller_protocol_events_and_commands(&state)
 	tiling_chrome_has_zero_window_buttons(&state)
+	tiling_i3_work_area_and_bottom_i3bar(&state)
+	tiling_mod_r_resize_mode_and_mod_right_drag(&state)
+	typed_dmenu_filtering_navigation_and_value(&state)
 	return state.failed
 }

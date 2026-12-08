@@ -7,6 +7,8 @@
 #module compositor
 
 #import "internal:compositor/bar"
+#import "modus:calendar"
+#import "modus:contract/date"
 #import "modus:contract/ring"
 #import "modus:display"
 #import "modus:graphics"
@@ -17,6 +19,17 @@ tiling_controller_state: Tiling_Controller_State
 layout_controller: Layout_Controller
 tiling_shell_ready: bool
 layout_applying: bool
+tiling_session_i3 := true // Default session is pure i3 with bottom i3bar; unlock can choose Floating Desktop.
+tiling_resize_mode: bool  // Classic i3 Mod+r resize mode.
+
+// Mod+Right-drag live resize state (works for both floating and tiled windows).
+mod_right_drag_active: bool
+mod_right_drag_window := -1
+mod_right_drag_tiled: bool
+mod_right_drag_last_x: int
+mod_right_drag_last_y: int
+mod_right_drag_accum_x: int
+mod_right_drag_accum_y: int
 
 // Well-known Act_Names hashes sent by the unlock window to choose the session
 // layout mode (i3 tiling vs floating desktop) before unlocking.
@@ -24,6 +37,9 @@ UNLOCK_SESSION_I3_HASH       :: u32(0x53455331)
 UNLOCK_SESSION_FLOATING_HASH :: u32(0x53455332)
 
 // Classic i3 / sway default visual palette for tiled frames, tabs, and bar pills.
+I3BAR_BG            :: graphics.Color(0x000000) // #000000 pure black i3bar
+I3BAR_RESIZE_BG     :: graphics.Color(0x900000) // #900000 classic i3 resize mode red
+I3BAR_SEPARATOR     :: graphics.Color(0x555555) // #555555 pipe separator
 I3_FOCUSED_BG       :: graphics.Color(0x285577) // #285577 steel-blue fill
 I3_FOCUSED_BORDER   :: graphics.Color(0x4C7899) // #4c7899 crisp border & accent
 I3_FOCUSED_TEXT     :: graphics.Color(0xFFFFFF) // #ffffff text
@@ -53,7 +69,22 @@ tiling_tab_hits: [CLIENT_CAPACITY]Tiling_Rect
 tiling_tab_windows: [CLIENT_CAPACITY]int
 tiling_tab_count: int
 
+tiling_session_is_i3 :: proc "contextless" () -> bool {
+	return tiling_shell_ready && tiling_session_i3
+}
+
+tiling_i3bar_contains :: proc "contextless" (x, y: int) -> bool {
+	if !tiling_session_is_i3() {
+		return false
+	}
+	r := tiling_i3bar_rect(desktop_width, desktop_height)
+	return inside(x, y, r.x, r.y, r.width, r.height)
+}
+
 tiling_work_rect :: proc "contextless" () -> Tiling_Rect {
+	if tiling_session_is_i3() {
+		return tiling_i3_work_rect(desktop_width, desktop_height)
+	}
 	work := bar.work_box(bar_layout)
 	return {work.x, work.y, work.width, work.height}
 }
@@ -68,6 +99,10 @@ tiling_shell_reset :: proc "contextless" () {
 	tiling_super_held = false
 	tiling_super_chord_used = false
 	tiling_kept_key = 0
+	tiling_resize_mode = false
+	mod_right_drag_active = false
+	mod_right_drag_window = -1
+	mod_right_drag_tiled = false
 	tiling_bar_hovered_ws = -1
 	tiling_bar_hovered_mode = false
 	tiling_tab_count = 0
@@ -177,6 +212,8 @@ tiling_session_mode_apply :: proc "contextless" (floating_desktop: bool) {
 	if !tiling_shell_ready {
 		return
 	}
+	tiling_session_i3 = !floating_desktop
+	tiling_resize_mode = false
 	m := &tiling_controller_state.manager
 	target := floating_desktop ? Tiling_Mode.Floating : Tiling_Mode.Tiling
 	for ws in 0 ..< TILING_WORKSPACE_COUNT {
@@ -186,6 +223,7 @@ tiling_session_mode_apply :: proc "contextless" (floating_desktop: bool) {
 			m.workspaces[ws].mode = ws == 0 ? .Tiling : .Floating
 		}
 	}
+	tiling_notify_work_area_changed()
 	cmds: Layout_Command_List
 	tiling_controller_set_mode(&tiling_controller_state, target, &cmds)
 	layout_commands_apply(&cmds)
@@ -327,8 +365,107 @@ tiling_direction_of_key :: proc "contextless" (code: u32, character: rune) -> (d
 	return .Left, false
 }
 
-// tiling_shortcut_key handles Super (Mod) chord shortcuts and preserves bare
-// Super tap to open the command palette.
+// tiling_resize_mode_key_direction maps arrow keys and vim h/j/k/l in Mod+r resize mode.
+tiling_resize_mode_key_direction :: proc "contextless" (code: u32, character: rune) -> (dir: Tiling_Direction, ok: bool) {
+	switch code {
+	case display.KEY_LEFT:
+		return .Left, true
+	case display.KEY_RIGHT:
+		return .Right, true
+	case display.KEY_UP:
+		return .Up, true
+	case display.KEY_DOWN:
+		return .Down, true
+	}
+	switch character {
+	case 'h', 'H':
+		return .Left, true
+	case 'j', 'J':
+		return .Down, true
+	case 'k', 'K':
+		return .Up, true
+	case 'l', 'L':
+		return .Right, true
+	}
+	return .Left, false
+}
+
+// tiling_floating_resize_by resizes a floating client by (dw, dh) logical pixels,
+// clamped to the desktop bounds (window_frame_take enforces the client's own size range).
+tiling_floating_resize_by :: proc "contextless" (client: ^Client, dw, dh: int) {
+	if client == nil || !client.created || !client.resizable || window_waits_for_answer(client) {
+		return
+	}
+	outer_w, outer_h := window_outer_size(client)
+	next_w := clamp(outer_w + dw, 120, max(120, desktop_width - client.x))
+	next_h := clamp(outer_h + dh, 80, max(80, desktop_height - client.y))
+	if next_w != outer_w || next_h != outer_h {
+		window_frame_take(client, client.x, client.y, next_w, next_h)
+	}
+}
+
+// tiling_mod_right_drag_begin starts a Mod+Right-drag resize on the window at (x, y).
+tiling_mod_right_drag_begin :: proc "contextless" (client_index: int, x, y: int) {
+	if client_index < 0 || client_index >= CLIENT_CAPACITY || !clients[client_index].created {
+		return
+	}
+	mod_right_drag_active = true
+	mod_right_drag_window = client_index
+	mod_right_drag_tiled = tiling_window_is_tiled(client_index)
+	mod_right_drag_last_x = x
+	mod_right_drag_last_y = y
+	mod_right_drag_accum_x = 0
+	mod_right_drag_accum_y = 0
+	tiling_super_chord_used = true
+}
+
+// tiling_mod_right_drag_move updates an active Mod+Right-drag resize.
+// Returns true while the drag owns pointer events.
+tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool) -> bool {
+	if !mod_right_drag_active {
+		return false
+	}
+	if !right_held || mod_right_drag_window < 0 || mod_right_drag_window >= CLIENT_CAPACITY || !clients[mod_right_drag_window].created {
+		mod_right_drag_active = false
+		mod_right_drag_window = -1
+		mod_right_drag_tiled = false
+		return false
+	}
+	dx := x - mod_right_drag_last_x
+	dy := y - mod_right_drag_last_y
+	mod_right_drag_last_x = x
+	mod_right_drag_last_y = y
+	if mod_right_drag_tiled {
+		mod_right_drag_accum_x += dx
+		mod_right_drag_accum_y += dy
+		STEP_PX :: 16
+		step_x, step_y: int
+		if mod_right_drag_accum_x >= STEP_PX || mod_right_drag_accum_x <= -STEP_PX {
+			step_x = mod_right_drag_accum_x
+			mod_right_drag_accum_x = 0
+		}
+		if mod_right_drag_accum_y >= STEP_PX || mod_right_drag_accum_y <= -STEP_PX {
+			step_y = mod_right_drag_accum_y
+			mod_right_drag_accum_y = 0
+		}
+		if step_x != 0 || step_y != 0 {
+			m := &tiling_controller_state.manager
+			ws := m.active_workspace
+			work := tiling_work_rect()
+			if tiling_mod_right_drag_step(m, ws, step_x, step_y, work) {
+				cmds: Layout_Command_List
+				tiling_controller_emit_workspace_layout(&tiling_controller_state, ws, &cmds)
+				layout_commands_apply(&cmds)
+			}
+		}
+	} else {
+		tiling_floating_resize_by(&clients[mod_right_drag_window], dx, dy)
+	}
+	return true
+}
+
+// tiling_shortcut_key handles Super (Mod) chord shortcuts, Mod+r resize mode,
+// and preserves bare Super tap to open the command palette.
 tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: bool, modifiers: u32) -> bool {
 	if !tiling_shell_ready || !desktop_features_ready {
 		return false
@@ -350,7 +487,7 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			used := tiling_super_chord_used
 			tiling_super_held = false
 			tiling_super_chord_used = false
-			if was_held && !used {
+			if was_held && !used && !tiling_resize_mode {
 				_ = palette_key(display.KEY_SUPER, 0, true, 0)
 			}
 		}
@@ -362,6 +499,36 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			return true
 		}
 		return false
+	}
+	// Classic i3 Mod+r resize mode: arrows / h,j,k,l resize focused split or
+	// floating window; Escape, Enter, or Mod+r exits resize mode.
+	if tiling_resize_mode {
+		if code == display.KEY_ESCAPE || code == display.KEY_ENTER || (tiling_super_held && (character == 'r' || character == 'R')) {
+			tiling_resize_mode = false
+			tiling_kept_key = code
+			if tiling_super_held {
+				tiling_super_chord_used = true
+			}
+			damage_bar()
+			return true
+		}
+		if dir, is_dir := tiling_resize_mode_key_direction(code, character); is_dir {
+			tiling_kept_key = code
+			if front, ok := front_window_shown(); ok {
+				if tiling_window_is_tiled(front) {
+					cmds: Layout_Command_List
+					_ = tiling_controller_resize_split(&tiling_controller_state, dir, &cmds)
+					layout_commands_apply(&cmds)
+				} else {
+					STEP :: 24
+					dw := dir == .Right ? STEP : (dir == .Left ? -STEP : 0)
+					dh := dir == .Down ? STEP : (dir == .Up ? -STEP : 0)
+					tiling_floating_resize_by(&clients[front], dw, dh)
+				}
+			}
+			return true
+		}
+		return true
 	}
 	if !tiling_super_held {
 		return false
@@ -435,6 +602,12 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 				layout_commands_apply(&cmds)
 				handled = true
 			}
+		case 'r', 'R':
+			if !shift {
+				tiling_resize_mode = !tiling_resize_mode
+				damage_bar()
+				handled = true
+			}
 		case 't', 'T':
 			if !shift {
 				tiling_controller_toggle_mode(&tiling_controller_state, &cmds)
@@ -473,6 +646,140 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 		return true
 	}
 	return false
+}
+
+// tiling_i3bar_mode_label returns the classic i3bar layout indicator label.
+@(private = "file")
+tiling_i3bar_mode_label :: proc "contextless" (mode: Tiling_Mode, next_split: Split_Direction) -> string {
+	switch mode {
+	case .Floating:
+		return "float"
+	case .Tiling:
+		return next_split == .Horizontal ? "H" : "V"
+	case .Tabbed:
+		return "tabbed"
+	case .Stacked:
+		return "stacking"
+	}
+	return "H"
+}
+
+// tiling_i3bar_draw renders the authentic bottom 24 px pure-black (#000000) i3bar:
+// left square workspace boxes + layout indicator (+ #900000 red resize mode badge),
+// right classic i3status pipe-separated monospace status text.
+tiling_i3bar_draw :: proc "contextless" (table: ^interface.Draw_Table, now: u64) {
+	tiling_bar_ws_visible = {}
+	tiling_bar_mode_visible = false
+	if !tiling_session_is_i3() {
+		return
+	}
+	bar_rect := tiling_i3bar_rect(desktop_width, desktop_height)
+	if bar_rect.width <= 0 || bar_rect.height <= 0 {
+		return
+	}
+	interface.draw_rectangle(table, bar_rect.x, bar_rect.y, bar_rect.width, bar_rect.height, I3BAR_BG)
+
+	m := &tiling_controller_state.manager
+	active_ws := m.active_workspace
+	w := &m.workspaces[active_ws]
+
+	// 1. Left side: square i3 workspace boxes (1..9 active or occupied).
+	PILL_H :: 20
+	WS_W :: 24
+	PILL_GAP :: 2
+	cursor_x := bar_rect.x + 2
+	pill_y := bar_rect.y + (bar_rect.height - PILL_H) / 2
+	text_y := pill_y + (PILL_H - graphics.CELL_HEIGHT) / 2
+
+	for ws in 0 ..< TILING_WORKSPACE_COUNT {
+		is_active := ws == active_ws
+		is_occupied := tiling_workspace_occupied(m, ws)
+		if !is_active && !is_occupied {
+			continue
+		}
+		if cursor_x + WS_W > bar_rect.x + bar_rect.width {
+			break
+		}
+		tiling_bar_ws_hits[ws] = {cursor_x, pill_y, WS_W, PILL_H}
+		tiling_bar_ws_visible[ws] = true
+		hovered := tiling_bar_hovered_ws == ws
+		digit := u8('1' + ws)
+		if is_active {
+			bg := hovered ? I3_FOCUSED_BORDER : I3_FOCUSED_BG
+			interface.draw_rectangle(table, cursor_x, pill_y, WS_W, PILL_H, bg)
+			interface.draw_outline(table, cursor_x, pill_y, WS_W, PILL_H, 1, I3_FOCUSED_BORDER)
+			interface.draw_character(table, cursor_x + (WS_W - graphics.CELL_WIDTH) / 2, text_y, digit, I3_FOCUSED_TEXT)
+		} else {
+			bg := hovered ? I3_INACTIVE_BG : I3_INACTIVE_BORDER
+			fg := hovered ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+			interface.draw_rectangle(table, cursor_x, pill_y, WS_W, PILL_H, bg)
+			interface.draw_outline(table, cursor_x, pill_y, WS_W, PILL_H, 1, I3_UNFOCUSED_BG)
+			interface.draw_character(table, cursor_x + (WS_W - graphics.CELL_WIDTH) / 2, text_y, digit, fg)
+		}
+		cursor_x += WS_W + PILL_GAP
+	}
+
+	// 2. Layout mode indicator next to workspace boxes.
+	mode_label := tiling_i3bar_mode_label(w.mode, w.next_split)
+	mode_w := max(24, len(mode_label) * graphics.CELL_WIDTH + 12)
+	if cursor_x + mode_w <= bar_rect.x + bar_rect.width {
+		tiling_bar_mode_hit = {cursor_x, pill_y, mode_w, PILL_H}
+		tiling_bar_mode_visible = true
+		bg := tiling_bar_hovered_mode ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BG
+		interface.draw_rectangle(table, cursor_x, pill_y, mode_w, PILL_H, bg)
+		interface.draw_outline(table, cursor_x, pill_y, mode_w, PILL_H, 1, I3_UNFOCUSED_BORDER)
+		interface.draw_text(table, cursor_x + (mode_w - len(mode_label) * graphics.CELL_WIDTH) / 2, text_y, mode_label, I3_FOCUSED_BORDER)
+		cursor_x += mode_w + PILL_GAP
+	}
+
+	// 3. Classic #900000 red resize mode badge when Mod+r resize mode is active.
+	if tiling_resize_mode {
+		RESIZE_TEXT :: "resize"
+		resize_w := len(RESIZE_TEXT) * graphics.CELL_WIDTH + 14
+		if cursor_x + resize_w <= bar_rect.x + bar_rect.width {
+			interface.draw_rectangle(table, cursor_x, pill_y, resize_w, PILL_H, I3BAR_RESIZE_BG)
+			interface.draw_outline(table, cursor_x, pill_y, resize_w, PILL_H, 1, I3BAR_RESIZE_BG)
+			interface.draw_text(table, cursor_x + (resize_w - len(RESIZE_TEXT) * graphics.CELL_WIDTH) / 2, text_y, RESIZE_TEXT, I3_FOCUSED_TEXT)
+			cursor_x += resize_w + PILL_GAP
+		}
+	}
+
+	// 4. Right side: classic i3status pipe-separated monospace status line.
+	time_buf: [24]u8
+	time_str := ""
+	if milliseconds, known := date.milliseconds_now(date_page, now); known {
+		zone := date.zone_offset_seconds_read(date_page)
+		time_str = calendar.iso_text(time_buf[:], milliseconds / 1000 + zone)
+	} else {
+		seconds := now / 1000
+		h := seconds / 3600 % 100
+		mi := seconds / 60 % 60
+		s := seconds % 60
+		time_buf[0] = u8('0' + h / 10)
+		time_buf[1] = u8('0' + h % 10)
+		time_buf[2] = ':'
+		time_buf[3] = u8('0' + mi / 10)
+		time_buf[4] = u8('0' + mi % 10)
+		time_buf[5] = ':'
+		time_buf[6] = u8('0' + s / 10)
+		time_buf[7] = u8('0' + s % 10)
+		time_str = string(time_buf[:8])
+	}
+	PREFIX :: "i3"
+	SEP :: " | "
+	total_chars := len(PREFIX) + len(SEP) + len(time_str)
+	status_w := total_chars * graphics.CELL_WIDTH
+	status_x := bar_rect.x + bar_rect.width - status_w - 8
+	if status_x > cursor_x + 8 {
+		sx := interface.draw_text(table, status_x, text_y, PREFIX, I3_UNFOCUSED_TEXT)
+		sx = interface.draw_text(table, sx, text_y, SEP, I3BAR_SEPARATOR)
+		_ = interface.draw_text(table, sx, text_y, time_str, I3_FOCUSED_TEXT)
+	}
+}
+
+// tiling_bar_click handles pointer clicks on the bottom i3bar (workspace boxes and layout badge).
+tiling_bar_click :: proc "contextless" (x, y: int) -> bool {
+	return tiling_bar_press(x, y)
 }
 
 // tiling_bar_records renders the layout mode pill (H / V / TAB / STK / FLT) and

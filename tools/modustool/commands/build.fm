@@ -1159,8 +1159,61 @@ build_boot_formula :: proc(
 // ============================================================================
 
 Discovered_Export :: struct {
-	link_name: string,
-	proc_name: string,
+	link_name:        string,
+	proc_name:        string,
+	param_types:      []string, // e.g. ".Integer", ".Text"
+	param_names:      []string,
+	result_type:      string,   // e.g. ".Integer", ".Text", or ""
+	has_error_record: bool,
+}
+
+parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string) -> (ptypes: []string, pnames: []string, rtype: string, has_err: bool) {
+	// Only parse isolated service exports whose return mentions Call_Outcome
+	// (so `entry` and library exports stay untouched).
+	if !strings.contains(after_proc, "Call_Outcome") {
+		return nil, nil, "", false
+	}
+	lp := strings.index_byte(after_proc, '(')
+	if lp < 0 do return nil, nil, "", false
+	rp := strings.index_byte(after_proc[lp + 1:], ')')
+	if rp < 0 do return nil, nil, "", false
+	plist := strings.trim_space(after_proc[lp + 1 : lp + 1 + rp])
+	t_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	n_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	has_result_buf := false
+	if len(plist) > 0 {
+		parts, _ := split_by_byte(arena, plist, ',')
+		for raw in parts {
+			item := strings.trim_space(raw)
+			if len(item) == 0 do continue
+			colon := strings.index_byte(item, ':')
+			if colon <= 0 do continue
+			pname := strings.trim_space(item[:colon])
+			ptype := strings.trim_space(item[colon + 1:])
+			if pname == "error" || strings.contains(ptype, "Error_Record") {
+				has_err = true
+				continue
+			}
+			if pname == "result" && (ptype == "^[]u8" || strings.has_prefix(ptype, "^[]")) {
+				has_result_buf = true
+				continue
+			}
+			mtype := ""
+			if ptype == "i64" || ptype == "u64" || ptype == "int" || ptype == "u32" || ptype == "i32" {
+				mtype = ".Integer"
+			} else if ptype == "^string" || ptype == "string" || ptype == "^[]u8" || ptype == "[]u8" {
+				mtype = ".Text"
+			} else {
+				// Skip complex/table exports for now so we don't emit invalid types.
+				return nil, nil, "", false
+			}
+			cl_n, _ := memory.arena_clone_string(arena, pname)
+			_ = collections.append(&t_arr, mtype)
+			_ = collections.append(&n_arr, cl_n)
+		}
+	}
+	res := ".Text" if has_result_buf else ".Integer"
+	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), res, has_err
 }
 
 Module_Compile_Result :: struct {
@@ -1256,7 +1309,15 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 							if !has_export(&arr, link) {
 								cl_link, _ := memory.arena_clone_string(arena, link)
 								cl_proc, _ := memory.arena_clone_string(arena, pname)
-								_ = collections.append(&arr, Discovered_Export{link_name = cl_link, proc_name = cl_proc})
+								ptypes, pnames, rtype, has_err := parse_export_signature(arena, after)
+								_ = collections.append(&arr, Discovered_Export{
+									link_name        = cl_link,
+									proc_name        = cl_proc,
+									param_types      = ptypes,
+									param_names      = pnames,
+									result_type      = rtype,
+									has_error_record = has_err,
+								})
 							}
 						} else if pname == "entry" && !has_export(&arr, "entry") {
 							_ = collections.append(&arr, Discovered_Export{link_name = "entry", proc_name = "entry"})
@@ -1812,12 +1873,68 @@ generate_module_build_fm :: proc(
 	exp_cap := len(exports)
 	if exp_cap < 1 do exp_cap = 1
 	_, _ = format.write(&b, "\texports_buf: [{}]writer.Export_Part\n\texports_count := 0\n", exp_cap)
+	total_params := 0
+	any_error_record := false
 	for exp in exports {
+		total_params += len(exp.param_types)
+		if exp.has_error_record do any_error_record = true
+	}
+	if any_error_record {
+		_ = sb_append_str(&b, `	err_rec_fields := [7]writer.Field_Description{
+		{name = "kind", offset = 0, type = .Integer},
+		{name = "unit", offset = 8, type = .Integer},
+		{name = "operation", offset = 16, type = .Integer},
+		{name = "argument", offset = 24, type = .Integer},
+		{name = "value", offset = 32, type = .Integer},
+		{name = "limit", offset = 40, type = .Integer},
+		{name = "found", offset = 48, type = .Integer},
+	}
+	err_recs := [1]writer.Record_Description{{name = "Error_Record", size = 56, fields = err_rec_fields[:]}}
+`)
+	}
+	if total_params > 0 {
+		_, _ = format.write(&b, "\tall_pt := [{}]module.Type{{", total_params)
+		first := true
+		for exp in exports {
+			for pt in exp.param_types {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				_ = sb_append_str(&b, pt)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
+		_, _ = format.write(&b, "\tall_pn := [{}]string{{", total_params)
+		first = true
+		for exp in exports {
+			for pn in exp.param_names {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				_ = append_quoted_literal(&b, pn)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
+	}
+	param_off := 0
+	for exp in exports {
+		pcount := len(exp.param_types)
 		_ = sb_append_str(&b, "\t{\n\t\tp := compiler.procedure_place(w, ")
 		_ = append_quoted_literal(&b, exp.proc_name)
-		_ = sb_append_str(&b, ")\n\t\tif p >= 0 {\n\t\t\texports_buf[exports_count] = writer.Export_Part{name = ")
+		_ = sb_append_str(&b, ")\n\t\tif p >= 0 {\n")
+		_ = sb_append_str(&b, "\t\t\texports_buf[exports_count] = writer.Export_Part{name = ")
 		_ = append_quoted_literal(&b, exp.link_name)
-		_ = sb_append_str(&b, ", code_offset = u64(p)}\n\t\t\texports_count += 1\n\t\t}\n\t}\n")
+		_ = sb_append_str(&b, ", code_offset = u64(p)")
+		if pcount > 0 {
+			_, _ = format.write(&b, ", parameters = all_pt[{}:{}], parameter_names = all_pn[{}:{}]", param_off, param_off + pcount, param_off, param_off + pcount)
+		}
+		if len(exp.result_type) > 0 {
+			_ = sb_append_str(&b, ", result = ")
+			_ = sb_append_str(&b, exp.result_type)
+		}
+		if exp.has_error_record {
+			_ = sb_append_str(&b, ", error_record = 1")
+		}
+		_ = sb_append_str(&b, "}\n\t\t\texports_count += 1\n\t\t}\n\t}\n")
+		param_off += pcount
 	}
 
 	_ = sb_append_str(&b, "\tmemory_pages := cursor / module.PAGE_SIZE\n")
@@ -1867,6 +1984,9 @@ generate_module_build_fm :: proc(
 		_ = sb_append_str(&b, "\tfloor_total_pages += floor_wiring_pages\n")
 	}
 	_ = sb_append_str(&b, "\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
+	if any_error_record {
+		_ = sb_append_str(&b, "\t\trecords = err_recs[:],\n")
+	}
 	if len(dep_results) > 0 {
 		_ = sb_append_str(&b, "\t\timports = import_hashes[:],\n\t\timport_slots = import_slots,\n")
 	}

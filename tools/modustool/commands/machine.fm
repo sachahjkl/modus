@@ -749,7 +749,7 @@ build_desktop_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, terminal, input, clock, files, notes, console, etc.).
-	desktop_filter :: "root,start_policy,log,wiring,compositor,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda"
+	desktop_filter :: "root,start_policy,log,wiring,compositor,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,linux"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -817,10 +817,12 @@ build_desktop_scenario_volume :: proc(
 	r_bytes, ok2 := encode_start_list_v6(arena, rescue_rows[:])
 	t_bytes, ok3 := encode_empty_image_tree_v2(arena)
 	if !ok1 || !ok2 || !ok3 do return "", 0, false
-	extra_res := [3]Boot_Image_File{
-		{name = "start_list", data = s_bytes},
-		{name = "rescue_list", data = r_bytes},
-		{name = "image_tree", data = t_bytes},
+	extra_res := collections.array_make(Boot_Image_File, 4, memory.arena_allocator(arena))
+	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
+	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
+	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = t_bytes})
+	if dp_bytes, dp_ok := read_file_bytes(arena, "build/default_plan_values.resource"); dp_ok {
+		_ = collections.append(&extra_res, Boot_Image_File{name = "default_plan_values", data = dp_bytes})
 	}
 
 	kbytes, kok := read_file_bytes(arena, kres.module_path)
@@ -828,7 +830,7 @@ build_desktop_scenario_volume :: proc(
 	if !kok || !seed_ok do return "", 0, false
 
 	mod_slice := collections.to_slice(&bmods)
-	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, extra_res[:], seed)
+	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), seed)
 	if !sign_ok do return "", 0, false
 	img_path, _ := join_path(arena, work_dir, "boot_desktop.image")
 	if os.write_entire_file(img_path, signed_img) != .None do return "", 0, false

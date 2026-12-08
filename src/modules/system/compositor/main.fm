@@ -713,14 +713,24 @@ next_second_of_bar :: proc "contextless" (now: u64) -> u64 {
 }
 
 // damage_clock records the plate of the clock, which holds its text in a
-// row and in a column.
+// row and in a column (or the bottom i3bar in i3 mode).
 damage_clock :: proc "contextless" () {
+	if tiling_session_is_i3() {
+		r := tiling_i3bar_rect(desktop_width, desktop_height)
+		damage_add(r.x, r.y, r.width, r.height)
+		return
+	}
 	x, y, width, height := bar.tray_widget_button(bar_layout, desktop_width, .Calendar)
 	damage_add(x, y, width, height)
 }
 
-// damage_bar records the whole bar, at its edge now.
+// damage_bar records the whole bar, at its edge now (bottom i3bar in i3 mode).
 damage_bar :: proc "contextless" () {
+	if tiling_session_is_i3() {
+		r := tiling_i3bar_rect(desktop_width, desktop_height)
+		damage_add(r.x, r.y, r.width, r.height)
+		return
+	}
 	x, y, width, height := bar.box(bar_layout)
 	damage_add(x, y, width, height)
 }
@@ -1418,7 +1428,7 @@ presentation_told: [settings.PRESENTATION_WORDS]u64
 // work_area_send names the work area to a window, as the display contract
 // asks of each holder: the desktop without the bar, in logical pixels.
 work_area_send :: proc "contextless" (client: ^Client) {
-	work := bar.work_box(bar_layout)
+	work := desktop_work_box()
 	send(client, .Work_Area, {0 = u64(max(work.width, 1)), 1 = u64(max(work.height, 1))})
 }
 
@@ -1859,21 +1869,36 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		resize_pointer_moved(buttons & display.BUTTON_LEFT != 0) // window_resize.odin
 		return
 	}
+	if tiling_mod_right_drag_move(pointer_x, pointer_y, buttons & display.BUTTON_RIGHT != 0) {
+		return
+	}
 	// The start menu: its button opens it. A press on a line
 	// starts the process. Any press closes the menu.
 	// The menu of the windows: its button opens it, and a press on a line
 	// brings the window to the front.
+	i3_session := tiling_session_is_i3()
 	desktop_magnifier_track(i32(pointer_x), i32(pointer_y))
 	capture_popover_pointer_move(pointer_x, pointer_y)
-	tray_widgets_pointer_move(pointer_x, pointer_y) // tray_widgets.odin
 	tiling_bar_pointer_move(pointer_x, pointer_y) // tiling_shell.fm
 	desktop_notifications_pointer_move(pointer_x, pointer_y) // desktop_features.odin
-	desktop_taskbar_pointer_move(pointer_x, pointer_y)
-	if hovered := bar.button_at(bar_layout, pointer_x, pointer_y); hovered != bar_button_hovered {
-		bar_button_hovered = hovered
-		damage_menu()
+	if !i3_session {
+		tray_widgets_pointer_move(pointer_x, pointer_y) // tray_widgets.odin
+		desktop_taskbar_pointer_move(pointer_x, pointer_y)
+		if hovered := bar.button_at(bar_layout, pointer_x, pointer_y); hovered != bar_button_hovered {
+			bar_button_hovered = hovered
+			damage_menu()
+		}
 	}
 	if right_pressed {
+		// Mod+Right-drag anywhere inside a window: resize floating window or tiled split.
+		if tiling_super_held {
+			if position := window_position_at(pointer_x, pointer_y); position >= 0 {
+				client_index := order[position]
+				raise(position)
+				tiling_mod_right_drag_begin(client_index, pointer_x, pointer_y)
+				return
+			}
+		}
 		// Right-clicking directly on an open compositor context menu dismisses
 		// it without leaking the right-click to a window underneath.
 		if desktop_context_menu.open && interface.context_menu_contains(&desktop_context_menu, pointer_x, pointer_y) {
@@ -1887,7 +1912,8 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			_, _, on_window_surface = surface_point(&clients[order[position]], pointer_x, pointer_y)
 		}
 		overlay_open := menu_open != .None || tray_state.open != .None || capture_viewer_popover.open
-		switch bar.right_click_decide(false, overlay_open, bar.inside_bar(bar_layout, pointer_x, pointer_y), position, on_window_surface) {
+		in_bar := i3_session ? tiling_i3bar_contains(pointer_x, pointer_y) : bar.inside_bar(bar_layout, pointer_x, pointer_y)
+		switch bar.right_click_decide(false, overlay_open, in_bar, position, on_window_surface) {
 		case .Open_Desktop_Menu:
 			desktop_context_menu_open(pointer_x, pointer_y)
 			return
@@ -1913,7 +1939,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			}
 			// Right-clicking a taskbar plate opens its window action menu;
 			// empty bar space or any open overlay never leaks to a window.
-			if !overlay_open && bar.inside_bar(bar_layout, pointer_x, pointer_y) {
+			if !i3_session && !overlay_open && bar.inside_bar(bar_layout, pointer_x, pointer_y) {
 				_ = desktop_taskbar_menu_open(pointer_x, pointer_y)
 			}
 			return
@@ -1949,31 +1975,52 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if desktop_magnifier_bar_press(pointer_x, pointer_y) {
 			return
 		}
-		if tray_widgets_press(pointer_x, pointer_y) { // tray_widgets.odin
-			return
+		// Mod+Left-drag anywhere inside a floating window moves it smoothly.
+		if tiling_super_held {
+			if position := window_position_at(pointer_x, pointer_y); position >= 0 {
+				client_index := order[position]
+				if !tiling_window_is_tiled(client_index) {
+					raise(position)
+					dragging = client_index
+					drag_x, drag_y = pointer_x - clients[client_index].x, pointer_y - clients[client_index].y
+					drag_press_x, drag_press_y = pointer_x, pointer_y
+					tiling_super_chord_used = true
+					return
+				}
+			}
 		}
 		if desktop_notifications_press(pointer_x, pointer_y) { // desktop_features.odin
 			return
 		}
-		was_open := menu_open
-		if menu_open != .None && menu_choice_do(false) { // start_menu.odin
-			return // A press on a grant row keeps the menu open, and reaches nothing under it.
-		}
-		under := bar.button_at(bar_layout, pointer_x, pointer_y)
-		if under == .Start && was_open != .Start {
-			menu_show(.Start)
-		}
-		if under == .Windows && was_open != .Windows {
-			menu_show(.Windows)
-		}
-		if was_open == .None && bar.inside_bar(bar_layout, pointer_x, pointer_y) && tiling_bar_press(pointer_x, pointer_y) {
-			return
-		}
-		if was_open == .None && bar.inside_bar(bar_layout, pointer_x, pointer_y) && desktop_taskbar_press(pointer_x, pointer_y) {
-			return
-		}
-		if was_open != .None || bar.inside_bar(bar_layout, pointer_x, pointer_y) {
-			return
+		if i3_session {
+			if tiling_i3bar_contains(pointer_x, pointer_y) {
+				_ = tiling_bar_click(pointer_x, pointer_y)
+				return
+			}
+		} else {
+			if tray_widgets_press(pointer_x, pointer_y) { // tray_widgets.odin
+				return
+			}
+			was_open := menu_open
+			if menu_open != .None && menu_choice_do(false) { // start_menu.odin
+				return // A press on a grant row keeps the menu open, and reaches nothing under it.
+			}
+			under := bar.button_at(bar_layout, pointer_x, pointer_y)
+			if under == .Start && was_open != .Start {
+				menu_show(.Start)
+			}
+			if under == .Windows && was_open != .Windows {
+				menu_show(.Windows)
+			}
+			if was_open == .None && bar.inside_bar(bar_layout, pointer_x, pointer_y) && tiling_bar_press(pointer_x, pointer_y) {
+				return
+			}
+			if was_open == .None && bar.inside_bar(bar_layout, pointer_x, pointer_y) && desktop_taskbar_press(pointer_x, pointer_y) {
+				return
+			}
+			if was_open != .None || bar.inside_bar(bar_layout, pointer_x, pointer_y) {
+				return
+			}
 		}
 		if tiling_chrome_press(pointer_x, pointer_y) {
 			return
@@ -2795,96 +2842,108 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		screen_part_end(keyboard_first, nil, keyboard_box, true, true)
 	}
 
-	// The bar: the heron button, the button of the windows, the plates of
-	// the windows, the tray, then the date and the time of day (the time
-	// since boot when the system has no date), at the right.
+	// In i3 session mode, draw ONLY the authentic bottom 24 px #000000 i3bar
+	// (zero Modus Desktop top bar, Start Menu bird, taskbar buttons, or tray).
 	bar_first := table.record_count
-	width := desktop_width
-	bar_background_records(table, bar_layout)
-	look := start_button_look()
-	start_x, start_y, _, _ := bar.button(bar_layout)
-	start_button_records(table, start_x, start_y, look) // start_menu.odin
-	screen_picture_append(bar.mark_x(bar_layout), bar.mark_y(bar_layout), bar_mark_pictures[look], bar_mark_pixels[look][:], BAR_MARK_GENERATION + u32(look))
-	windows_button_records(table) // start_menu.odin
-	seconds := now / 1000
-	date_x, date_y, time_x, time_y := bar.clock_lines(bar_layout, width)
-	clock_text, clock_separator := tray_clock_plate_records(table) // tray_widgets.odin: the clock opens the calendar.
-	if milliseconds, known := date.milliseconds_now(date_page, now); known {
-		// The local time: the date of UTC and the time zone of the date
-		// page (src/md/features/time_zone.md). The date and the time of day
-		// are two parts: one line in a row, two lines in a column.
-		zone := date.zone_offset_seconds_read(date_page)
-		date_text: [24]u8
-		shown := calendar.iso_text(date_text[:], milliseconds / 1000 + zone)
-		space := len(shown)
-		for character, index in transmute([]u8)shown {
-			if character == ' ' {
-				space = index
-			}
-		}
-		interface.draw_text(table, date_x, date_y, shown[:space], clock_text)
-		if space < len(shown) {
-			interface.draw_text(table, time_x, time_y, shown[space + 1:], clock_text)
-		}
-		if zone != bar_zone_logged {
-			bar_zone_logged = zone
-			zone_buffer: [settings.ZONE_TEXT_SIZE]u8
-			system.log_fact(.Info, Bar_Local_Time{date = value_kinds.Time_In_Seconds(milliseconds / 1000), local_time = value_kinds.text_field(shown, LOCAL_TIME_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], i32(zone / 60)), ZONE_FIELD_BYTES)})
-		}
-	} else {
-		x := time_x
-		x = interface.draw_unsigned(table, x, time_y, seconds / 3600, clock_text, 2)
-		x = interface.draw_text(table, x, time_y, ":", clock_separator)
-		x = interface.draw_unsigned(table, x, time_y, seconds / 60 % 60, clock_text, 2)
-		x = interface.draw_text(table, x, time_y, ":", clock_separator)
-		interface.draw_unsigned(table, x, time_y, seconds % 60, clock_text, 2)
-	}
-
-	// The tray, from the clock to the left: the hairline of the clock, the
-	// buttons of the notifications and of the control center, which keep
-	// their places (tray_widgets.odin), the mark of a viewer of the remote
-	// display (capture.odin), the mark of each assistive holder
-	// (assistive.odin), which are never left out, then the pills of the
-	// tray. The plates of the windows take the room that is left.
-	hairline_x, hairline_y, hairline_width, hairline_height := bar.clock_hairline(bar_layout, width)
-	interface.draw_rectangle(table, hairline_x, hairline_y, hairline_width, hairline_height, graphics.colors.track)
-	tray_buttons_records(table)
-	// tray_end is a place along the bar: a column of pixels in a row, a
-	// line of pixels in a column (bar.tray_item).
-	tray_end := bar.tray_end(bar_layout, width) - TRAY_BADGE_GAP
-	if mark_start, drawn := capture_mark_records(table, tray_end); drawn {
-		tray_end = mark_start - TRAY_BADGE_GAP
-	}
-	if assistive_start := assistive_marks_records(table, tray_end); assistive_start < tray_end {
-		tray_end = assistive_start - TRAY_BADGE_GAP
-	}
-	if lock_start := pointer_lock_mark_records(table, tray_end); lock_start < tray_end {
-		tray_end = lock_start - TRAY_BADGE_GAP
-	}
-	if wide_start, drawn := wide_grant_mark_records(table, tray_end); drawn {
-		tray_end = wide_start - TRAY_BADGE_GAP
-	}
-	tray_end = tiling_bar_records(table, tray_end) // tiling_shell.fm: workspace pills and layout badge.
-	desktop_taskbar_and_tray_records(table, tray_end) // desktop_features.odin
-	bar_focus_records(table) // keyboard_desktop.odin: after each item of the bar, so none covers the outline.
-
-	// The menus of the bar, as cards in the look of the start menu.
 	card_frame := interface.Frame{table = table}
-	if menu_open == .Windows && order_count > 0 {
-		windows_menu_records(table) // start_menu.odin
+	if tiling_session_is_i3() {
+		tiling_i3bar_draw(table, now)
+		capture_popover_records(&card_frame)
+		desktop_magnifier_bar_records(table)
+		desktop_notifications_records(table)
+		powerbox_dialog_records(table)
+		desktop_context_menu_records(table)
+		window_switcher_records(table)
+		screen_part_end(bar_first, nil, {}, false, true)
+	} else {
+		// Floating Desktop bar: the heron button, the button of the windows,
+		// the plates of the windows, the tray, then the date and the time of day.
+		width := desktop_width
+		bar_background_records(table, bar_layout)
+		look := start_button_look()
+		start_x, start_y, _, _ := bar.button(bar_layout)
+		start_button_records(table, start_x, start_y, look) // start_menu.odin
+		screen_picture_append(bar.mark_x(bar_layout), bar.mark_y(bar_layout), bar_mark_pictures[look], bar_mark_pixels[look][:], BAR_MARK_GENERATION + u32(look))
+		windows_button_records(table) // start_menu.odin
+		seconds := now / 1000
+		date_x, date_y, time_x, time_y := bar.clock_lines(bar_layout, width)
+		clock_text, clock_separator := tray_clock_plate_records(table) // tray_widgets.odin: the clock opens the calendar.
+		if milliseconds, known := date.milliseconds_now(date_page, now); known {
+			// The local time: the date of UTC and the time zone of the date
+			// page (src/md/features/time_zone.md). The date and the time of day
+			// are two parts: one line in a row, two lines in a column.
+			zone := date.zone_offset_seconds_read(date_page)
+			date_text: [24]u8
+			shown := calendar.iso_text(date_text[:], milliseconds / 1000 + zone)
+			space := len(shown)
+			for character, index in transmute([]u8)shown {
+				if character == ' ' {
+					space = index
+				}
+			}
+			interface.draw_text(table, date_x, date_y, shown[:space], clock_text)
+			if space < len(shown) {
+				interface.draw_text(table, time_x, time_y, shown[space + 1:], clock_text)
+			}
+			if zone != bar_zone_logged {
+				bar_zone_logged = zone
+				zone_buffer: [settings.ZONE_TEXT_SIZE]u8
+				system.log_fact(.Info, Bar_Local_Time{date = value_kinds.Time_In_Seconds(milliseconds / 1000), local_time = value_kinds.text_field(shown, LOCAL_TIME_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], i32(zone / 60)), ZONE_FIELD_BYTES)})
+			}
+		} else {
+			x := time_x
+			x = interface.draw_unsigned(table, x, time_y, seconds / 3600, clock_text, 2)
+			x = interface.draw_text(table, x, time_y, ":", clock_separator)
+			x = interface.draw_unsigned(table, x, time_y, seconds / 60 % 60, clock_text, 2)
+			x = interface.draw_text(table, x, time_y, ":", clock_separator)
+			interface.draw_unsigned(table, x, time_y, seconds % 60, clock_text, 2)
+		}
+
+		// The tray, from the clock to the left: the hairline of the clock, the
+		// buttons of the notifications and of the control center, which keep
+		// their places (tray_widgets.odin), the mark of a viewer of the remote
+		// display (capture.odin), the mark of each assistive holder
+		// (assistive.odin), which are never left out, then the pills of the
+		// tray. The plates of the windows take the room that is left.
+		hairline_x, hairline_y, hairline_width, hairline_height := bar.clock_hairline(bar_layout, width)
+		interface.draw_rectangle(table, hairline_x, hairline_y, hairline_width, hairline_height, graphics.colors.track)
+		tray_buttons_records(table)
+		// tray_end is a place along the bar: a column of pixels in a row, a
+		// line of pixels in a column (bar.tray_item).
+		tray_end := bar.tray_end(bar_layout, width) - TRAY_BADGE_GAP
+		if mark_start, drawn := capture_mark_records(table, tray_end); drawn {
+			tray_end = mark_start - TRAY_BADGE_GAP
+		}
+		if assistive_start := assistive_marks_records(table, tray_end); assistive_start < tray_end {
+			tray_end = assistive_start - TRAY_BADGE_GAP
+		}
+		if lock_start := pointer_lock_mark_records(table, tray_end); lock_start < tray_end {
+			tray_end = lock_start - TRAY_BADGE_GAP
+		}
+		if wide_start, drawn := wide_grant_mark_records(table, tray_end); drawn {
+			tray_end = wide_start - TRAY_BADGE_GAP
+		}
+		tray_end = tiling_bar_records(table, tray_end) // tiling_shell.fm: workspace pills and layout badge.
+		desktop_taskbar_and_tray_records(table, tray_end) // desktop_features.odin
+		bar_focus_records(table) // keyboard_desktop.odin: after each item of the bar, so none covers the outline.
+
+		// The menus of the bar, as cards in the look of the start menu.
+		if menu_open == .Windows && order_count > 0 {
+			windows_menu_records(table) // start_menu.odin
+		}
+		if menu_open == .Start {
+			start_menu_records(table) // start_menu.odin
+		}
+		capture_popover_records(&card_frame)
+		desktop_magnifier_bar_records(table)
+		desktop_notifications_records(table)
+		tray_card_records(table) // tray_widgets.odin: over the banners, which it lists.
+		powerbox_dialog_records(table)
+		desktop_taskbar_preview_records(table) // desktop_features.odin
+		desktop_context_menu_records(table)
+		window_switcher_records(table) // window_switcher.odin: over each other card, as it holds the keys.
+		screen_part_end(bar_first, bar_mark_pixels[look][:], {}, false, true)
 	}
-	if menu_open == .Start {
-		start_menu_records(table) // start_menu.odin
-	}
-	capture_popover_records(&card_frame)
-	desktop_magnifier_bar_records(table)
-	desktop_notifications_records(table)
-	tray_card_records(table) // tray_widgets.odin: over the banners, which it lists.
-	powerbox_dialog_records(table)
-	desktop_taskbar_preview_records(table) // desktop_features.odin
-	desktop_context_menu_records(table)
-	window_switcher_records(table) // window_switcher.odin: over each other card, as it holds the keys.
-	screen_part_end(bar_first, bar_mark_pixels[look][:], {}, false, true)
 	if table.full {
 		system.log_fact(.Warning, Screen_Draw_Table_Full{})
 	}
@@ -2892,8 +2951,13 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 
 // window_frame_of gives the frame that the compositor draws around the
 // surface of a client, for the places of src/library/internal/compositor/bar.
-// desktop_work_box gives the work area: the desktop less the bar.
+// desktop_work_box gives the work area: full screen minus bottom 24 px i3bar
+// in i3 mode, or the desktop less the Modus bar in Floating Desktop mode.
 desktop_work_box :: proc "contextless" () -> bar.Box {
+	if tiling_session_is_i3() {
+		r := tiling_i3_work_rect(desktop_width, desktop_height)
+		return {r.x, r.y, r.width, r.height}
+	}
 	return bar.work_box(bar_layout)
 }
 

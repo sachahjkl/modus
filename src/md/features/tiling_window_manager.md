@@ -39,7 +39,9 @@ A principal who works with multiple windows can arrange them without dragging bo
 - `Mod+Left/Right/Up/Down` (and `Mod+j/k/l/;`) moves focus directionally; `Mod+Shift+Left/Right/Up/Down` (and `Mod+Shift+j/k/l/;`) swaps with the directional neighbor; `Mod+Ctrl+Left/Right/Up/Down` adjusts the nearest matching split ratio by ±5%.
 - `Mod+Shift+q` closes the focused window; `Mod+d` opens the palette; `Mod+Return` launches `console`.
 
-**Workspace and layout bar indicators.** The bar renders clickable workspace pills for active (`#285577` fill, `#4c7899` 1 px border, `#ffffff` text) and occupied inactive (`#333333` fill, `#888888` text) workspaces plus a clickable layout badge (`H`, `V`, `TAB`, `STK`, `FLT`) in `#222222` with `#4c7899` accent text that cycles layout mode. The pills use `bar.tray_item` so they work on both horizontal and vertical bar edges.
+**Bottom `i3bar` and session modes.** In `i3` session mode, the compositor hides the Modus Desktop top bar and reserves the bottom 24 px for a pure `#000000` `i3bar` (`work_area` starts at `y = 0`). The left side renders clickable square workspace boxes (`#285577`/`#4c7899` active, `#333333`/`#888888` occupied), a clickable layout mode badge (`H`, `V`, `tabbed`, `stacking`, `float`), and a `#900000` red `resize` badge during `Mod+r` resize mode; the right side renders monospace pipe-separated `i3status` text (`i3 | <date/time>`). In Floating Desktop mode (chosen from `unlock`), the existing Modus Desktop bar remains active.
+- **Pointer and resize ergonomics.** `Mod+Left-drag` moves any floating window from anywhere inside it; `Mod+Right-drag` resizes any floating window from anywhere inside it or adjusts the enclosing BSP split ratio on a tiled window; `Mod+r` enters classic `i3` resize mode (arrows or `h/j/k/l` resize, `Escape`/`Enter`/`Mod+r` exits).
+- **Typed `dmenu` (`dmenu.fm`).** `Dmenu_Item` and `Dmenu_State` provide case-insensitive substring filtering and keyboard navigation over typed records, returning the exact `Dmenu_Item.value` without string parsing.
 
 ## Refused forms
 

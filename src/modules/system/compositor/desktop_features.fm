@@ -84,40 +84,42 @@ desktop_tray: desktop_shell.Tray_State
 desktop_context_menu: interface.Context_Menu_State
 desktop_features_ready: bool
 
-// desktop_bar_y gives the logical y of the first row of the bar: the
-// layout of the bar holds its edge (src/md/features/bar_edge.md).
+// desktop_bar_y gives the logical y of the first row of the bar: bottom i3bar
+// in i3 mode, or the configured bar edge in Floating Desktop mode.
 desktop_bar_y :: proc "contextless" () -> int {
+	if tiling_session_is_i3() {
+		return tiling_i3bar_rect(desktop_width, desktop_height).y
+	}
 	return bar.top(bar_layout)
 }
 
-// desktop_work_top gives the first row of the work area: under a row at
-// the top, the first row of the screen at each other edge. It is the place
-// of a maximized window and of the first notification.
+// desktop_work_top gives the first row of the work area: 0 in i3 mode, or
+// under a top bar in Floating Desktop mode.
 desktop_work_top :: proc "contextless" () -> int {
-	return bar.work_box(bar_layout).y
+	return desktop_work_box().y
 }
 
 // desktop_work_bottom gives the row after the last row of the work area.
 desktop_work_bottom :: proc "contextless" () -> int {
-	work := bar.work_box(bar_layout)
+	work := desktop_work_box()
 	return work.y + work.height
 }
 
 // desktop_work_left gives the first column of the work area.
 desktop_work_left :: proc "contextless" () -> int {
-	return bar.work_box(bar_layout).x
+	return desktop_work_box().x
 }
 
 // desktop_work_right gives the column after the last column of the work area.
 desktop_work_right :: proc "contextless" () -> int {
-	work := bar.work_box(bar_layout)
+	work := desktop_work_box()
 	return work.x + work.width
 }
 
-// desktop_work_area_of gives the work area of the layout of the bar in
-// force, in the type of the snap zones and of the notifications.
+// desktop_work_area_of gives the work area of the active desktop layout,
+// in the type of the snap zones and of the notifications.
 desktop_work_area_of :: proc "contextless" () -> desktop_layout.Work_Area {
-	work := bar.work_box(bar_layout)
+	work := desktop_work_box()
 	return {x = i32(work.x), y = i32(work.y), width = i32(work.width), height = i32(work.height)}
 }
 
