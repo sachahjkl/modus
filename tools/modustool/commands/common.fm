@@ -51,6 +51,7 @@ Cli_Command :: enum u8 {
 	Sdk_Check,
 	Cache_Server,
 	Machine,
+	Browser_Machine,
 }
 
 // Parsed CLI options shared across subcommands.
@@ -532,6 +533,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Cache_Server
 	case "machine":
 		opts.command = .Machine
+	case "browser-machine":
+		opts.command = .Browser_Machine
 	case:
 		msg := format.to_string("unknown command `{}`", cmd, allocator = memory.arena_allocator(arena))
 		if len(msg) > 0 {

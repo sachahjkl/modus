@@ -1223,7 +1223,7 @@ iommu_start :: proc "contextless" (boot: ^info.Boot_Info) {
 			register_bases[index] = ivrs.units[index].register_base
 		}
 	case:
-		log("kernel: no IOMMU: the firmware lists no DMA remapping table and no I/O virtualization table; each device reaches all memory")
+		log("kernel: iommu: disabled (no DMAR/IVRS ACPI table)")
 		return
 	}
 	configuration_table, configuration_table_size := acpi_table(boot.acpi_root, "MCFG")

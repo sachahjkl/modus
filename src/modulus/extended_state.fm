@@ -333,5 +333,5 @@ extended_state_log :: proc "contextless" () {
 	} else if extended_state_form == .Fxsave {
 		how = "fxsave: the processor has no xsave or no xsaveopt"
 	}
-	log("kernel: extended state: x87, SSE", avx, avx_512, "; one save writes at most ", Size{extended_state_size, .Bytes}, ", in an area of ", Size{EXTENDED_STATE_CAPACITY, .Bytes}, " in each thread entry; saved at a switch of threads with ", how)
+	log("kernel: fpu: x87, SSE", avx, avx_512, " (", how, ", ", Size{extended_state_size, .Bytes}, "/", Size{EXTENDED_STATE_CAPACITY, .Bytes}, ")")
 }

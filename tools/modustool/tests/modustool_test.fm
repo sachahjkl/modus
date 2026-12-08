@@ -620,6 +620,179 @@ test_test_cli_and_discovery :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, k1 != k3)
 }
 
+test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// CLI parsing for `browser-machine` subcommands.
+	a0 := [1]string{"browser-machine"}
+	o0 := commands.parse_cli_args(arena, a0[:])
+	testing.expect_value(t, o0.command, .Browser_Machine)
+	testing.expect_value(t, o0.error_message, "")
+	c0, i0, ok0 := commands.browser_machine_command_parse(o0.positional)
+	testing.expect(t, ok0)
+	testing.expect_value(t, c0, .Build)
+	testing.expect_value(t, i0, "")
+
+	a1 := [2]string{"browser-machine", "build"}
+	o1 := commands.parse_cli_args(arena, a1[:])
+	c1, i1, ok1 := commands.browser_machine_command_parse(o1.positional)
+	testing.expect(t, ok1)
+	testing.expect_value(t, c1, .Build)
+	testing.expect_value(t, i1, "")
+
+	a2 := [2]string{"browser-machine", "console"}
+	o2 := commands.parse_cli_args(arena, a2[:])
+	c2, _, ok2 := commands.browser_machine_command_parse(o2.positional)
+	testing.expect(t, ok2)
+	testing.expect_value(t, c2, .Console)
+
+	a3 := [3]string{"browser-machine", "boot", "build/boot.image"}
+	o3 := commands.parse_cli_args(arena, a3[:])
+	c3, i3, ok3 := commands.browser_machine_command_parse(o3.positional)
+	testing.expect(t, ok3)
+	testing.expect_value(t, c3, .Boot)
+	testing.expect_value(t, i3, "build/boot.image")
+
+	a4 := [3]string{"browser-machine", "console-boot", "build/browser_machine/console.image"}
+	o4 := commands.parse_cli_args(arena, a4[:])
+	c4, i4, ok4 := commands.browser_machine_command_parse(o4.positional)
+	testing.expect(t, ok4)
+	testing.expect_value(t, c4, .Console_Boot)
+	testing.expect_value(t, i4, "build/browser_machine/console.image")
+
+	bad := [2]string{"console", "extra"}
+	_, _, bad_ok := commands.browser_machine_command_parse(bad[:])
+	testing.expect(t, !bad_ok)
+
+	// WebAssembly binary border reader: invalid magic refused.
+	bad_wasm := [4]u8{'E', 'L', 'F', 0}
+	_, _, bad_fault := commands.webassembly_border_read(arena, bad_wasm[:])
+	testing.expect_value(t, bad_fault, .Not_Webassembly)
+
+	// Build a minimal valid WebAssembly binary with the exact 7 imports and 4 exports.
+	wasm_buf := [512]u8{}
+	wlen := 0
+	wasm_push :: proc(buf: []u8, at: ^int, b: u8) {
+		buf[at^] = b
+		at^ += 1
+	}
+	wasm_push_str :: proc(buf: []u8, at: ^int, s: string) {
+		wasm_push(buf, at, u8(len(s)))
+		for ch in transmute([]u8)s {
+			wasm_push(buf, at, ch)
+		}
+	}
+	// Header: \0asm + version 1
+	hdr := [8]u8{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
+	for b in hdr do wasm_push(wasm_buf[:], &wlen, b)
+
+	// Import section (id=2): 7 function imports of `modus_page`.
+	imp_sec := [384]u8{}
+	ilen := 0
+	imp_names := commands.BROWSER_MACHINE_IMPORT_NAMES
+	wasm_push(imp_sec[:], &ilen, u8(len(imp_names)))
+	for name in imp_names {
+		wasm_push_str(imp_sec[:], &ilen, commands.BROWSER_MACHINE_IMPORT_MODULE)
+		wasm_push_str(imp_sec[:], &ilen, name)
+		wasm_push(imp_sec[:], &ilen, 0x00) // Function kind
+		wasm_push(imp_sec[:], &ilen, 0x00) // Type index 0
+	}
+	wasm_push(wasm_buf[:], &wlen, 0x02) // Section Import
+	// LEB128 section length (ilen can be > 127)
+	{
+		v := ilen
+		for {
+			b := u8(v & 0x7F)
+			v >>= 7
+			if v != 0 do b |= 0x80
+			wasm_push(wasm_buf[:], &wlen, b)
+			if v == 0 do break
+		}
+	}
+	for i in 0 ..< ilen do wasm_push(wasm_buf[:], &wlen, imp_sec[i])
+
+	// Export section (id=7): exact 4 exports.
+	exp_sec := [128]u8{}
+	elen := 0
+	exp_list := commands.BROWSER_MACHINE_EXPORTS
+	wasm_push(exp_sec[:], &elen, u8(len(exp_list)))
+	for exp in exp_list {
+		wasm_push_str(exp_sec[:], &elen, exp.name)
+		wasm_push(exp_sec[:], &elen, u8(exp.kind))
+		wasm_push(exp_sec[:], &elen, 0x00)
+	}
+	wasm_push(wasm_buf[:], &wlen, 0x07) // Section Export
+	wasm_push(wasm_buf[:], &wlen, u8(elen))
+	for i in 0 ..< elen do wasm_push(wasm_buf[:], &wlen, exp_sec[i])
+
+	imports, exports, fault := commands.webassembly_border_read(arena, wasm_buf[:wlen])
+	testing.expect_value(t, fault, .None)
+	testing.expect_value(t, len(imports), 7)
+	testing.expect_value(t, len(exports), 4)
+	border_faults := commands.browser_machine_border_faults(arena, imports, exports)
+	testing.expect_value(t, len(border_faults), 0)
+
+	// Missing export causes border fault.
+	missing_faults := commands.browser_machine_border_faults(arena, imports, exports[:3])
+	testing.expect_value(t, len(missing_faults), 1)
+
+	// Framebuffer line parser.
+	lit, pix, fb_ok := commands.browser_machine_framebuffer_line_parse("framebuffer: 4200 1024000")
+	testing.expect(t, fb_ok)
+	testing.expect_value(t, lit, u64(4200))
+	testing.expect_value(t, pix, u64(1024000))
+	_, _, fb_bad := commands.browser_machine_framebuffer_line_parse("framebuffer: 200 100")
+	testing.expect(t, !fb_bad)
+
+	// Console-boot output check.
+	good_out := "serial: kernel: ok\nserial: kernel: boot: kernel: root service: started\nstage: ready at 1.2 s\ntyped: 1 MiB + 512 KiB at 1.3 s\nanswer: 1536 KiB\nmachine: running 0 \n"
+	testing.expect_value(t, commands.browser_machine_console_boot_output_check(arena, good_out, "1 MiB + 512 KiB", "1536 KiB"), "")
+	trap_out := "serial: kernel: ok\nmachine: trapped 0 unreachable\n"
+	testing.expect(t, len(commands.browser_machine_console_boot_output_check(arena, trap_out, "1 MiB + 512 KiB", "1536 KiB")) > 0)
+
+	// Trust hash extraction from signed vs unsigned boot image.
+	seed := ed25519.Seed{1, 2, 3, 4}
+	kdata := [16]u8{1, 2, 3, 4}
+	mdata := [16]u8{5, 6, 7, 8}
+	mods := [1]commands.Boot_Image_File{{name = "root", data = mdata[:]}}
+	signed, sok := commands.signed_boot_image_encode(arena, kdata[:], mods[:], nil, seed)
+	testing.expect(t, sok)
+	trust_hex, tfound := commands.browser_machine_trust_hash_hex(arena, signed)
+	testing.expect(t, tfound)
+	testing.expect_value(t, len(trust_hex), 64)
+
+	unsigned, uok := commands.boot_image_encode(arena, mods[:], 1)
+	testing.expect(t, uok)
+	_, ufound := commands.browser_machine_trust_hash_hex(arena, unsigned)
+	testing.expect(t, !ufound)
+
+	// When compiled kernel + console modules exist on disk, test real console.image + .trust assembly.
+	kernel_mod :: "build/tool/work/kernel/kernel.module"
+	dom_term_mod :: "build/tool/work/modules/dom_terminal/dom_terminal.module"
+	if commands.is_regular_file(kernel_mod) && commands.is_regular_file(dom_term_mod) {
+		asm_slab, asm_alloc := os.memory_allocate(64 * 1024 * 1024)
+		testing.expect(t, asm_alloc)
+		if asm_alloc {
+			defer _ = os.memory_free(asm_slab)
+			asm_arena := memory.arena_make(asm_slab)
+			out_img :: "/tmp/modustool_test_console.image"
+			out_trust :: "/tmp/modustool_test_console.image.trust"
+			_ = os.remove(out_img)
+			_ = os.remove(out_trust)
+			defer _ = os.remove(out_img)
+			defer _ = os.remove(out_trust)
+
+			mcount, ibytes, aok := commands.browser_machine_assemble_image(&asm_arena, .Console, kernel_mod, "build/tool/work/modules", out_img)
+			testing.expect(t, aok)
+			testing.expect(t, mcount >= 14)
+			testing.expect(t, ibytes > 1024 * 1024)
+			testing.expect(t, commands.is_regular_file(out_img))
+			testing.expect(t, commands.is_regular_file(out_trust))
+			trust_txt, tok := commands.read_text_file(&asm_arena, out_trust)
+			testing.expect(t, tok)
+			testing.expect_value(t, len(trust_txt), 65) // 64 hex + '\n'
+		}
+	}
+}
+
 run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
 	fn(t, arena)
@@ -646,5 +819,6 @@ run_all :: proc() -> int {
 	run_one(&t, &arena, test_fat32_volume_encode_and_refusals)
 	run_one(&t, &arena, test_signed_boot_image_encode_and_ed25519_verify)
 	run_one(&t, &arena, test_test_cli_and_discovery)
+	run_one(&t, &arena, test_browser_machine)
 	return t.failed
 }

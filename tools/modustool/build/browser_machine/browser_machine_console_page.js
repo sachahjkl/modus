@@ -241,9 +241,18 @@ worker.onmessage = (event) => {
       if (atEnd) output.scrollTop = output.scrollHeight;
       return;
     }
-    // COM1 is the log of the kernel: the console of the developer shows it.
+    // COM1 is the kernel boot/serial log: stream it into the console output
+    // while booting so the user sees live progress instead of an empty screen.
     case "serial":
-      if (Array.isArray(message.lines)) for (const line of message.lines) console.log(String(line));
+      if (Array.isArray(message.lines)) {
+        const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 40;
+        for (const line of message.lines) {
+          const text = String(line);
+          console.log(text);
+          if (stage !== "ready") records.out({ s: text, tone: "dim", nl: true });
+        }
+        if (stage !== "ready" && atEnd) output.scrollTop = output.scrollHeight;
+      }
       return;
     case "state": {
       const state = STATES.has(message.state) ? message.state : "stopped";

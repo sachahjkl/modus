@@ -1,0 +1,1282 @@
+// Pure-Formula `modustool browser-machine` command (`build`, `console`, `boot`,
+// `console-boot`):
+//   - Compiles `src/modulus` for WebAssembly (`formula build --target wasm64p32`)
+//     into `build/browser_machine/modulus_kernel.wasm`.
+//   - Parses the WebAssembly binary import/export sections in pure Formula and
+//     validates the exact 7 `modus_page` imports and 4 exports (`memory`,
+//     `entry`, `modus_processor_loop_run`, `__stack_pointer`).
+//   - Writes the static desktop and console browser machine page files into
+//     `build/browser_machine/`.
+//   - Assembles filtered Ed25519+BLAKE3 signed `console.image` and `boot.image`
+//     (plus 64-hex BLAKE3 `.trust` files) from compiled modules.
+//   - Runs the Node host stage-tracker tests and headless Node boot checks for
+//     both the desktop (`boot`) and COM2 console (`console-boot`) images.
+#module commands
+
+#import "std:collections"
+#import "std:format"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:text/strconv"
+
+BROWSER_MACHINE_FOLDER             :: "build/browser_machine"
+BROWSER_MACHINE_KERNEL_FILE        :: "modulus_kernel.wasm"
+BROWSER_MACHINE_BOOT_IMAGE_FILE    :: "boot.image"
+BROWSER_MACHINE_CONSOLE_IMAGE_FILE :: "console.image"
+BROWSER_MACHINE_HOST_FILE          :: "browser_machine_host.js"
+BROWSER_MACHINE_DESKTOP_PAGE_FILE  :: "desktop/index.html"
+BROWSER_MACHINE_CONSOLE_PAGE_FILE  :: "console/index.html"
+BROWSER_MACHINE_TRUST_SUFFIX       :: ".trust"
+
+BROWSER_MACHINE_KERNEL_PATH        :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_KERNEL_FILE
+BROWSER_MACHINE_BOOT_IMAGE_PATH    :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_BOOT_IMAGE_FILE
+BROWSER_MACHINE_CONSOLE_IMAGE_PATH :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_CONSOLE_IMAGE_FILE
+BROWSER_MACHINE_HOST_PATH          :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_HOST_FILE
+BROWSER_MACHINE_HOST_TEST_FOLDER   :: "build/browser_machine_host_test"
+
+BROWSER_MACHINE_NODE_MAJOR_VERSION :: 24
+BROWSER_MACHINE_HANG_BOUND_MS      :: 120_000
+
+BROWSER_MACHINE_KERNEL_MARK             :: "kernel: ok"
+BROWSER_MACHINE_ROOT_STAGE_LINE         :: "kernel: boot: kernel: root service: "
+BROWSER_MACHINE_USABLE_LINE             :: "[console] kernel console"
+BROWSER_MACHINE_TYPED_COMMAND           :: "help()"
+BROWSER_MACHINE_ANSWER_PREFIX           :: "[console] "
+BROWSER_MACHINE_ANSWER_TEXT             :: " rows of Command"
+BROWSER_MACHINE_CONSOLE_TYPED_COMMAND   :: "1 MiB + 512 KiB"
+BROWSER_MACHINE_CONSOLE_EXPECTED_ANSWER :: "1536 KiB"
+
+BROWSER_MACHINE_IMPORT_MODULE        :: "modus_page"
+BROWSER_MACHINE_STACK_POINTER_EXPORT :: "__stack_pointer"
+
+// Subcommands of `modustool browser-machine`.
+Browser_Machine_Command :: enum u8 {
+	Build        = 0,
+	Boot         = 1,
+	Console      = 2,
+	Console_Boot = 3,
+}
+
+// Which boot image of the browser machine the tool assembles.
+Browser_Machine_Image :: enum u8 {
+	Desktop = 0,
+	Console = 1,
+}
+
+// One embedded static file of the browser machine pages.
+Browser_Machine_Page_File :: struct {
+	name: string,
+	text: string,
+}
+
+BROWSER_MACHINE_PAGE_FILES := [7]Browser_Machine_Page_File{
+	{BROWSER_MACHINE_DESKTOP_PAGE_FILE, string(#load("../build/browser_machine/browser_machine.html"))},
+	{BROWSER_MACHINE_CONSOLE_PAGE_FILE, string(#load("../build/browser_machine/browser_machine_console.html"))},
+	{"browser_machine.css", string(#load("../build/browser_machine/browser_machine.css"))},
+	{"browser_machine_console_page.js", string(#load("../build/browser_machine/browser_machine_console_page.js"))},
+	{"browser_machine_page.js", string(#load("../build/browser_machine/browser_machine_page.js"))},
+	{"browser_machine_worker.js", string(#load("../build/browser_machine/browser_machine_worker.js"))},
+	{BROWSER_MACHINE_HOST_FILE, string(#load("../build/browser_machine/browser_machine_host.js"))},
+}
+
+BROWSER_MACHINE_HOST_TEST_TEXT    :: string(#load("../build/browser_machine/browser_machine_host_test.js"))
+BROWSER_MACHINE_CONSOLE_BOOT_TEXT :: string(#load("../build/browser_machine/browser_machine_console_boot.js"))
+
+// Modules of the desktop browser machine image.
+BROWSER_MACHINE_PAGE_MODULES := [50]string{
+	// Services of the start and role holders.
+	"root",
+	"log",
+	"wiring",
+	"start_policy",
+	"input",
+	"compositor",
+	"console",
+	"terminal",
+	"settings",
+	"date",
+	"unlock",
+	"storage",
+	"module_files",
+	"network",
+	"block",
+	"frame",
+	"sound",
+	"entropy",
+	"tpm",
+	"remote",
+	"remote_display",
+	"plans",
+	"recipes",
+	"lexicons",
+	"powerbox",
+	"collector",
+	"disk_processes",
+	"devices",
+	"principals",
+	// Window libraries.
+	"drawing",
+	"interface_module",
+	// Desktop applications.
+	"monitor",
+	"edit",
+	"notes",
+	"files",
+	"code",
+	"browser",
+	"inspect",
+	"clock",
+	"time_page",
+	"life",
+	"paint",
+	"plasma",
+	"heron",
+	"manual",
+	"disk",
+	// Call host, demonstration pair, and sample library.
+	"host",
+	"wired_reader",
+	"wired_writer",
+	"sample",
+}
+
+// Modules of the console browser machine image.
+BROWSER_MACHINE_CONSOLE_MODULES := [15]string{
+	"root",
+	"start_policy",
+	"log",
+	"wiring",
+	"dom_terminal",
+	"console",
+	"host",
+	"sample",
+	"c_compiler",
+	"assemble",
+	"storage",
+	"block",
+	"devices",
+	"principals",
+	"disk_processes",
+}
+
+// Modules refused in a console image (desktop or alternate terminal renderers).
+BROWSER_MACHINE_CONSOLE_REFUSED_MODULES := [7]string{
+	"compositor",
+	"terminal",
+	"drawing",
+	"interface_module",
+	"grid_terminal",
+	"serial_terminal",
+	"input",
+}
+
+// Exact 7 function imports of `modus_page`.
+BROWSER_MACHINE_IMPORT_NAMES := [7]string{
+	"page_clock_nanoseconds",
+	"page_port_write_8",
+	"page_port_read_8",
+	"page_processor_loop_unwind",
+	"page_processor_stop",
+	"page_idle_wait",
+	"page_interrupt_lines_take",
+}
+
+// Exact 4 exports of the WebAssembly kernel.
+BROWSER_MACHINE_EXPORTS := [4]Webassembly_Export{
+	{name = "memory", kind = .Memory},
+	{name = "entry", kind = .Function},
+	{name = "modus_processor_loop_run", kind = .Function},
+	{name = BROWSER_MACHINE_STACK_POINTER_EXPORT, kind = .Global},
+}
+
+// ============================================================================
+// Pure-Formula WebAssembly binary border reader
+// ============================================================================
+
+Webassembly_External_Kind :: enum u8 {
+	Function = 0,
+	Table    = 1,
+	Memory   = 2,
+	Global   = 3,
+	Tag      = 4,
+}
+
+Webassembly_Import :: struct {
+	module: string,
+	name:   string,
+	kind:   Webassembly_External_Kind,
+}
+
+Webassembly_Export :: struct {
+	name: string,
+	kind: Webassembly_External_Kind,
+}
+
+Webassembly_Read_Fault :: enum u8 {
+	None            = 0,
+	Not_Webassembly = 1,
+	Truncated       = 2,
+	Number_Too_Long = 3,
+	Unknown_Kind    = 4,
+	Unknown_Limits  = 5,
+}
+
+WEBASSEMBLY_SECTION_IMPORT   :: u8(2)
+WEBASSEMBLY_SECTION_EXPORT   :: u8(7)
+WEBASSEMBLY_LIMITS_FLAGS_ALL :: u8(0x07)
+
+@(private = "file")
+Webassembly_Reader :: struct {
+	bytes: []u8,
+	at:    int,
+	fault: Webassembly_Read_Fault,
+}
+
+@(private = "file")
+wasm_reader_byte :: proc "contextless" (reader: ^Webassembly_Reader) -> u8 {
+	if reader.fault != .None do return 0
+	if reader.at >= len(reader.bytes) {
+		reader.fault = .Truncated
+		return 0
+	}
+	b := reader.bytes[reader.at]
+	reader.at += 1
+	return b
+}
+
+@(private = "file")
+wasm_reader_number :: proc "contextless" (reader: ^Webassembly_Reader) -> u64 {
+	value: u64 = 0
+	shift: uint = 0
+	for reader.fault == .None {
+		if shift >= 64 {
+			reader.fault = .Number_Too_Long
+			return 0
+		}
+		next := wasm_reader_byte(reader)
+		value |= u64(next & 0x7F) << shift
+		if (next & 0x80) == 0 {
+			return value
+		}
+		shift += 7
+	}
+	return 0
+}
+
+@(private = "file")
+wasm_reader_bytes :: proc "contextless" (reader: ^Webassembly_Reader, count: u64) -> []u8 {
+	if reader.fault != .None do return nil
+	remaining := u64(len(reader.bytes) - reader.at)
+	if count > remaining {
+		reader.fault = .Truncated
+		return nil
+	}
+	start := reader.at
+	reader.at += int(count)
+	return reader.bytes[start:reader.at]
+}
+
+@(private = "file")
+wasm_reader_name :: proc "contextless" (reader: ^Webassembly_Reader) -> string {
+	n := wasm_reader_number(reader)
+	raw := wasm_reader_bytes(reader, n)
+	return transmute(string)raw
+}
+
+@(private = "file")
+wasm_reader_kind :: proc "contextless" (reader: ^Webassembly_Reader) -> Webassembly_External_Kind {
+	word := wasm_reader_byte(reader)
+	if reader.fault != .None do return .Function
+	switch word {
+	case u8(Webassembly_External_Kind.Function):
+		return .Function
+	case u8(Webassembly_External_Kind.Table):
+		return .Table
+	case u8(Webassembly_External_Kind.Memory):
+		return .Memory
+	case u8(Webassembly_External_Kind.Global):
+		return .Global
+	case u8(Webassembly_External_Kind.Tag):
+		return .Tag
+	}
+	reader.fault = .Unknown_Kind
+	return .Function
+}
+
+@(private = "file")
+wasm_reader_limits :: proc "contextless" (reader: ^Webassembly_Reader) {
+	flags := wasm_reader_byte(reader)
+	if (flags & ~WEBASSEMBLY_LIMITS_FLAGS_ALL) != 0 {
+		if reader.fault == .None {
+			reader.fault = .Unknown_Limits
+		}
+		return
+	}
+	_ = wasm_reader_number(reader)
+	if (flags & 1) != 0 {
+		_ = wasm_reader_number(reader)
+	}
+}
+
+@(private = "file")
+wasm_kind_name :: proc "contextless" (kind: Webassembly_External_Kind) -> string {
+	switch kind {
+	case .Function:
+		return "Function"
+	case .Table:
+		return "Table"
+	case .Memory:
+		return "Memory"
+	case .Global:
+		return "Global"
+	case .Tag:
+		return "Tag"
+	}
+	return "Unknown"
+}
+
+// Reads the import and export sections of a WebAssembly binary module.
+webassembly_border_read :: proc(
+	arena: ^memory.Arena,
+	bytes: []u8,
+) -> (
+	imports: []Webassembly_Import,
+	exports: []Webassembly_Export,
+	fault: Webassembly_Read_Fault,
+) {
+	imp_arr := collections.array_make(Webassembly_Import, 0, memory.arena_allocator(arena))
+	exp_arr := collections.array_make(Webassembly_Export, 0, memory.arena_allocator(arena))
+	if len(bytes) < 8 ||
+		bytes[0] != 0x00 || bytes[1] != 'a' || bytes[2] != 's' || bytes[3] != 'm' ||
+		bytes[4] != 0x01 || bytes[5] != 0x00 || bytes[6] != 0x00 || bytes[7] != 0x00 {
+		return nil, nil, .Not_Webassembly
+	}
+	reader := Webassembly_Reader{bytes = bytes, at = 8}
+	for reader.fault == .None && reader.at < len(bytes) {
+		section := wasm_reader_byte(&reader)
+		size := wasm_reader_number(&reader)
+		content := wasm_reader_bytes(&reader, size)
+		if reader.fault != .None do break
+		if section != WEBASSEMBLY_SECTION_IMPORT && section != WEBASSEMBLY_SECTION_EXPORT {
+			continue
+		}
+		inner := Webassembly_Reader{bytes = content, at = 0}
+		count := wasm_reader_number(&inner)
+		for _ in u64(0) ..< count {
+			if inner.fault != .None do break
+			if section == WEBASSEMBLY_SECTION_EXPORT {
+				name := wasm_reader_name(&inner)
+				kind := wasm_reader_kind(&inner)
+				_ = wasm_reader_number(&inner)
+				_ = collections.append(&exp_arr, Webassembly_Export{name = name, kind = kind})
+				continue
+			}
+			mod_name := wasm_reader_name(&inner)
+			name := wasm_reader_name(&inner)
+			kind := wasm_reader_kind(&inner)
+			switch kind {
+			case .Function:
+				_ = wasm_reader_number(&inner)
+			case .Tag:
+				_ = wasm_reader_byte(&inner)
+				_ = wasm_reader_number(&inner)
+			case .Table:
+				_ = wasm_reader_byte(&inner)
+				wasm_reader_limits(&inner)
+			case .Memory:
+				wasm_reader_limits(&inner)
+			case .Global:
+				_ = wasm_reader_byte(&inner)
+				_ = wasm_reader_byte(&inner)
+			}
+			_ = collections.append(&imp_arr, Webassembly_Import{module = mod_name, name = name, kind = kind})
+		}
+		if inner.fault != .None {
+			reader.fault = inner.fault
+		} else if inner.at != len(content) {
+			reader.fault = .Truncated
+		}
+	}
+	return collections.to_slice(&imp_arr), collections.to_slice(&exp_arr), reader.fault
+}
+
+// Lists every difference between a kernel's WebAssembly border and the exact
+// 7 `modus_page` imports and 4 exports that the browser machine host expects.
+browser_machine_border_faults :: proc(
+	arena: ^memory.Arena,
+	imports: []Webassembly_Import,
+	exports: []Webassembly_Export,
+) -> []string {
+	faults := collections.array_make(string, 0, memory.arena_allocator(arena))
+	import_names := BROWSER_MACHINE_IMPORT_NAMES
+	for item in imports {
+		known := item.module == BROWSER_MACHINE_IMPORT_MODULE && item.kind == .Function
+		if known {
+			known = false
+			for name in import_names {
+				if name == item.name {
+					known = true
+					break
+				}
+			}
+		}
+		if !known {
+			msg, _ := fmt_arena(arena, "the import {}.{} ({}) is not an import that the page gives", item.module, item.name, wasm_kind_name(item.kind))
+			_ = collections.append(&faults, msg)
+		}
+	}
+	for name in import_names {
+		count := 0
+		for item in imports {
+			if item.module == BROWSER_MACHINE_IMPORT_MODULE && item.name == name {
+				count += 1
+			}
+		}
+		if count != 1 {
+			msg, _ := fmt_arena(arena, "the import {}.{} comes {} times, not once", BROWSER_MACHINE_IMPORT_MODULE, name, count)
+			_ = collections.append(&faults, msg)
+		}
+	}
+	expected_exports := BROWSER_MACHINE_EXPORTS
+	for item in exports {
+		known := false
+		for expected in expected_exports {
+			if expected.name == item.name && expected.kind == item.kind {
+				known = true
+				break
+			}
+		}
+		if !known {
+			msg, _ := fmt_arena(arena, "the export {} ({}) is not an export that the page calls", item.name, wasm_kind_name(item.kind))
+			_ = collections.append(&faults, msg)
+		}
+	}
+	for expected in expected_exports {
+		count := 0
+		for item in exports {
+			if item.name == expected.name && item.kind == expected.kind {
+				count += 1
+			}
+		}
+		if count != 1 {
+			msg, _ := fmt_arena(arena, "the export {} ({}) comes {} times, not once", expected.name, wasm_kind_name(expected.kind), count)
+			_ = collections.append(&faults, msg)
+		}
+	}
+	return collections.to_slice(&faults)
+}
+
+// ============================================================================
+// Trust hash helpers (BLAKE3 of `system_description` inside `BOTIMAGE` v2)
+// ============================================================================
+
+@(private = "file")
+boot_image_entry_name :: proc "contextless" (buf: []u8, offset: int) -> string {
+	end := 0
+	for end < BOOT_IMAGE_NAME_SIZE && buf[offset + end] != 0 {
+		end += 1
+	}
+	return transmute(string)buf[offset : offset + end]
+}
+
+// Returns the 64-character lowercase hex BLAKE3 hash of `system_description`
+// inside a signed `BOTIMAGE` v2 image when both `system_description` and
+// `system_description_signature` resources exist.
+browser_machine_trust_hash_hex :: proc(arena: ^memory.Arena, image: []u8) -> (hex: string, found: bool) {
+	if len(image) < BOOT_IMAGE_HEADER_SIZE do return "", false
+	if transmute(string)image[0:8] != "BOTIMAGE" do return "", false
+	version := read_u32_le(image, 8)
+	if version != 2 do return "", false
+	module_count := int(read_u32_le(image, 12))
+	resource_count := int(read_u32_le(image, 16))
+	total_entries := module_count + resource_count
+	table_end := BOOT_IMAGE_HEADER_SIZE + total_entries * BOOT_IMAGE_ENTRY_SIZE
+	if module_count < 0 || resource_count < 0 || table_end > len(image) do return "", false
+
+	desc_bytes: []u8
+	has_desc := false
+	has_sig := false
+	for i in module_count ..< total_entries {
+		off := BOOT_IMAGE_HEADER_SIZE + i * BOOT_IMAGE_ENTRY_SIZE
+		name := boot_image_entry_name(image, off)
+		data_off := read_u64_le(image, off + 64)
+		data_size := read_u64_le(image, off + 72)
+		if data_off > u64(len(image)) || data_size > u64(len(image)) - data_off {
+			return "", false
+		}
+		if name == "system_description" {
+			desc_bytes = image[int(data_off) : int(data_off + data_size)]
+			has_desc = true
+		} else if name == "system_description_signature" {
+			has_sig = true
+		}
+	}
+	if !has_desc || !has_sig do return "", false
+	return blake3_hex(arena, blake3.hash(desc_bytes))
+}
+
+@(private = "file")
+browser_machine_trust_write :: proc(arena: ^memory.Arena, image_path: string) -> bool {
+	trust_path, _ := fmt_arena(arena, "{}{}", image_path, BROWSER_MACHINE_TRUST_SUFFIX)
+	image, read_ok := read_file_bytes(arena, image_path)
+	if !read_ok {
+		err_fmt(arena, "modustool: cannot read {}\n", image_path)
+		return false
+	}
+	hex, found := browser_machine_trust_hash_hex(arena, image)
+	if !found {
+		if is_regular_file(trust_path) {
+			_ = os.remove(trust_path)
+		}
+		return true
+	}
+	text, _ := fmt_arena(arena, "{}\n", hex)
+	if !write_text_file(trust_path, text) {
+		err_fmt(arena, "modustool: cannot write {}\n", trust_path)
+		return false
+	}
+	return true
+}
+
+// ============================================================================
+// Filtered console.image and boot.image assembly
+// ============================================================================
+
+// Assembles a signed browser machine boot image (`console.image` or `boot.image`)
+// and writes its accompanying `.trust` file from compiled modules under
+// `modules_dir` and `kernel_path`.
+browser_machine_assemble_image :: proc(
+	arena: ^memory.Arena,
+	image_kind: Browser_Machine_Image,
+	kernel_path: string,
+	modules_dir: string,
+	out_path: string,
+) -> (module_count: int, image_bytes: int, ok: bool) {
+	all_mods, derr := discover_all_modules(arena)
+	if len(derr) > 0 {
+		err_fmt(arena, "modustool: browser-machine: module discovery failed: {}\n", derr)
+		return 0, 0, false
+	}
+
+	outside_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
+	for m in all_mods {
+		if len(m.outside_source) > 0 {
+			_ = collections.set(&outside_map, m.name, true)
+		}
+	}
+
+	wanted := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
+	switch image_kind {
+	case .Desktop:
+		desktop_mods := BROWSER_MACHINE_PAGE_MODULES
+		for name in desktop_mods {
+			_ = collections.set(&wanted, name, false)
+		}
+	case .Console:
+		console_mods := BROWSER_MACHINE_CONSOLE_MODULES
+		for name in console_mods {
+			_ = collections.set(&wanted, name, false)
+		}
+	}
+
+	// Expand with transitive imports from `module.lex` descriptions.
+	for {
+		added := false
+		for m in all_mods {
+			if _, in_set := collections.get(&wanted, m.name); !in_set do continue
+			for imp in m.imports {
+				if _, already := collections.get(&wanted, imp); !already {
+					_ = collections.set(&wanted, imp, false)
+					added = true
+				}
+			}
+		}
+		if !added do break
+	}
+
+	if image_kind == .Console {
+		refused := BROWSER_MACHINE_CONSOLE_REFUSED_MODULES
+		for name in refused {
+			if _, present := collections.get(&wanted, name); present {
+				err_fmt(arena, "modustool: browser-machine: the console image would hold refused module `{}`\n", name)
+				return 0, 0, false
+			}
+		}
+	}
+
+	// Gather sorted wanted module names, excluding alternate renderers on desktop.
+	entries, lok := list_dir(arena, modules_dir)
+	if !lok {
+		err_fmt(arena, "modustool: browser-machine: cannot list modules directory `{}` (run `modustool build --release` first)\n", modules_dir)
+		return 0, 0, false
+	}
+	dir_names := collections.array_make(string, 0, memory.arena_allocator(arena))
+	for e in entries {
+		if !e.is_dir do continue
+		if image_kind == .Desktop && (e.name == "serial_terminal" || e.name == "grid_terminal" || e.name == "dom_terminal") {
+			continue
+		}
+		if _, is_wanted := collections.get(&wanted, e.name); is_wanted {
+			_ = collections.append(&dir_names, e.name)
+		}
+	}
+	dnslice := collections.to_slice(&dir_names)
+	sort_strings(dnslice)
+
+	// Place `root` first, then the remaining modules in sorted order.
+	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	for pass in 0 ..< 2 {
+		for name in dnslice {
+			if (pass == 0 && name != "root") || (pass == 1 && name == "root") do continue
+			mp, _ := fmt_arena(arena, "{}/{}/{}.module", modules_dir, name, name)
+			data, rok := read_file_bytes(arena, mp)
+			if !rok {
+				err_fmt(arena, "modustool: browser-machine: cannot read `{}`\n", mp)
+				return 0, 0, false
+			}
+			_ = collections.append(&bmods, Boot_Image_File{name = name, data = data})
+			_ = collections.set(&wanted, name, true)
+		}
+	}
+
+	// Verify every required (non-outside-source) wanted module was found.
+	switch image_kind {
+	case .Desktop:
+		desktop_mods := BROWSER_MACHINE_PAGE_MODULES
+		for name in desktop_mods {
+			found, _ := collections.get(&wanted, name)
+			if !found {
+				if _, is_out := collections.get(&outside_map, name); is_out do continue
+				err_fmt(arena, "modustool: browser-machine: missing required desktop module `{}` in `{}`\n", name, modules_dir)
+				return 0, 0, false
+			}
+		}
+	case .Console:
+		console_mods := BROWSER_MACHINE_CONSOLE_MODULES
+		for name in console_mods {
+			found, _ := collections.get(&wanted, name)
+			if !found {
+				if _, is_out := collections.get(&outside_map, name); is_out do continue
+				err_fmt(arena, "modustool: browser-machine: missing required console module `{}` in `{}`\n", name, modules_dir)
+				return 0, 0, false
+			}
+		}
+	}
+
+	// Encode start_list, rescue_list, and image_tree resources.
+	start_bytes: []u8
+	rescue_bytes: []u8
+	sok1 := false
+	sok2 := false
+	switch image_kind {
+	case .Console:
+		rows := [1]Start_Row_Spec{{name = "console", needs_screen = false, usable_needed = true}}
+		start_bytes, sok1 = encode_start_list_v6(arena, rows[:])
+		rescue_bytes, sok2 = start_bytes, sok1
+	case .Desktop:
+		start_rows := [6]Start_Row_Spec{
+			{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
+			{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
+			{name = "date"},
+			{name = "console", needs_screen = true, usable_needed = true},
+			{name = "settings"},
+			{name = "unlock"},
+		}
+		rescue_rows := [3]Start_Row_Spec{
+			{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
+			{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
+			{name = "console", needs_screen = true, usable_needed = true},
+		}
+		start_bytes, sok1 = encode_start_list_v6(arena, start_rows[:])
+		rescue_bytes, sok2 = encode_start_list_v6(arena, rescue_rows[:])
+	}
+	tree_bytes, tok := encode_empty_image_tree_v2(arena)
+	if !sok1 || !sok2 || !tok {
+		err_str("modustool: browser-machine: cannot encode start_list/rescue_list/image_tree resources\n")
+		return 0, 0, false
+	}
+	extra_res := [3]Boot_Image_File{
+		{name = "start_list", data = start_bytes},
+		{name = "rescue_list", data = rescue_bytes},
+		{name = "image_tree", data = tree_bytes},
+	}
+
+	kbytes, kok := read_file_bytes(arena, kernel_path)
+	if !kok {
+		err_fmt(arena, "modustool: browser-machine: cannot read kernel module `{}`\n", kernel_path)
+		return 0, 0, false
+	}
+	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
+	if !seed_ok {
+		err_str("modustool: browser-machine: cannot read Ed25519 seed from resources/keys/test_signing_key\n")
+		return 0, 0, false
+	}
+
+	mod_slice := collections.to_slice(&bmods)
+	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, extra_res[:], seed)
+	if !sign_ok {
+		err_str("modustool: browser-machine: cannot encode/sign boot image\n")
+		return 0, 0, false
+	}
+	if parent := path.parent(out_path); len(parent) > 0 {
+		if os.make_directory_all(parent) != .None {
+			err_fmt(arena, "modustool: browser-machine: cannot create folder `{}`\n", parent)
+			return 0, 0, false
+		}
+	}
+	if os.write_entire_file(out_path, signed_img) != .None {
+		err_fmt(arena, "modustool: browser-machine: cannot write `{}`\n", out_path)
+		return 0, 0, false
+	}
+	if !browser_machine_trust_write(arena, out_path) {
+		return 0, 0, false
+	}
+
+	kind_label := "console" if image_kind == .Console else "desktop"
+	out_fmt(arena, "modustool: measure: the {} boot image of the page: {} bytes, {} modules ({})\n", kind_label, len(signed_img), len(mod_slice), out_path)
+	return len(mod_slice), len(signed_img), true
+}
+
+// ============================================================================
+// WebAssembly kernel build & page file writer
+// ============================================================================
+
+@(private = "file")
+browser_machine_write_page_files :: proc(arena: ^memory.Arena) -> bool {
+	if os.make_directory_all(BROWSER_MACHINE_FOLDER) != .None {
+		err_fmt(arena, "modustool: cannot make {}\n", BROWSER_MACHINE_FOLDER)
+		return false
+	}
+	files := BROWSER_MACHINE_PAGE_FILES
+	for file in files {
+		full_path, _ := join_path(arena, BROWSER_MACHINE_FOLDER, file.name)
+		if parent := path.parent(full_path); len(parent) > 0 {
+			if os.make_directory_all(parent) != .None {
+				err_fmt(arena, "modustool: cannot make {}\n", parent)
+				return false
+			}
+		}
+		if !write_text_file(full_path, file.text) {
+			err_fmt(arena, "modustool: cannot write {}\n", full_path)
+			return false
+		}
+	}
+	return true
+}
+
+// Compiles `src/modulus` for `wasm64p32`, checks the exact WebAssembly border
+// (7 imports of `modus_page`, 4 exports), writes the static page files, and
+// assembles `build/browser_machine/boot.image` when desktop modules are built.
+browser_machine_build :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, clean: bool) -> bool {
+	if len(tc.formula_bin) == 0 {
+		err_str("modustool: browser-machine requires `formula` on PATH\n")
+		return false
+	}
+	if !prepare_source_view(arena, clean) do return false
+	if os.make_directory_all(BROWSER_MACHINE_FOLDER) != .None {
+		err_fmt(arena, "modustool: cannot make {}\n", BROWSER_MACHINE_FOLDER)
+		return false
+	}
+
+	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&cmd, "build")
+	_ = collections.append(&cmd, "--target"); _ = collections.append(&cmd, "wasm64p32")
+	if release do _ = collections.append(&cmd, "--release")
+	if len(tc.formula_library) > 0 {
+		lb, _ := fmt_arena(arena, "std={}", tc.formula_library)
+		_ = collections.append(&cmd, "--collection")
+		_ = collections.append(&cmd, lb)
+	}
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "internal=" + WORK_SRC_VIEW + "/library/internal")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modulus=" + WORK_SRC_VIEW + "/modulus")
+	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "lex=" + WORK_SRC_VIEW + "/library/lex")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TARGET_OS=Freestanding")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TEST_BUILD_CHECKS_LOCK_ORDER=false")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TEST_BUILD_CHECKS_FRAME_SUMS=false")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "TEST_BUILD_CHECKS_PLACEMENT=false")
+	_ = collections.append(&cmd, "--define"); _ = collections.append(&cmd, "KERNEL_EDGE_COUNTERS=false")
+	_ = collections.append(&cmd, WORK_SRC_VIEW + "/modulus")
+	_ = collections.append(&cmd, "-o"); _ = collections.append(&cmd, BROWSER_MACHINE_KERNEL_PATH)
+
+	res, ran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
+	if !ran || res.exit_code != 0 {
+		err_str("modustool: browser-machine: Formula wasm64p32 kernel build failed:\n")
+		if len(res.stderr_bytes) > 0 do err_str(transmute(string)res.stderr_bytes)
+		if len(res.stdout_bytes) > 0 do err_str(transmute(string)res.stdout_bytes)
+		return false
+	}
+
+	wasm_bytes, read_ok := read_file_bytes(arena, BROWSER_MACHINE_KERNEL_PATH)
+	if !read_ok {
+		err_fmt(arena, "modustool: cannot read {}\n", BROWSER_MACHINE_KERNEL_PATH)
+		return false
+	}
+	imports, exports, fault := webassembly_border_read(arena, wasm_bytes)
+	if fault != .None {
+		err_fmt(arena, "modustool: {} is not a valid WebAssembly module (fault {})\n", BROWSER_MACHINE_KERNEL_PATH, int(fault))
+		return false
+	}
+	faults := browser_machine_border_faults(arena, imports, exports)
+	for line in faults {
+		err_fmt(arena, "modustool: {}: {}\n", BROWSER_MACHINE_KERNEL_PATH, line)
+	}
+	if len(faults) != 0 do return false
+
+	out_fmt(arena, "modustool: {}: {} bytes, {} imports of {}, {} exports\n", BROWSER_MACHINE_KERNEL_PATH, len(wasm_bytes), len(imports), BROWSER_MACHINE_IMPORT_MODULE, len(exports))
+
+	if !browser_machine_write_page_files(arena) do return false
+
+	// Assemble `build/browser_machine/boot.image` when kernel + desktop modules are present.
+	kernel_mod := WORK_KERNEL_DIR + "/kernel.module"
+	compositor_mod := WORK_MODULES_DIR + "/compositor/compositor.module"
+	if is_regular_file(kernel_mod) && is_regular_file(compositor_mod) {
+		_, _, ok := browser_machine_assemble_image(arena, .Desktop, kernel_mod, WORK_MODULES_DIR, BROWSER_MACHINE_BOOT_IMAGE_PATH)
+		if !ok do return false
+	}
+	return true
+}
+
+// Assembles `build/browser_machine/console.image` and `.trust` from compiled
+// modules.
+browser_machine_console_write :: proc(arena: ^memory.Arena) -> bool {
+	kernel_mod := WORK_KERNEL_DIR + "/kernel.module"
+	if !is_regular_file(kernel_mod) || !os.is_dir(WORK_MODULES_DIR) {
+		err_str("modustool: browser-machine console needs compiled kernel and modules: run `modustool build --release` first\n")
+		return false
+	}
+	_, _, ok := browser_machine_assemble_image(arena, .Console, kernel_mod, WORK_MODULES_DIR, BROWSER_MACHINE_CONSOLE_IMAGE_PATH)
+	return ok
+}
+
+// ============================================================================
+// Node host runners (`boot` and `console-boot`) and output checkers
+// ============================================================================
+
+BROWSER_MACHINE_NODE_PROGRAM :: `
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+const [hostPath, kernelPath, imagePath, boundText, usableLine, command, answerPrefix, answerText, trustHashHex] = process.argv.slice(1);
+const host = await import(pathToFileURL(resolve(hostPath)).href);
+const kernelModule = await WebAssembly.compile(readFileSync(kernelPath));
+const bootImage = imagePath ? new Uint8Array(readFileSync(imagePath)) : undefined;
+const trustDescriptionHash = trustHashHex && trustHashHex.length === 64 ? Uint8Array.from(trustHashHex.match(/../g).map((b) => parseInt(b, 16))) : null;
+const idleWord = new Int32Array(new SharedArrayBuffer(4));
+let usable = false, typed = false, answered = false;
+const started = Date.now();
+const end = started + Number(boundText);
+const tracker = new host.BootStageTracker({ desktop: true, onStage: (stage) => console.log("stage: " + stage + " at " + ((Date.now() - started) / 1000).toFixed(1) + " s") });
+tracker.enter(host.BootStage.Kernel);
+const machine = new host.BrowserMachine({
+  kernelModule, bootImage, trustDescriptionHash, memoryMebibytes: 512, framebufferWidth: 1280, framebufferHeight: 800,
+  clockNanoseconds: () => process.hrtime.bigint(),
+  idleWait: (bound) => {
+    const remaining = end - Date.now();
+    if (remaining <= 0) throw new host.ProcessorStop();
+    Atomics.wait(idleWord, 0, 0, Math.min(Number(bound) / 1e6, remaining, 5));
+  },
+  onSerialLine: (line) => {
+    console.log("serial: " + line);
+    tracker.serialLine(line);
+    if (!usable && line.includes(usableLine)) usable = true;
+    if ((typed || !command) && line.startsWith(answerPrefix) && line.includes(answerText)) answered = true;
+  },
+});
+await machine.start();
+while (machine.state === host.MachineState.Running && Date.now() < end && !answered) {
+  if (usable && !typed && command) {
+    typed = true;
+    if (!machine.keyboard.typeText(command + "\n")) throw new Error("the layout has no key for a character of " + command);
+    console.log("typed: " + command + " at " + ((Date.now() - started) / 1000).toFixed(1) + " s");
+  }
+  if (machine.runSlice(10000000) === host.LoopResult.Idle) Atomics.wait(idleWord, 0, 0, 1);
+}
+if (answered) {
+  console.log("answered: at " + ((Date.now() - started) / 1000).toFixed(1) + " s");
+  const pixels = machine.framebufferPixels();
+  let lit = 0;
+  for (let at = 0; at < pixels.length; at += 4) if (pixels[at] | pixels[at + 1] | pixels[at + 2]) lit += 1;
+  console.log("framebuffer: " + lit + " " + pixels.length / 4);
+}
+const trap = machine.trap ? String(machine.trap).replace(/\s+/g, " ") : "";
+console.log("machine: " + machine.state + " " + machine.stopCode + " " + trap);
+`
+
+// Parses `framebuffer: <lit> <pixels>` emitted by `BROWSER_MACHINE_NODE_PROGRAM`.
+browser_machine_framebuffer_line_parse :: proc "contextless" (line: string) -> (lit: u64, pixels: u64, ok: bool) {
+	PREFIX :: "framebuffer: "
+	if !strings.has_prefix(line, PREFIX) do return 0, 0, false
+	rest := line[len(PREFIX):]
+	sp := strings.index_byte(rest, ' ')
+	if sp <= 0 || sp + 1 >= len(rest) do return 0, 0, false
+	lit_val, lit_ok := strconv.parse_u64(rest[:sp], 10)
+	pix_val, pix_ok := strconv.parse_u64(rest[sp + 1:], 10)
+	if !lit_ok || !pix_ok || pix_val == 0 || lit_val > pix_val do return 0, 0, false
+	return lit_val, pix_val, true
+}
+
+// Parses the arguments of `modustool browser-machine`.
+browser_machine_command_parse :: proc(args: []string) -> (command: Browser_Machine_Command, image_arg: string, ok: bool) {
+	if len(args) == 0 do return .Build, "", true
+	if len(args) > 2 do return .Build, "", false
+	switch args[0] {
+	case "build":
+		if len(args) != 1 do return .Build, "", false
+		return .Build, "", true
+	case "boot":
+		if len(args) == 2 {
+			if len(args[1]) == 0 do return .Build, "", false
+			return .Boot, args[1], true
+		}
+		return .Boot, "", true
+	case "console":
+		if len(args) != 1 do return .Build, "", false
+		return .Console, "", true
+	case "console-boot":
+		if len(args) == 2 {
+			if len(args[1]) == 0 do return .Build, "", false
+			return .Console_Boot, args[1], true
+		}
+		return .Console_Boot, "", true
+	}
+	return .Build, "", false
+}
+
+// Validates the structured stdout of `browser_machine_console_boot.js`.
+browser_machine_console_boot_output_check :: proc(
+	arena: ^memory.Arena,
+	output: string,
+	expected_command: string,
+	expected_answer: string,
+) -> (problem: string) {
+	mark_seen := false
+	root_seen := false
+	ready_seen := false
+	typed_seen := false
+	answer_seen := false
+	machine_line := ""
+	typed_prefix, _ := fmt_arena(arena, "typed: {} ", expected_command)
+	lines, lok := split_by_byte(arena, output, '\n')
+	if !lok do return "cannot split console-boot output"
+	for raw in lines {
+		line := trim_right_bytes(raw, "\r")
+		if strings.has_prefix(line, "serial: ") {
+			serial := line[len("serial: "):]
+			if serial == BROWSER_MACHINE_KERNEL_MARK do mark_seen = true
+			if strings.has_prefix(serial, BROWSER_MACHINE_ROOT_STAGE_LINE) do root_seen = true
+		} else if strings.has_prefix(line, "stage: ready ") {
+			ready_seen = true
+		} else if strings.has_prefix(line, typed_prefix) {
+			typed_seen = true
+		} else if strings.has_prefix(line, "answer: ") {
+			if strings.contains(line[len("answer: "):], expected_answer) do answer_seen = true
+		} else if strings.has_prefix(line, "machine: ") {
+			machine_line = line
+		}
+	}
+	if strings.has_prefix(machine_line, "machine: trapped") {
+		return "the console image in node ended with a trap of WebAssembly"
+	}
+	if !mark_seen {
+		msg, _ := fmt_arena(arena, "the console image in node wrote no line `{}`", BROWSER_MACHINE_KERNEL_MARK)
+		return msg
+	}
+	if !root_seen {
+		msg, _ := fmt_arena(arena, "the console image in node wrote no line starting with `{}`", BROWSER_MACHINE_ROOT_STAGE_LINE)
+		return msg
+	}
+	if !ready_seen {
+		return "the console image in node never reached dom_terminal ready on COM2"
+	}
+	if !typed_seen {
+		msg, _ := fmt_arena(arena, "the console image in node never typed `{}` on COM2", expected_command)
+		return msg
+	}
+	if !answer_seen {
+		msg, _ := fmt_arena(arena, "the console image in node wrote no COM2 answer holding `{}` for `{}`", expected_answer, expected_command)
+		return msg
+	}
+	return ""
+}
+
+@(private = "file")
+browser_machine_find_node :: proc(arena: ^memory.Arena) -> (node_bin: string, major: int) {
+	path_env, _ := os.lookup_env("PATH", memory.arena_allocator(arena))
+	node_bin = find_on_path(arena, path_env, "node")
+	if len(node_bin) == 0 do return "", 0
+	ver_args := [1]string{"--version"}
+	res, ran := run_capture(arena, node_bin, ver_args[:])
+	if !ran || res.exit_code != 0 do return node_bin, 0
+	text := strings.trim_space(transmute(string)res.stdout_bytes)
+	if !strings.has_prefix(text, "v") do return node_bin, 0
+	m := 0
+	for ch in transmute([]u8)text[1:] {
+		if ch < '0' || ch > '9' do break
+		m = m * 10 + int(ch - '0')
+	}
+	return node_bin, m
+}
+
+// Runs the JS unit tests of `browser_machine_host.js` in Node.
+browser_machine_host_tests_run :: proc(arena: ^memory.Arena, node_bin: string) -> bool {
+	if os.make_directory_all(BROWSER_MACHINE_HOST_TEST_FOLDER) != .None {
+		err_fmt(arena, "modustool: cannot make {}\n", BROWSER_MACHINE_HOST_TEST_FOLDER)
+		return false
+	}
+	host_path, _ := join_path(arena, BROWSER_MACHINE_HOST_TEST_FOLDER, BROWSER_MACHINE_HOST_FILE)
+	host_text := ""
+	files := BROWSER_MACHINE_PAGE_FILES
+	for file in files {
+		if file.name == BROWSER_MACHINE_HOST_FILE {
+			host_text = file.text
+		}
+	}
+	if !write_text_file(host_path, host_text) {
+		err_fmt(arena, "modustool: cannot write {}\n", host_path)
+		return false
+	}
+	nargs := [4]string{"--input-type=module", "--eval", BROWSER_MACHINE_HOST_TEST_TEXT, host_path}
+	res, ran := run_capture(arena, node_bin, nargs[:])
+	if !ran || res.exit_code != 0 {
+		err_fmt(arena, "modustool: the tests of the stage tracker of {} failed (code {}): {}{}\n", BROWSER_MACHINE_HOST_FILE, res.exit_code, transmute(string)res.stdout_bytes, transmute(string)res.stderr_bytes)
+		return false
+	}
+	out_fmt(arena, "modustool: [PASS] the stage tracker of the host: {}\n", strings.trim_space(transmute(string)res.stdout_bytes))
+	return true
+}
+
+@(private = "file")
+browser_machine_boot_image_copy :: proc(arena: ^memory.Arena, source: string) -> bool {
+	bytes, read_ok := read_file_bytes(arena, source)
+	if !read_ok {
+		err_fmt(arena, "modustool: cannot read {}\n", source)
+		return false
+	}
+	if os.write_entire_file(BROWSER_MACHINE_BOOT_IMAGE_PATH, bytes) != .None {
+		err_fmt(arena, "modustool: cannot write {}\n", BROWSER_MACHINE_BOOT_IMAGE_PATH)
+		return false
+	}
+	return browser_machine_trust_write(arena, BROWSER_MACHINE_BOOT_IMAGE_PATH)
+}
+
+browser_machine_boot :: proc(arena: ^memory.Arena, boot_image: string, timeout_seconds: int) -> bool {
+	node_bin, major := browser_machine_find_node(arena)
+	if major < BROWSER_MACHINE_NODE_MAJOR_VERSION {
+		err_fmt(arena, "modustool: browser-machine boot needs node {} or later on PATH; found {} (0: none)\n", BROWSER_MACHINE_NODE_MAJOR_VERSION, major)
+		return false
+	}
+	if !browser_machine_host_tests_run(arena, node_bin) do return false
+
+	trust_hash_hex := ""
+	if len(boot_image) > 0 {
+		image_bytes, read_ok := read_file_bytes(arena, boot_image)
+		if !read_ok {
+			err_fmt(arena, "modustool: cannot read {}\n", boot_image)
+			return false
+		}
+		trust_hash_hex, _ = browser_machine_trust_hash_hex(arena, image_bytes)
+	}
+	bound_ms := timeout_seconds * 1000 if timeout_seconds > 0 else BROWSER_MACHINE_HANG_BOUND_MS
+	bound_str, _ := fmt_arena(arena, "{}", bound_ms)
+	t0 := os.monotonic_nanoseconds()
+	nargs := [12]string{
+		"--input-type=module",
+		"--eval",
+		BROWSER_MACHINE_NODE_PROGRAM,
+		BROWSER_MACHINE_HOST_PATH,
+		BROWSER_MACHINE_KERNEL_PATH,
+		boot_image,
+		bound_str,
+		BROWSER_MACHINE_USABLE_LINE,
+		BROWSER_MACHINE_TYPED_COMMAND,
+		BROWSER_MACHINE_ANSWER_PREFIX,
+		BROWSER_MACHINE_ANSWER_TEXT,
+		trust_hash_hex,
+	}
+	res, ran := run_capture(arena, node_bin, nargs[:])
+	elapsed_ns := os.monotonic_nanoseconds() - t0
+	if !ran || res.exit_code != 0 {
+		err_fmt(arena, "modustool: node failed (code {}): {}\n", res.exit_code, transmute(string)res.stderr_bytes)
+		return false
+	}
+
+	mark_seen := false
+	root_seen := false
+	answer_seen := false
+	machine_line := ""
+	typed_line := ""
+	answered_line := ""
+	framebuffer_line := ""
+	lines, _ := split_by_byte(arena, transmute(string)res.stdout_bytes, '\n')
+	for raw in lines {
+		line := trim_right_bytes(raw, "\r")
+		if strings.has_prefix(line, "serial: ") {
+			serial := line[len("serial: "):]
+			out_fmt(arena, "{}\n", serial)
+			if serial == BROWSER_MACHINE_KERNEL_MARK do mark_seen = true
+			if strings.has_prefix(serial, BROWSER_MACHINE_ROOT_STAGE_LINE) do root_seen = true
+			if strings.has_prefix(serial, BROWSER_MACHINE_ANSWER_PREFIX) && strings.contains(serial, BROWSER_MACHINE_ANSWER_TEXT) {
+				answer_seen = true
+			}
+		} else if strings.has_prefix(line, "machine: ") {
+			machine_line = line
+		} else if strings.has_prefix(line, "typed: ") {
+			typed_line = line
+			out_fmt(arena, "modustool: the host typed {} on the PS/2 keyboard\n", line[len("typed: "):])
+		} else if strings.has_prefix(line, "answered: ") {
+			answered_line = line
+		} else if strings.has_prefix(line, "framebuffer: ") {
+			framebuffer_line = line
+		} else if strings.has_prefix(line, "stage: ") {
+			out_fmt(arena, "modustool: measure: the browser machine in node: the stage {}\n", line[len("stage: "):])
+		}
+	}
+	out_fmt(arena, "modustool: measure: the browser machine in node: {}, {}\n", format_duration_ms(arena, elapsed_ns), machine_line)
+	if len(answered_line) > 0 {
+		out_fmt(arena, "modustool: measure: the browser machine in node: the console answered {} {}\n", BROWSER_MACHINE_TYPED_COMMAND, answered_line[len("answered: "):])
+	}
+	if !mark_seen {
+		err_fmt(arena, "modustool: the kernel in node wrote no line `{}`\n", BROWSER_MACHINE_KERNEL_MARK)
+		return false
+	}
+	if len(boot_image) > 0 && !root_seen {
+		err_fmt(arena, "modustool: the kernel in node wrote no line starting with `{}`\n", BROWSER_MACHINE_ROOT_STAGE_LINE)
+		return false
+	}
+	if strings.has_prefix(machine_line, "machine: trapped") {
+		err_str("modustool: the kernel in node ended with a trap of WebAssembly\n")
+		return false
+	}
+	if len(boot_image) == 0 {
+		out_str("modustool: [PASS] the kernel for WebAssembly starts in node to its mark, with no boot image\n")
+		return true
+	}
+	if len(typed_line) == 0 {
+		err_fmt(arena, "modustool: the kernel in node wrote no line holding `{}`, so the host typed nothing\n", BROWSER_MACHINE_USABLE_LINE)
+		return false
+	}
+	if !answer_seen {
+		err_fmt(arena, "modustool: the console in node wrote no answer holding `{}` after `{}` on the PS/2 keyboard\n", BROWSER_MACHINE_ANSWER_TEXT, BROWSER_MACHINE_TYPED_COMMAND)
+		return false
+	}
+	lit, pixels, fb_ok := browser_machine_framebuffer_line_parse(framebuffer_line)
+	if !fb_ok || lit == 0 {
+		err_fmt(arena, "modustool: the framebuffer of the machine in node is black, or its line is missing: `{}`\n", framebuffer_line)
+		return false
+	}
+	out_fmt(arena, "modustool: the framebuffer in node: {} of {} pixels are not black\n", int(lit), int(pixels))
+	out_fmt(arena, "modustool: [PASS] the kernel for WebAssembly starts in node to the root service, and the console answers {} typed on the PS/2 keyboard\n", BROWSER_MACHINE_TYPED_COMMAND)
+	return true
+}
+
+browser_machine_console_boot :: proc(arena: ^memory.Arena, console_image: string, timeout_seconds: int) -> bool {
+	node_bin, major := browser_machine_find_node(arena)
+	if major < BROWSER_MACHINE_NODE_MAJOR_VERSION {
+		err_fmt(arena, "modustool: browser-machine console-boot needs node {} or later on PATH; found {} (0: none)\n", BROWSER_MACHINE_NODE_MAJOR_VERSION, major)
+		return false
+	}
+	if !browser_machine_host_tests_run(arena, node_bin) do return false
+
+	image_bytes, read_ok := read_file_bytes(arena, console_image)
+	if !read_ok {
+		err_fmt(arena, "modustool: cannot read {}\n", console_image)
+		return false
+	}
+	trust_hash_hex, _ := browser_machine_trust_hash_hex(arena, image_bytes)
+	bound_ms := timeout_seconds * 1000 if timeout_seconds > 0 else BROWSER_MACHINE_HANG_BOUND_MS
+	bound_str, _ := fmt_arena(arena, "{}", bound_ms)
+	t0 := os.monotonic_nanoseconds()
+	nargs := [10]string{
+		"--input-type=module",
+		"--eval",
+		BROWSER_MACHINE_CONSOLE_BOOT_TEXT,
+		BROWSER_MACHINE_HOST_PATH,
+		BROWSER_MACHINE_KERNEL_PATH,
+		console_image,
+		bound_str,
+		BROWSER_MACHINE_CONSOLE_TYPED_COMMAND,
+		BROWSER_MACHINE_CONSOLE_EXPECTED_ANSWER,
+		trust_hash_hex,
+	}
+	res, ran := run_capture(arena, node_bin, nargs[:])
+	elapsed_ns := os.monotonic_nanoseconds() - t0
+	if !ran {
+		err_str("modustool: cannot start node\n")
+		return false
+	}
+
+	stdout_str := transmute(string)res.stdout_bytes
+	machine_line := ""
+	answered_line := ""
+	lines, _ := split_by_byte(arena, stdout_str, '\n')
+	for raw in lines {
+		line := trim_right_bytes(raw, "\r")
+		if strings.has_prefix(line, "serial: ") {
+			out_fmt(arena, "{}\n", line[len("serial: "):])
+		} else if strings.has_prefix(line, "stage: ") {
+			out_fmt(arena, "modustool: measure: the console image in node: the stage {}\n", line[len("stage: "):])
+		} else if strings.has_prefix(line, "typed: ") {
+			out_fmt(arena, "modustool: the host typed {} on COM2\n", line[len("typed: "):])
+		} else if strings.has_prefix(line, "answered: ") {
+			answered_line = line
+		} else if strings.has_prefix(line, "machine: ") {
+			machine_line = line
+		}
+	}
+	out_fmt(arena, "modustool: measure: the console image in node: {}, {}\n", format_duration_ms(arena, elapsed_ns), machine_line)
+	if len(answered_line) > 0 {
+		out_fmt(arena, "modustool: measure: the console image in node: COM2 answered {} {}\n", BROWSER_MACHINE_CONSOLE_TYPED_COMMAND, answered_line[len("answered: "):])
+	}
+	if res.exit_code != 0 {
+		err_fmt(arena, "modustool: console-boot node failed (code {}): {}\n", res.exit_code, strings.trim_space(transmute(string)res.stderr_bytes))
+		return false
+	}
+	if problem := browser_machine_console_boot_output_check(arena, stdout_str, BROWSER_MACHINE_CONSOLE_TYPED_COMMAND, BROWSER_MACHINE_CONSOLE_EXPECTED_ANSWER); len(problem) > 0 {
+		err_fmt(arena, "modustool: {}\n", problem)
+		return false
+	}
+	out_fmt(arena, "modustool: [PASS] the console image starts in node on COM2 and answers {} with {}\n", BROWSER_MACHINE_CONSOLE_TYPED_COMMAND, BROWSER_MACHINE_CONSOLE_EXPECTED_ANSWER)
+	return true
+}
+
+// ============================================================================
+// CLI entrypoint: `modustool browser-machine`
+// ============================================================================
+
+cmd_browser_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	command, image_arg, ok := browser_machine_command_parse(opts.positional)
+	if !ok {
+		err_str("modustool: browser-machine takes no argument, build, console, boot [<boot image>], or console-boot [<console image>]\n")
+		return EXIT_USAGE
+	}
+	tc := discover_toolchain(arena)
+	if !browser_machine_build(arena, tc, opts.release, opts.clean) {
+		return EXIT_FAILURE
+	}
+	switch command {
+	case .Build:
+		return EXIT_OK
+	case .Console:
+		return EXIT_OK if browser_machine_console_write(arena) else EXIT_FAILURE
+	case .Boot:
+		if len(image_arg) > 0 && !browser_machine_boot_image_copy(arena, image_arg) {
+			return EXIT_FAILURE
+		}
+		boot_image := BROWSER_MACHINE_BOOT_IMAGE_PATH if is_regular_file(BROWSER_MACHINE_BOOT_IMAGE_PATH) else ""
+		return EXIT_OK if browser_machine_boot(arena, boot_image, opts.timeout_seconds) else EXIT_FAILURE
+	case .Console_Boot:
+		console_image := image_arg
+		if len(console_image) == 0 {
+			if !browser_machine_console_write(arena) {
+				return EXIT_FAILURE
+			}
+			console_image = BROWSER_MACHINE_CONSOLE_IMAGE_PATH
+		}
+		return EXIT_OK if browser_machine_console_boot(arena, console_image, opts.timeout_seconds) else EXIT_FAILURE
+	}
+	return EXIT_FAILURE
+}

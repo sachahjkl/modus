@@ -2153,6 +2153,56 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		cpu.steps_executed += 1
 		return .Running
 
+	case 0xA6:
+		// CMPSB / REPE CMPSB / REPNE CMPSB: compare byte at [RSI] with byte at [RDI].
+		if prefixes.has_rep || prefixes.has_repne {
+			rcx := cpu.registers[int(General_Register.Rcx)]
+			if rcx == 0 {
+				cpu.rip = cursor.current_rip
+				cpu.steps_executed += 1
+				return .Running
+			}
+			rsi := cpu.registers[int(General_Register.Rsi)]
+			rdi := cpu.registers[int(General_Register.Rdi)]
+			src_addr := rsi + (cpu.gs_base if prefixes.has_gs_override else 0)
+			lhs, res_l := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, src_addr, .User)
+			if res_l.status != .Ok {
+				return record_translation_fault(cpu, cursor.start_rip, res_l)
+			}
+			rhs, res_r := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, rdi, .User)
+			if res_r.status != .Ok {
+				return record_translation_fault(cpu, cursor.start_rip, res_r)
+			}
+			_, _ = execute_alu(cpu, .Cmp, u64(lhs), u64(rhs), .Bits_8)
+			delta := max(u64) if (cpu.rflags & RFLAGS_DF) != 0 else u64(1)
+			cpu.registers[int(General_Register.Rsi)] = rsi + delta
+			cpu.registers[int(General_Register.Rdi)] = rdi + delta
+			cpu.registers[int(General_Register.Rcx)] = rcx - 1
+			zf := (cpu.rflags & RFLAGS_ZF) != 0
+			stop := rcx - 1 == 0 || (prefixes.has_rep && !zf) || (prefixes.has_repne && zf)
+			cpu.rip = cursor.current_rip if stop else cursor.start_rip
+			cpu.steps_executed += 1
+			return .Running
+		}
+		rsi := cpu.registers[int(General_Register.Rsi)]
+		rdi := cpu.registers[int(General_Register.Rdi)]
+		src_addr := rsi + (cpu.gs_base if prefixes.has_gs_override else 0)
+		lhs, res_l := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, src_addr, .User)
+		if res_l.status != .Ok {
+			return record_translation_fault(cpu, cursor.start_rip, res_l)
+		}
+		rhs, res_r := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, rdi, .User)
+		if res_r.status != .Ok {
+			return record_translation_fault(cpu, cursor.start_rip, res_r)
+		}
+		_, _ = execute_alu(cpu, .Cmp, u64(lhs), u64(rhs), .Bits_8)
+		delta := max(u64) if (cpu.rflags & RFLAGS_DF) != 0 else u64(1)
+		cpu.registers[int(General_Register.Rsi)] = rsi + delta
+		cpu.registers[int(General_Register.Rdi)] = rdi + delta
+		cpu.rip = cursor.current_rip
+		cpu.steps_executed += 1
+		return .Running
+
 	case 0xAA:
 		// STOSB / REP STOSB: one byte per step so `max_steps` strictly bounds RCX.
 		al := u8(cpu.registers[int(General_Register.Rax)] & 0xFF)

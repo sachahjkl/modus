@@ -125,8 +125,8 @@ stolen_time_log :: proc "contextless" () {
 		intrinsics.cpu_relax()
 	}
 	if stolen_time_absence != .None {
-		log("kernel: steal time: off: ", stolen_time.ABSENCE_TEXTS[stolen_time_absence], "; the kernel charges each cycle of a run")
+		log("kernel: steal-time: disabled (", stolen_time.ABSENCE_TEXTS[stolen_time_absence], ")")
 		return
 	}
-	log("kernel: steal time: on: ", u64(intrinsics.atomic_load(&stolen_time_processors)), " of ", u64(processor_count), " processors registered their record; the kernel does not charge the time that the host took from a processor")
+	log("kernel: steal-time: enabled (", u64(intrinsics.atomic_load(&stolen_time_processors)), "/", u64(processor_count), " CPUs)")
 }

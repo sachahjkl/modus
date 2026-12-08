@@ -79,10 +79,10 @@ Absence :: enum u8 {
 @(rodata)
 ABSENCE_TEXTS := [Absence]string {
 	.None                 = "",
-	.No_Hypervisor        = "CPUID names no hypervisor: a real machine, where nothing is stolen",
-	.No_Kvm_Leaves        = "the hypervisor has no KVM leaves",
-	.No_Kvm_Features_Leaf = "the highest leaf of KVM is below the leaf of its features",
-	.No_Steal_Feature     = "KVM does not offer the steal time",
+	.No_Hypervisor        = "no hypervisor",
+	.No_Kvm_Leaves        = "no KVM CPUID leaves",
+	.No_Kvm_Features_Leaf = "missing KVM features leaf",
+	.No_Steal_Feature     = "KVM steal-time feature absent",
 }
 
 // What the kernel read of CPUID: the hypervisor bit, whether a base of the
