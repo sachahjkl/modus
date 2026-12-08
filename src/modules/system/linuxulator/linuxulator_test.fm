@@ -1,0 +1,367 @@
+#+build !freestanding
+#+build !modus
+#module linuxulator
+
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/linux_elf"
+sm :: #import "modus:contract/software_machine"
+
+@(private = "file")
+Test_Capture :: struct {
+	stdout:     [1024]u8,
+	stdout_len: int,
+	stderr:     [1024]u8,
+	stderr_len: int,
+}
+
+@(private = "file")
+capture_stdout :: proc "contextless" (user_data: rawptr, data: []u8) -> int {
+	c := (^Test_Capture)(user_data)
+	room := len(c.stdout) - c.stdout_len
+	n := len(data)
+	if n > room {
+		n = room
+	}
+	for i in 0 ..< n {
+		c.stdout[c.stdout_len + i] = data[i]
+	}
+	c.stdout_len += n
+	return n
+}
+
+@(private = "file")
+capture_stderr :: proc "contextless" (user_data: rawptr, data: []u8) -> int {
+	c := (^Test_Capture)(user_data)
+	room := len(c.stderr) - c.stderr_len
+	n := len(data)
+	if n > room {
+		n = room
+	}
+	for i in 0 ..< n {
+		c.stderr[c.stderr_len + i] = data[i]
+	}
+	c.stderr_len += n
+	return n
+}
+
+@(private = "file")
+Flat_Guest_Mem :: struct {
+	base: u64,
+	buf:  []u8,
+}
+
+@(private = "file")
+flat_guest_read :: proc "contextless" (user_data: rawptr, vaddr: u64, dst: []u8) -> bool {
+	m := (^Flat_Guest_Mem)(user_data)
+	if vaddr < m.base {
+		return false
+	}
+	off := vaddr - m.base
+	if off + u64(len(dst)) > u64(len(m.buf)) {
+		return false
+	}
+	for i in 0 ..< len(dst) {
+		dst[i] = m.buf[int(off) + i]
+	}
+	return true
+}
+
+@(private = "file")
+flat_guest_write :: proc "contextless" (user_data: rawptr, vaddr: u64, src: []u8) -> bool {
+	m := (^Flat_Guest_Mem)(user_data)
+	if vaddr < m.base {
+		return false
+	}
+	off := vaddr - m.base
+	if off + u64(len(src)) > u64(len(m.buf)) {
+		return false
+	}
+	for i in 0 ..< len(src) {
+		m.buf[int(off) + i] = src[i]
+	}
+	return true
+}
+
+@(private = "file")
+write_cstr :: proc(buf: []u8, offset: int, text: string) {
+	for i in 0 ..< len(text) {
+		buf[offset + i] = text[i]
+	}
+	buf[offset + len(text)] = 0
+}
+
+@(test)
+test_syscalls_refusals_and_semantics :: proc(t: ^testing.T) {
+	mem_buf: [8192]u8
+	guest_base := u64(0x10000)
+	flat := Flat_Guest_Mem{base = guest_base, buf = mem_buf[:]}
+	cap: Test_Capture
+	mem_fs: Memory_Workspace_Fs
+	memory_workspace_fs_init(&mem_fs)
+
+	rt: Linuxulator_Runtime
+	linuxulator_runtime_init(&rt)
+	rt.guest_mem = Guest_Memory_Ops{
+		user_data   = &flat,
+		read_bytes  = flat_guest_read,
+		write_bytes = flat_guest_write,
+	}
+	rt.io = Console_Io_Ops{
+		user_data    = &cap,
+		write_stdout = capture_stdout,
+		write_stderr = capture_stderr,
+	}
+	rt.fs = memory_workspace_fs_ops(&mem_fs)
+
+	// Refusals first: unknown syscall, closed FD, wrong stream direction, seek on stdout.
+	testing.expect_value(t, linuxulator_syscall(&rt, 9999, 0, 0, 0, 0, 0, 0), i64(linux_elf.Linux_Errno.ENOSYS))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Close), 42, 0, 0, 0, 0, 0), i64(linux_elf.Linux_Errno.EBADF))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Write), 0, guest_base, 4, 0, 0, 0), i64(linux_elf.Linux_Errno.EBADF))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), 1, guest_base, 4, 0, 0, 0), i64(linux_elf.Linux_Errno.EBADF))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Lseek), 1, 0, 0, 0, 0, 0), i64(linux_elf.Linux_Errno.ESPIPE))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Ioctl), 1, 0x5401, 0, 0, 0, 0), i64(linux_elf.Linux_Errno.ENOTTY))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Pipe2), guest_base, 0xDEAD, 0, 0, 0, 0), i64(linux_elf.Linux_Errno.EINVAL))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Mmap), 0, 4096, linux_elf.PROT_READ, linux_elf.MAP_PRIVATE, 0, 0), i64(linux_elf.Linux_Errno.ENOSYS))
+
+	// pipe2 + dup + write + read + close.
+	pipe_ret := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Pipe2), guest_base + 0x100, linux_elf.O_CLOEXEC, 0, 0, 0, 0)
+	testing.expect_value(t, pipe_ret, i64(0))
+	r_fd := i64(byte_order.read_u32_little_endian(mem_buf[:], 0x100))
+	w_fd := i64(byte_order.read_u32_little_endian(mem_buf[:], 0x104))
+	testing.expect(t, r_fd >= 3 && w_fd >= 3 && r_fd != w_fd, "pipe fds must be distinct >= 3")
+
+	// Writing to read end or reading from write end must fail with EBADF.
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Write), u64(r_fd), guest_base, 1, 0, 0, 0), i64(linux_elf.Linux_Errno.EBADF))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(w_fd), guest_base, 1, 0, 0, 0), i64(linux_elf.Linux_Errno.EBADF))
+
+	write_cstr(mem_buf[:], 0x200, "pipe-msg")
+	dup_w := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Dup), u64(w_fd), 0, 0, 0, 0, 0)
+	testing.expect(t, dup_w >= 3, "dup must succeed")
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Write), u64(dup_w), guest_base + 0x200, 8, 0, 0, 0), i64(8))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(r_fd), guest_base + 0x220, 16, 0, 0, 0), i64(8))
+	testing.expect(t, string(mem_buf[0x220:0x228]) == "pipe-msg", "pipe read content mismatch")
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Close), u64(r_fd), 0, 0, 0, 0, 0), i64(0))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Close), u64(w_fd), 0, 0, 0, 0, 0), i64(0))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Close), u64(dup_w), 0, 0, 0, 0, 0), i64(0))
+
+	// mkdirat + chdir + getcwd + openat + writev + lseek + fstat + read + unlinkat.
+	write_cstr(mem_buf[:], 0x300, "work")
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Mkdirat), u64(linux_elf.AT_FDCWD), guest_base + 0x300, 0o755, 0, 0, 0), i64(0))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Chdir), guest_base + 0x300, 0, 0, 0, 0, 0), i64(0))
+	cwd_len := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Getcwd), guest_base + 0x340, 64, 0, 0, 0, 0)
+	testing.expect_value(t, cwd_len, i64(6))
+	testing.expect(t, string(mem_buf[0x340:0x345]) == "/work", "getcwd mismatch")
+
+	write_cstr(mem_buf[:], 0x380, "note.txt")
+	fd := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Openat), u64(linux_elf.AT_FDCWD), guest_base + 0x380, linux_elf.O_RDWR | linux_elf.O_CREAT | linux_elf.O_TRUNC, 0o644, 0, 0)
+	testing.expect(t, fd >= 3, "openat create must succeed")
+
+	write_cstr(mem_buf[:], 0x400, "abc")
+	write_cstr(mem_buf[:], 0x410, "1234")
+	byte_order.write_u64_little_endian(mem_buf[:], 0x420, guest_base + 0x400)
+	byte_order.write_u64_little_endian(mem_buf[:], 0x428, 3)
+	byte_order.write_u64_little_endian(mem_buf[:], 0x430, guest_base + 0x410)
+	byte_order.write_u64_little_endian(mem_buf[:], 0x438, 4)
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Writev), u64(fd), guest_base + 0x420, 2, 0, 0, 0), i64(7))
+
+	// fstat must report exact size 7.
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Fstat), u64(fd), guest_base + 0x500, 0, 0, 0, 0), i64(0))
+	st_size := i64(byte_order.read_u64_little_endian(mem_buf[:], 0x500 + 48))
+	testing.expect_value(t, st_size, i64(7))
+
+	// lseek to 2, read 5 bytes ("c1234").
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Lseek), u64(fd), 2, u64(linux_elf.Seek_Whence.Set), 0, 0, 0), i64(2))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x600, 16, 0, 0, 0), i64(5))
+	testing.expect(t, string(mem_buf[0x600:0x605]) == "c1234", "lseek+read content mismatch")
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Close), u64(fd), 0, 0, 0, 0, 0), i64(0))
+
+	// unlinkat removes file.
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Unlinkat), u64(linux_elf.AT_FDCWD), guest_base + 0x380, 0, 0, 0, 0), i64(0))
+
+	// brk, mmap, mprotect, munmap, arch_prctl, set_tid_address, clock_gettime, getrandom, getpid.
+	cur_brk := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Brk), 0, 0, 0, 0, 0, 0)
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Brk), u64(cur_brk) + 4096, 0, 0, 0, 0, 0), cur_brk + 4096)
+
+	mapped := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Mmap), 0, 4096, linux_elf.PROT_READ | linux_elf.PROT_WRITE, linux_elf.MAP_PRIVATE | linux_elf.MAP_ANONYMOUS, max(u64), 0)
+	testing.expect(t, mapped >= i64(DEFAULT_MMAP_BASE), "mmap must return mapped address")
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Mprotect), u64(mapped), 4096, linux_elf.PROT_READ, 0, 0, 0), i64(0))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Munmap), u64(mapped), 4096, 0, 0, 0, 0), i64(0))
+
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Arch_Prctl), u64(linux_elf.Arch_Prctl_Code.Set_Fs), 0x1234_5000, 0, 0, 0, 0), i64(0))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Arch_Prctl), u64(linux_elf.Arch_Prctl_Code.Get_Fs), guest_base + 0x700, 0, 0, 0, 0), i64(0))
+	testing.expect_value(t, byte_order.read_u64_little_endian(mem_buf[:], 0x700), u64(0x1234_5000))
+
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Set_Tid_Address), guest_base + 0x710, 0, 0, 0, 0, 0), i64(1))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Getpid), 0, 0, 0, 0, 0, 0), i64(1))
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Clock_Gettime), u64(linux_elf.Clock_Id.Realtime), guest_base + 0x720, 0, 0, 0, 0), i64(0))
+	testing.expect(t, byte_order.read_u64_little_endian(mem_buf[:], 0x720) > 0, "clock_gettime tv_sec must be non-zero")
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Getrandom), guest_base + 0x740, 16, 0, 0, 0, 0), i64(16))
+}
+
+@(private = "file")
+build_e2e_static_elf64 :: proc(elf: []u8) {
+	for &b in elf {
+		b = 0
+	}
+	// ELF64 Header: ET_EXEC, EM_X86_64, entry = 0x401000, phoff = 64, phnum = 2.
+	elf[0] = 0x7F
+	elf[1] = 'E'
+	elf[2] = 'L'
+	elf[3] = 'F'
+	elf[4] = linux_elf.ELF_CLASS_64
+	elf[5] = linux_elf.ELF_DATA_2LSB
+	elf[6] = linux_elf.ELF_VERSION_CURRENT
+	byte_order.write_u16_little_endian(elf, 16, u16(linux_elf.Elf64_Type.Exec))
+	byte_order.write_u16_little_endian(elf, 18, linux_elf.ELF_MACHINE_X86_64)
+	byte_order.write_u32_little_endian(elf, 20, 1)
+	byte_order.write_u64_little_endian(elf, 24, 0x401000)
+	byte_order.write_u64_little_endian(elf, 32, 64)
+	byte_order.write_u16_little_endian(elf, 52, linux_elf.ELF_HEADER_SIZE)
+	byte_order.write_u16_little_endian(elf, 54, linux_elf.ELF64_PHDR_SIZE)
+	byte_order.write_u16_little_endian(elf, 56, 2)
+
+	// PHDR 0: PT_LOAD RX covering [0x400000, 0x401200) from file [0x0000, 0x1200).
+	ph0 := 64
+	byte_order.write_u32_little_endian(elf, ph0 + 0, linux_elf.PT_LOAD)
+	byte_order.write_u32_little_endian(elf, ph0 + 4, linux_elf.ELF_PF_R | linux_elf.ELF_PF_X)
+	byte_order.write_u64_little_endian(elf, ph0 + 8, 0x0000)
+	byte_order.write_u64_little_endian(elf, ph0 + 16, 0x400000)
+	byte_order.write_u64_little_endian(elf, ph0 + 24, 0x400000)
+	byte_order.write_u64_little_endian(elf, ph0 + 32, 0x1200)
+	byte_order.write_u64_little_endian(elf, ph0 + 40, 0x1200)
+	byte_order.write_u64_little_endian(elf, ph0 + 48, 0x1000)
+
+	// PHDR 1: PT_LOAD RW covering [0x402000, 0x402400) from file [0x2000, 0x2060) + zeroed BSS [0x402060, 0x402400).
+	ph1 := 64 + linux_elf.ELF64_PHDR_SIZE
+	byte_order.write_u32_little_endian(elf, ph1 + 0, linux_elf.PT_LOAD)
+	byte_order.write_u32_little_endian(elf, ph1 + 4, linux_elf.ELF_PF_R | linux_elf.ELF_PF_W)
+	byte_order.write_u64_little_endian(elf, ph1 + 8, 0x2000)
+	byte_order.write_u64_little_endian(elf, ph1 + 16, 0x402000)
+	byte_order.write_u64_little_endian(elf, ph1 + 24, 0x402000)
+	byte_order.write_u64_little_endian(elf, ph1 + 32, 0x0060)
+	byte_order.write_u64_little_endian(elf, ph1 + 40, 0x0400)
+	byte_order.write_u64_little_endian(elf, ph1 + 48, 0x1000)
+
+	// Data section at file offset 0x2000 -> vaddr 0x402000:
+	//   0x402000: "hello.txt\0"
+	//   0x402010: "modus linuxulator ok\n" (21 bytes)
+	//   0x402030: "Linuxulator: " (13 bytes)
+	//   0x402100: utsname buffer (325 bytes, zeroed BSS)
+	write_cstr(elf, 0x2000, "hello.txt")
+	write_cstr(elf, 0x2010, "modus linuxulator ok\n")
+	write_cstr(elf, 0x2030, "Linuxulator: ")
+
+	// Real x86-64 machine code at file offset 0x1000 -> vaddr 0x401000:
+	code := [?]u8{
+		// 1. uname(0x402100)
+		0xB8, 0x3F, 0x00, 0x00, 0x00, // mov eax, 63 (SYS_uname)
+		0xBF, 0x00, 0x21, 0x40, 0x00, // mov edi, 0x402100
+		0x0F, 0x05,                   // syscall
+
+		// 2. openat(AT_FDCWD=-100, 0x402000 "hello.txt", O_WRONLY|O_CREAT|O_TRUNC=0x241, 0644=0x1A4)
+		0xB8, 0x01, 0x01, 0x00, 0x00,       // mov eax, 257 (SYS_openat)
+		0x48, 0xC7, 0xC7, 0x9C, 0xFF, 0xFF, 0xFF, // mov rdi, -100
+		0xBE, 0x00, 0x20, 0x40, 0x00,       // mov esi, 0x402000
+		0xBA, 0x41, 0x02, 0x00, 0x00,       // mov edx, 0x241
+		0x41, 0xBA, 0xA4, 0x01, 0x00, 0x00, // mov r10d, 0x1A4
+		0x0F, 0x05,                         // syscall
+		0x49, 0x89, 0xC4,                   // mov r12, rax (save fd)
+
+		// 3. write(fd=r12, 0x402010 "modus linuxulator ok\n", 21)
+		0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1 (SYS_write)
+		0x4C, 0x89, 0xE7,             // mov rdi, r12
+		0xBE, 0x10, 0x20, 0x40, 0x00, // mov esi, 0x402010
+		0xBA, 0x15, 0x00, 0x00, 0x00, // mov edx, 21
+		0x0F, 0x05,                   // syscall
+
+		// 4. close(fd=r12)
+		0xB8, 0x03, 0x00, 0x00, 0x00, // mov eax, 3 (SYS_close)
+		0x4C, 0x89, 0xE7,             // mov rdi, r12
+		0x0F, 0x05,                   // syscall
+
+		// 5. write(1, 0x402030 "Linuxulator: ", 13)
+		0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1 (SYS_write)
+		0xBF, 0x01, 0x00, 0x00, 0x00, // mov edi, 1 (stdout)
+		0xBE, 0x30, 0x20, 0x40, 0x00, // mov esi, 0x402030
+		0xBA, 0x0D, 0x00, 0x00, 0x00, // mov edx, 13
+		0x0F, 0x05,                   // syscall
+
+		// 6. write(1, 0x402100 utsname.sysname ("Linux"), 5)
+		0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1 (SYS_write)
+		0xBF, 0x01, 0x00, 0x00, 0x00, // mov edi, 1 (stdout)
+		0xBE, 0x00, 0x21, 0x40, 0x00, // mov esi, 0x402100
+		0xBA, 0x05, 0x00, 0x00, 0x00, // mov edx, 5
+		0x0F, 0x05,                   // syscall
+
+		// 7. exit_group(42)
+		0xB8, 0xE7, 0x00, 0x00, 0x00, // mov eax, 231 (SYS_exit_group)
+		0xBF, 0x2A, 0x00, 0x00, 0x00, // mov edi, 42
+		0x0F, 0x05,                   // syscall
+	}
+	for i in 0 ..< len(code) {
+		elf[0x1000 + i] = code[i]
+	}
+}
+
+@(test)
+test_e2e_x86_64_linux_elf_execution :: proc(t: ^testing.T) {
+	// Allocate a 256 KiB physical RAM backing slice for the software MMU.
+	ram_bytes :: 256 * 1024
+	ram := ([^]u8)(_rt.heap_alloc(ram_bytes))[:ram_bytes]
+	defer _rt.heap_free(raw_data(ram))
+	for &b in ram {
+		b = 0
+	}
+
+	elf_image: [12288]u8
+	build_e2e_static_elf64(elf_image[:])
+
+	space: Linuxulator_Address_Space
+	testing.expect(t, address_space_init(&space, ram), "address_space_init must succeed")
+
+	cap: Test_Capture
+	mem_fs: Memory_Workspace_Fs
+	memory_workspace_fs_init(&mem_fs)
+
+	rt: Linuxulator_Runtime
+	linuxulator_runtime_init(&rt)
+	rt.io = Console_Io_Ops{
+		user_data    = &cap,
+		write_stdout = capture_stdout,
+		write_stderr = capture_stderr,
+	}
+	rt.fs = memory_workspace_fs_ops(&mem_fs)
+
+	argv := [?]string{"/bin/e2e_probe"}
+	envp := [?]string{"HOME=/"}
+	res := linuxulator_execute_elf(&space, &rt, elf_image[:], argv[:], envp[:], 100_000)
+
+	testing.expect_value(t, res.elf_error, linux_elf.Elf64_Error.None)
+	testing.expect(t, res.exited, "ELF binary must exit cleanly via exit_group")
+	testing.expect_value(t, res.exit_code, i64(42))
+	testing.expect_value(t, res.syscalls, u64(7))
+	testing.expect(t, (res.initial_rsp & 0xF) == 0, "initial RSP must be 16-byte aligned")
+
+	// Verify exact stdout bytes produced by the x86-64 binary.
+	got_stdout := string(cap.stdout[:cap.stdout_len])
+	testing.expectf(t, got_stdout == "Linuxulator: Linux", "unexpected stdout: %q", got_stdout)
+
+	// Verify exact workspace file created and written by the x86-64 binary.
+	st := rt.fs.stat_path(rt.fs.user_data, "hello.txt")
+	testing.expect_value(t, st.kind, Workspace_Entry_Kind.File)
+	testing.expect_value(t, st.size, u64(21))
+	file_buf: [64]u8
+	read_n, read_err := rt.fs.read_file(rt.fs.user_data, "hello.txt", 0, file_buf[:])
+	testing.expect_value(t, read_err, linux_elf.Linux_Errno(0))
+	testing.expect_value(t, read_n, 21)
+	testing.expectf(t, string(file_buf[:read_n]) == "modus linuxulator ok\n", "unexpected file content: %q", string(file_buf[:read_n]))
+}
+
+run_linuxulator_test :: proc() -> int {
+	state: testing.T
+	test_syscalls_refusals_and_semantics(&state)
+	test_e2e_x86_64_linux_elf_execution(&state)
+	return state.failed
+}

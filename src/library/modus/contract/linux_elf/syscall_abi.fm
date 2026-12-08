@@ -1,0 +1,217 @@
+// Typed Linux x86-64 syscall ABI contract (src/md/features/linuxulator.md).
+//
+// Defines closed explicit-value enums for supported x86-64 Linux syscall
+// numbers, negative errno values, and exact binary ABI structures (`utsname`,
+// `stat`, `iovec`, `timespec`). Freestanding and zero-heap.
+#module linux_elf
+
+#import "modus:contract/enum_word"
+
+// Supported Linux x86-64 syscall numbers (ABI format property).
+Linux_Syscall :: enum u64 {
+	Read            = 0,
+	Write           = 1,
+	Close           = 3,
+	Fstat           = 5,
+	Lseek           = 8,
+	Mmap            = 9,
+	Mprotect        = 10,
+	Munmap          = 11,
+	Brk             = 12,
+	Ioctl           = 16,
+	Writev          = 20,
+	Pipe            = 22,
+	Dup             = 32,
+	Dup2            = 33,
+	Getpid          = 39,
+	Exit            = 60,
+	Uname           = 63,
+	Getcwd          = 79,
+	Chdir           = 80,
+	Arch_Prctl      = 158,
+	Set_Tid_Address = 218,
+	Clock_Gettime   = 228,
+	Exit_Group      = 231,
+	Openat          = 257,
+	Mkdirat         = 258,
+	Unlinkat        = 263,
+	Pipe2           = 293,
+	Getrandom       = 318,
+}
+
+// Negative Linux x86-64 errno return values (ABI format property).
+Linux_Errno :: enum i64 {
+	ENOENT       = -2,
+	EBADF        = -9,
+	EAGAIN       = -11,
+	ENOMEM       = -12,
+	EACCES       = -13,
+	EFAULT       = -14,
+	EEXIST       = -17,
+	ENOTDIR      = -20,
+	EISDIR       = -21,
+	EINVAL       = -22,
+	EMFILE       = -24,
+	ENOTTY       = -25,
+	ENOSPC       = -28,
+	ESPIPE       = -29,
+	EPIPE        = -32,
+	ERANGE       = -34,
+	ENAMETOOLONG = -36,
+	ENOSYS       = -38,
+	ENOTEMPTY    = -39,
+}
+
+// `lseek` whence modes (ABI format property).
+Seek_Whence :: enum u64 {
+	Set = 0,
+	Cur = 1,
+	End = 2,
+}
+
+// `arch_prctl` operation codes (ABI format property).
+Arch_Prctl_Code :: enum u64 {
+	Set_Gs = 0x1001,
+	Set_Fs = 0x1002,
+	Get_Fs = 0x1003,
+	Get_Gs = 0x1004,
+}
+
+// `clock_gettime` clock identifiers (ABI format property).
+Clock_Id :: enum u64 {
+	Realtime         = 0,
+	Monotonic        = 1,
+	Realtime_Coarse  = 5,
+	Monotonic_Coarse = 6,
+	Boottime         = 7,
+}
+
+// Directory file descriptor sentinel for `*at` syscalls (ABI format property).
+AT_FDCWD :: i64(-100)
+AT_REMOVEDIR :: u64(0x200)
+
+// `openat` flag bits (Linux x86-64 ABI format property).
+O_ACCMODE :: u64(0o3)
+O_RDONLY :: u64(0o0)
+O_WRONLY :: u64(0o1)
+O_RDWR :: u64(0o2)
+O_CREAT :: u64(0o100)
+O_EXCL :: u64(0o200)
+O_TRUNC :: u64(0o1000)
+O_APPEND :: u64(0o2000)
+O_NONBLOCK :: u64(0o4000)
+O_DIRECTORY :: u64(0o200000)
+O_CLOEXEC :: u64(0o2000000)
+
+// `mmap` / `mprotect` protection bits (Linux x86-64 ABI format property).
+PROT_NONE :: u64(0x0)
+PROT_READ :: u64(0x1)
+PROT_WRITE :: u64(0x2)
+PROT_EXEC :: u64(0x4)
+
+// `mmap` mapping flag bits (Linux x86-64 ABI format property).
+MAP_SHARED :: u64(0x01)
+MAP_PRIVATE :: u64(0x02)
+MAP_FIXED :: u64(0x10)
+MAP_ANONYMOUS :: u64(0x20)
+
+// POSIX `st_mode` file type bits (ABI format property).
+S_IFMT :: u32(0o170000)
+S_IFIFO :: u32(0o010000)
+S_IFCHR :: u32(0o020000)
+S_IFDIR :: u32(0o040000)
+S_IFREG :: u32(0o100000)
+
+// Length of each fixed NUL-terminated field in `struct utsname` (ABI format property).
+UTSNAME_FIELD_BYTES :: 65
+
+// Linux x86-64 `struct utsname` (5 * 65 = 325 bytes).
+Linux_Utsname :: struct #packed {
+	sysname:  [UTSNAME_FIELD_BYTES]u8,
+	nodename: [UTSNAME_FIELD_BYTES]u8,
+	release:  [UTSNAME_FIELD_BYTES]u8,
+	version:  [UTSNAME_FIELD_BYTES]u8,
+	machine:  [UTSNAME_FIELD_BYTES]u8,
+}
+#assert(size_of(Linux_Utsname) == 325)
+
+// Exact Linux x86-64 `struct stat` (144 bytes).
+Linux_Stat :: struct {
+	st_dev:        u64,
+	st_ino:        u64,
+	st_nlink:      u64,
+	st_mode:       u32,
+	st_uid:        u32,
+	st_gid:        u32,
+	_pad0:         u32,
+	st_rdev:       u64,
+	st_size:       i64,
+	st_blksize:    i64,
+	st_blocks:     i64,
+	st_atime:      i64,
+	st_atime_nsec: i64,
+	st_mtime:      i64,
+	st_mtime_nsec: i64,
+	st_ctime:      i64,
+	st_ctime_nsec: i64,
+	_unused:       [3]i64,
+}
+#assert(size_of(Linux_Stat) == 144)
+
+// Linux x86-64 `struct iovec` (16 bytes).
+Linux_Iovec :: struct {
+	iov_base: u64,
+	iov_len:  u64,
+}
+#assert(size_of(Linux_Iovec) == 16)
+
+// Linux x86-64 `struct timespec` (16 bytes).
+Linux_Timespec :: struct {
+	tv_sec:  i64,
+	tv_nsec: i64,
+}
+#assert(size_of(Linux_Timespec) == 16)
+
+// linux_syscall_of_word converts a raw syscall number from `%rax` into a
+// closed `Linux_Syscall` member and refuses any unsupported value.
+linux_syscall_of_word :: proc "contextless" (word: u64) -> (call: Linux_Syscall, ok: bool) {
+	return enum_word.member_of_word(Linux_Syscall, word)
+}
+
+// seek_whence_of_word converts a raw `lseek` whence argument into `Seek_Whence`.
+seek_whence_of_word :: proc "contextless" (word: u64) -> (whence: Seek_Whence, ok: bool) {
+	return enum_word.member_of_word(Seek_Whence, word)
+}
+
+// arch_prctl_code_of_word converts a raw `arch_prctl` code into `Arch_Prctl_Code`.
+arch_prctl_code_of_word :: proc "contextless" (word: u64) -> (code: Arch_Prctl_Code, ok: bool) {
+	return enum_word.member_of_word(Arch_Prctl_Code, word)
+}
+
+// clock_id_of_word converts a raw `clock_gettime` identifier into `Clock_Id`.
+clock_id_of_word :: proc "contextless" (word: u64) -> (clock_id: Clock_Id, ok: bool) {
+	return enum_word.member_of_word(Clock_Id, word)
+}
+
+@(private = "file")
+copy_utsname_field :: proc "contextless" (dst: ^[UTSNAME_FIELD_BYTES]u8, text: string) {
+	limit := len(text)
+	if limit >= UTSNAME_FIELD_BYTES {
+		limit = UTSNAME_FIELD_BYTES - 1
+	}
+	for i in 0 ..< limit {
+		dst[i] = text[i]
+	}
+	dst[limit] = 0
+}
+
+// linux_utsname_default returns the canonical Modus Linuxulator `utsname` record.
+linux_utsname_default :: proc "contextless" () -> Linux_Utsname {
+	u: Linux_Utsname
+	copy_utsname_field(&u.sysname, "Linux")
+	copy_utsname_field(&u.nodename, "modus")
+	copy_utsname_field(&u.release, "6.18.0-modus")
+	copy_utsname_field(&u.version, "#1 Modus Linuxulator")
+	copy_utsname_field(&u.machine, "x86_64")
+	return u
+}

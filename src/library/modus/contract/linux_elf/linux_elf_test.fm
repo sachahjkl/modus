@@ -1,0 +1,400 @@
+#+build !freestanding
+#+build !modus
+#module linux_elf
+
+#import "std:testing"
+#import "modus:contract/byte_order"
+
+@(private = "file")
+write_elf64_header :: proc(
+	buf: []u8,
+	e_type: u16,
+	e_machine: u16,
+	e_entry: u64,
+	e_phoff: u64,
+	e_phnum: u16,
+) {
+	for &b in buf[:ELF_HEADER_SIZE] {
+		b = 0
+	}
+	buf[0] = 0x7F
+	buf[1] = 'E'
+	buf[2] = 'L'
+	buf[3] = 'F'
+	buf[4] = ELF_CLASS_64
+	buf[5] = ELF_DATA_2LSB
+	buf[6] = ELF_VERSION_CURRENT
+	byte_order.write_u16_little_endian(buf, 16, e_type)
+	byte_order.write_u16_little_endian(buf, 18, e_machine)
+	byte_order.write_u32_little_endian(buf, 20, 1)
+	byte_order.write_u64_little_endian(buf, 24, e_entry)
+	byte_order.write_u64_little_endian(buf, 32, e_phoff)
+	byte_order.write_u16_little_endian(buf, 52, ELF_HEADER_SIZE)
+	byte_order.write_u16_little_endian(buf, 54, ELF64_PHDR_SIZE)
+	byte_order.write_u16_little_endian(buf, 56, e_phnum)
+}
+
+@(private = "file")
+write_elf64_phdr :: proc(
+	buf: []u8,
+	ph_offset: int,
+	p_type: u32,
+	p_flags: u32,
+	p_offset: u64,
+	p_vaddr: u64,
+	p_filesz: u64,
+	p_memsz: u64,
+	p_align: u64,
+) {
+	byte_order.write_u32_little_endian(buf, ph_offset + 0, p_type)
+	byte_order.write_u32_little_endian(buf, ph_offset + 4, p_flags)
+	byte_order.write_u64_little_endian(buf, ph_offset + 8, p_offset)
+	byte_order.write_u64_little_endian(buf, ph_offset + 16, p_vaddr)
+	byte_order.write_u64_little_endian(buf, ph_offset + 24, p_vaddr)
+	byte_order.write_u64_little_endian(buf, ph_offset + 32, p_filesz)
+	byte_order.write_u64_little_endian(buf, ph_offset + 40, p_memsz)
+	byte_order.write_u64_little_endian(buf, ph_offset + 48, p_align)
+}
+
+@(private = "file")
+Flat_Target :: struct {
+	base: u64,
+	mem:  []u8,
+}
+
+@(private = "file")
+flat_write_bytes :: proc "contextless" (user_data: rawptr, vaddr: u64, data: []u8) -> bool {
+	target := (^Flat_Target)(user_data)
+	if vaddr < target.base {
+		return false
+	}
+	off := vaddr - target.base
+	if off + u64(len(data)) > u64(len(target.mem)) {
+		return false
+	}
+	for i in 0 ..< len(data) {
+		target.mem[int(off) + i] = data[i]
+	}
+	return true
+}
+
+@(test)
+test_syscall_abi_layouts_and_borders :: proc(t: ^testing.T) {
+	testing.expect_value(t, size_of(Linux_Stat), 144)
+	testing.expect_value(t, size_of(Linux_Utsname), 325)
+	testing.expect_value(t, size_of(Linux_Iovec), 16)
+	testing.expect_value(t, size_of(Linux_Timespec), 16)
+
+	uts := linux_utsname_default()
+	testing.expect(t, string(uts.sysname[:5]) == "Linux", "utsname sysname mismatch")
+	testing.expect(t, uts.sysname[5] == 0, "utsname sysname must be NUL-terminated")
+	testing.expect(t, string(uts.nodename[:5]) == "modus", "utsname nodename mismatch")
+	testing.expect(t, string(uts.release[:12]) == "6.18.0-modus", "utsname release mismatch")
+	testing.expect(t, string(uts.version[:20]) == "#1 Modus Linuxulator", "utsname version mismatch")
+	testing.expect(t, string(uts.machine[:6]) == "x86_64", "utsname machine mismatch")
+
+	call, ok := linux_syscall_of_word(231)
+	testing.expect(t, ok && call == .Exit_Group, "expected Exit_Group for 231")
+
+	_, ok = linux_syscall_of_word(9999)
+	testing.expect(t, !ok, "unknown syscall number must be refused")
+
+	whence, w_ok := seek_whence_of_word(2)
+	testing.expect(t, w_ok && whence == .End, "expected Seek_Whence.End")
+	_, w_ok = seek_whence_of_word(99)
+	testing.expect(t, !w_ok, "unknown whence must be refused")
+
+	code, c_ok := arch_prctl_code_of_word(0x1002)
+	testing.expect(t, c_ok && code == .Set_Fs, "expected Arch_Prctl_Code.Set_Fs")
+	_, c_ok = arch_prctl_code_of_word(0x9999)
+	testing.expect(t, !c_ok, "unknown arch_prctl code must be refused")
+
+	clk, clk_ok := clock_id_of_word(1)
+	testing.expect(t, clk_ok && clk == .Monotonic, "expected Clock_Id.Monotonic")
+	_, clk_ok = clock_id_of_word(42)
+	testing.expect(t, !clk_ok, "unknown clock id must be refused")
+}
+
+@(test)
+test_elf64_parse_refusals :: proc(t: ^testing.T) {
+	// Truncated header (0 bytes and 63 bytes).
+	empty: [0]u8
+	_, err := elf64_parse(empty[:])
+	testing.expect_value(t, err, Elf64_Error.Truncated_Header)
+
+	short_buf: [63]u8
+	_, err = elf64_parse(short_buf[:])
+	testing.expect_value(t, err, Elf64_Error.Truncated_Header)
+
+	// Valid baseline template to mutate one field at a time.
+	make_valid := proc(buf: []u8) {
+		for &b in buf {
+			b = 0
+		}
+		write_elf64_header(buf, u16(Elf64_Type.Exec), ELF_MACHINE_X86_64, 0x401000, 64, 1)
+		write_elf64_phdr(buf, 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x1000, 0x401000, 16, 16, 0x1000)
+	}
+
+	buf: [8192]u8
+
+	// Bad magic.
+	make_valid(buf[:])
+	buf[0] = 0x00
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Bad_Magic)
+
+	// Wrong class (32-bit ELF).
+	make_valid(buf[:])
+	buf[4] = 1
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Unsupported_Class)
+
+	// Wrong endianness (big endian).
+	make_valid(buf[:])
+	buf[5] = 2
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Unsupported_Endian)
+
+	// Wrong machine (AArch64 = 183).
+	make_valid(buf[:])
+	byte_order.write_u16_little_endian(buf[:], 18, 183)
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Unsupported_Machine)
+
+	// Unsupported type (ET_REL = 1).
+	make_valid(buf[:])
+	byte_order.write_u16_little_endian(buf[:], 16, 1)
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Unsupported_Type)
+
+	// p_filesz > p_memsz.
+	make_valid(buf[:])
+	write_elf64_phdr(buf[:], 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x1000, 0x401000, 64, 32, 0x1000)
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Segment_Filesz_Exceeds_Memsz)
+
+	// Misaligned vaddr vs offset modulo p_align.
+	make_valid(buf[:])
+	write_elf64_phdr(buf[:], 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x1000, 0x401080, 16, 16, 0x1000)
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Segment_Bad_Alignment)
+
+	// Overlapping 4 KiB page ranges across two PT_LOAD segments.
+	for &b in buf {
+		b = 0
+	}
+	write_elf64_header(buf[:], u16(Elf64_Type.Exec), ELF_MACHINE_X86_64, 0x401000, 64, 2)
+	write_elf64_phdr(buf[:], 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x1000, 0x401000, 16, 16, 0x1000)
+	write_elf64_phdr(buf[:], 64 + ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_W, 0x1800, 0x401800, 16, 16, 0x1000)
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Overlapping_Segments)
+
+	// Entry point inside non-executable segment.
+	make_valid(buf[:])
+	write_elf64_phdr(buf[:], 64, PT_LOAD, ELF_PF_R | ELF_PF_W, 0x1000, 0x401000, 16, 16, 0x1000)
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Entry_Not_In_Executable_Segment)
+
+	// Entry point outside all segments.
+	make_valid(buf[:])
+	byte_order.write_u64_little_endian(buf[:], 24, 0x500000)
+	_, err = elf64_parse(buf[:])
+	testing.expect_value(t, err, Elf64_Error.Entry_Not_In_Executable_Segment)
+}
+
+@(test)
+test_elf64_parse_and_load_exec_and_dyn :: proc(t: ^testing.T) {
+	elf: [12288]u8
+	// Layout:
+	//   phdr 0: PT_LOAD RX at offset 0x0000, vaddr 0x400000, filesz 0x1010, memsz 0x1010 (covers header + code at 0x1000)
+	//   phdr 1: PT_LOAD RW at offset 0x2000, vaddr 0x402000, filesz 4, memsz 64 (4 bytes data + 60 bytes BSS)
+	//   phdr 2: PT_INTERP at offset 0x0400 ("/lib64/ld-linux-x86-64.so.2\x00")
+	//   phdr 3: PT_TLS at offset 0x2000, vaddr 0x402000, filesz 4, memsz 16, align 8
+	write_elf64_header(elf[:], u16(Elf64_Type.Exec), ELF_MACHINE_X86_64, 0x401000, 64, 4)
+	write_elf64_phdr(elf[:], 64 + 0 * ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x0000, 0x400000, 0x1010, 0x1010, 0x1000)
+	write_elf64_phdr(elf[:], 64 + 1 * ELF64_PHDR_SIZE, PT_LOAD, ELF_PF_R | ELF_PF_W, 0x2000, 0x402000, 4, 64, 0x1000)
+	interp_str := "/lib64/ld-linux-x86-64.so.2"
+	for i in 0 ..< len(interp_str) {
+		elf[0x400 + i] = interp_str[i]
+	}
+	elf[0x400 + len(interp_str)] = 0
+	write_elf64_phdr(elf[:], 64 + 2 * ELF64_PHDR_SIZE, PT_INTERP, ELF_PF_R, 0x0400, 0x400400, u64(len(interp_str) + 1), u64(len(interp_str) + 1), 1)
+	write_elf64_phdr(elf[:], 64 + 3 * ELF64_PHDR_SIZE, PT_TLS, ELF_PF_R, 0x2000, 0x402000, 4, 16, 8)
+
+	// Code bytes at 0x1000 and initialized data bytes at 0x2000.
+	elf[0x1000] = 0x90
+	elf[0x1001] = 0xC3
+	elf[0x2000] = 0xDE
+	elf[0x2001] = 0xAD
+	elf[0x2002] = 0xBE
+	elf[0x2003] = 0xEF
+
+	img, err := elf64_parse(elf[:])
+	testing.expect_value(t, err, Elf64_Error.None)
+	testing.expect_value(t, img.elf_type, Elf64_Type.Exec)
+	testing.expect_value(t, img.segment_count, u32(2))
+	testing.expect(t, img.has_phdr_vaddr && img.phdr_vaddr == 0x400040, "AT_PHDR mismatch")
+	testing.expect(t, img.interp.present && string(img.interp.path[:img.interp.length]) == interp_str, "PT_INTERP mismatch")
+	testing.expect(t, img.tls.present && img.tls.mem_size == 16 && img.tls.align == 8, "PT_TLS mismatch")
+
+	// Pre-fill target memory with 0xCC to confirm BSS and page padding are zeroed.
+	target_ram: [16384]u8
+	for &b in target_ram {
+		b = 0xCC
+	}
+	target := Flat_Target{base = 0x400000, mem = target_ram[:]}
+	ops := Elf64_Memory_Ops{user_data = &target, write_bytes = flat_write_bytes}
+
+	// Non-zero load bias on ET_EXEC must be refused.
+	_, bias_err := elf64_load_into_memory(&img, elf[:], 0x10000, ops)
+	testing.expect_value(t, bias_err, Elf64_Error.Bad_Load_Bias)
+
+	loaded, load_err := elf64_load_into_memory(&img, elf[:], 0, ops)
+	testing.expect_value(t, load_err, Elf64_Error.None)
+	testing.expect_value(t, loaded.entry_vaddr, u64(0x401000))
+	testing.expect_value(t, loaded.phdr_vaddr, u64(0x400040))
+	testing.expect_value(t, loaded.brk_start, u64(0x403000))
+	testing.expect_value(t, target_ram[0x1000], u8(0x90))
+	testing.expect_value(t, target_ram[0x1001], u8(0xC3))
+	testing.expect_value(t, target_ram[0x2000], u8(0xDE))
+	testing.expect_value(t, target_ram[0x2003], u8(0xEF))
+	// BSS byte at 0x2004..0x203F must be zeroed.
+	for i in 0x2004 ..< 0x2040 {
+		testing.expect_value(t, target_ram[i], u8(0))
+	}
+
+	// Valid ET_DYN (PIE) with load bias 0x100000.
+	pie: [8192]u8
+	write_elf64_header(pie[:], u16(Elf64_Type.Dyn), ELF_MACHINE_X86_64, 0x1000, 64, 1)
+	write_elf64_phdr(pie[:], 64, PT_LOAD, ELF_PF_R | ELF_PF_X, 0x0000, 0x0000, 0x1004, 0x1004, 0x1000)
+	pie[0x1000] = 0xEB
+	pie[0x1001] = 0xFE
+
+	pie_img, pie_err := elf64_parse(pie[:])
+	testing.expect_value(t, pie_err, Elf64_Error.None)
+	testing.expect_value(t, pie_img.elf_type, Elf64_Type.Dyn)
+
+	pie_ram: [8192]u8
+	pie_target := Flat_Target{base = 0x100000, mem = pie_ram[:]}
+	pie_ops := Elf64_Memory_Ops{user_data = &pie_target, write_bytes = flat_write_bytes}
+
+	// Unaligned load bias must be refused.
+	_, unaligned_err := elf64_load_into_memory(&pie_img, pie[:], 0x100123, pie_ops)
+	testing.expect_value(t, unaligned_err, Elf64_Error.Bad_Load_Bias)
+
+	pie_loaded, pie_load_err := elf64_load_into_memory(&pie_img, pie[:], 0x100000, pie_ops)
+	testing.expect_value(t, pie_load_err, Elf64_Error.None)
+	testing.expect_value(t, pie_loaded.entry_vaddr, u64(0x101000))
+	testing.expect_value(t, pie_loaded.phdr_vaddr, u64(0x100040))
+	testing.expect_value(t, pie_ram[0x1000], u8(0xEB))
+}
+
+@(test)
+test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
+	stack_mem: [4096]u8
+	stack_base := u64(0x7FFF_0000)
+	target := Flat_Target{base = stack_base, mem = stack_mem[:]}
+	ops := Elf64_Memory_Ops{user_data = &target, write_bytes = flat_write_bytes}
+
+	argv := [?]string{"/bin/hello", "--flag"}
+	envp := [?]string{"HOME=/", "PATH=/bin"}
+	rand_bytes := [16]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+
+	rsp, err := sysv_stack_build(
+		Sysv_Stack_Input{
+			stack_bottom = stack_base,
+			stack_top    = stack_base + 4096,
+			argv         = argv[:],
+			envp         = envp[:],
+			phdr_vaddr   = 0x400040,
+			phentsize    = 56,
+			phnum        = 2,
+			entry_vaddr  = 0x401000,
+			random_bytes = rand_bytes,
+		},
+		ops,
+	)
+	testing.expect_value(t, err, Elf64_Error.None)
+	testing.expect(t, (rsp & 0xF) == 0, "initial RSP must be 16-byte aligned")
+
+	off := int(rsp - stack_base)
+	argc := byte_order.read_u64_little_endian(stack_mem[:], off)
+	testing.expect_value(t, argc, u64(2))
+	off += 8
+
+	argv0_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
+	off += 8
+	argv1_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
+	off += 8
+	argv_null := byte_order.read_u64_little_endian(stack_mem[:], off)
+	off += 8
+	testing.expect_value(t, argv_null, u64(0))
+
+	// Check argv string contents in stack memory.
+	a0_off := int(argv0_ptr - stack_base)
+	testing.expect(t, string(stack_mem[a0_off:a0_off + 10]) == "/bin/hello" && stack_mem[a0_off + 10] == 0, "argv[0] mismatch")
+	a1_off := int(argv1_ptr - stack_base)
+	testing.expect(t, string(stack_mem[a1_off:a1_off + 6]) == "--flag" && stack_mem[a1_off + 6] == 0, "argv[1] mismatch")
+
+	env0_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
+	off += 8
+	env1_ptr := byte_order.read_u64_little_endian(stack_mem[:], off)
+	off += 8
+	env_null := byte_order.read_u64_little_endian(stack_mem[:], off)
+	off += 8
+	testing.expect_value(t, env_null, u64(0))
+
+	e0_off := int(env0_ptr - stack_base)
+	testing.expect(t, string(stack_mem[e0_off:e0_off + 6]) == "HOME=/" && stack_mem[e0_off + 6] == 0, "envp[0] mismatch")
+	e1_off := int(env1_ptr - stack_base)
+	testing.expect(t, string(stack_mem[e1_off:e1_off + 9]) == "PATH=/bin" && stack_mem[e1_off + 9] == 0, "envp[1] mismatch")
+
+	// Verify auxv entries.
+	expected_auxv := [6][2]u64{
+		{u64(Auxv_Type.AT_PHDR), 0x400040},
+		{u64(Auxv_Type.AT_PHENT), 56},
+		{u64(Auxv_Type.AT_PHNUM), 2},
+		{u64(Auxv_Type.AT_PAGESZ), 4096},
+		{u64(Auxv_Type.AT_ENTRY), 0x401000},
+	}
+	for i in 0 ..< 5 {
+		k := byte_order.read_u64_little_endian(stack_mem[:], off)
+		v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
+		testing.expect_value(t, k, expected_auxv[i][0])
+		testing.expect_value(t, v, expected_auxv[i][1])
+		off += 16
+	}
+	at_rand_k := byte_order.read_u64_little_endian(stack_mem[:], off)
+	at_rand_v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
+	off += 16
+	testing.expect_value(t, at_rand_k, u64(Auxv_Type.AT_RANDOM))
+	r_off := int(at_rand_v - stack_base)
+	for i in 0 ..< 16 {
+		testing.expect_value(t, stack_mem[r_off + i], rand_bytes[i])
+	}
+	at_null_k := byte_order.read_u64_little_endian(stack_mem[:], off)
+	at_null_v := byte_order.read_u64_little_endian(stack_mem[:], off + 8)
+	testing.expect_value(t, at_null_k, u64(Auxv_Type.AT_NULL))
+	testing.expect_value(t, at_null_v, u64(0))
+
+	// Refusal: tiny stack must return Stack_Overflow.
+	_, ov_err := sysv_stack_build(
+		Sysv_Stack_Input{
+			stack_bottom = stack_base,
+			stack_top    = stack_base + 32,
+			argv         = argv[:],
+			envp         = envp[:],
+		},
+		ops,
+	)
+	testing.expect_value(t, ov_err, Elf64_Error.Stack_Overflow)
+}
+
+run_linux_elf_test :: proc() -> int {
+	state: testing.T
+	test_syscall_abi_layouts_and_borders(&state)
+	test_elf64_parse_refusals(&state)
+	test_elf64_parse_and_load_exec_and_dyn(&state)
+	test_sysv_stack_build_layout_and_alignment(&state)
+	return state.failed
+}

@@ -1,0 +1,657 @@
+// Strict freestanding x86-64 ELF64 parser, loader, and System V stack builder
+// (src/md/features/linuxulator.md).
+//
+// Follows "Parse, do not validate": `elf64_parse` checks every header, segment
+// bound, alignment rule, page-range overlap, and entry-point invariant once and
+// returns a validated `Elf64_Image`. Downstream `elf64_load_into_memory` and
+// `sysv_stack_build` operate on validated values with zero heap allocation.
+#module linux_elf
+
+#import "modus:contract/byte_order"
+
+// ELF64 binary format properties.
+ELF_HEADER_SIZE :: 64
+ELF64_PHDR_SIZE :: 56
+ELF_PAGE_SIZE :: u64(4096)
+ELF_PAGE_MASK :: ELF_PAGE_SIZE - 1
+ELF_CANONICAL_USER_MAX :: u64(0x0000_7FFF_FFFF_FFFF)
+
+// ELF identification bytes (format property).
+ELF_CLASS_64 :: u8(2)
+ELF_DATA_2LSB :: u8(1)
+ELF_VERSION_CURRENT :: u8(1)
+ELF_MACHINE_X86_64 :: u16(62)
+
+// Program header types (format property).
+PT_NULL :: u32(0)
+PT_LOAD :: u32(1)
+PT_DYNAMIC :: u32(2)
+PT_INTERP :: u32(3)
+PT_NOTE :: u32(4)
+PT_PHDR :: u32(6)
+PT_TLS :: u32(7)
+
+// Program header permission flags (format property).
+ELF_PF_X :: u32(1)
+ELF_PF_W :: u32(2)
+ELF_PF_R :: u32(4)
+
+// Plan values for bounded zero-heap tables.
+// Static and PIE x86-64 Linux ELF binaries typically have 2..4 PT_LOAD segments.
+ELF_MAX_LOAD_SEGMENTS :: 16
+// Maximum byte length of a PT_INTERP interpreter path (format property).
+ELF_MAX_INTERP_BYTES :: 256
+// Maximum argv/envp entries written by `sysv_stack_build` (plan value).
+SYSV_MAX_ARGV :: 64
+SYSV_MAX_ENVP :: 64
+
+// Supported ELF object types.
+Elf64_Type :: enum u16 {
+	Exec = 2,
+	Dyn  = 3,
+}
+
+// System V auxiliary vector entry types (format property).
+Auxv_Type :: enum u64 {
+	AT_NULL   = 0,
+	AT_PHDR   = 3,
+	AT_PHENT  = 4,
+	AT_PHNUM  = 5,
+	AT_PAGESZ = 6,
+	AT_ENTRY  = 9,
+	AT_RANDOM = 25,
+}
+
+// Closed error enum for ELF64 parsing, loading, and stack construction.
+Elf64_Error :: enum u32 {
+	None                            = 0,
+	Truncated_Header                = 1,
+	Bad_Magic                       = 2,
+	Unsupported_Class               = 3,
+	Unsupported_Endian              = 4,
+	Unsupported_Version             = 5,
+	Unsupported_Type                = 6,
+	Unsupported_Machine             = 7,
+	Bad_Header_Size                 = 8,
+	No_Program_Headers              = 9,
+	Bad_Program_Header_Size         = 10,
+	Program_Headers_Out_Of_Bounds   = 11,
+	Too_Many_Load_Segments          = 12,
+	No_Load_Segments                = 13,
+	Segment_Filesz_Exceeds_Memsz    = 14,
+	Segment_File_Out_Of_Bounds      = 15,
+	Segment_Vaddr_Overflow          = 16,
+	Segment_Bad_Alignment           = 17,
+	Overlapping_Segments            = 18,
+	Entry_Not_In_Executable_Segment = 19,
+	Bad_Interp_Segment              = 20,
+	Bad_Tls_Segment                 = 21,
+	Bad_Load_Bias                   = 22,
+	Load_Address_Overflow           = 23,
+	Memory_Write_Failed             = 24,
+	Stack_Overflow                  = 25,
+	Bad_Stack_Range                 = 26,
+}
+
+// One validated PT_LOAD segment.
+Elf64_Segment :: struct {
+	vaddr:       u64,
+	file_offset: u64,
+	file_size:   u64,
+	mem_size:    u64,
+	align:       u64,
+	flags:       u32,
+	page_start:  u64,
+	page_end:    u64,
+}
+
+// Optional validated PT_TLS segment metadata.
+Elf64_Tls_Info :: struct {
+	present:     bool,
+	vaddr:       u64,
+	file_offset: u64,
+	file_size:   u64,
+	mem_size:    u64,
+	align:       u64,
+}
+
+// Optional validated PT_INTERP interpreter path.
+Elf64_Interp_Info :: struct {
+	present: bool,
+	path:    [ELF_MAX_INTERP_BYTES]u8,
+	length:  u32,
+}
+
+// Validated x86-64 ELF64 image produced by `elf64_parse`.
+Elf64_Image :: struct {
+	elf_type:       Elf64_Type,
+	entry:          u64,
+	phoff:          u64,
+	phentsize:      u16,
+	phnum:          u16,
+	phdr_vaddr:     u64,
+	has_phdr_vaddr: bool,
+	segments:       [ELF_MAX_LOAD_SEGMENTS]Elf64_Segment,
+	segment_count:  u32,
+	min_vaddr:      u64,
+	max_vaddr:      u64,
+	interp:         Elf64_Interp_Info,
+	tls:            Elf64_Tls_Info,
+}
+
+// Orthogonal target-memory callbacks for `elf64_load_into_memory` and
+// `sysv_stack_build`.
+Elf64_Memory_Ops :: struct {
+	user_data:   rawptr,
+	// Maps [vaddr, vaddr + size) with ELF_PF_* permission flags. May be nil if
+	// the caller pre-mapped the target address space.
+	map_range:   proc "contextless" (user_data: rawptr, vaddr: u64, size: u64, flags: u32) -> bool,
+	// Writes `data` at target virtual address `vaddr`. Required.
+	write_bytes: proc "contextless" (user_data: rawptr, vaddr: u64, data: []u8) -> bool,
+	// Zeroes `size` bytes at `vaddr`. If nil, falls back to chunked `write_bytes`.
+	zero_bytes:  proc "contextless" (user_data: rawptr, vaddr: u64, size: u64) -> bool,
+}
+
+// Result of `elf64_load_into_memory`.
+Elf64_Load_Result :: struct {
+	entry_vaddr: u64,
+	phdr_vaddr:  u64,
+	brk_start:   u64,
+}
+
+// Inputs for constructing an x86-64 System V initial process stack.
+Sysv_Stack_Input :: struct {
+	stack_bottom: u64,
+	stack_top:    u64,
+	argv:         []string,
+	envp:         []string,
+	phdr_vaddr:   u64,
+	phentsize:    u16,
+	phnum:        u16,
+	entry_vaddr:  u64,
+	random_bytes: [16]u8,
+}
+
+@(private = "file")
+add_u64_checked :: proc "contextless" (a, b: u64) -> (sum: u64, ok: bool) {
+	if a > max(u64) - b {
+		return 0, false
+	}
+	return a + b, true
+}
+
+@(private = "file")
+is_power_of_two :: proc "contextless" (value: u64) -> bool {
+	return value != 0 && (value & (value - 1)) == 0
+}
+
+@(private = "file")
+align_up_page_checked :: proc "contextless" (value: u64) -> (aligned: u64, ok: bool) {
+	if value > max(u64) - ELF_PAGE_MASK {
+		return 0, false
+	}
+	return (value + ELF_PAGE_MASK) & ~ELF_PAGE_MASK, true
+}
+
+@(private = "file")
+zero_memory_range :: proc "contextless" (ops: Elf64_Memory_Ops, vaddr: u64, size: u64) -> bool {
+	if size == 0 {
+		return true
+	}
+	if ops.zero_bytes != nil {
+		return ops.zero_bytes(ops.user_data, vaddr, size)
+	}
+	if ops.write_bytes == nil {
+		return false
+	}
+	zeros: [256]u8
+	remaining := size
+	cursor := vaddr
+	for remaining > 0 {
+		chunk := remaining
+		if chunk > u64(len(zeros)) {
+			chunk = u64(len(zeros))
+		}
+		if !ops.write_bytes(ops.user_data, cursor, zeros[:int(chunk)]) {
+			return false
+		}
+		cursor += chunk
+		remaining -= chunk
+	}
+	return true
+}
+
+// elf64_parse parses and validates a raw x86-64 ELF64 binary into an
+// `Elf64_Image`. Returns `.None` on success or a specific `Elf64_Error` on the
+// first violated invariant.
+elf64_parse :: proc "contextless" (elf_bytes: []u8) -> (image: Elf64_Image, err: Elf64_Error) {
+	file_len := u64(len(elf_bytes))
+	if file_len < ELF_HEADER_SIZE {
+		return {}, .Truncated_Header
+	}
+	if elf_bytes[0] != 0x7F || elf_bytes[1] != 'E' || elf_bytes[2] != 'L' || elf_bytes[3] != 'F' {
+		return {}, .Bad_Magic
+	}
+	if elf_bytes[4] != ELF_CLASS_64 {
+		return {}, .Unsupported_Class
+	}
+	if elf_bytes[5] != ELF_DATA_2LSB {
+		return {}, .Unsupported_Endian
+	}
+	if elf_bytes[6] != ELF_VERSION_CURRENT {
+		return {}, .Unsupported_Version
+	}
+
+	e_type := byte_order.read_u16_little_endian(elf_bytes, 16)
+	switch e_type {
+	case u16(Elf64_Type.Exec):
+		image.elf_type = .Exec
+	case u16(Elf64_Type.Dyn):
+		image.elf_type = .Dyn
+	case:
+		return {}, .Unsupported_Type
+	}
+
+	e_machine := byte_order.read_u16_little_endian(elf_bytes, 18)
+	if e_machine != ELF_MACHINE_X86_64 {
+		return {}, .Unsupported_Machine
+	}
+	e_version := byte_order.read_u32_little_endian(elf_bytes, 20)
+	if e_version != 1 {
+		return {}, .Unsupported_Version
+	}
+
+	e_entry := byte_order.read_u64_little_endian(elf_bytes, 24)
+	e_phoff := byte_order.read_u64_little_endian(elf_bytes, 32)
+	e_ehsize := byte_order.read_u16_little_endian(elf_bytes, 52)
+	e_phentsize := byte_order.read_u16_little_endian(elf_bytes, 54)
+	e_phnum := byte_order.read_u16_little_endian(elf_bytes, 56)
+
+	if e_ehsize != ELF_HEADER_SIZE {
+		return {}, .Bad_Header_Size
+	}
+	if e_phnum == 0 {
+		return {}, .No_Program_Headers
+	}
+	if e_phentsize != ELF64_PHDR_SIZE {
+		return {}, .Bad_Program_Header_Size
+	}
+
+	ph_table_bytes := u64(e_phnum) * u64(e_phentsize)
+	ph_table_end, ph_end_ok := add_u64_checked(e_phoff, ph_table_bytes)
+	if !ph_end_ok || ph_table_end > file_len {
+		return {}, .Program_Headers_Out_Of_Bounds
+	}
+
+	image.entry = e_entry
+	image.phoff = e_phoff
+	image.phentsize = e_phentsize
+	image.phnum = e_phnum
+	image.min_vaddr = max(u64)
+
+	for i := u16(0); i < e_phnum; i += 1 {
+		off := int(e_phoff + u64(i) * u64(e_phentsize))
+		p_type := byte_order.read_u32_little_endian(elf_bytes, off + 0)
+		p_flags := byte_order.read_u32_little_endian(elf_bytes, off + 4)
+		p_offset := byte_order.read_u64_little_endian(elf_bytes, off + 8)
+		p_vaddr := byte_order.read_u64_little_endian(elf_bytes, off + 16)
+		p_filesz := byte_order.read_u64_little_endian(elf_bytes, off + 32)
+		p_memsz := byte_order.read_u64_little_endian(elf_bytes, off + 40)
+		p_align := byte_order.read_u64_little_endian(elf_bytes, off + 48)
+
+		switch p_type {
+		case PT_LOAD:
+			if p_filesz > p_memsz {
+				return {}, .Segment_Filesz_Exceeds_Memsz
+			}
+			file_end, file_end_ok := add_u64_checked(p_offset, p_filesz)
+			if !file_end_ok || file_end > file_len {
+				return {}, .Segment_File_Out_Of_Bounds
+			}
+			vaddr_end, vaddr_end_ok := add_u64_checked(p_vaddr, p_memsz)
+			if !vaddr_end_ok || vaddr_end > ELF_CANONICAL_USER_MAX {
+				return {}, .Segment_Vaddr_Overflow
+			}
+			if p_align > 1 {
+				if !is_power_of_two(p_align) {
+					return {}, .Segment_Bad_Alignment
+				}
+				if (p_vaddr % p_align) != (p_offset % p_align) {
+					return {}, .Segment_Bad_Alignment
+				}
+			}
+			if p_memsz == 0 {
+				continue
+			}
+			if image.segment_count >= ELF_MAX_LOAD_SEGMENTS {
+				return {}, .Too_Many_Load_Segments
+			}
+			page_start := p_vaddr & ~ELF_PAGE_MASK
+			page_end, page_end_ok := align_up_page_checked(vaddr_end)
+			if !page_end_ok || page_end > ELF_CANONICAL_USER_MAX {
+				return {}, .Segment_Vaddr_Overflow
+			}
+
+			// Enforce non-overlapping 4 KiB page ranges across all PT_LOAD segments.
+			for existing_idx := u32(0); existing_idx < image.segment_count; existing_idx += 1 {
+				existing := image.segments[existing_idx]
+				if !(page_end <= existing.page_start || existing.page_end <= page_start) {
+					return {}, .Overlapping_Segments
+				}
+			}
+
+			seg := Elf64_Segment{
+				vaddr       = p_vaddr,
+				file_offset = p_offset,
+				file_size   = p_filesz,
+				mem_size    = p_memsz,
+				align       = p_align,
+				flags       = p_flags,
+				page_start  = page_start,
+				page_end    = page_end,
+			}
+			image.segments[image.segment_count] = seg
+			image.segment_count += 1
+
+			if page_start < image.min_vaddr {
+				image.min_vaddr = page_start
+			}
+			if page_end > image.max_vaddr {
+				image.max_vaddr = page_end
+			}
+
+			// Resolve AT_PHDR if the program header table lies inside this PT_LOAD.
+			if !image.has_phdr_vaddr && e_phoff >= p_offset && ph_table_end <= file_end {
+				image.phdr_vaddr = p_vaddr + (e_phoff - p_offset)
+				image.has_phdr_vaddr = true
+			}
+
+		case PT_PHDR:
+			image.phdr_vaddr = p_vaddr
+			image.has_phdr_vaddr = true
+
+		case PT_INTERP:
+			if p_filesz == 0 || p_filesz > ELF_MAX_INTERP_BYTES {
+				return {}, .Bad_Interp_Segment
+			}
+			interp_end, interp_end_ok := add_u64_checked(p_offset, p_filesz)
+			if !interp_end_ok || interp_end > file_len {
+				return {}, .Bad_Interp_Segment
+			}
+			// PT_INTERP must be NUL-terminated and non-empty.
+			raw := elf_bytes[int(p_offset):int(interp_end)]
+			if raw[len(raw) - 1] != 0 || raw[0] == 0 {
+				return {}, .Bad_Interp_Segment
+			}
+			path_len := u32(len(raw) - 1)
+			for idx := u32(0); idx < path_len; idx += 1 {
+				if raw[idx] == 0 {
+					path_len = idx
+					break
+				}
+				image.interp.path[idx] = raw[idx]
+			}
+			image.interp.path[path_len] = 0
+			image.interp.length = path_len
+			image.interp.present = true
+
+		case PT_TLS:
+			if p_filesz > p_memsz {
+				return {}, .Bad_Tls_Segment
+			}
+			tls_end, tls_end_ok := add_u64_checked(p_offset, p_filesz)
+			if !tls_end_ok || tls_end > file_len {
+				return {}, .Bad_Tls_Segment
+			}
+			if p_align > 1 && !is_power_of_two(p_align) {
+				return {}, .Bad_Tls_Segment
+			}
+			image.tls = Elf64_Tls_Info{
+				present     = true,
+				vaddr       = p_vaddr,
+				file_offset = p_offset,
+				file_size   = p_filesz,
+				mem_size    = p_memsz,
+				align       = p_align,
+			}
+		}
+	}
+
+	if image.segment_count == 0 {
+		return {}, .No_Load_Segments
+	}
+
+	// Verify that the entry point lies inside an executable PT_LOAD segment.
+	entry_valid := false
+	for idx := u32(0); idx < image.segment_count; idx += 1 {
+		seg := image.segments[idx]
+		if (seg.flags & ELF_PF_X) != 0 && e_entry >= seg.vaddr && e_entry < seg.vaddr + seg.mem_size {
+			entry_valid = true
+			break
+		}
+	}
+	if !entry_valid {
+		return {}, .Entry_Not_In_Executable_Segment
+	}
+
+	return image, .None
+}
+
+// elf64_load_into_memory maps all PT_LOAD segments of a validated `Elf64_Image`
+// into the target address space with zeroed BSS and page padding.
+// For `ET_EXEC`, `load_bias` must be 0. For `ET_DYN`, `load_bias` must be
+// page-aligned.
+elf64_load_into_memory :: proc "contextless" (
+	image: ^Elf64_Image,
+	elf_bytes: []u8,
+	load_bias: u64,
+	ops: Elf64_Memory_Ops,
+) -> (result: Elf64_Load_Result, err: Elf64_Error) {
+	if image.segment_count == 0 {
+		return {}, .No_Load_Segments
+	}
+	if image.elf_type == .Exec && load_bias != 0 {
+		return {}, .Bad_Load_Bias
+	}
+	if (load_bias & ELF_PAGE_MASK) != 0 {
+		return {}, .Bad_Load_Bias
+	}
+	if ops.write_bytes == nil {
+		return {}, .Memory_Write_Failed
+	}
+
+	max_end := u64(0)
+	for idx := u32(0); idx < image.segment_count; idx += 1 {
+		seg := image.segments[idx]
+		mapped_page_start, ps_ok := add_u64_checked(seg.page_start, load_bias)
+		mapped_page_end, pe_ok := add_u64_checked(seg.page_end, load_bias)
+		mapped_vaddr, va_ok := add_u64_checked(seg.vaddr, load_bias)
+		if !ps_ok || !pe_ok || !va_ok || mapped_page_end > ELF_CANONICAL_USER_MAX {
+			return {}, .Load_Address_Overflow
+		}
+		mapped_size := mapped_page_end - mapped_page_start
+		if ops.map_range != nil {
+			if !ops.map_range(ops.user_data, mapped_page_start, mapped_size, seg.flags) {
+				return {}, .Memory_Write_Failed
+			}
+		}
+		// Zero the full mapped page span first so leading page padding and
+		// trailing BSS bytes are guaranteed zero.
+		if !zero_memory_range(ops, mapped_page_start, mapped_size) {
+			return {}, .Memory_Write_Failed
+		}
+		if seg.file_size > 0 {
+			file_end := int(seg.file_offset + seg.file_size)
+			if file_end > len(elf_bytes) {
+				return {}, .Segment_File_Out_Of_Bounds
+			}
+			src := elf_bytes[int(seg.file_offset):file_end]
+			if !ops.write_bytes(ops.user_data, mapped_vaddr, src) {
+				return {}, .Memory_Write_Failed
+			}
+		}
+		if mapped_page_end > max_end {
+			max_end = mapped_page_end
+		}
+	}
+
+	entry_vaddr, entry_ok := add_u64_checked(image.entry, load_bias)
+	if !entry_ok || entry_vaddr > ELF_CANONICAL_USER_MAX {
+		return {}, .Load_Address_Overflow
+	}
+	phdr_vaddr := u64(0)
+	if image.has_phdr_vaddr {
+		phdr_ok: bool
+		phdr_vaddr, phdr_ok = add_u64_checked(image.phdr_vaddr, load_bias)
+		if !phdr_ok || phdr_vaddr > ELF_CANONICAL_USER_MAX {
+			return {}, .Load_Address_Overflow
+		}
+	}
+
+	return Elf64_Load_Result{
+		entry_vaddr = entry_vaddr,
+		phdr_vaddr  = phdr_vaddr,
+		brk_start   = max_end,
+	}, .None
+}
+
+@(private = "file")
+write_u64_target :: proc "contextless" (ops: Elf64_Memory_Ops, vaddr: u64, value: u64) -> bool {
+	buf: [8]u8
+	byte_order.write_u64_little_endian(buf[:], 0, value)
+	return ops.write_bytes(ops.user_data, vaddr, buf[:])
+}
+
+// sysv_stack_build constructs the initial System V x86-64 process stack
+// containing `argc`, `argv`, `envp`, `auxv` (`AT_PHDR`, `AT_PHENT`, `AT_PHNUM`,
+// `AT_PAGESZ`, `AT_ENTRY`, `AT_RANDOM`, `AT_NULL`), argument/environment
+// strings, and 16 `AT_RANDOM` bytes. The returned `initial_rsp` is 16-byte
+// aligned and points directly to `argc`.
+sysv_stack_build :: proc "contextless" (
+	input: Sysv_Stack_Input,
+	ops: Elf64_Memory_Ops,
+) -> (initial_rsp: u64, err: Elf64_Error) {
+	if ops.write_bytes == nil {
+		return 0, .Memory_Write_Failed
+	}
+	if input.stack_top <= input.stack_bottom || (input.stack_top & 0xF) != 0 {
+		return 0, .Bad_Stack_Range
+	}
+	if len(input.argv) > SYSV_MAX_ARGV || len(input.envp) > SYSV_MAX_ENVP {
+		return 0, .Stack_Overflow
+	}
+
+	cursor := input.stack_top
+
+	// 1. Place 16 AT_RANDOM bytes at the top of the stack.
+	if cursor - input.stack_bottom < 16 {
+		return 0, .Stack_Overflow
+	}
+	cursor -= 16
+	random_vaddr := cursor
+	if !ops.write_bytes(ops.user_data, random_vaddr, input.random_bytes[:]) {
+		return 0, .Memory_Write_Failed
+	}
+
+	// 2. Write NUL-terminated envp strings from top down.
+	envp_vaddrs: [SYSV_MAX_ENVP]u64
+	nul_byte: [1]u8
+	for i := len(input.envp) - 1; i >= 0; i -= 1 {
+		s := input.envp[i]
+		need := u64(len(s)) + 1
+		if cursor - input.stack_bottom < need {
+			return 0, .Stack_Overflow
+		}
+		cursor -= need
+		envp_vaddrs[i] = cursor
+		if len(s) > 0 {
+			if !ops.write_bytes(ops.user_data, cursor, transmute([]u8)s) {
+				return 0, .Memory_Write_Failed
+			}
+		}
+		if !ops.write_bytes(ops.user_data, cursor + u64(len(s)), nul_byte[:]) {
+			return 0, .Memory_Write_Failed
+		}
+	}
+
+	// 3. Write NUL-terminated argv strings from top down.
+	argv_vaddrs: [SYSV_MAX_ARGV]u64
+	for i := len(input.argv) - 1; i >= 0; i -= 1 {
+		s := input.argv[i]
+		need := u64(len(s)) + 1
+		if cursor - input.stack_bottom < need {
+			return 0, .Stack_Overflow
+		}
+		cursor -= need
+		argv_vaddrs[i] = cursor
+		if len(s) > 0 {
+			if !ops.write_bytes(ops.user_data, cursor, transmute([]u8)s) {
+				return 0, .Memory_Write_Failed
+			}
+		}
+		if !ops.write_bytes(ops.user_data, cursor + u64(len(s)), nul_byte[:]) {
+			return 0, .Memory_Write_Failed
+		}
+	}
+
+	// 4. Compute exact table size: argc + argv[] + NULL + envp[] + NULL + 7 auxv pairs.
+	auxv_pair_count :: u64(7)
+	table_words := u64(1) + u64(len(input.argv)) + 1 + u64(len(input.envp)) + 1 + auxv_pair_count * 2
+	table_bytes := table_words * 8
+
+	if cursor - input.stack_bottom < table_bytes {
+		return 0, .Stack_Overflow
+	}
+	// Align initial RSP down to a 16-byte boundary.
+	rsp := (cursor - table_bytes) & ~u64(0xF)
+	if rsp < input.stack_bottom {
+		return 0, .Stack_Overflow
+	}
+
+	// 5. Write argc, argv pointers, envp pointers, and auxv pairs.
+	pos := rsp
+	if !write_u64_target(ops, pos, u64(len(input.argv))) {
+		return 0, .Memory_Write_Failed
+	}
+	pos += 8
+
+	for i in 0 ..< len(input.argv) {
+		if !write_u64_target(ops, pos, argv_vaddrs[i]) {
+			return 0, .Memory_Write_Failed
+		}
+		pos += 8
+	}
+	if !write_u64_target(ops, pos, 0) {
+		return 0, .Memory_Write_Failed
+	}
+	pos += 8
+
+	for i in 0 ..< len(input.envp) {
+		if !write_u64_target(ops, pos, envp_vaddrs[i]) {
+			return 0, .Memory_Write_Failed
+		}
+		pos += 8
+	}
+	if !write_u64_target(ops, pos, 0) {
+		return 0, .Memory_Write_Failed
+	}
+	pos += 8
+
+	auxv_entries := [7][2]u64{
+		{u64(Auxv_Type.AT_PHDR), input.phdr_vaddr},
+		{u64(Auxv_Type.AT_PHENT), u64(input.phentsize)},
+		{u64(Auxv_Type.AT_PHNUM), u64(input.phnum)},
+		{u64(Auxv_Type.AT_PAGESZ), ELF_PAGE_SIZE},
+		{u64(Auxv_Type.AT_ENTRY), input.entry_vaddr},
+		{u64(Auxv_Type.AT_RANDOM), random_vaddr},
+		{u64(Auxv_Type.AT_NULL), 0},
+	}
+	for pair in auxv_entries {
+		if !write_u64_target(ops, pos, pair[0]) || !write_u64_target(ops, pos + 8, pair[1]) {
+			return 0, .Memory_Write_Failed
+		}
+		pos += 16
+	}
+
+	return rsp, .None
+}

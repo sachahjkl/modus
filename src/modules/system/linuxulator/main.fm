@@ -1,0 +1,477 @@
+// Modus Linuxulator process entry and software-processor ELF64 execution bridge
+// (src/md/features/linuxulator.md).
+//
+// Runs unmodified static/PIE x86-64 Linux ELF64 binaries inside a Modus process
+// using `modus:contract/software_machine` and translates Linux syscalls to
+// Modus terminal, storage workspace, and clock capabilities.
+#module linuxulator
+
+#import "modus:contract/byte_order"
+#import "modus:contract/linux_elf"
+sm :: #import "modus:contract/software_machine"
+#import "modus:contract/storage_status"
+#import "modus:storage"
+#import "modus:system"
+terminal :: #import "modus:terminal"
+
+// Stated budget for the Linuxulator process (plan value).
+MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 1}
+
+// Default user stack geometry for executed Linux ELF64 images (plan values).
+LINUX_STACK_TOP :: u64(0x0000_0000_7FFF_0000)
+LINUX_STACK_SIZE :: u64(64 * 1024)
+LINUX_STACK_BOTTOM :: LINUX_STACK_TOP - LINUX_STACK_SIZE
+// Default load bias for ET_DYN (PIE) binaries (plan value).
+LINUX_PIE_LOAD_BIAS :: u64(0x0000_0000_0040_0000)
+// Step slice per `processor_run` call before checking runtime state (plan value).
+LINUX_EXEC_STEP_SLICE :: u64(100_000)
+// Arena size for the live Modus process (plan value: 512 KiB for ELF + stack + page tables).
+LIVE_ARENA_BYTES :: 512 * 1024
+LIVE_ELF_MAX_BYTES :: 128 * 1024
+
+@(log_fact = "linuxulator: started elf binary with entry {entry} and initial rsp {rsp}")
+Elf_Started :: struct {
+	entry: u64,
+	rsp:   u64,
+}
+
+@(log_fact = "linuxulator: exited with code {exit_code} after {syscalls} syscalls")
+Elf_Exited :: struct {
+	exit_code: i64,
+	syscalls:  u64,
+}
+
+@(log_fact = "linuxulator: failed to parse or load elf binary (error {error_code})")
+Elf_Load_Failed :: struct {
+	error_code: u32,
+}
+
+@(log_fact = "linuxulator: stopped on processor outcome {outcome} at rip {rip}")
+Elf_Faulted :: struct {
+	outcome: u64,
+	rip:     u64,
+}
+
+@(log_fact = "linuxulator: store object missing (status {status})")
+Program_Missing :: struct {
+	status: u64,
+}
+
+// Software-MMU backed address space for executing a Linux ELF64 binary.
+Linuxulator_Address_Space :: struct {
+	ram:        []u8,
+	next_frame: u64,
+	cr3:        u64,
+	cpu:        sm.Processor_State,
+}
+
+address_space_alloc_frame :: proc "contextless" (space: ^Linuxulator_Address_Space) -> (frame: u64, ok: bool) {
+	if space.next_frame + sm.PAGE_SIZE > u64(len(space.ram)) {
+		return 0, false
+	}
+	frame = space.next_frame
+	space.next_frame += sm.PAGE_SIZE
+	for &b in space.ram[int(frame):int(frame + sm.PAGE_SIZE)] {
+		b = 0
+	}
+	return frame, true
+}
+
+address_space_init :: proc "contextless" (space: ^Linuxulator_Address_Space, ram: []u8) -> bool {
+	space^ = {}
+	space.ram = ram
+	// Keep frame 0 unused so 0 unambiguously means absent.
+	space.next_frame = sm.PAGE_SIZE
+	cr3, ok := address_space_alloc_frame(space)
+	if !ok {
+		return false
+	}
+	space.cr3 = cr3
+	space.cpu.cr3 = cr3
+	space.cpu.rflags = sm.USER_INITIAL_RFLAGS
+	return true
+}
+
+address_space_map_4k :: proc "contextless" (
+	space: ^Linuxulator_Address_Space,
+	vaddr: u64,
+	leaf_flags: u64,
+) -> bool {
+	upper_flags := sm.PAGE_PRESENT | sm.PAGE_WRITE | sm.PAGE_USER
+	table := space.cr3
+	for level := uint(3); level >= 1; level -= 1 {
+		idx := (vaddr >> (12 + 9 * level)) & sm.PAGE_TABLE_INDEX_MASK
+		entry_off := int(table + idx * 8)
+		entry := byte_order.read_u64_little_endian(space.ram, entry_off)
+		if (entry & sm.PAGE_PRESENT) == 0 {
+			child, ok := address_space_alloc_frame(space)
+			if !ok {
+				return false
+			}
+			byte_order.write_u64_little_endian(space.ram, entry_off, child | upper_flags)
+			table = child
+		} else {
+			table = entry & sm.PAGE_ADDRESS_MASK
+		}
+	}
+	pt_idx := (vaddr >> 12) & sm.PAGE_TABLE_INDEX_MASK
+	pt_off := int(table + pt_idx * 8)
+	existing := byte_order.read_u64_little_endian(space.ram, pt_off)
+	if (existing & sm.PAGE_PRESENT) != 0 {
+		// Update flags in place on an already-mapped page.
+		frame := existing & sm.PAGE_ADDRESS_MASK
+		byte_order.write_u64_little_endian(space.ram, pt_off, frame | leaf_flags)
+		sm.tlb_flush_page(&space.cpu.tlb, vaddr)
+		return true
+	}
+	frame, ok := address_space_alloc_frame(space)
+	if !ok {
+		return false
+	}
+	byte_order.write_u64_little_endian(space.ram, pt_off, (frame & sm.PAGE_ADDRESS_MASK) | leaf_flags)
+	sm.tlb_flush_page(&space.cpu.tlb, vaddr)
+	return true
+}
+
+@(private = "file")
+elf_flags_to_pte :: proc "contextless" (flags: u32) -> u64 {
+	pte := sm.PAGE_PRESENT | sm.PAGE_USER
+	if (flags & linux_elf.ELF_PF_W) != 0 {
+		pte |= sm.PAGE_WRITE
+	}
+	if (flags & linux_elf.ELF_PF_X) == 0 {
+		pte |= sm.PAGE_NO_EXECUTE
+	}
+	return pte
+}
+
+@(private = "file")
+prot_flags_to_pte :: proc "contextless" (prot: u64) -> u64 {
+	pte := sm.PAGE_PRESENT | sm.PAGE_USER
+	if (prot & linux_elf.PROT_WRITE) != 0 {
+		pte |= sm.PAGE_WRITE
+	}
+	if (prot & linux_elf.PROT_EXEC) == 0 {
+		pte |= sm.PAGE_NO_EXECUTE
+	}
+	return pte
+}
+
+@(private = "file")
+space_elf_map_range :: proc "contextless" (user_data: rawptr, vaddr: u64, size: u64, flags: u32) -> bool {
+	space := (^Linuxulator_Address_Space)(user_data)
+	leaf := elf_flags_to_pte(flags)
+	for off := u64(0); off < size; off += sm.PAGE_SIZE {
+		if !address_space_map_4k(space, vaddr + off, leaf) {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+space_elf_write_bytes :: proc "contextless" (user_data: rawptr, vaddr: u64, data: []u8) -> bool {
+	space := (^Linuxulator_Address_Space)(user_data)
+	// Populate mapped physical frames directly through the page table so
+	// read-only RX code pages can be loaded before user execution starts.
+	written := u64(0)
+	total := u64(len(data))
+	for written < total {
+		cur := vaddr + written
+		tr := sm.translate_virtual_address(&space.cpu.tlb, space.ram, space.cr3, cur, .Supervisor, .Read)
+		if tr.status != .Ok {
+			return false
+		}
+		page_rem := sm.PAGE_SIZE - (cur & sm.PAGE_OFFSET_MASK)
+		chunk := total - written
+		if chunk > page_rem {
+			chunk = page_rem
+		}
+		if tr.physical_address + chunk > u64(len(space.ram)) {
+			return false
+		}
+		for i := u64(0); i < chunk; i += 1 {
+			space.ram[int(tr.physical_address + i)] = data[int(written + i)]
+		}
+		written += chunk
+	}
+	return true
+}
+
+@(private = "file")
+space_guest_read_bytes :: proc "contextless" (user_data: rawptr, vaddr: u64, dst: []u8) -> bool {
+	space := (^Linuxulator_Address_Space)(user_data)
+	res := sm.mmu_read_bytes(&space.cpu.tlb, space.ram, space.cr3, vaddr, .User, .Read, dst)
+	return res.status == .Ok
+}
+
+@(private = "file")
+space_guest_write_bytes :: proc "contextless" (user_data: rawptr, vaddr: u64, src: []u8) -> bool {
+	space := (^Linuxulator_Address_Space)(user_data)
+	res := sm.mmu_write_bytes(&space.cpu.tlb, space.ram, space.cr3, vaddr, .User, src)
+	return res.status == .Ok
+}
+
+@(private = "file")
+space_guest_map_range :: proc "contextless" (user_data: rawptr, vaddr: u64, size: u64, prot: u64) -> bool {
+	space := (^Linuxulator_Address_Space)(user_data)
+	leaf := prot_flags_to_pte(prot)
+	for off := u64(0); off < size; off += sm.PAGE_SIZE {
+		if !address_space_map_4k(space, vaddr + off, leaf) {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+space_guest_protect_range :: proc "contextless" (user_data: rawptr, vaddr: u64, size: u64, prot: u64) -> bool {
+	return space_guest_map_range(user_data, vaddr, size, prot)
+}
+
+address_space_elf_ops :: proc "contextless" (space: ^Linuxulator_Address_Space) -> linux_elf.Elf64_Memory_Ops {
+	return linux_elf.Elf64_Memory_Ops{
+		user_data   = space,
+		map_range   = space_elf_map_range,
+		write_bytes = space_elf_write_bytes,
+	}
+}
+
+address_space_guest_mem_ops :: proc "contextless" (space: ^Linuxulator_Address_Space) -> Guest_Memory_Ops {
+	return Guest_Memory_Ops{
+		user_data     = space,
+		read_bytes    = space_guest_read_bytes,
+		write_bytes   = space_guest_write_bytes,
+		map_range     = space_guest_map_range,
+		protect_range = space_guest_protect_range,
+	}
+}
+
+// Execution summary returned by `linuxulator_execute_elf`.
+Linuxulator_Run_Result :: struct {
+	elf_error:     linux_elf.Elf64_Error,
+	final_outcome: sm.Step_Outcome,
+	exited:        bool,
+	exit_code:     i64,
+	syscalls:      u64,
+	entry_vaddr:   u64,
+	initial_rsp:   u64,
+}
+
+// linuxulator_execute_elf parses, loads, builds the System V stack, and runs a
+// static/PIE x86-64 Linux ELF64 binary on `space`, routing every `SYSCALL` trap
+// to `linuxulator_syscall`.
+linuxulator_execute_elf :: proc "contextless" (
+	space: ^Linuxulator_Address_Space,
+	rt: ^Linuxulator_Runtime,
+	elf_bytes: []u8,
+	argv: []string,
+	envp: []string,
+	max_total_steps: u64,
+) -> Linuxulator_Run_Result {
+	img, parse_err := linux_elf.elf64_parse(elf_bytes)
+	if parse_err != .None {
+		return Linuxulator_Run_Result{elf_error = parse_err}
+	}
+
+	load_bias := u64(0)
+	if img.elf_type == .Dyn {
+		load_bias = LINUX_PIE_LOAD_BIAS
+	}
+
+	elf_ops := address_space_elf_ops(space)
+	loaded, load_err := linux_elf.elf64_load_into_memory(&img, elf_bytes, load_bias, elf_ops)
+	if load_err != .None {
+		return Linuxulator_Run_Result{elf_error = load_err}
+	}
+
+	// Map RW NX user stack pages.
+	if !space_elf_map_range(space, LINUX_STACK_BOTTOM, LINUX_STACK_SIZE, linux_elf.ELF_PF_R | linux_elf.ELF_PF_W) {
+		return Linuxulator_Run_Result{elf_error = .Memory_Write_Failed}
+	}
+
+	rand_bytes := [16]u8{
+		0x4D, 0x4F, 0x44, 0x55, 0x53, 0x2D, 0x4C, 0x49,
+		0x4E, 0x55, 0x58, 0x55, 0x4C, 0x41, 0x54, 0x52,
+	}
+	initial_rsp, stack_err := linux_elf.sysv_stack_build(
+		linux_elf.Sysv_Stack_Input{
+			stack_bottom = LINUX_STACK_BOTTOM,
+			stack_top    = LINUX_STACK_TOP,
+			argv         = argv,
+			envp         = envp,
+			phdr_vaddr   = loaded.phdr_vaddr,
+			phentsize    = img.phentsize,
+			phnum        = img.phnum,
+			entry_vaddr  = loaded.entry_vaddr,
+			random_bytes = rand_bytes,
+		},
+		elf_ops,
+	)
+	if stack_err != .None {
+		return Linuxulator_Run_Result{elf_error = stack_err}
+	}
+
+	// Configure runtime brk above the loaded ELF image and wire guest memory.
+	rt.brk_base = loaded.brk_start
+	rt.brk_current = loaded.brk_start
+	if rt.brk_limit < loaded.brk_start + 0x10_0000 {
+		rt.brk_limit = loaded.brk_start + 0x10_0000
+	}
+	rt.guest_mem = address_space_guest_mem_ops(space)
+
+	space.cpu.rip = loaded.entry_vaddr
+	space.cpu.registers[int(sm.General_Register.Rsp)] = initial_rsp
+
+	syscalls := u64(0)
+	steps_left := max_total_steps
+	for !rt.exited && steps_left > 0 {
+		slice := steps_left
+		if slice > LINUX_EXEC_STEP_SLICE {
+			slice = LINUX_EXEC_STEP_SLICE
+		}
+		before := space.cpu.steps_executed
+		outcome := sm.processor_run(&space.cpu, space.ram, slice)
+		ran := space.cpu.steps_executed - before
+		if ran >= steps_left {
+			steps_left = 0
+		} else {
+			steps_left -= ran
+		}
+
+		if outcome == .Syscall {
+			syscalls += 1
+			num := space.cpu.registers[int(sm.General_Register.Rax)]
+			a1 := space.cpu.registers[int(sm.General_Register.Rdi)]
+			a2 := space.cpu.registers[int(sm.General_Register.Rsi)]
+			a3 := space.cpu.registers[int(sm.General_Register.Rdx)]
+			a4 := space.cpu.registers[int(sm.General_Register.R10)]
+			a5 := space.cpu.registers[int(sm.General_Register.R8)]
+			a6 := space.cpu.registers[int(sm.General_Register.R9)]
+			ret := linuxulator_syscall(rt, num, a1, a2, a3, a4, a5, a6)
+			space.cpu.registers[int(sm.General_Register.Rax)] = u64(ret)
+			space.cpu.gs_base = rt.gs_base
+			continue
+		}
+		if outcome == .Step_Budget_Exhausted {
+			continue
+		}
+		return Linuxulator_Run_Result{
+			elf_error     = .None,
+			final_outcome = outcome,
+			exited        = rt.exited,
+			exit_code     = rt.exit_code,
+			syscalls      = syscalls,
+			entry_vaddr   = loaded.entry_vaddr,
+			initial_rsp   = initial_rsp,
+		}
+	}
+
+	return Linuxulator_Run_Result{
+		elf_error     = .None,
+		final_outcome = space.cpu.outcome,
+		exited        = rt.exited,
+		exit_code     = rt.exit_code,
+		syscalls      = syscalls,
+		entry_vaddr   = loaded.entry_vaddr,
+		initial_rsp   = initial_rsp,
+	}
+}
+
+@(private = "file")
+live_arena: [LIVE_ARENA_BYTES]u8
+@(private = "file")
+live_elf_buf: [LIVE_ELF_MAX_BYTES]u8
+@(private = "file")
+live_space: Linuxulator_Address_Space
+@(private = "file")
+live_runtime: Linuxulator_Runtime
+@(private = "file")
+live_mem_fs: Memory_Workspace_Fs
+@(private = "file")
+live_terminal: terminal.Terminal
+
+@(private = "file")
+live_write_terminal :: proc "contextless" (user_data: rawptr, data: []u8) -> int {
+	term := (^terminal.Terminal)(user_data)
+	if term != nil && len(data) > 0 {
+		terminal.write(term, terminal.Run{text = string(data)})
+	}
+	return len(data)
+}
+
+@(private = "file")
+live_clock_monotonic :: proc "contextless" (_: rawptr) -> u64 {
+	return system.nanoseconds()
+}
+
+@(private = "file")
+live_elf_room :: proc "contextless" (_: rawptr, minimum: int) -> ([]u8, bool) {
+	if minimum < 0 || minimum > LIVE_ELF_MAX_BYTES {
+		return nil, false
+	}
+	return live_elf_buf[:minimum], true
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	term, has_term := terminal.open(ctx)
+	if has_term {
+		live_terminal = term
+	}
+
+	store_client, has_store := storage.open(ctx)
+	if !has_store {
+		system.log_fact(.Error, Program_Missing{status = u64(storage_status.Status.Absent)})
+		system.stop(.Refused)
+	}
+	place, place_status := storage.open_store(&store_client, "linuxulator")
+	if place_status != .Ok {
+		system.log_fact(.Error, Program_Missing{status = u64(place_status)})
+		system.stop(.Failed)
+	}
+
+	elf_bytes, read_outcome, read_status := storage.read_whole(&store_client, place, "program", live_elf_room, nil)
+	if read_outcome != .Read || read_status != .Ok {
+		system.log_fact(.Error, Program_Missing{status = u64(read_status)})
+		system.stop(.Failed)
+	}
+
+	if !address_space_init(&live_space, live_arena[:]) {
+		system.log_fact(.Error, Elf_Load_Failed{error_code = u32(linux_elf.Elf64_Error.Memory_Write_Failed)})
+		system.stop(.Failed)
+	}
+
+	memory_workspace_fs_init(&live_mem_fs)
+	linuxulator_runtime_init(&live_runtime)
+	live_runtime.fs = memory_workspace_fs_ops(&live_mem_fs)
+	live_runtime.clock = Clock_Ops{
+		now_realtime_ns  = live_clock_monotonic,
+		now_monotonic_ns = live_clock_monotonic,
+	}
+	if has_term {
+		live_runtime.io = Console_Io_Ops{
+			user_data    = &live_terminal,
+			write_stdout = live_write_terminal,
+			write_stderr = live_write_terminal,
+		}
+	}
+
+	argv := [1]string{"/program"}
+	envp := [1]string{"HOME=/"}
+	res := linuxulator_execute_elf(&live_space, &live_runtime, elf_bytes, argv[:], envp[:], 10_000_000)
+	if res.elf_error != .None {
+		system.log_fact(.Error, Elf_Load_Failed{error_code = u32(res.elf_error)})
+		system.stop(.Failed)
+	}
+	system.log_fact(.Info, Elf_Started{entry = res.entry_vaddr, rsp = res.initial_rsp})
+	if !res.exited {
+		system.log_fact(.Error, Elf_Faulted{outcome = u64(res.final_outcome), rip = live_space.cpu.rip})
+		system.stop(.Failed)
+	}
+	system.log_fact(.Info, Elf_Exited{exit_code = res.exit_code, syscalls = res.syscalls})
+	if res.exit_code == 0 {
+		system.stop(.Done)
+	}
+	system.stop(.Failed)
+}
