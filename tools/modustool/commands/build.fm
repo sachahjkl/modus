@@ -1163,23 +1163,25 @@ Discovered_Export :: struct {
 	proc_name:        string,
 	param_types:      []string, // e.g. ".Integer", ".Text"
 	param_names:      []string,
+	param_directions: []string,
 	result_type:      string,   // e.g. ".Integer", ".Text", or ""
 	has_error_record: bool,
 }
 
-parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string) -> (ptypes: []string, pnames: []string, rtype: string, has_err: bool) {
+parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string) -> (ptypes: []string, pnames: []string, pdirs: []string, rtype: string, has_err: bool) {
 	// Only parse isolated service exports whose return mentions Call_Outcome
 	// (so `entry` and library exports stay untouched).
 	if !strings.contains(after_proc, "Call_Outcome") {
-		return nil, nil, "", false
+		return nil, nil, nil, "", false
 	}
 	lp := strings.index_byte(after_proc, '(')
-	if lp < 0 do return nil, nil, "", false
+	if lp < 0 do return nil, nil, nil, "", false
 	rp := strings.index_byte(after_proc[lp + 1:], ')')
-	if rp < 0 do return nil, nil, "", false
+	if rp < 0 do return nil, nil, nil, "", false
 	plist := strings.trim_space(after_proc[lp + 1 : lp + 1 + rp])
 	t_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
 	n_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	d_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
 	has_result_buf := false
 	if len(plist) > 0 {
 		parts, _ := split_by_byte(arena, plist, ',')
@@ -1199,21 +1201,32 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string) -> (pty
 				continue
 			}
 			mtype := ""
+			mdir := ".Read"
 			if ptype == "i64" || ptype == "u64" || ptype == "int" || ptype == "u32" || ptype == "i32" {
 				mtype = ".Integer"
 			} else if ptype == "^string" || ptype == "string" || ptype == "^[]u8" || ptype == "[]u8" {
 				mtype = ".Text"
+			} else if strings.contains(ptype, "Bytes_To_Read") {
+				mtype = ".Bytes"
+				mdir = ".Read"
+			} else if strings.contains(ptype, "Bytes_To_Change") {
+				mtype = ".Bytes"
+				mdir = ".Change"
+			} else if strings.contains(ptype, "Bytes_To_Append") {
+				mtype = ".Bytes"
+				mdir = ".Append"
 			} else {
 				// Skip complex/table exports for now so we don't emit invalid types.
-				return nil, nil, "", false
+				return nil, nil, nil, "", false
 			}
 			cl_n, _ := memory.arena_clone_string(arena, pname)
 			_ = collections.append(&t_arr, mtype)
 			_ = collections.append(&n_arr, cl_n)
+			_ = collections.append(&d_arr, mdir)
 		}
 	}
 	res := ".Text" if has_result_buf else ".Integer"
-	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), res, has_err
+	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), collections.to_slice(&d_arr), res, has_err
 }
 
 Module_Compile_Result :: struct {
@@ -1268,7 +1281,7 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 
 		pending_export := false
 		pending_link := ""
-		for line in lines {
+		for line, line_idx in lines {
 			trimmed := strings.trim_space(line)
 			if len(trimmed) == 0 || strings.has_prefix(trimmed, "//") do continue
 			if strings.has_prefix(trimmed, "@(") {
@@ -1309,12 +1322,26 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 							if !has_export(&arr, link) {
 								cl_link, _ := memory.arena_clone_string(arena, link)
 								cl_proc, _ := memory.arena_clone_string(arena, pname)
-								ptypes, pnames, rtype, has_err := parse_export_signature(arena, after)
+								sig_text := after
+								if strings.index_byte(sig_text, '{') < 0 {
+									sb := strings.builder_make(0, memory.arena_allocator(arena))
+									_ = sb_append_str(&sb, after)
+									for k := line_idx + 1; k < len(lines) && k <= line_idx + 24; k += 1 {
+										next_t := strings.trim_space(lines[k])
+										if len(next_t) == 0 || strings.has_prefix(next_t, "//") do continue
+										_ = sb_append_str(&sb, " ")
+										_ = sb_append_str(&sb, next_t)
+										if strings.index_byte(next_t, '{') >= 0 do break
+									}
+									sig_text = strings.to_string(&sb)
+								}
+								ptypes, pnames, pdirs, rtype, has_err := parse_export_signature(arena, sig_text)
 								_ = collections.append(&arr, Discovered_Export{
 									link_name        = cl_link,
 									proc_name        = cl_proc,
 									param_types      = ptypes,
 									param_names      = pnames,
+									param_directions = pdirs,
 									result_type      = rtype,
 									has_error_record = has_err,
 								})
@@ -1913,6 +1940,16 @@ generate_module_build_fm :: proc(
 			}
 		}
 		_ = sb_append_str(&b, "}\n")
+		_, _ = format.write(&b, "\tall_pd := [{}]module.Direction{{", total_params)
+		first = true
+		for exp in exports {
+			for pd in exp.param_directions {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				_ = sb_append_str(&b, pd)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
 	}
 	param_off := 0
 	for exp in exports {
@@ -1924,7 +1961,7 @@ generate_module_build_fm :: proc(
 		_ = append_quoted_literal(&b, exp.link_name)
 		_ = sb_append_str(&b, ", code_offset = u64(p)")
 		if pcount > 0 {
-			_, _ = format.write(&b, ", parameters = all_pt[{}:{}], parameter_names = all_pn[{}:{}]", param_off, param_off + pcount, param_off, param_off + pcount)
+			_, _ = format.write(&b, ", parameters = all_pt[{}:{}], parameter_names = all_pn[{}:{}], parameter_directions = all_pd[{}:{}]", param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount)
 		}
 		if len(exp.result_type) > 0 {
 			_ = sb_append_str(&b, ", result = ")
