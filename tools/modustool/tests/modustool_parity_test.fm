@@ -408,12 +408,42 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 		testing.expect(t, hash_match)
 	}
 
-	// 2. Data-driven sessions resource check.
+	// 2. Data-driven `.lex` sessions resource check.
 	sess, sess_ok := commands.read_sessions_resource(arena)
 	testing.expect(t, sess_ok)
-	sess_str := string(sess)
-	testing.expect(t, strings.contains(sess_str, "i3\ti3 (Tiling)\ttiling\n"))
-	testing.expect(t, strings.contains(sess_str, "floating\tModus Desktop\tfloating\n"))
+	sess_entries, sess_parse_ok := commands.parse_sessions_lex(arena, string(sess))
+	testing.expect(t, sess_parse_ok)
+	testing.expect_value(t, len(sess_entries), 2)
+	if len(sess_entries) == 2 {
+		testing.expect_value(t, sess_entries[0].id, "i3")
+		testing.expect_value(t, sess_entries[0].label, "i3 Tiling")
+		testing.expect_value(t, sess_entries[0].compositor, "compositor")
+		testing.expect_value(t, sess_entries[0].mode, "tiling")
+		testing.expect_value(t, sess_entries[1].id, "floating")
+		testing.expect_value(t, sess_entries[1].label, "Modus Desktop")
+		testing.expect_value(t, sess_entries[1].compositor, "compositor")
+		testing.expect_value(t, sess_entries[1].mode, "floating")
+	}
+	// Reject legacy TSV and duplicate/invalid `.lex` sessions.
+	_, bad_tsv_ok := commands.parse_sessions_lex(arena, "i3\ti3 Tiling\ttiling\n")
+	testing.expect(t, !bad_tsv_ok)
+	_, bad_dup_ok := commands.parse_sessions_lex(arena, `sessions = [ { id = "i3", label = "A", compositor = "c", mode = "tiling" }, { id = "i3", label = "B", compositor = "c", mode = "floating" } ]`)
+	testing.expect(t, !bad_dup_ok)
+
+	// 2b. Data-driven `.lex` default plan (`PLANVALS` v2) resource check.
+	dp_bytes, dp_ok := commands.encode_default_plan_values_resource(arena)
+	testing.expect(t, dp_ok)
+	testing.expect(t, len(dp_bytes) > 40)
+	testing.expect(t, string(dp_bytes[0:8]) == "PLANVALS")
+	testing.expect_value(t, commands.read_u32_le(dp_bytes, 8), u32(2))
+	testing.expect_value(t, commands.read_u64_le(dp_bytes, 16), u64(0))
+	testing.expect_value(t, commands.read_u64_le(dp_bytes, 24), u64(1))
+	testing.expect_value(t, commands.read_u32_le(dp_bytes, 32), u32(11))
+	// Reject invalid default_plan.lex (out-of-range budget_strict or conflicting size fields).
+	_, bad_strict_ok := commands.parse_default_plan_lex(arena, `owners = [ { owner = "unlock", budget_strict = 2 } ]`)
+	testing.expect(t, !bad_strict_ok)
+	_, bad_conflict_ok := commands.parse_default_plan_lex(arena, `owners = [ { owner = "linux", budget_pages = 100, budget_share_parts = 256 } ]`)
+	testing.expect(t, !bad_conflict_ok)
 
 	// 3. IMGTREEF v2 empty tree when only reserved boot records exist.
 	dummy_sl := [4]u8{1, 2, 3, 4}
@@ -427,15 +457,17 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, commands.read_u32_le(empty_tree, 12), u32(1))
 	testing.expect_value(t, commands.read_u32_le(empty_tree, 16), u32(0))
 
-	// 4. IMGTREEF v2 desktop tree with font_outlines -> fonts/font_outlines and sessions -> sessions.
+	// 4. IMGTREEF v2 desktop tree with font_outlines -> fonts/font_outlines, sessions -> sessions,
+	//    and reserved default_plan_values excluded from the public image tree.
 	desk_res := collections.array_make(commands.Boot_Image_File, 0, memory.arena_allocator(arena))
 	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "start_list", data = dummy_sl[:]})
 	_ = collections.append(&desk_res, commands.Boot_Image_File{name = "rescue_list", data = dummy_sl[:]})
 	testing.expect(t, commands.append_desktop_resources(arena, &desk_res))
 	desk_slice := collections.to_slice(&desk_res)
-	testing.expect_value(t, len(desk_slice), 4)
+	testing.expect_value(t, len(desk_slice), 5)
 	testing.expect_value(t, desk_slice[2].name, "font_outlines")
 	testing.expect_value(t, desk_slice[3].name, "sessions")
+	testing.expect_value(t, desk_slice[4].name, "default_plan_values")
 
 	tree, tree_ok := commands.encode_image_tree_v2(arena, desk_slice)
 	testing.expect(t, tree_ok)

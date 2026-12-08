@@ -562,8 +562,8 @@ start_list_reserves_end :: proc "contextless" () {
 // boot-image module started under `principal`. Named principals always pay
 // from their elastic session container under `apps_budget`; principal 0 apps
 // pay from `apps_budget`; system services pay directly from root (0).
-paying_budget_of :: proc "contextless" (name: string, principal: u64) -> (handle: system.Handle, profile: budget_policy.Profile) {
-	profile = budget_policy.profile_of(name)
+paying_budget_of :: proc "contextless" (name: string, principal: u64, strict: bool = false) -> (handle: system.Handle, profile: budget_policy.Profile) {
+	profile = budget_policy.profile_of(name, strict)
 	if principal != principals.MACHINE {
 		if session := session_budget_of(principal); session != 0 {
 			return session, profile
@@ -583,7 +583,9 @@ budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = prin
 		system.log_fact(.Warning, Start_Refused_No_Floor{refused_process = module_name_field(name)})
 		return {}, false
 	}
-	paying, profile := paying_budget_of(name, principal)
+	policy, _ := module_budget_policy_for(name)
+	is_strict := policy.has_strict && policy.strict
+	paying, profile := paying_budget_of(name, principal, is_strict)
 	holds, _ := system.budget_read(paying)
 	bounds, _ := system.budget_read_pages(paying)
 	reserved := paying == 0 ? system.start_list_reserved_pages(&start_list_reserves, name) : 0
@@ -593,7 +595,6 @@ budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = prin
 		system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor.pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(payable, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field(holder, 24)})
 		return {}, false
 	}
-	policy, _ := module_budget_policy_for(name)
 	planned_limit, _, row_below_floor, row_pages := planned_limit_of(name, floor.pages)
 	if row_below_floor {
 		system.log_fact(.Info, Budget_Plan_Row_Below_Floor{row_pages = value_kinds.Size_In_Pages(min(row_pages, u64(max(i64)))), floor_pages = value_kinds.Size_In_Pages(min(floor.pages, u64(max(i64)))), started_process = module_name_field(name)})
@@ -611,7 +612,7 @@ budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = prin
 		planned_limit,
 		default_elastic_limit,
 		bounds.limit,
-		policy.has_strict && policy.strict,
+		is_strict,
 	)
 	exception_processor, has_exception := processor_of(name)
 	processor := has_exception ? exception_processor : floor.threads * PROCESSOR_OF_A_THREAD

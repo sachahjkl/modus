@@ -820,9 +820,6 @@ build_desktop_scenario_volume :: proc(
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
 	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
 	if !append_desktop_resources(arena, &extra_res) do return "", 0, false
-	if dp_bytes, dp_ok := read_file_bytes(arena, "build/default_plan_values.resource"); dp_ok {
-		_ = collections.append(&extra_res, Boot_Image_File{name = "default_plan_values", data = dp_bytes})
-	}
 	t_bytes, ok3 := encode_image_tree_v2(arena, collections.to_slice(&extra_res))
 	if !ok3 do return "", 0, false
 	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = t_bytes})

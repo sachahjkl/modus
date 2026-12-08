@@ -2,13 +2,16 @@
 // (src/md/features/module_budget_request.md):
 //
 // 1. Strict_System (`reserved = start_floor`, `limit = start_floor`, under root):
-//    Secret-handling services (`unlock`, `tpm`) and fixed-memory drivers.
+//    Explicitly marked sensitive services (`budget_strict = 1` in
+//    `resources/default_plan.lex` -> `default_plan_values`, or in a live plan).
 // 2. Elastic_System (`reserved = start_floor`, `limit = planned_limit`, under root):
-//    Dynamic system services (`storage`, `compositor`, `wiring`, `powerbox`,
-//    `network`, `remote`, `remote_display`, `console`, `recipes`, `debugger`,
-//    `plans`, `collector`, `manual`, etc.).
+//    Default for all system services (`src/modules/system/*`).
 // 3. App (`reserved = floor`, `limit = apps.limit` or tighter plan cap, under apps):
-//    Interactive applications, demonstrations, tests, and disk processes.
+//    Default for interactive applications, demonstrations, tests, and disk processes.
+//
+// Strictness is never hardcoded here: all user programs and non-sensitive
+// system services default to elastic, and `budget_strict = 1` in the plan drives
+// strict fixed-cap isolation.
 //
 // This package allocates no memory and calls no kernel operation.
 #module budget_policy
@@ -27,55 +30,45 @@ Profile :: enum u8 {
 // start on a 1 GiB machine even when applications exhaust `apps`.
 SYSTEM_HEADROOM_MIN_PAGES :: u64(32_768)
 
-// Strict system modules: secret-handling services (zero shared pool, zero
-// side-channel) and fixed-memory drivers whose working set stays static.
+// Tier 1 system modules (`src/modules/system/*`), which pay directly from root
+// and keep the full counted start floor (`check_floor = true`).
+// Strictness is data-driven via `budget_strict = 1` in `default_plan_values`
+// or principal 0's live plan, never hardcoded here.
 @(rodata)
-STRICT_SYSTEM_MODULES := [?]string {
+SYSTEM_MODULES := [?]string {
+	"assemble",
 	"block",
 	"boot",
-	"date",
-	"devices",
-	"dom_terminal",
-	"entropy",
-	"frame",
-	"gpu_device",
-	"grid_terminal",
-	"input",
-	"iommu_device",
-	"module_files",
-	"pages",
-	"serial_terminal",
-	"sound",
-	"tpm",
-	"unlock",
-	"usb_hid",
-	"usb_xhci",
-}
-
-// Elastic system modules: directly under root, reserving only `start_floor`
-// at boot and growing elastically up to their planned limit from root's pool.
-@(rodata)
-ELASTIC_SYSTEM_MODULES := [?]string {
-	"assemble",
 	"c_builder",
 	"c_compiler",
 	"collector",
 	"compositor",
 	"console",
+	"date",
 	"debugger",
 	"debugger_window",
 	"declaration_eval",
+	"devices",
 	"disk_processes",
+	"dom_terminal",
 	"edit",
+	"entropy",
+	"frame",
+	"gpu_device",
+	"grid_terminal",
 	"guest_builder",
 	"host",
+	"input",
 	"inspect",
+	"iommu_device",
 	"lexicons",
 	"linux",
 	"log",
 	"manual",
+	"module_files",
 	"monitor",
 	"network",
+	"pages",
 	"plans",
 	"powerbox",
 	"principals",
@@ -83,33 +76,39 @@ ELASTIC_SYSTEM_MODULES := [?]string {
 	"remote",
 	"remote_display",
 	"root",
+	"serial_terminal",
 	"settings",
+	"sound",
 	"start_policy",
 	"storage",
 	"terminal",
+	"tpm",
+	"unlock",
+	"usb_hid",
+	"usb_xhci",
 	"wiring",
 }
 
-// profile_of classifies a boot-image module name into one of the three budget
-// profiles. Disk processes always use .App (their name is untrusted).
-profile_of :: proc "contextless" (name: string) -> Profile {
-	for item in STRICT_SYSTEM_MODULES {
+// is_system_module reports whether `name` belongs to Tier 1 (`src/modules/system/*`),
+// which pays from root and keeps the full start Floor and `system.ready()` peak check.
+is_system_module :: proc "contextless" (name: string) -> bool {
+	for item in SYSTEM_MODULES {
 		if item == name {
-			return .Strict_System
+			return true
 		}
 	}
-	for item in ELASTIC_SYSTEM_MODULES {
-		if item == name {
-			return .Elastic_System
-		}
-	}
-	return .App
+	return false
 }
 
-// is_system_module reports whether `name` belongs to Tier 1 (`src/modules/system/*`),
-// which keeps the strict full start Floor and `system.ready()` peak check.
-is_system_module :: proc "contextless" (name: string) -> bool {
-	return profile_of(name) != .App
+// profile_of classifies a boot-image module name into one of the three budget
+// profiles. System modules default to .Elastic_System and become .Strict_System
+// only when marked strict by the plan (`budget_strict = 1`). Non-system modules
+// and disk processes always classify as .App.
+profile_of :: proc "contextless" (name: string, strict: bool = false) -> Profile {
+	if !is_system_module(name) {
+		return .App
+	}
+	return strict ? .Strict_System : .Elastic_System
 }
 
 // apps_limit_of computes the page ceiling of the `apps` container from

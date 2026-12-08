@@ -16,8 +16,42 @@ FONT_OUTLINES_ALIGNMENT     :: 8
 FONT_OUTLINES_DIR           :: "resources/fonts"
 
 SESSIONS_RESOURCE_NAME :: "sessions"
-SESSIONS_FILE_PATH     :: "resources/sessions"
-DEFAULT_SESSIONS_TEXT  :: "i3\ti3 (Tiling)\ttiling\nfloating\tModus Desktop\tfloating\n"
+SESSIONS_FILE_PATH     :: "resources/sessions.lex"
+DEFAULT_SESSIONS_TEXT  :: "sessions = [\n  { id = \"i3\", label = \"i3 Tiling\", compositor = \"compositor\", mode = \"tiling\" },\n  { id = \"floating\", label = \"Modus Desktop\", compositor = \"compositor\", mode = \"floating\" },\n]\n"
+
+DEFAULT_PLAN_RESOURCE_NAME :: "default_plan_values"
+DEFAULT_PLAN_FILE_PATH     :: "resources/default_plan.lex"
+DEFAULT_PLAN_FALLBACK_TEXT :: `owners = [
+  { owner = "browser",       budget_pages = 24576 },
+  { owner = "clock",         budget_pages = 10240 },
+  { owner = "debugger",      budget_pages = 5632 },
+  { owner = "doom",          budget_pages = 16384 },
+  { owner = "guest_builder", budget_pages = 92160 },
+  { owner = "linux",         budget_share_parts = 256 },
+  { owner = "paint",         budget_pages = 16384 },
+  { owner = "recipes",       budget_share_parts = 256 },
+  { owner = "entropy",       budget_strict = 1 },
+  { owner = "tpm",           budget_strict = 1 },
+  { owner = "unlock",        budget_strict = 1 },
+]
+`
+
+Session_Config_Entry :: struct {
+	id:         string,
+	label:      string,
+	compositor: string,
+	mode:       string,
+}
+
+Plan_Owner_Field :: struct {
+	name:  string,
+	value: u64,
+}
+
+Plan_Owner_Spec :: struct {
+	owner:  string,
+	fields: []Plan_Owner_Field,
+}
 
 // Ordered list of vector font subsets packed into `font_outlines` matching
 // `modus:text_rendering` (`b612`, `b612_bold`, `paper_mono`,
@@ -81,15 +115,113 @@ encode_font_outlines_v1 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool)
 	return buf, true
 }
 
-// Loads the data-driven `sessions` resource from `resources/sessions`,
-// falling back to `DEFAULT_SESSIONS_TEXT` if the file is absent.
+@(private = "file")
+session_mode_valid :: proc "contextless" (mode: string) -> bool {
+	switch mode {
+	case "tiling", "i3", "floating", "desktop":
+		return true
+	}
+	return false
+}
+
+// Parses and validates a `.lex` sessions configuration:
+//   sessions = [ { id = "...", label = "...", compositor = "...", mode = "..." }, ... ]
+parse_sessions_lex :: proc(arena: ^memory.Arena, src: string) -> (entries: []Session_Config_Entry, ok: bool) {
+	if arena == nil do return nil, false
+	r := Lex_Reader{arena = arena, source = src, pos = 0}
+	top_key, key_ok := lex_read_ident(&r)
+	if !key_ok || top_key != "sessions" do return nil, false
+	if lex_peek(&r) != '=' do return nil, false
+	r.pos += 1
+	if lex_peek(&r) != '[' do return nil, false
+	r.pos += 1
+
+	arr := collections.array_make(Session_Config_Entry, 0, memory.arena_allocator(arena))
+	for {
+		ch := lex_peek(&r)
+		if ch == ']' {
+			r.pos += 1
+			break
+		}
+		if ch != '{' do return nil, false
+		r.pos += 1
+
+		entry: Session_Config_Entry
+		has_id, has_label, has_comp, has_mode := false, false, false, false
+		for {
+			rc := lex_peek(&r)
+			if rc == '}' {
+				r.pos += 1
+				break
+			}
+			if rc == 0 do return nil, false
+			field, fok := lex_read_ident(&r)
+			if !fok || lex_peek(&r) != '=' do return nil, false
+			r.pos += 1
+			val, vok := lex_read_string(&r)
+			if !vok do return nil, false
+			switch field {
+			case "id":
+				if has_id do return nil, false
+				entry.id = val
+				has_id = true
+			case "label":
+				if has_label do return nil, false
+				entry.label = val
+				has_label = true
+			case "compositor":
+				if has_comp do return nil, false
+				entry.compositor = val
+				has_comp = true
+			case "mode":
+				if has_mode do return nil, false
+				entry.mode = val
+				has_mode = true
+			case:
+				return nil, false
+			}
+			next := lex_peek(&r)
+			if next == ',' {
+				r.pos += 1
+			} else if next != '}' {
+				return nil, false
+			}
+		}
+
+		if !has_id || !has_label || !has_comp || !has_mode do return nil, false
+		if len(entry.id) == 0 || len(entry.label) == 0 || len(entry.compositor) == 0 do return nil, false
+		if !session_mode_valid(entry.mode) do return nil, false
+		for existing in collections.to_slice(&arr) {
+			if existing.id == entry.id do return nil, false
+		}
+		if collections.append(&arr, entry) != .None do return nil, false
+
+		next := lex_peek(&r)
+		if next == ',' {
+			r.pos += 1
+		} else if next != ']' {
+			return nil, false
+		}
+	}
+
+	if lex_peek(&r) != 0 do return nil, false
+	slice := collections.to_slice(&arr)
+	if len(slice) == 0 do return nil, false
+	return slice, true
+}
+
+// Loads and validates the data-driven `sessions` `.lex` resource from
+// `resources/sessions.lex`, falling back to `DEFAULT_SESSIONS_TEXT` if the
+// file is absent.
 read_sessions_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
 	if arena == nil do return nil, false
 	if is_regular_file(SESSIONS_FILE_PATH) {
-		if data, rok := read_file_bytes(arena, SESSIONS_FILE_PATH); rok && len(data) > 0 {
-			return data, true
-		}
+		data, rok := read_file_bytes(arena, SESSIONS_FILE_PATH)
+		if !rok || len(data) == 0 do return nil, false
+		if _, vok := parse_sessions_lex(arena, string(data)); !vok do return nil, false
+		return data, true
 	}
+	if _, vok := parse_sessions_lex(arena, DEFAULT_SESSIONS_TEXT); !vok do return nil, false
 	fallback := transmute([]u8)string(DEFAULT_SESSIONS_TEXT)
 	buf, aok := memory.arena_allocate_bytes(arena, len(fallback), 1)
 	if !aok do return nil, false
@@ -97,15 +229,245 @@ read_sessions_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) 
 	return buf, true
 }
 
-// Appends `font_outlines` and `sessions` to `extra_res` for desktop boot images.
+// ============================================================================
+// Data-driven `default_plan.lex` -> `PLANVALS` v2 / `CHOSENVL` v3 Encoder
+// ============================================================================
+
+@(private = "file")
+CHOSEN_VALUES_HEADER_SIZE :: 24
+@(private = "file")
+CHOSEN_VALUES_NAME_SIZE   :: 32
+@(private = "file")
+CHOSEN_VALUES_ENTRY_SIZE  :: CHOSEN_VALUES_NAME_SIZE + 16
+@(private = "file")
+PLAN_VALUES_HEADER_SIZE   :: 40
+@(private = "file")
+PLAN_VALUES_OWNER_HEAD    :: CHOSEN_VALUES_NAME_SIZE + 8
+@(private = "file")
+PLAN_VALUES_OWNER_CAP     :: 32
+@(private = "file")
+PLAN_VALUES_SET_SIZE      :: 4 * 4096
+
+@(private = "file")
+plan_name_valid :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 || len(name) >= CHOSEN_VALUES_NAME_SIZE do return false
+	for i in 0 ..< len(name) {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
+		if !ok do return false
+	}
+	return true
+}
+
+@(private = "file")
+plan_budget_field_valid :: proc "contextless" (name: string, val: u64) -> bool {
+	switch name {
+	case "budget_pages", "budget_ceiling_pages", "budget_processor", "budget_screen_pages":
+		return val > 0
+	case "budget_share_parts":
+		return val > 0 && val <= 1024
+	case "budget_strict":
+		return val <= 1
+	case "budget_log_records":
+		return true
+	}
+	return false
+}
+
+@(private = "file")
+plan_parse_u64 :: proc "contextless" (s: string) -> (val: u64, ok: bool) {
+	if len(s) == 0 do return 0, false
+	acc: u64
+	for i in 0 ..< len(s) {
+		c := s[i]
+		if c < '0' || c > '9' do return 0, false
+		d := u64(c - '0')
+		if acc > (max(u64) - d) / 10 do return 0, false
+		acc = acc * 10 + d
+	}
+	return acc, true
+}
+
+// Parses and validates a `.lex` default plan:
+//   owners = [ { owner = "unlock", budget_strict = 1 }, ... ]
+parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []Plan_Owner_Spec, ok: bool) {
+	if arena == nil do return nil, false
+	r := Lex_Reader{arena = arena, source = src, pos = 0}
+	top_key, key_ok := lex_read_ident(&r)
+	if !key_ok || top_key != "owners" do return nil, false
+	if lex_peek(&r) != '=' do return nil, false
+	r.pos += 1
+	if lex_peek(&r) != '[' do return nil, false
+	r.pos += 1
+
+	arr := collections.array_make(Plan_Owner_Spec, 0, memory.arena_allocator(arena))
+	for {
+		ch := lex_peek(&r)
+		if ch == ']' {
+			r.pos += 1
+			break
+		}
+		if ch != '{' do return nil, false
+		r.pos += 1
+
+		owner_name := ""
+		has_owner := false
+		has_pages := false
+		has_share := false
+		fields := collections.array_make(Plan_Owner_Field, 0, memory.arena_allocator(arena))
+
+		for {
+			rc := lex_peek(&r)
+			if rc == '}' {
+				r.pos += 1
+				break
+			}
+			if rc == 0 do return nil, false
+			field, fok := lex_read_ident(&r)
+			if !fok || lex_peek(&r) != '=' do return nil, false
+			r.pos += 1
+			if field == "owner" {
+				if has_owner do return nil, false
+				v, vok := lex_read_string(&r)
+				if !vok || !plan_name_valid(v) do return nil, false
+				owner_name = v
+				has_owner = true
+			} else {
+				atom, aok := lex_read_atom(&r)
+				if !aok do return nil, false
+				val, uok := plan_parse_u64(atom)
+				if !uok || !plan_budget_field_valid(field, val) do return nil, false
+				if field == "budget_pages" do has_pages = true
+				if field == "budget_share_parts" do has_share = true
+				for existing in collections.to_slice(&fields) {
+					if existing.name == field do return nil, false
+				}
+				if collections.append(&fields, Plan_Owner_Field{name = field, value = val}) != .None do return nil, false
+			}
+			next := lex_peek(&r)
+			if next == ',' {
+				r.pos += 1
+			} else if next != '}' {
+				return nil, false
+			}
+		}
+
+		if !has_owner || (has_pages && has_share) || fields.count == 0 do return nil, false
+		for existing in collections.to_slice(&arr) {
+			if existing.owner == owner_name do return nil, false
+		}
+		if collections.append(&arr, Plan_Owner_Spec{owner = owner_name, fields = collections.to_slice(&fields)}) != .None do return nil, false
+
+		next := lex_peek(&r)
+		if next == ',' {
+			r.pos += 1
+		} else if next != ']' {
+			return nil, false
+		}
+	}
+
+	if lex_peek(&r) != 0 do return nil, false
+	slice := collections.to_slice(&arr)
+	if len(slice) == 0 || len(slice) > PLAN_VALUES_OWNER_CAP do return nil, false
+	return slice, true
+}
+
+@(private = "file")
+encode_chosen_values_v3 :: proc(arena: ^memory.Arena, fields: []Plan_Owner_Field) -> (bytes: []u8, ok: bool) {
+	total := CHOSEN_VALUES_HEADER_SIZE + len(fields) * CHOSEN_VALUES_ENTRY_SIZE
+	buf, aok := memory.arena_allocate_bytes(arena, total, 8)
+	if !aok do return nil, false
+	memory.bytes_zero(buf)
+	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("CHOSENVL"))
+	write_u32_le(buf, 8, 3)
+	write_u32_le(buf, 12, u32(len(fields)))
+	write_u32_le(buf, 16, 0) // text_bytes = 0
+	write_u32_le(buf, 20, 0) // reserved = 0
+	for f, idx in fields {
+		off := CHOSEN_VALUES_HEADER_SIZE + idx * CHOSEN_VALUES_ENTRY_SIZE
+		nb := transmute([]u8)f.name
+		if len(nb) == 0 || len(nb) >= CHOSEN_VALUES_NAME_SIZE do return nil, false
+		_ = memory.bytes_copy(buf[off : off + len(nb)], nb)
+		buf[off + CHOSEN_VALUES_NAME_SIZE] = 1 // Entry_Kind.Word
+		write_u64_le(buf, off + CHOSEN_VALUES_NAME_SIZE + 8, f.value)
+	}
+	return buf, true
+}
+
+// Encodes parsed `Plan_Owner_Spec` rows into a canonical `PLANVALS` v2 binary set
+// for principal 0 (generation 1) accepted by `modus:contract/plan_values.set_check`.
+encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -> (bytes: []u8, ok: bool) {
+	if arena == nil || len(owners) == 0 || len(owners) > PLAN_VALUES_OWNER_CAP do return nil, false
+	empty_locks, eok := encode_chosen_values_v3(arena, nil)
+	if !eok do return nil, false
+
+	owner_defs := collections.array_make([]u8, 0, memory.arena_allocator(arena))
+	total := PLAN_VALUES_HEADER_SIZE
+	for o in owners {
+		def_bytes, dok := encode_chosen_values_v3(arena, o.fields)
+		if !dok do return nil, false
+		if collections.append(&owner_defs, def_bytes) != .None do return nil, false
+		block := PLAN_VALUES_OWNER_HEAD + len(def_bytes) + len(empty_locks)
+		total += (block + 7) & ~int(7)
+	}
+	if total > PLAN_VALUES_SET_SIZE do return nil, false
+
+	buf, aok := memory.arena_allocate_bytes(arena, total, 8)
+	if !aok do return nil, false
+	memory.bytes_zero(buf)
+	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("PLANVALS"))
+	write_u32_le(buf, 8, 2)  // version = 2
+	write_u32_le(buf, 12, 0) // reserved = 0
+	write_u64_le(buf, 16, 0) // principal = 0 (machine)
+	write_u64_le(buf, 24, 1) // generation = 1
+	write_u32_le(buf, 32, u32(len(owners)))
+	write_u32_le(buf, 36, 0) // reserved = 0
+
+	def_slice := collections.to_slice(&owner_defs)
+	at := PLAN_VALUES_HEADER_SIZE
+	for o, idx in owners {
+		nb := transmute([]u8)o.owner
+		if len(nb) == 0 || len(nb) >= CHOSEN_VALUES_NAME_SIZE do return nil, false
+		_ = memory.bytes_copy(buf[at : at + len(nb)], nb)
+		defs := def_slice[idx]
+		write_u32_le(buf, at + CHOSEN_VALUES_NAME_SIZE, u32(len(defs)))
+		write_u32_le(buf, at + CHOSEN_VALUES_NAME_SIZE + 4, u32(len(empty_locks)))
+		start := at + PLAN_VALUES_OWNER_HEAD
+		_ = memory.bytes_copy(buf[start : start + len(defs)], defs)
+		_ = memory.bytes_copy(buf[start + len(defs) : start + len(defs) + len(empty_locks)], empty_locks)
+		at = (start + len(defs) + len(empty_locks) + 7) & ~int(7)
+	}
+	return buf, true
+}
+
+// Loads `resources/default_plan.lex` (falling back to `DEFAULT_PLAN_FALLBACK_TEXT`
+// if absent) and encodes it as a canonical `PLANVALS` v2 resource.
+encode_default_plan_values_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
+	if arena == nil do return nil, false
+	src := DEFAULT_PLAN_FALLBACK_TEXT
+	if is_regular_file(DEFAULT_PLAN_FILE_PATH) {
+		data, rok := read_file_bytes(arena, DEFAULT_PLAN_FILE_PATH)
+		if !rok || len(data) == 0 do return nil, false
+		src = string(data)
+	}
+	owners, pok := parse_default_plan_lex(arena, src)
+	if !pok do return nil, false
+	return encode_plan_values_v2(arena, owners)
+}
+
+// Appends `font_outlines`, `sessions`, and `default_plan_values` to `extra_res`
+// for desktop boot images.
 append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
 	if arena == nil || extra_res == nil do return false
 	font_bytes, fok := encode_font_outlines_v1(arena)
 	if !fok do return false
 	sess_bytes, sok := read_sessions_resource(arena)
 	if !sok do return false
+	plan_bytes, pok := encode_default_plan_values_resource(arena)
+	if !pok do return false
 	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
+	if collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) != .None do return false
 	return true
 }
 

@@ -5,8 +5,18 @@ _ft :: #import "std:testing"
 #import "std:testing"
 
 @(test)
-sessions_parse_tab_separated_table :: proc(t: ^testing.T) {
-	raw := "# Available sessions\n\ni3\ti3 Tiling\ti3\nsway\tSway Tiling\ttiling\nfloating\tModus Desktop\tfloating\nbadline\n\nfoo\tBar\tunknown_mode\n"
+sessions_parse_lex_records :: proc(t: ^testing.T) {
+	raw := `// Available sessions
+sessions = [
+  { id = "i3", label = "i3 Tiling", compositor = "compositor", mode = "tiling" },
+  { mode = "i3", compositor = "sway_comp", label = "Sway Tiling", id = "sway", },
+  { id = "floating", label = "Modus Desktop", compositor = "compositor", mode = "floating" },
+  // Unknown mode entry is skipped cleanly.
+  { id = "foo", label = "Bar", compositor = "compositor", mode = "unknown_mode" },
+  // Missing compositor field is skipped cleanly.
+  { id = "incomplete", label = "Missing Comp", mode = "floating" },
+]
+`
 	reg: Session_Registry
 	count := sessions_parse(transmute([]u8)raw, &reg)
 	testing.expect_value(t, count, 3)
@@ -15,17 +25,34 @@ sessions_parse_tab_separated_table :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, session_entry_id(&reg.entries[0]), "i3")
 	testing.expect_value(t, session_entry_label(&reg.entries[0]), "i3 Tiling")
+	testing.expect_value(t, session_entry_compositor(&reg.entries[0]), "compositor")
 	testing.expect_value(t, reg.entries[0].mode, Session_Mode.I3)
 	testing.expect_value(t, session_mode_hash(reg.entries[0].mode), UNLOCK_SESSION_I3_HASH)
 
 	testing.expect_value(t, session_entry_id(&reg.entries[1]), "sway")
 	testing.expect_value(t, session_entry_label(&reg.entries[1]), "Sway Tiling")
+	testing.expect_value(t, session_entry_compositor(&reg.entries[1]), "sway_comp")
 	testing.expect_value(t, reg.entries[1].mode, Session_Mode.I3)
 
 	testing.expect_value(t, session_entry_id(&reg.entries[2]), "floating")
 	testing.expect_value(t, session_entry_label(&reg.entries[2]), "Modus Desktop")
+	testing.expect_value(t, session_entry_compositor(&reg.entries[2]), "compositor")
 	testing.expect_value(t, reg.entries[2].mode, Session_Mode.Floating)
 	testing.expect_value(t, session_mode_hash(reg.entries[2].mode), UNLOCK_SESSION_FLOATING_HASH)
+}
+
+@(test)
+sessions_parse_rejects_legacy_tsv_and_bad_syntax :: proc(t: ^testing.T) {
+	reg: Session_Registry
+	// Legacy TSV format must be rejected (zero backward-compatibility fallback).
+	tsv := "i3\ti3 Tiling\ttiling\nfloating\tModus Desktop\tfloating\n"
+	testing.expect_value(t, sessions_parse(transmute([]u8)tsv, &reg), 0)
+	testing.expect_value(t, reg.count, 0)
+
+	// Unterminated list must return 0 and clear reg.
+	truncated := `sessions = [ { id = "i3", label = "i3 Tiling", compositor = "compositor", mode = "tiling" }`
+	testing.expect_value(t, sessions_parse(transmute([]u8)truncated, &reg), 0)
+	testing.expect_value(t, reg.count, 0)
 }
 
 @(test)
@@ -33,6 +60,7 @@ sessions_default_fallback_and_cycling :: proc(t: ^testing.T) {
 	reg: Session_Registry
 	sessions_load_default(&reg)
 	testing.expect_value(t, reg.count, 2)
+	testing.expect_value(t, session_entry_compositor(&reg.entries[0]), "compositor")
 	testing.expect_value(t, sessions_current_mode(&reg), Session_Mode.I3)
 
 	sessions_select_next(&reg)
@@ -54,7 +82,8 @@ sessions_default_fallback_and_cycling :: proc(t: ^testing.T) {
 
 run_sessions_test :: proc() -> int {
 	state: _ft.T
-	sessions_parse_tab_separated_table(&state)
+	sessions_parse_lex_records(&state)
+	sessions_parse_rejects_legacy_tsv_and_bad_syntax(&state)
 	sessions_default_fallback_and_cycling(&state)
 	return state.failed
 }

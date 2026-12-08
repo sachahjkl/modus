@@ -96,12 +96,12 @@ free_frames + stacked == (machine_total_pages - root.sub_used) + reserved_pages 
 
 `root` organizes process budgets into three clear profiles under the root budget (`reserved = 0`, `limit = machine_total_pages`):
 
-1. **Strict system services and drivers (directly under `root`, `reserved = start_floor`, `limit = start_floor`).**
-   - Secret-handling services (`unlock`, `tpm`) hold zero shared-pool headroom and zero side-channel.
-   - Fixed-memory drivers (`block`, `frame`, `input`, `entropy`, and similar static drivers) reserve their exact floor and never grow.
-   - Plans can also mark any sandboxed module strict (`limit == reserved`).
+1. **Strict system services (directly under `root`, `reserved = start_floor`, `limit = start_floor`).**
+   - Driven by data, never hardcoded: a service runs strict only when marked `budget_strict = 1` in `resources/default_plan.lex` (encoded into the signed `default_plan_values` boot-image resource) or in principal 0's live plan.
+   - Secret-handling services (`unlock`, `tpm`, `entropy`) ship with `budget_strict = 1` so they hold zero shared-pool headroom and zero side-channel.
+   - Plans can mark any other module strict (`budget_strict = 1`) or relax it (`budget_strict = 0`).
 2. **Elastic system services (directly under `root`, `reserved = start_floor`, `limit = planned_limit`).**
-   - Dynamic system services (`storage`, `compositor`, `wiring`, `powerbox`, `network`, `remote`, `remote_display`, `console`, `recipes`, `debugger`, `collector`, `plans`, `manual`, `monitor`, `principals`, `lexicons`, `start_policy`) reserve only `start_floor` at boot.
+   - Default for all non-sensitive system services (`src/modules/system/*`): they reserve only `start_floor` at boot and grow elastically up to their planned limit (or default elastic limit).
    - Idle services do not lock speculative `2 × floor` reservations on a 1 GiB machine, and start order does not starve later rows.
    - Their elastic headroom (`start_floor .. planned_limit`) draws from `root`'s pool, which applications cannot exhaust because `apps` is capped below `machine_total_pages - system_headroom`.
 3. **Applications, demonstrations, and disk processes (under the `apps` container budget).**

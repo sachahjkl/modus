@@ -7,16 +7,11 @@
 #import "modus:contract/root_plan_values"
 
 @(test)
-every_system_module_is_classified_and_disjoint :: proc(t: ^testing.T) {
-	// Strict and elastic lists must be disjoint.
-	for s in STRICT_SYSTEM_MODULES {
-		for e in ELASTIC_SYSTEM_MODULES {
-			testing.expect(t, s != e, "module appears in both STRICT_SYSTEM_MODULES and ELASTIC_SYSTEM_MODULES")
-		}
-	}
+every_system_module_defaults_elastic_and_strict_is_plan_driven :: proc(t: ^testing.T) {
 	backing: [64 * 1024]u8
 	arena := memory.arena_make(backing[:])
-	// Every directory in src/modules/system/ must appear in STRICT or ELASTIC.
+	// Every directory in src/modules/system/ must be recognized as a system
+	// module, default to Elastic_System, and become Strict_System when strict=true.
 	entries, list_err := os.read_directory("src/modules/system", memory.arena_allocator(&arena))
 	if !testing.expect(t, list_err == .None, "src/modules/system is readable") {
 		return
@@ -25,9 +20,12 @@ every_system_module_is_classified_and_disjoint :: proc(t: ^testing.T) {
 		if !entry.is_dir {
 			continue
 		}
-		testing.expect(t, is_system_module(entry.name), "system module is not classified in budget_policy")
+		testing.expect(t, is_system_module(entry.name), "system module is not listed in budget_policy.SYSTEM_MODULES")
+		testing.expect_value(t, profile_of(entry.name), Profile.Elastic_System)
+		testing.expect_value(t, profile_of(entry.name, true), Profile.Strict_System)
 	}
-	// Applications and demonstrations must classify as App.
+	// Applications and demonstrations must classify as App (even if strict=true,
+	// strictness is enforced by process_bounds_of without promoting to root).
 	for folder in ([2]string{"src/modules/applications", "src/modules/demonstrations"}) {
 		memory.arena_clear(&arena)
 		app_entries, app_err := os.read_directory(folder, memory.arena_allocator(&arena))
@@ -38,7 +36,8 @@ every_system_module_is_classified_and_disjoint :: proc(t: ^testing.T) {
 			if !entry.is_dir {
 				continue
 			}
-			testing.expect(t, profile_of(entry.name) == .App, "non-system module classified as system")
+			testing.expect_value(t, profile_of(entry.name), Profile.App)
+			testing.expect_value(t, profile_of(entry.name, true), Profile.App)
 		}
 	}
 }
@@ -83,14 +82,14 @@ process_bounds_follow_the_three_profiles :: proc(t: ^testing.T) {
 	r, l = process_bounds_of(.App, 300, 16_384, 1024, 200_000, false)
 	testing.expect(t, r == 300 && l == 16_384)
 
-	// Explicit strict override forces limit == reserved on any profile.
+	// Explicit strict override (`budget_strict = 1`) forces limit == reserved on any profile.
 	r, l = process_bounds_of(.App, 300, 16_384, 1024, 200_000, true)
 	testing.expect(t, r == 300 && l == 300)
 }
 
 run_budget_policy_test :: proc() -> int {
 	state: testing.T
-	every_system_module_is_classified_and_disjoint(&state)
+	every_system_module_defaults_elastic_and_strict_is_plan_driven(&state)
 	apps_limit_preserves_system_headroom(&state)
 	process_bounds_follow_the_three_profiles(&state)
 	return state.failed
