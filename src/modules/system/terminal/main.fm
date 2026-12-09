@@ -1919,6 +1919,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	// The surface is text: the pointer over it is the text shape.
 	display.pointer_shape_set(&window, .Text)
+	// Declare Ctrl+Shift+C/X/V as clipboard chords so bare Ctrl+C/X/V reach the shell.
+	_ = display.clipboard_mode_set(&window, .Control_Shift)
 	drawing_start()
 
 	// The areas of the lines.

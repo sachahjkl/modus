@@ -242,6 +242,11 @@ resize_declined_take :: proc "contextless" (client: ^Client) {
 	was_clamp := client.resize_asked_clamp
 	declined_w, declined_h := client.resize_asked_width, client.resize_asked_height
 	client.resize_asked, client.resize_edges = false, {}
+	if client.resize_pending_place {
+		client.resize_pending_place = false
+		damage_window(client)
+		client.x, client.y = client.resize_pending_x, client.resize_pending_y
+	}
 	damage_window(client)
 	bar.live_resize_declined(&client.live_resize, declined_w, declined_h)
 	system.log_fact(.Info, Window_Keeps_Size{width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})
@@ -297,26 +302,33 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	// took the surface: nothing is computed again from its pixels.
 	width, height := client.resize_logical_width, client.resize_logical_height
 	client.surface_scale, client.surface_serial, client.released = client.resize_scale, client.resize_serial, false
-	if .Left in client.resize_pending_edges {
-		// Anchor from the drag start across live and post-release commits so
-		// an intermediate window_place_kept clamp never shifts the right edge.
-		if client.live_resize.anchor_valid {
-			client.x = client.live_resize.anchor_right - width
-		} else {
-			client.x += old_width - width
+	if client.resize_pending_place {
+		client.x, client.y = client.resize_pending_x, client.resize_pending_y
+		client.resize_pending_place = false
+	} else {
+		if .Left in client.resize_pending_edges {
+			// Anchor from the drag start across live and post-release commits so
+			// an intermediate window_place_kept clamp never shifts the right edge.
+			if client.live_resize.anchor_valid {
+				client.x = client.live_resize.anchor_right - width
+			} else {
+				client.x += old_width - width
+			}
 		}
-	}
-	if .Top in client.resize_pending_edges {
-		if client.live_resize.anchor_valid {
-			client.y = client.live_resize.anchor_bottom - height
-		} else {
-			client.y += old_height - height
+		if .Top in client.resize_pending_edges {
+			if client.live_resize.anchor_valid {
+				client.y = client.live_resize.anchor_bottom - height
+			} else {
+				client.y += old_height - height
+			}
 		}
 	}
 	client.resize_pending_edges = {}
 	client.surface = {pixels = client.pictures, width = client.resize_width, height = client.resize_height, stride = client.resize_width}
 	client.width, client.height = width, height
-	client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_work_box())
+	if !tiling_window_is_tiled_client(client) {
+		client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_work_box())
+	}
 	damage_window(client)
 	// The line of a new surface, as surface_create writes it: a reader of
 	// the log finds the size and the place of the window in the last one.
@@ -699,16 +711,27 @@ window_place_and_size_take :: proc "contextless" (client: ^Client, x, y, width, 
 	// An explicit maximize, restore, snap, or scale fit supersedes any queued
 	// post-drag live resize target.
 	bar.live_resize_cancel(&client.live_resize)
-	damage_window(client)
-	client.x, client.y = x, y
-	damage_window(client)
 	asked_width, asked_height := client.wanted_width, client.wanted_height
 	if client.resizable {
 		limits := size_range_of(client)
 		asked_width = clamp(width, limits.least_width, limits.largest_width)
 		asked_height = clamp(height, limits.least_height, limits.largest_height)
 	}
-	_ = window_size_ask(client, asked_width, asked_height, {.Right, .Bottom})
+	if asked_width != client.width || asked_height != client.height {
+		// Defer (x, y) until the resized surface arrives so position and size
+		// commit atomically on the same frame with zero gap/overlap flicker.
+		client.resize_pending_place = true
+		client.resize_pending_x = x
+		client.resize_pending_y = y
+		_ = window_size_ask(client, asked_width, asked_height, {.Right, .Bottom})
+		return
+	}
+	client.resize_pending_place = false
+	if client.x != x || client.y != y {
+		damage_window(client)
+		client.x, client.y = x, y
+		damage_window(client)
+	}
 }
 
 // resize_outline_damage records the rectangle of the outline.

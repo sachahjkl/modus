@@ -953,3 +953,108 @@ tiling_mod_right_drag_step :: proc "contextless" (
 	}
 	return changed
 }
+
+// Tiling_Split_Hit identifies an exact BSP split node whose divider gap lies
+// under the pointer, along with the split container's outer rectangle.
+Tiling_Split_Hit :: struct {
+	node:      int,
+	direction: Split_Direction,
+	rect:      Tiling_Rect,
+}
+
+@(private = "file")
+tiling_split_node_at_rec :: proc "contextless" (
+	m: ^Tiling_Manager,
+	node_idx: int,
+	rect: Tiling_Rect,
+	x, y, margin: int,
+) -> (hit: Tiling_Split_Hit, found: bool) {
+	if node_idx == TILING_NO_NODE || node_idx < 0 || node_idx >= TILING_MAX_NODES {
+		return {}, false
+	}
+	node := &m.nodes[node_idx]
+	if node.kind != .Split {
+		return {}, false
+	}
+	ratio := clamp(node.ratio, TILING_MIN_RATIO, TILING_MAX_RATIO)
+	if node.direction == .Horizontal {
+		avail := max(2, rect.width - TILING_GAP_INNER)
+		left_w := clamp(int(f32(avail) * ratio), 1, avail - 1)
+		div_x0 := rect.x + left_w - margin
+		div_x1 := rect.x + left_w + TILING_GAP_INNER + margin
+		if x >= div_x0 && x < div_x1 && y >= rect.y && y < rect.y + rect.height {
+			return Tiling_Split_Hit{node = node_idx, direction = .Horizontal, rect = rect}, true
+		}
+		left_rect := Tiling_Rect{rect.x, rect.y, left_w, rect.height}
+		right_rect := Tiling_Rect{rect.x + left_w + TILING_GAP_INNER, rect.y, max(1, avail - left_w), rect.height}
+		if x < rect.x + left_w {
+			return tiling_split_node_at_rec(m, node.left, left_rect, x, y, margin)
+		}
+		return tiling_split_node_at_rec(m, node.right, right_rect, x, y, margin)
+	} else {
+		avail := max(2, rect.height - TILING_GAP_INNER)
+		top_h := clamp(int(f32(avail) * ratio), 1, avail - 1)
+		div_y0 := rect.y + top_h - margin
+		div_y1 := rect.y + top_h + TILING_GAP_INNER + margin
+		if y >= div_y0 && y < div_y1 && x >= rect.x && x < rect.x + rect.width {
+			return Tiling_Split_Hit{node = node_idx, direction = .Vertical, rect = rect}, true
+		}
+		top_rect := Tiling_Rect{rect.x, rect.y, rect.width, top_h}
+		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + TILING_GAP_INNER, rect.width, max(1, avail - top_h)}
+		if y < rect.y + top_h {
+			return tiling_split_node_at_rec(m, node.left, top_rect, x, y, margin)
+		}
+		return tiling_split_node_at_rec(m, node.right, bot_rect, x, y, margin)
+	}
+}
+
+// tiling_split_node_at hit-tests the BSP tree's split dividers on workspace ws
+// using the exact same layout geometry as tiling_compute_layout.
+tiling_split_node_at :: proc "contextless" (
+	m: ^Tiling_Manager,
+	ws: int,
+	work_area: Tiling_Rect,
+	x, y, margin: int,
+) -> (hit: Tiling_Split_Hit, found: bool) {
+	if !tiling_valid_workspace(ws) || work_area.width <= 0 || work_area.height <= 0 {
+		return {}, false
+	}
+	w := &m.workspaces[ws]
+	if w.mode != .Tiling || w.fullscreen_window != TILING_NO_WINDOW || w.root == TILING_NO_NODE {
+		return {}, false
+	}
+	inner := Tiling_Rect{
+		x      = work_area.x + TILING_GAP_OUTER,
+		y      = work_area.y + TILING_GAP_OUTER,
+		width  = max(1, work_area.width - 2 * TILING_GAP_OUTER),
+		height = max(1, work_area.height - 2 * TILING_GAP_OUTER),
+	}
+	return tiling_split_node_at_rec(m, w.root, inner, x, y, max(0, margin))
+}
+
+// tiling_split_ratio_for_pointer computes the exact clamped BSP split ratio
+// placing the divider of hit directly under pointer (x, y).
+tiling_split_ratio_for_pointer :: proc "contextless" (hit: Tiling_Split_Hit, x, y: int) -> f32 {
+	if hit.direction == .Horizontal {
+		avail := max(2, hit.rect.width - TILING_GAP_INNER)
+		raw := f32(x - hit.rect.x - TILING_GAP_INNER / 2) / f32(avail)
+		return clamp(raw, TILING_MIN_RATIO, TILING_MAX_RATIO)
+	}
+	avail := max(2, hit.rect.height - TILING_GAP_INNER)
+	raw := f32(y - hit.rect.y - TILING_GAP_INNER / 2) / f32(avail)
+	return clamp(raw, TILING_MIN_RATIO, TILING_MAX_RATIO)
+}
+
+// tiling_set_split_ratio updates a specific BSP split node's ratio directly.
+tiling_set_split_ratio :: proc "contextless" (m: ^Tiling_Manager, node_idx: int, ratio: f32) -> bool {
+	if node_idx < 0 || node_idx >= TILING_MAX_NODES || m.nodes[node_idx].kind != .Split {
+		return false
+	}
+	next := clamp(ratio, TILING_MIN_RATIO, TILING_MAX_RATIO)
+	diff := next - m.nodes[node_idx].ratio
+	if diff > -0.0005 && diff < 0.0005 {
+		return false
+	}
+	m.nodes[node_idx].ratio = next
+	return true
+}

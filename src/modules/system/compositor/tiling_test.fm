@@ -1196,16 +1196,20 @@ tiling_alt_double_click_toggles_fullscreen_and_restores_floating :: proc(t: ^tes
 	dragging = -1
 	testing.expect(t, tiling_mod_left_press(0, 0, 302, 221, 2200))
 	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].fullscreen_window, 0)
-	testing.expect_value(t, clients[0].x, work.x)
-	testing.expect_value(t, clients[0].y, work.y)
+	// Position is deferred atomically until the fullscreen surface arrives.
+	testing.expect(t, clients[0].resize_pending_place)
+	testing.expect_value(t, clients[0].resize_pending_x, work.x)
+	testing.expect_value(t, clients[0].resize_pending_y, work.y)
 	testing.expect(t, clients[0].fs_saved_valid)
 	testing.expect_value(t, clients[0].fs_saved_x, 210)
 	testing.expect_value(t, clients[0].fs_saved_y, 140)
 	testing.expect_value(t, clients[0].fs_saved_width, 520)
 	testing.expect_value(t, clients[0].fs_saved_height, 340)
 
-	// Simulate resize completion at fullscreen size, then second double-click -> restores prior geometry.
+	// Simulate atomic resize completion at fullscreen size, then second double-click -> restores prior geometry.
 	clients[0].resize_asked = false
+	clients[0].resize_pending_place = false
+	clients[0].x, clients[0].y = work.x, work.y
 	clients[0].width = work.width - 2 * BORDER
 	clients[0].height = work.height - TILING_TAB_HEIGHT - BORDER
 	testing.expect(t, tiling_mod_left_press(0, 0, 300, 220, 3000))
@@ -1213,8 +1217,9 @@ tiling_alt_double_click_toggles_fullscreen_and_restores_floating :: proc(t: ^tes
 	testing.expect(t, tiling_mod_left_press(0, 0, 301, 222, 3180))
 	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].fullscreen_window, TILING_NO_WINDOW)
 	testing.expect(t, !clients[0].fs_saved_valid)
-	testing.expect_value(t, clients[0].x, 210)
-	testing.expect_value(t, clients[0].y, 140)
+	testing.expect(t, clients[0].resize_pending_place)
+	testing.expect_value(t, clients[0].resize_pending_x, 210)
+	testing.expect_value(t, clients[0].resize_pending_y, 140)
 	testing.expect_value(t, clients[0].resize_asked_width, 520)
 	testing.expect_value(t, clients[0].resize_asked_height, 340)
 }
@@ -1431,6 +1436,45 @@ tiling_alt_workspaces_and_ipc_no_pingpong :: proc(t: ^testing.T) {
 	testing.expect_value(t, damage_count, 0)
 }
 
+@(test)
+tiling_bsp_divider_hit_test_and_ratio :: proc(t: ^testing.T) {
+	m: Tiling_Manager
+	tiling_init(&m)
+	m.workspaces[0].mode = .Tiling
+	work := Tiling_Rect{0, 0, 1920, 1056}
+
+	// Build a 3-pane nested BSP: root horizontal split [0 | (1 / 2)].
+	testing.expect(t, tiling_insert(&m, 0, 0))
+	m.workspaces[0].next_split = .Horizontal
+	testing.expect(t, tiling_insert(&m, 0, 1))
+	m.workspaces[0].focused_window = 1
+	m.workspaces[0].next_split = .Vertical
+	testing.expect(t, tiling_insert(&m, 0, 2))
+
+	// Hit-test the root horizontal divider around x = 960.
+	hit_h, ok_h := tiling_split_node_at(&m, 0, work, 960, 500, 6)
+	testing.expect(t, ok_h)
+	testing.expect_value(t, hit_h.direction, Split_Direction.Horizontal)
+	testing.expect_value(t, hit_h.node, m.workspaces[0].root)
+
+	// Hit-test the nested vertical divider inside the right pane (x = 1400, y = 528).
+	hit_v, ok_v := tiling_split_node_at(&m, 0, work, 1400, 528, 6)
+	testing.expect(t, ok_v)
+	testing.expect_value(t, hit_v.direction, Split_Direction.Vertical)
+	testing.expect(t, hit_v.node != hit_h.node)
+
+	// Update nested vertical split ratio directly without touching root horizontal split.
+	old_root_ratio := m.nodes[hit_h.node].ratio
+	target_ratio := tiling_split_ratio_for_pointer(hit_v, 1400, 720)
+	testing.expect(t, tiling_set_split_ratio(&m, hit_v.node, target_ratio))
+	testing.expect_value(t, m.nodes[hit_h.node].ratio, old_root_ratio)
+	testing.expect(t, m.nodes[hit_v.node].ratio > 0.6)
+
+	// Misses away from dividers.
+	_, miss := tiling_split_node_at(&m, 0, work, 200, 200, 6)
+	testing.expect(t, !miss)
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -1453,5 +1497,6 @@ run_tiling_test :: proc() -> int {
 	tiling_alt_double_click_toggles_fullscreen_and_restores_floating(&state)
 	palette_drag_resize_clamping_rows_and_persistence(&state)
 	tiling_alt_workspaces_and_ipc_no_pingpong(&state)
+	tiling_bsp_divider_hit_test_and_ratio(&state)
 	return state.failed
 }

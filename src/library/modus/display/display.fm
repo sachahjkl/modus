@@ -206,6 +206,11 @@ Command :: enum u32 {
 	// (src/md/features/window_close.md). values: all 0. The compositor
 	// refuses it with no Close_Asked before it.
 	Close_Ready      = 24,
+	// Declares which keyboard chord triggers compositor clipboard actions while
+	// this window has focus. values[0]: Clipboard_Key_Mode (0 Standard:
+	// Ctrl+C/X/V; 1 Control_Shift: Ctrl+Shift+C/X/V so bare Ctrl+C/X/V reach
+	// terminals and shells). values[1..6] must be 0.
+	Clipboard_Mode   = 25,
 }
 
 // The longest time from a press of the close button to the stop of the
@@ -235,6 +240,20 @@ Pointer_Lock_Reason :: enum u64 {
 // The largest magnitude of a relative pointer delta in one Pointer_Delta event
 // (Format property: fits in i32 and matches key_path.POINTER_DELTA_LIMIT).
 POINTER_DELTA_LIMIT :: key_path.POINTER_DELTA_LIMIT
+
+// Which keyboard chord triggers compositor clipboard actions while a window has
+// focus (Command.Clipboard_Mode). A word becomes a member at
+// clipboard_key_mode_of_word only.
+Clipboard_Key_Mode :: enum u64 {
+	Standard      = 0, // Ctrl+C / Ctrl+X / Ctrl+V trigger compositor clipboard.
+	Control_Shift = 1, // Ctrl+Shift+C / Ctrl+Shift+X / Ctrl+Shift+V trigger clipboard; bare Ctrl+C/X/V pass to client.
+}
+
+// clipboard_key_mode_of_word is the border of values[0] of Command.Clipboard_Mode:
+// refuses any word that names no member.
+clipboard_key_mode_of_word :: proc "contextless" (word: u64) -> (mode: Clipboard_Key_Mode, ok: bool) {
+	return enum_word.member_of_word(Clipboard_Key_Mode, word)
+}
 
 // pointer_lock_mode_of_word is the border of values[0] of Command.Pointer_Lock
 // and Event_Kind.Pointer_Lock_Changed: refuses any word that names no member.

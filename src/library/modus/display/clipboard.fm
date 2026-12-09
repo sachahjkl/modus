@@ -11,6 +11,16 @@
 // process sees it only at a key of the principal: Copy_Asked for a copy,
 // Pasted for a paste. Each answer goes once.
 
+// clipboard_mode_set declares which keyboard chord triggers compositor
+// clipboard actions while this window has focus (.Standard: Ctrl+C/X/V;
+// .Control_Shift: Ctrl+Shift+C/X/V so bare Ctrl+C/X/V pass through to shells).
+clipboard_mode_set :: proc "contextless" (window: ^Window, mode: Clipboard_Key_Mode) -> bool {
+	if window == nil || window.ring.head == nil {
+		return false
+	}
+	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Clipboard_Mode), values = {0 = u64(mode)}})
+}
+
 // copy_send answers Copy_Asked with a text. It checks the text
 // (clipboard_text_problem), makes a memory object of its pages with the
 // budget of this process, writes the text, gives the compositor a handle

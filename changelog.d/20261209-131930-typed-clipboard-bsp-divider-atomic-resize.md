@@ -1,0 +1,3 @@
+type: Changed
+
+**Typed `display.Clipboard_Key_Mode`, direct BSP split-divider resize, and atomic resize position commit.** Added `display.Command.Clipboard_Mode` (`Standard` vs `Control_Shift`) so `terminal` declares `Ctrl+Shift+C`/`V` clipboard chords over the display contract instead of compositor title-string matching. Replaced tiled border-drag approximation with direct BSP split-node hit-testing (`tiling_split_node_at`) and exact ratio updates (`tiling_set_split_ratio`). Deferred `(client.x, client.y)` updates in `window_place_and_size_take` until `resize_surface_take` swaps in the resized surface so tiled drag resize commits position and size atomically on the same frame without flicker.

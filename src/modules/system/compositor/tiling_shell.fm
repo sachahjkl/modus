@@ -35,17 +35,29 @@ Mod_Drag_Mode :: enum u8 {
 }
 
 Mod_Right_Drag :: struct {
-	mode:            Mod_Drag_Mode,
-	window:          int,
-	last_x:          int,
-	last_y:          int,
-	accum_x:         int,
-	accum_y:         int,
-	use_left_button: bool,
+	mode:    Mod_Drag_Mode,
+	window:  int,
+	last_x:  int,
+	last_y:  int,
+	accum_x: int,
+	accum_y: int,
 }
 
 // Mod+Right-drag live resize state (works for both floating and tiled windows).
 mod_right_drag: Mod_Right_Drag
+
+// Direct BSP split-divider drag state: locks onto the exact split node hit by
+// a left-click on the gap between two tiled panes and sets its ratio directly.
+Tiling_Divider_Drag :: struct {
+	active:      bool,
+	workspace:   int,
+	hit:         Tiling_Split_Hit,
+	has_pending: bool,
+	pending_x:   int,
+	pending_y:   int,
+}
+
+tiling_divider_drag: Tiling_Divider_Drag
 
 // Mod+Left double-click timing & distance bounds for toggling fullscreen.
 TILING_DOUBLE_CLICK_MS :: u64(350)
@@ -232,6 +244,7 @@ tiling_shell_reset :: proc "contextless" () {
 	tiling_initial_unlock_done = false
 	tiling_suppress_initial_console = false
 	mod_right_drag = {}
+	tiling_divider_drag = {}
 	mod_double_click = {}
 	mod_left_rip = {}
 	tiling_bar_hits = {}
@@ -418,6 +431,18 @@ tiling_refit_after_answer :: proc "contextless" (client: ^Client) {
 	}
 	// Flush any accumulated Mod+Right-drag resize delta that arrived
 	// while the client was answering the previous Resized event.
+	if tiling_divider_drag.active && tiling_divider_drag.has_pending {
+		ws := tiling_divider_drag.workspace
+		if !tiling_workspace_waits_for_answer(ws) {
+			px, py := tiling_divider_drag.pending_x, tiling_divider_drag.pending_y
+			tiling_divider_drag.has_pending = false
+			ratio := tiling_split_ratio_for_pointer(tiling_divider_drag.hit, px, py)
+			if tiling_set_split_ratio(&tiling_controller_state.manager, tiling_divider_drag.hit.node, ratio) {
+				tiling_apply_workspace_layout(ws)
+			}
+			return
+		}
+	}
 	if mod_right_drag.mode == .Floating && mod_right_drag.window >= 0 && mod_right_drag.window < CLIENT_CAPACITY && &clients[mod_right_drag.window] == client {
 		if mod_right_drag.accum_x != 0 || mod_right_drag.accum_y != 0 {
 			ax, ay := mod_right_drag.accum_x, mod_right_drag.accum_y
@@ -728,10 +753,10 @@ layout_commands_apply :: proc "contextless" (cmds: ^Layout_Command_List) {
 						client.snap_zone = .Floating
 						client.bar_refit_due = false
 						if window_waits_for_answer(client) {
-							damage_window(client)
-							client.x, client.y = rect.x, rect.y
+							// Keep (client.x, client.y) at the current surface's position until
+							// the in-flight resize answers, then apply the latest tile rect
+							// atomically via tiling_refit_after_answer.
 							client.tiling_refit_due = true
-							damage_window(client)
 						} else {
 							client.tiling_refit_due = false
 							window_frame_take(client, rect.x, rect.y, rect.width, rect.height)
@@ -1039,45 +1064,71 @@ tiling_mod_right_drag_begin :: proc "contextless" (client_index: int, x, y: int)
 		}
 	}
 	mod_right_drag = {
-		mode            = tiled ? .Tiled : .Floating,
-		window          = client_index,
-		last_x          = x,
-		last_y          = y,
-		use_left_button = false,
+		mode   = tiled ? .Tiled : .Floating,
+		window = client_index,
+		last_x = x,
+		last_y = y,
 	}
 	if tiling_active_modifier() == .Super {
 		tiling_super_chord_used = true
 	}
 }
 
-// tiling_border_drag_begin starts a left-button tiled split resize when the
-// user grabs the border/gap edge of a tiled window directly.
-tiling_border_drag_begin :: proc "contextless" (client_index: int, x, y: int) {
-	if client_index < 0 || client_index >= CLIENT_CAPACITY || !clients[client_index].created || !tiling_window_is_tiled(client_index) {
-		return
+// tiling_divider_press hit-tests BSP split dividers on the active workspace
+// and begins a direct ratio drag on that exact split node if hit.
+tiling_divider_press :: proc "contextless" (x, y: int) -> bool {
+	if !tiling_shell_ready || !tiling_session_is_i3() {
+		return false
 	}
-	ws := clients[client_index].workspace_index
-	if tiling_valid_workspace(ws) {
-		tiling_controller_state.manager.workspaces[ws].focused_window = client_index
+	m := &tiling_controller_state.manager
+	ws := m.active_workspace
+	hit, found := tiling_split_node_at(m, ws, tiling_work_rect(), x, y, 6)
+	if !found {
+		return false
 	}
-	mod_right_drag = {
-		mode            = .Tiled,
-		window          = client_index,
-		last_x          = x,
-		last_y          = y,
-		use_left_button = true,
+	tiling_divider_drag = {
+		active    = true,
+		workspace = ws,
+		hit       = hit,
 	}
+	return true
 }
 
-// tiling_mod_right_drag_move updates an active Mod+Right-drag or tiled border
-// left-drag resize. Returns true while the drag owns pointer events.
-tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool, left_held: bool = false) -> bool {
+// tiling_divider_move updates an active BSP split-divider drag, setting the
+// locked split node's ratio directly from pointer position (coalesced while a
+// resize answer is in flight so frames never pile up).
+tiling_divider_move :: proc "contextless" (x, y: int, left_held: bool) -> bool {
+	if !tiling_divider_drag.active {
+		return false
+	}
+	ws := tiling_divider_drag.workspace
+	m := &tiling_controller_state.manager
+	if !left_held || ws != m.active_workspace || m.nodes[tiling_divider_drag.hit.node].kind != .Split {
+		tiling_divider_drag = {}
+		return false
+	}
+	if tiling_workspace_waits_for_answer(ws) {
+		tiling_divider_drag.has_pending = true
+		tiling_divider_drag.pending_x = x
+		tiling_divider_drag.pending_y = y
+		return true
+	}
+	tiling_divider_drag.has_pending = false
+	ratio := tiling_split_ratio_for_pointer(tiling_divider_drag.hit, x, y)
+	if tiling_set_split_ratio(m, tiling_divider_drag.hit.node, ratio) {
+		tiling_apply_workspace_layout(ws)
+	}
+	return true
+}
+
+// tiling_mod_right_drag_move updates an active Mod+Right-drag resize.
+// Returns true while the drag owns pointer events.
+tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool) -> bool {
 	if mod_right_drag.mode == .None {
 		return false
 	}
 	win := mod_right_drag.window
-	held := mod_right_drag.use_left_button ? left_held : right_held
-	if !held || win < 0 || win >= CLIENT_CAPACITY || !clients[win].created {
+	if !right_held || win < 0 || win >= CLIENT_CAPACITY || !clients[win].created {
 		mod_right_drag = {}
 		return false
 	}

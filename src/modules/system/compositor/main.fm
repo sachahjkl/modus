@@ -352,6 +352,10 @@ Client :: struct {
 	tiling_hidden:    bool,
 	tiling_refit_due:        bool,
 	tiling_decline_retries:  int,
+	clipboard_mode:          display.Clipboard_Key_Mode,
+	resize_pending_place:    bool,
+	resize_pending_x:        int,
+	resize_pending_y:        int,
 	tiling_rect:      Tiling_Rect,
 	maximized:       bool,
 	// Explicit snap zone of the window (cleared on drag, resize, or unmaximize)
@@ -1308,6 +1312,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					pointer_lock_command(index, record) // pointer_lock.odin
 				case .Close_Ready:
 					window_close_ready_take(&client, record) // window_close.odin
+				case .Clipboard_Mode:
+					if mode, ok := display.clipboard_key_mode_of_word(record.values[0]); ok {
+						client.clipboard_mode = mode
+					}
 				}
 			}
 			// The process can wait until this loop took its last picture
@@ -1934,7 +1942,10 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		resize_pointer_moved(buttons & display.BUTTON_LEFT != 0) // window_resize.odin
 		return
 	}
-	if tiling_mod_right_drag_move(pointer_x, pointer_y, buttons & display.BUTTON_RIGHT != 0, buttons & display.BUTTON_LEFT != 0) {
+	if tiling_divider_move(pointer_x, pointer_y, buttons & display.BUTTON_LEFT != 0) {
+		return
+	}
+	if tiling_mod_right_drag_move(pointer_x, pointer_y, buttons & display.BUTTON_RIGHT != 0) {
 		return
 	}
 	// The start menu: its button opens it. A press on a line
@@ -2105,16 +2116,17 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 				return
 			}
 		}
-		// An edge of a resizable window, before the window under the
-		// pointer: the band of an edge lies outside the frame. For a tiled
-		// window, dragging its border resizes its BSP split directly.
-		if index, edges := resize_edges_under_pointer(); edges != {} {
-			if tiling_window_is_tiled(index) {
-				tiling_border_drag_begin(index, pointer_x, pointer_y)
-			} else {
-				resize_begin(index, edges) // window_resize.odin
-			}
+		// Direct BSP split-divider drag between tiled panes (exact split node hit-test).
+		if tiling_divider_press(pointer_x, pointer_y) {
 			return
+		}
+		// An edge of a resizable floating window, before the window under the
+		// pointer: the band of an edge lies outside the frame.
+		if index, edges := resize_edges_under_pointer(); edges != {} {
+			if !tiling_window_is_tiled(index) {
+				resize_begin(index, edges) // window_resize.odin
+				return
+			}
 		}
 		if position := window_position_at(pointer_x, pointer_y); position >= 0 {
 			client := &clients[order[position]]
