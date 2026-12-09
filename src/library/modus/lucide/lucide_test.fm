@@ -1,0 +1,160 @@
+#+build !freestanding
+#+build !modus
+#module lucide
+
+#import "std:testing"
+#import "modus:contract/draw_record"
+
+@(private = "file")
+ALL_ICONS := [80]rune{
+	CODE,
+	CODE_2,
+	FILE_CODE,
+	FILE_CODE_2,
+	FILE_TEXT,
+	FILE,
+	FOLDER,
+	FOLDER_OPEN,
+	PLUS,
+	MINUS,
+	X,
+	CHECK,
+	CHECK_CIRCLE,
+	CHECK_CIRCLE_2,
+	CHEVRON_RIGHT,
+	CHEVRON_DOWN,
+	CHEVRON_LEFT,
+	CHEVRON_UP,
+	ARROW_LEFT,
+	ARROW_RIGHT,
+	ARROW_UP,
+	ARROW_DOWN,
+	BRACES,
+	BRACKETS,
+	BOX,
+	LIST,
+	HASH,
+	VARIABLE,
+	FUNCTION_SQUARE,
+	TYPE,
+	PLAY,
+	SQUARE,
+	REFRESH_CW,
+	SAVE,
+	COPY,
+	SCISSORS,
+	CLIPBOARD,
+	UNDO_2,
+	REDO_2,
+	TRASH_2,
+	PENCIL,
+	EDIT_3,
+	SEARCH,
+	FILTER,
+	SLIDERS_HORIZONTAL,
+	SETTINGS,
+	TERMINAL,
+	ALERT_TRIANGLE,
+	ALERT_CIRCLE,
+	INFO,
+	BUG,
+	WRENCH,
+	ELLIPSIS,
+	ELLIPSIS_VERTICAL,
+	MENU,
+	LAYOUT_GRID,
+	COLUMNS_2,
+	PANEL_LEFT,
+	MAXIMIZE_2,
+	MINIMIZE_2,
+	EYE,
+	EYE_OFF,
+	EXTERNAL_LINK,
+	CORNER_DOWN_RIGHT,
+	CLOCK_4,
+	CPU,
+	HARD_DRIVE,
+	GLOBE,
+	STICKY_NOTE,
+	BOOK_OPEN,
+	SHIELD,
+	LOCK,
+	KEY,
+	SPARKLES,
+	ZAP,
+	LAYERS_2,
+	GIT_BRANCH,
+	GIT_COMMIT_HORIZONTAL,
+	TAG,
+	PACKAGE,
+}
+
+@(test)
+lucide_font_opens_and_all_80_icons_produce_valid_paths :: proc(t: ^testing.T) {
+	font, ok := icon_font_open()
+	testing.expect(t, ok && font.ready, "embedded lucide_icons.ttf must open cleanly")
+	testing.expect(t, font.file.units_per_em > 0)
+
+	x :: 10
+	y :: 20
+	size :: 24
+	min_x := i32(x * draw_record.UNITS_PER_PIXEL)
+	max_x := i32((x + size) * draw_record.UNITS_PER_PIXEL)
+	min_y := i32(y * draw_record.UNITS_PER_PIXEL)
+	max_y := i32((y + size) * draw_record.UNITS_PER_PIXEL)
+
+	points: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point
+	records: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point_Record
+
+	for icon in ALL_ICONS {
+		count, conv_ok := icon_outline_to_path(&font, icon, x, y, size, points[:])
+		testing.expect(t, conv_ok, "every Lucide icon must convert to a valid path")
+		testing.expect(t, count >= 2 && count <= draw_record.PATH_POINT_LIMIT)
+
+		for i in 0 ..< count {
+			records[i] = {
+				command = u32(points[i].command),
+				x       = points[i].x,
+				y       = points[i].y,
+			}
+			if points[i].command != .Close {
+				testing.expect(t, points[i].x >= min_x && points[i].x <= max_x, "icon x coordinate must lie within target box")
+				testing.expect(t, points[i].y >= min_y && points[i].y <= max_y, "icon y coordinate must lie within target box")
+			}
+		}
+		problem := draw_record.path_points_check(records[:count])
+		testing.expect_value(t, problem, draw_record.Path_Problem.None)
+	}
+}
+
+@(test)
+lucide_rejects_invalid_inputs :: proc(t: ^testing.T) {
+	font, ok := icon_font_open()
+	testing.expect(t, ok)
+
+	points: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point
+	small: [1]draw_record.Path_Point
+
+	_, ok0 := icon_outline_to_path(nil, PLAY, 0, 0, 16, points[:])
+	testing.expect(t, !ok0)
+
+	unready: Icon_Font
+	_, ok1 := icon_outline_to_path(&unready, PLAY, 0, 0, 16, points[:])
+	testing.expect(t, !ok1)
+
+	_, ok2 := icon_outline_to_path(&font, PLAY, 0, 0, 0, points[:])
+	testing.expect(t, !ok2)
+
+	_, ok3 := icon_outline_to_path(&font, PLAY, 0, 0, 16, small[:])
+	testing.expect(t, !ok3)
+
+	_, ok4 := icon_outline_to_path(&font, rune(0xFFFF), 0, 0, 16, points[:])
+	testing.expect(t, !ok4)
+}
+
+run_lucide_test :: proc() -> int {
+	state: testing.T
+	lucide_font_opens_and_all_80_icons_produce_valid_paths(&state)
+	lucide_rejects_invalid_inputs(&state)
+	return state.failed
+}

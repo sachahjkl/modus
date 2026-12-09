@@ -1,0 +1,262 @@
+// Lucide vector icon font embedded in Modus (zero-heap, freestanding).
+//
+// Converts TrueType quadratic Bezier contours from `lucide_icons.ttf` directly
+// into `draw_record.Path_Point` arrays in 1/64 px coordinates so any window or
+// widget renders crisp, scalable icons at any size without a bitmap atlas.
+#module lucide
+
+#import "modus:contract/draw_record"
+#import "modus:vector_font"
+
+DATA :: #load("assets/lucide_icons.ttf")
+
+CODE :: rune(0xE093)
+CODE_2 :: rune(0xE206)
+FILE_CODE :: rune(0xE0C3)
+FILE_CODE_2 :: rune(0xE45E)
+FILE_TEXT :: rune(0xE0CC)
+FILE :: rune(0xE0C0)
+FOLDER :: rune(0xE0D7)
+FOLDER_OPEN :: rune(0xE247)
+PLUS :: rune(0xE13D)
+MINUS :: rune(0xE11C)
+X :: rune(0xE1B2)
+CHECK :: rune(0xE06C)
+CHECK_CIRCLE :: rune(0xE07C)
+CHECK_CIRCLE_2 :: rune(0xE226)
+CHEVRON_RIGHT :: rune(0xE06F)
+CHEVRON_DOWN :: rune(0xE06D)
+CHEVRON_LEFT :: rune(0xE06E)
+CHEVRON_UP :: rune(0xE070)
+ARROW_LEFT :: rune(0xE048)
+ARROW_RIGHT :: rune(0xE049)
+ARROW_UP :: rune(0xE04A)
+ARROW_DOWN :: rune(0xE042)
+BRACES :: rune(0xE36A)
+BRACKETS :: rune(0xE443)
+BOX :: rune(0xE061)
+LIST :: rune(0xE106)
+HASH :: rune(0xE0EF)
+VARIABLE :: rune(0xE473)
+FUNCTION_SQUARE :: rune(0xE22D)
+TYPE :: rune(0xE198)
+PLAY :: rune(0xE13C)
+SQUARE :: rune(0xE167)
+REFRESH_CW :: rune(0xE145)
+SAVE :: rune(0xE14D)
+COPY :: rune(0xE09E)
+SCISSORS :: rune(0xE14E)
+CLIPBOARD :: rune(0xE085)
+UNDO_2 :: rune(0xE2A1)
+REDO_2 :: rune(0xE2A0)
+TRASH_2 :: rune(0xE18D)
+PENCIL :: rune(0xE1F9)
+EDIT_3 :: rune(0xE130)
+SEARCH :: rune(0xE151)
+FILTER :: rune(0xE0DC)
+SLIDERS_HORIZONTAL :: rune(0xE29A)
+SETTINGS :: rune(0xE154)
+TERMINAL :: rune(0xE181)
+ALERT_TRIANGLE :: rune(0xE193)
+ALERT_CIRCLE :: rune(0xE077)
+INFO :: rune(0xE0F9)
+BUG :: rune(0xE20C)
+WRENCH :: rune(0xE1B1)
+ELLIPSIS :: rune(0xE0B6)
+ELLIPSIS_VERTICAL :: rune(0xE0B7)
+MENU :: rune(0xE115)
+LAYOUT_GRID :: rune(0xE0FF)
+COLUMNS_2 :: rune(0xE098)
+PANEL_LEFT :: rune(0xE12A)
+MAXIMIZE_2 :: rune(0xE113)
+MINIMIZE_2 :: rune(0xE11B)
+EYE :: rune(0xE0BA)
+EYE_OFF :: rune(0xE0BB)
+EXTERNAL_LINK :: rune(0xE0B9)
+CORNER_DOWN_RIGHT :: rune(0xE0A2)
+CLOCK_4 :: rune(0xE087)
+CPU :: rune(0xE0A9)
+HARD_DRIVE :: rune(0xE0ED)
+GLOBE :: rune(0xE0E8)
+STICKY_NOTE :: rune(0xE303)
+BOOK_OPEN :: rune(0xE05F)
+SHIELD :: rune(0xE158)
+LOCK :: rune(0xE10B)
+KEY :: rune(0xE0FD)
+SPARKLES :: rune(0xE412)
+ZAP :: rune(0xE1B4)
+LAYERS_2 :: rune(0xE52A)
+GIT_BRANCH :: rune(0xE0E2)
+GIT_COMMIT_HORIZONTAL :: rune(0xE0E3)
+TAG :: rune(0xE17F)
+PACKAGE :: rune(0xE129)
+
+Icon_Font :: struct {
+	file:  vector_font.Font_File,
+	ready: bool,
+}
+
+// icon_font_open parses the embedded Lucide TrueType font with no allocation.
+icon_font_open :: proc "contextless" () -> (font: Icon_Font, ok: bool) {
+	file, problem := vector_font.font_open(DATA)
+	if problem != .None {
+		return {}, false
+	}
+	return Icon_Font{file = file, ready = true}, true
+}
+
+@(private = "file")
+icon_map_point :: proc "contextless" (x2, y2, origin_x, origin_y, size_units, upem, top_y: i64) -> (sx, sy: i32, ok: bool) {
+	denom := 2 * upem
+	px := origin_x + draw_record.divide_rounded(x2 * size_units, denom)
+	py := origin_y + draw_record.divide_rounded((2 * top_y - y2) * size_units, denom)
+	if px < i64(-draw_record.COORDINATE_UNIT_LIMIT) || px > i64(draw_record.COORDINATE_UNIT_LIMIT) {
+		return 0, 0, false
+	}
+	if py < i64(-draw_record.COORDINATE_UNIT_LIMIT) || py > i64(draw_record.COORDINATE_UNIT_LIMIT) {
+		return 0, 0, false
+	}
+	return i32(px), i32(py), true
+}
+
+@(private = "file")
+icon_emit_point :: proc "contextless" (out_points: []draw_record.Path_Point, count: ^int, limit: int, cmd: draw_record.Path_Command, x, y: i32) -> bool {
+	if count^ >= limit {
+		return false
+	}
+	out_points[count^] = draw_record.Path_Point{command = cmd, x = x, y = y}
+	count^ += 1
+	return true
+}
+
+// icon_outline_to_path converts a Lucide glyph outline into `draw_record.Path_Point`
+// commands mapped from `[0, units_per_em]` into `[x, x + size]` x `[y, y + size]`
+// in 1/64 px coordinates, flipping from font y-up to screen y-down.
+icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, size: int, out_points: []draw_record.Path_Point) -> (count: int, ok: bool) {
+	if font == nil || !font.ready || size <= 0 || len(out_points) < 2 {
+		return 0, false
+	}
+	glyph, glyph_problem := vector_font.glyph_of(&font.file, icon)
+	if glyph_problem != .None {
+		return 0, false
+	}
+	outline_points: [512]vector_font.Outline_Point
+	contour_ends: [64]int
+	outline := vector_font.Outline{
+		points       = outline_points[:],
+		contour_ends = contour_ends[:],
+	}
+	if vector_font.glyph_outline(&font.file, glyph, &outline) != .None {
+		return 0, false
+	}
+	if outline.contour_count <= 0 || outline.point_count <= 0 {
+		return 0, false
+	}
+
+	limit := min(len(out_points), draw_record.PATH_POINT_LIMIT)
+	upem := i64(font.file.units_per_em)
+	if upem <= 0 {
+		return 0, false
+	}
+	// Map [0, units_per_em] in font coordinates to [0, size] in screen coordinates.
+	top_y := upem
+	origin_x := i64(x) * draw_record.UNITS_PER_PIXEL
+	origin_y := i64(y) * draw_record.UNITS_PER_PIXEL
+	size_units := i64(size) * draw_record.UNITS_PER_PIXEL
+
+	contour_start := 0
+	for c in 0 ..< outline.contour_count {
+		contour_end := outline.contour_ends[c]
+		if contour_end > outline.point_count || contour_end < contour_start {
+			return 0, false
+		}
+		pts := outline.points[contour_start:contour_end]
+		contour_start = contour_end
+		n := len(pts)
+		if n < 2 {
+			continue
+		}
+
+		// Determine the starting on-curve point in doubled font units so implied
+		// midpoints between consecutive off-curve points remain exact integers.
+		start_x2, start_y2: i64
+		first_idx, last_idx: int
+		if pts[0].on_curve {
+			start_x2 = i64(pts[0].x) * 2
+			start_y2 = i64(pts[0].y) * 2
+			first_idx = 1
+			last_idx = n
+		} else if pts[n - 1].on_curve {
+			start_x2 = i64(pts[n - 1].x) * 2
+			start_y2 = i64(pts[n - 1].y) * 2
+			first_idx = 0
+			last_idx = n - 1
+		} else {
+			start_x2 = i64(pts[n - 1].x) + i64(pts[0].x)
+			start_y2 = i64(pts[n - 1].y) + i64(pts[0].y)
+			first_idx = 0
+			last_idx = n
+		}
+
+		sx, sy, map_ok := icon_map_point(start_x2, start_y2, origin_x, origin_y, size_units, upem, top_y)
+		if !map_ok || !icon_emit_point(out_points, &count, limit, .Move, sx, sy) {
+			return 0, false
+		}
+
+		has_ctrl := false
+		ctrl_x2, ctrl_y2: i64
+		for i in first_idx ..< last_idx {
+			p := pts[i]
+			px2 := i64(p.x) * 2
+			py2 := i64(p.y) * 2
+			if p.on_curve {
+				if has_ctrl {
+					cx, cy, c_ok := icon_map_point(ctrl_x2, ctrl_y2, origin_x, origin_y, size_units, upem, top_y)
+					if !c_ok || !icon_emit_point(out_points, &count, limit, .Curve_Control, cx, cy) {
+						return 0, false
+					}
+					has_ctrl = false
+				}
+				lx, ly, l_ok := icon_map_point(px2, py2, origin_x, origin_y, size_units, upem, top_y)
+				if !l_ok || !icon_emit_point(out_points, &count, limit, .Line, lx, ly) {
+					return 0, false
+				}
+			} else {
+				if has_ctrl {
+					mid_x2 := (ctrl_x2 + px2) / 2
+					mid_y2 := (ctrl_y2 + py2) / 2
+					cx, cy, c_ok := icon_map_point(ctrl_x2, ctrl_y2, origin_x, origin_y, size_units, upem, top_y)
+					if !c_ok || !icon_emit_point(out_points, &count, limit, .Curve_Control, cx, cy) {
+						return 0, false
+					}
+					mx, my, m_ok := icon_map_point(mid_x2, mid_y2, origin_x, origin_y, size_units, upem, top_y)
+					if !m_ok || !icon_emit_point(out_points, &count, limit, .Line, mx, my) {
+						return 0, false
+					}
+				}
+				ctrl_x2 = px2
+				ctrl_y2 = py2
+				has_ctrl = true
+			}
+		}
+
+		if has_ctrl {
+			cx, cy, c_ok := icon_map_point(ctrl_x2, ctrl_y2, origin_x, origin_y, size_units, upem, top_y)
+			if !c_ok || !icon_emit_point(out_points, &count, limit, .Curve_Control, cx, cy) {
+				return 0, false
+			}
+			if !icon_emit_point(out_points, &count, limit, .Line, sx, sy) {
+				return 0, false
+			}
+		}
+
+		if !icon_emit_point(out_points, &count, limit, .Close, 0, 0) {
+			return 0, false
+		}
+	}
+
+	if count < 2 || count > len(out_points) || count > draw_record.PATH_POINT_LIMIT {
+		return 0, false
+	}
+	return count, true
+}

@@ -9,6 +9,10 @@
 //   pinned groups at the end of the last row.
 #module interface
 
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:lucide"
+
 // Plan value: maximum groups and items in one adaptive toolbar without heap allocation.
 TOOLBAR_MAX_GROUPS :: 16
 TOOLBAR_MAX_ITEMS :: 48
@@ -623,4 +627,456 @@ toolbar_draw_overlay :: proc "contextless" (frame: ^Frame, state: ^Toolbar_State
 		return
 	}
 	context_menu_draw(frame.table, &state.overflow_menu)
+}
+
+// ============================================================================
+// Responsive 3-pass Lucide icon toolbar (icon + label -> icon-only -> overflow)
+// ============================================================================
+
+// Plan value: caps an icon toolbar to 32 items without heap allocation.
+ICON_TOOLBAR_MAX_ITEMS :: 32
+// Plan value: horizontal inset from toolbar edges to first/last button.
+ICON_TOOLBAR_PAD_X :: 6
+// Plan value: horizontal inner padding inside a toolbar button.
+ICON_TOOLBAR_BTN_PAD_X :: 8
+// Plan value: horizontal gap between adjacent toolbar buttons.
+ICON_TOOLBAR_BTN_GAP :: 4
+// Plan value: default Lucide icon size inside toolbar buttons.
+ICON_TOOLBAR_ICON_SIZE :: 15
+// Plan value: horizontal gap between a button's Lucide icon and its label.
+ICON_TOOLBAR_ICON_LABEL_GAP :: 6
+// Plan value: width reserved for a 1px vertical group separator + breathing room.
+ICON_TOOLBAR_SEP_WIDTH :: 9
+// Plan value: minimum width of a square icon-only button or the overflow `...` button.
+ICON_TOOLBAR_ICON_BTN_WIDTH :: 28
+// Plan value: width of the elevated overflow dropdown card.
+ICON_TOOLBAR_OVERFLOW_MENU_WIDTH :: 224
+// Plan value: height of each row in the overflow dropdown menu.
+ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT :: 26
+// Plan value: vertical padding at top and bottom of the overflow dropdown card.
+ICON_TOOLBAR_OVERFLOW_PAD_Y :: 4
+// Plan value: sharp drop shadow offset under the overflow dropdown card.
+ICON_TOOLBAR_OVERFLOW_SHADOW :: 3
+
+Icon_Toolbar_Item :: struct {
+	id:               u32,
+	icon:             rune,
+	label:            string,
+	shortcut:         string,
+	active:           bool,
+	disabled:         bool,
+	separator_before: bool,
+	keep_label:       bool,
+}
+
+Icon_Toolbar_State :: struct {
+	overflow_open:    bool,
+	hovered_id:       u32,
+	overflow_hovered: int,
+}
+
+Icon_Toolbar_Button_Layout :: struct {
+	item_index:    int,
+	rect:          Area,
+	show_label:    bool,
+	separator_x:   int,
+	has_separator: bool,
+}
+
+Icon_Toolbar_Layout :: struct {
+	visible:         [ICON_TOOLBAR_MAX_ITEMS]Icon_Toolbar_Button_Layout,
+	visible_count:   int,
+	overflow:        [ICON_TOOLBAR_MAX_ITEMS]int,
+	overflow_count:  int,
+	overflow_button: Area,
+	has_overflow:    bool,
+	compact:         bool,
+}
+
+@(private = "file")
+icon_toolbar_item_width :: proc "contextless" (table: ^Draw_Table, item: Icon_Toolbar_Item, show_label: bool) -> int {
+	has_icon := item.icon != 0
+	has_label := show_label && len(item.label) > 0
+	if has_icon && has_label {
+		label_w := text_measured_width(table, FONT_CAPTION, item.label)
+		return ICON_TOOLBAR_BTN_PAD_X + ICON_TOOLBAR_ICON_SIZE + ICON_TOOLBAR_ICON_LABEL_GAP + label_w + ICON_TOOLBAR_BTN_PAD_X
+	}
+	if has_icon {
+		return ICON_TOOLBAR_ICON_BTN_WIDTH
+	}
+	if has_label {
+		label_w := text_measured_width(table, FONT_CAPTION, item.label)
+		return max(ICON_TOOLBAR_BTN_PAD_X + label_w + ICON_TOOLBAR_BTN_PAD_X, ICON_TOOLBAR_ICON_BTN_WIDTH)
+	}
+	return ICON_TOOLBAR_ICON_BTN_WIDTH
+}
+
+@(private = "file")
+icon_toolbar_total_width :: proc "contextless" (table: ^Draw_Table, items: []Icon_Toolbar_Item, compact: bool) -> int {
+	if len(items) == 0 {
+		return 0
+	}
+	total := ICON_TOOLBAR_PAD_X * 2
+	for i in 0 ..< len(items) {
+		if i > 0 {
+			total += items[i].separator_before ? ICON_TOOLBAR_SEP_WIDTH : ICON_TOOLBAR_BTN_GAP
+		}
+		show_label := (!compact || items[i].keep_label || items[i].icon == 0) && len(items[i].label) > 0
+		total += icon_toolbar_item_width(table, items[i], show_label)
+	}
+	return total
+}
+
+@(private = "file")
+icon_toolbar_button_metrics :: proc "contextless" (area: Area) -> (btn_y, btn_h: int) {
+	if area.height <= 0 {
+		return area.y, 0
+	}
+	btn_h = min(max(area.height - 6, min(area.height, 18)), 26)
+	btn_y = area.y + (area.height - btn_h) / 2
+	return btn_y, btn_h
+}
+
+// icon_toolbar_layout_compute runs the 3-pass responsive toolbar layout:
+// Pass 1: full mode (icon + label on all items).
+// Pass 2: if wider than `area.width`, drop labels on items with `!keep_label`.
+// Pass 3: if still wider, reserve an overflow `...` button at the right and
+//         move remaining items into the overflow list.
+icon_toolbar_layout_compute :: proc "contextless" (table: ^Draw_Table, area: Area, items: []Icon_Toolbar_Item) -> (layout: Icon_Toolbar_Layout) {
+	n := min(len(items), ICON_TOOLBAR_MAX_ITEMS)
+	if n == 0 || area.width <= 0 || area.height <= 0 {
+		return layout
+	}
+	slice := items[:n]
+	btn_y, btn_h := icon_toolbar_button_metrics(area)
+
+	// Pass 1: full labels on all items.
+	if icon_toolbar_total_width(table, slice, false) <= area.width {
+		x := area.x + ICON_TOOLBAR_PAD_X
+		for i in 0 ..< n {
+			has_sep := i > 0 && slice[i].separator_before
+			sep_x := 0
+			if i > 0 {
+				if has_sep {
+					sep_x = x + ICON_TOOLBAR_SEP_WIDTH / 2
+					x += ICON_TOOLBAR_SEP_WIDTH
+				} else {
+					x += ICON_TOOLBAR_BTN_GAP
+				}
+			}
+			show_label := len(slice[i].label) > 0
+			w := icon_toolbar_item_width(table, slice[i], show_label)
+			layout.visible[layout.visible_count] = {
+				item_index    = i,
+				rect          = {x, btn_y, w, btn_h},
+				show_label    = show_label,
+				separator_x   = sep_x,
+				has_separator = has_sep,
+			}
+			layout.visible_count += 1
+			x += w
+		}
+		return layout
+	}
+
+	// Pass 2: compact mode (drop labels where !keep_label and icon != 0).
+	layout.compact = true
+	if icon_toolbar_total_width(table, slice, true) <= area.width {
+		x := area.x + ICON_TOOLBAR_PAD_X
+		for i in 0 ..< n {
+			has_sep := i > 0 && slice[i].separator_before
+			sep_x := 0
+			if i > 0 {
+				if has_sep {
+					sep_x = x + ICON_TOOLBAR_SEP_WIDTH / 2
+					x += ICON_TOOLBAR_SEP_WIDTH
+				} else {
+					x += ICON_TOOLBAR_BTN_GAP
+				}
+			}
+			show_label := (slice[i].keep_label || slice[i].icon == 0) && len(slice[i].label) > 0
+			w := icon_toolbar_item_width(table, slice[i], show_label)
+			layout.visible[layout.visible_count] = {
+				item_index    = i,
+				rect          = {x, btn_y, w, btn_h},
+				show_label    = show_label,
+				separator_x   = sep_x,
+				has_separator = has_sep,
+			}
+			layout.visible_count += 1
+			x += w
+		}
+		return layout
+	}
+
+	// Pass 3: reserve right-side overflow `...` button and spill remaining items.
+	overflow_w := min(ICON_TOOLBAR_ICON_BTN_WIDTH, area.width)
+	overflow_x := area.x + max(area.width - ICON_TOOLBAR_PAD_X - overflow_w, 0)
+	layout.overflow_button = {overflow_x, btn_y, overflow_w, btn_h}
+	max_x := overflow_x - ICON_TOOLBAR_BTN_GAP
+
+	x := area.x + ICON_TOOLBAR_PAD_X
+	overflowing := false
+	for i in 0 ..< n {
+		if overflowing {
+			layout.overflow[layout.overflow_count] = i
+			layout.overflow_count += 1
+			continue
+		}
+		has_sep := layout.visible_count > 0 && slice[i].separator_before
+		lead := 0
+		if layout.visible_count > 0 {
+			lead = has_sep ? ICON_TOOLBAR_SEP_WIDTH : ICON_TOOLBAR_BTN_GAP
+		}
+		show_label := (slice[i].keep_label || slice[i].icon == 0) && len(slice[i].label) > 0
+		w := icon_toolbar_item_width(table, slice[i], show_label)
+		if x + lead + w > max_x {
+			overflowing = true
+			layout.overflow[layout.overflow_count] = i
+			layout.overflow_count += 1
+			continue
+		}
+		sep_x := 0
+		if layout.visible_count > 0 {
+			if has_sep {
+				sep_x = x + ICON_TOOLBAR_SEP_WIDTH / 2
+				x += ICON_TOOLBAR_SEP_WIDTH
+			} else {
+				x += ICON_TOOLBAR_BTN_GAP
+			}
+		}
+		layout.visible[layout.visible_count] = {
+			item_index    = i,
+			rect          = {x, btn_y, w, btn_h},
+			show_label    = show_label,
+			separator_x   = sep_x,
+			has_separator = has_sep,
+		}
+		layout.visible_count += 1
+		x += w
+	}
+	layout.has_overflow = layout.overflow_count > 0
+	return layout
+}
+
+// icon_toolbar_overflow_menu_rect returns the bounding box of the overflow
+// dropdown menu anchored below `layout.overflow_button`.
+icon_toolbar_overflow_menu_rect :: proc "contextless" (area: Area, layout: ^Icon_Toolbar_Layout) -> Area {
+	if layout == nil || !layout.has_overflow || layout.overflow_count <= 0 {
+		return {}
+	}
+	menu_w := min(ICON_TOOLBAR_OVERFLOW_MENU_WIDTH, max(area.width, ICON_TOOLBAR_ICON_BTN_WIDTH))
+	menu_h := ICON_TOOLBAR_OVERFLOW_PAD_Y * 2 + layout.overflow_count * ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT
+	right_edge := layout.overflow_button.x + layout.overflow_button.width
+	menu_x := max(area.x, right_edge - menu_w)
+	menu_y := area.y + area.height + 1
+	return {menu_x, menu_y, menu_w, menu_h}
+}
+
+// icon_toolbar_draw_and_handle draws the Lucide icon toolbar, handles pointer
+// hover/click for visible buttons and the overflow menu, and returns the
+// triggered item ID (or 0 if none was triggered). Call `icon_toolbar_draw_overlay`
+// after drawing main window content so an open overflow menu paints on top.
+icon_toolbar_draw_and_handle :: proc "contextless" (table: ^Draw_Table, state: ^Icon_Toolbar_State, area: Area, items: []Icon_Toolbar_Item, input: ^Input) -> (triggered_id: u32) {
+	if area.width <= 0 || area.height <= 0 {
+		return 0
+	}
+	layout := icon_toolbar_layout_compute(table, area, items)
+
+	if state != nil {
+		if !layout.has_overflow {
+			state.overflow_open = false
+		}
+		state.hovered_id = 0
+		state.overflow_hovered = -1
+	}
+
+	overflow_consumed_press := false
+	if state != nil && input != nil {
+		if state.overflow_open {
+			for k in 0 ..< input.key_count {
+				if !input.keys[k].taken && input.keys[k].code == display.KEY_ESCAPE {
+					state.overflow_open = false
+					input.keys[k].taken = true
+				}
+			}
+		}
+
+		if input.pointer_known {
+			px, py := input.pointer_x, input.pointer_y
+			if state.overflow_open && layout.has_overflow {
+				menu := icon_toolbar_overflow_menu_rect(area, &layout)
+				if area_contains(menu, px, py) {
+					row := (py - (menu.y + ICON_TOOLBAR_OVERFLOW_PAD_Y)) / ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT
+					if row >= 0 && row < layout.overflow_count {
+						state.overflow_hovered = row
+						if input.pressed {
+							overflow_consumed_press = true
+							item := items[layout.overflow[row]]
+							if !item.disabled {
+								triggered_id = item.id
+								state.overflow_open = false
+							}
+						}
+					} else if input.pressed {
+						overflow_consumed_press = true
+					}
+				} else if input.pressed && !area_contains(layout.overflow_button, px, py) {
+					state.overflow_open = false
+				}
+			}
+
+			if !overflow_consumed_press {
+				for i in 0 ..< layout.visible_count {
+					btn := layout.visible[i]
+					if area_contains(btn.rect, px, py) {
+						item := items[btn.item_index]
+						state.hovered_id = item.id
+						if input.pressed && !item.disabled {
+							triggered_id = item.id
+							state.overflow_open = false
+						}
+						break
+					}
+				}
+				if layout.has_overflow && area_contains(layout.overflow_button, px, py) {
+					if input.pressed {
+						state.overflow_open = !state.overflow_open
+					}
+				}
+			}
+		}
+	}
+
+	if table == nil {
+		return triggered_id
+	}
+
+	draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.colors.card_bottom)
+	draw_rectangle(table, area.x, area.y + area.height - 1, area.width, 1, graphics.colors.edge)
+
+	for i in 0 ..< layout.visible_count {
+		btn := layout.visible[i]
+		item := items[btn.item_index]
+		if btn.has_separator {
+			sep_top := area.y + 6
+			sep_h := max(area.height - 12, 1)
+			draw_rectangle(table, btn.separator_x, sep_top, 1, sep_h, graphics.colors.edge)
+		}
+		hovered := state != nil && state.hovered_id == item.id && !item.disabled
+		fill, border, fg: graphics.Color
+		switch {
+		case item.disabled:
+			fill = graphics.colors.card_bottom
+			border = graphics.colors.track
+			fg = graphics.colors.not_usable
+		case item.active:
+			fill = graphics.colors.chosen
+			border = graphics.shade(graphics.colors.chosen, 130)
+			fg = graphics.COLOR_WHITE
+		case hovered:
+			fill = graphics.colors.track
+			border = graphics.colors.edge
+			fg = graphics.colors.text_strong
+		case:
+			fill = graphics.colors.card_top
+			border = graphics.colors.edge
+			fg = graphics.colors.text
+		}
+		draw_bordered_box(table, btn.rect.x, btn.rect.y, btn.rect.width, btn.rect.height, fill, border)
+
+		has_icon := item.icon != 0
+		has_label := btn.show_label && len(item.label) > 0
+		if has_icon && has_label {
+			ix := btn.rect.x + ICON_TOOLBAR_BTN_PAD_X
+			iy := btn.rect.y + (btn.rect.height - ICON_TOOLBAR_ICON_SIZE) / 2
+			draw_icon(table, ix, iy, ICON_TOOLBAR_ICON_SIZE, item.icon, fg)
+			tx := ix + ICON_TOOLBAR_ICON_SIZE + ICON_TOOLBAR_ICON_LABEL_GAP
+			ty := btn.rect.y + (btn.rect.height - line_height(FONT_CAPTION)) / 2
+			room := max(btn.rect.x + btn.rect.width - ICON_TOOLBAR_BTN_PAD_X - tx, 0)
+			draw_text(table, tx, ty, text_fit(table, FONT_CAPTION, item.label, room), fg, FONT_CAPTION)
+		} else if has_icon {
+			ix := btn.rect.x + (btn.rect.width - ICON_TOOLBAR_ICON_SIZE) / 2
+			iy := btn.rect.y + (btn.rect.height - ICON_TOOLBAR_ICON_SIZE) / 2
+			draw_icon(table, ix, iy, ICON_TOOLBAR_ICON_SIZE, item.icon, fg)
+		} else if has_label {
+			tx := btn.rect.x + ICON_TOOLBAR_BTN_PAD_X
+			ty := btn.rect.y + (btn.rect.height - line_height(FONT_CAPTION)) / 2
+			room := max(btn.rect.width - 2 * ICON_TOOLBAR_BTN_PAD_X, 0)
+			draw_text(table, tx, ty, text_fit(table, FONT_CAPTION, item.label, room), fg, FONT_CAPTION)
+		}
+	}
+
+	if layout.has_overflow {
+		ob := layout.overflow_button
+		ov_hover := input != nil && input.pointer_known && area_contains(ob, input.pointer_x, input.pointer_y)
+		ov_open := state != nil && state.overflow_open
+		fill, border, fg: graphics.Color
+		switch {
+		case ov_open:
+			fill = graphics.colors.chosen
+			border = graphics.shade(graphics.colors.chosen, 130)
+			fg = graphics.COLOR_WHITE
+		case ov_hover:
+			fill = graphics.colors.track
+			border = graphics.colors.edge
+			fg = graphics.colors.text_strong
+		case:
+			fill = graphics.colors.card_top
+			border = graphics.colors.edge
+			fg = graphics.colors.text
+		}
+		draw_bordered_box(table, ob.x, ob.y, ob.width, ob.height, fill, border)
+		ix := ob.x + (ob.width - ICON_TOOLBAR_ICON_SIZE) / 2
+		iy := ob.y + (ob.height - ICON_TOOLBAR_ICON_SIZE) / 2
+		draw_icon(table, ix, iy, ICON_TOOLBAR_ICON_SIZE, lucide.ELLIPSIS, fg)
+	}
+
+	return triggered_id
+}
+
+// icon_toolbar_draw_overlay paints the elevated overflow dropdown menu on top
+// of window content when `state.overflow_open` is true.
+icon_toolbar_draw_overlay :: proc "contextless" (table: ^Draw_Table, state: ^Icon_Toolbar_State, area: Area, items: []Icon_Toolbar_Item) {
+	if table == nil || state == nil || !state.overflow_open {
+		return
+	}
+	layout := icon_toolbar_layout_compute(table, area, items)
+	if !layout.has_overflow || layout.overflow_count <= 0 {
+		return
+	}
+	menu := icon_toolbar_overflow_menu_rect(area, &layout)
+	draw_rectangle(table, menu.x + ICON_TOOLBAR_OVERFLOW_SHADOW, menu.y + ICON_TOOLBAR_OVERFLOW_SHADOW, menu.width, menu.height, graphics.colors.shadow)
+	draw_bordered_box(table, menu.x, menu.y, menu.width, menu.height, graphics.colors.card_top, graphics.colors.edge)
+
+	for row in 0 ..< layout.overflow_count {
+		item := items[layout.overflow[row]]
+		row_y := menu.y + ICON_TOOLBAR_OVERFLOW_PAD_Y + row * ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT
+		row_x := menu.x + 4
+		row_w := max(menu.width - 8, 0)
+		hovered := row == state.overflow_hovered && !item.disabled
+		if hovered || item.active {
+			bg := item.active ? graphics.colors.chosen : graphics.colors.track
+			draw_rectangle(table, row_x, row_y, row_w, ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT, bg)
+		}
+		fg := item.disabled ? graphics.colors.not_usable : (item.active ? graphics.COLOR_WHITE : graphics.colors.text)
+		cursor_x := menu.x + 10
+		if item.icon != 0 {
+			iy := row_y + (ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT - ICON_TOOLBAR_ICON_SIZE) / 2
+			draw_icon(table, cursor_x, iy, ICON_TOOLBAR_ICON_SIZE, item.icon, fg)
+			cursor_x += ICON_TOOLBAR_ICON_SIZE + 8
+		}
+		text_y := row_y + (ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT - line_height(FONT_CAPTION)) / 2
+		right_limit := menu.x + menu.width - 10
+		if len(item.shortcut) > 0 {
+			sc_w := text_measured_width(table, FONT_CAPTION, item.shortcut)
+			if cursor_x + sc_w + 12 < right_limit {
+				sc_col := item.active ? graphics.COLOR_WHITE : graphics.colors.dim
+				draw_text_right(table, right_limit, text_y, item.shortcut, sc_col, FONT_CAPTION)
+				right_limit -= sc_w + 12
+			}
+		}
+		room := max(right_limit - cursor_x, 0)
+		draw_text(table, cursor_x, text_y, text_fit(table, FONT_CAPTION, item.label, room), fg, FONT_CAPTION)
+	}
 }

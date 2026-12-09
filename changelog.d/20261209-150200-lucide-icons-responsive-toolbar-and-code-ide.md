@@ -1,0 +1,3 @@
+type: Added
+
+**Shared `modus:lucide` vector icons, responsive overflow `Icon_Toolbar`, priority `Status_Bar`, and rich IDE visual overhaul for `code`.** Added `modus:lucide` (80 Lucide vector icons subsetted to 25 KiB and rendered via `modus:vector_font` + anti-aliased `draw_record.Path` at any DPI), `interface.draw_icon` and `interface.draw_bordered_box`, a 3-pass responsive `interface.icon_toolbar_draw_and_handle` (full -> icon-only compact -> `...` overflow popover), and priority-based `interface.status_bar_draw` (zero cutoff/overlap). Overhauled `code` with 1px panel/gutter/popover borders, layered surfaces, Lucide icons across sidebar, breadcrumbs, fold chevrons, diagnostic markers, and popovers, plus the responsive toolbar and status bar.

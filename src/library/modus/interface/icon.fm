@@ -1,0 +1,59 @@
+// Lucide vector icon drawing and crisp 1px bordered box primitive for
+// modus:interface (zero-heap, freestanding).
+#module interface
+
+#import "modus:contract/draw_record"
+#import "modus:graphics"
+#import "modus:lucide"
+
+@(private = "file")
+lucide_font_cache: lucide.Icon_Font
+
+@(private = "file")
+lucide_font_initialized: bool
+
+@(private = "file")
+lucide_font_get :: proc "contextless" () -> ^lucide.Icon_Font {
+	if !lucide_font_initialized {
+		lucide_font_initialized = true
+		font, ok := lucide.icon_font_open()
+		if ok {
+			lucide_font_cache = font
+		}
+	}
+	if !lucide_font_cache.ready {
+		return nil
+	}
+	return &lucide_font_cache
+}
+
+// draw_icon renders a Lucide vector icon at `(x, y)` with side `size` pixels
+// in `color`, emitting a single antialiased filled Path record with no heap.
+draw_icon :: proc "contextless" (table: ^Draw_Table, x, y, size: int, icon: rune, color: graphics.Color, element: u32 = 0) {
+	if table == nil || icon == 0 || size <= 0 {
+		return
+	}
+	font := lucide_font_get()
+	if font == nil {
+		return
+	}
+	points: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point
+	count, ok := lucide.icon_outline_to_path(font, icon, x, y, size, points[:])
+	if !ok || count < 2 {
+		return
+	}
+	draw_path(table, points[:count], draw_record.opaque(color), 0, 0, element)
+}
+
+// draw_bordered_box draws a filled rectangle with a crisp 1px inner border.
+draw_bordered_box :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, fill, border: graphics.Color, element: u32 = 0) {
+	if table == nil || w <= 0 || h <= 0 {
+		return
+	}
+	if w <= 2 || h <= 2 {
+		draw_rectangle(table, x, y, w, h, border, element)
+		return
+	}
+	draw_rectangle(table, x + 1, y + 1, w - 2, h - 2, fill, element)
+	draw_outline(table, x, y, w, h, 1, border, element)
+}

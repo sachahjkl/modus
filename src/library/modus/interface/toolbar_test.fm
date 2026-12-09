@@ -1,0 +1,214 @@
+#+build !freestanding
+#+build !modus
+#module interface
+
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:lucide"
+
+@(private = "file")
+SAMPLE_TOOLBAR := [6]Icon_Toolbar_Item{
+	{id = 1, icon = lucide.PLAY, label = "Run", shortcut = "F5", keep_label = true},
+	{id = 2, icon = lucide.SAVE, label = "Save", shortcut = "Ctrl+S"},
+	{id = 3, icon = lucide.UNDO_2, label = "Undo", separator_before = true},
+	{id = 4, icon = lucide.REDO_2, label = "Redo", disabled = true},
+	{id = 5, icon = lucide.SEARCH, label = "Find", shortcut = "Ctrl+F", separator_before = true},
+	{id = 6, icon = lucide.SETTINGS, label = "Settings"},
+}
+
+@(private = "file")
+SAMPLE_STATUS := [5]Status_Segment{
+	{icon = lucide.GIT_BRANCH, text = "main", color = graphics.DARK_PROCESS, priority = .Essential, badge_bg = graphics.DARK_TRACK},
+	{icon = lucide.ALERT_CIRCLE, text = "0 errors", color = graphics.DARK_TEXT, priority = .Normal},
+	{icon = lucide.CLOCK_4, text = "12ms", color = graphics.DARK_DIM, priority = .Optional},
+	{text = "UTF-8", color = graphics.DARK_DIM, align_right = true, priority = .Optional},
+	{text = "Ln 42, Col 8", color = graphics.DARK_TEXT, align_right = true, priority = .Essential},
+}
+
+@(test)
+draw_icon_and_bordered_box_emit_valid_records :: proc(t: ^testing.T) {
+	records: [64]Draw_Record
+	text_buf: [16384]u8
+	table := Draw_Table{records = records[:], text = text_buf[:]}
+
+	draw_bordered_box(&table, 4, 4, 40, 26, graphics.DARK_CARD_TOP, graphics.DARK_EDGE)
+	draw_icon(&table, 10, 9, 16, lucide.PLAY, graphics.DARK_TEXT)
+
+	testing.expect(t, !table.full && !table.refused)
+	testing.expect(t, table.record_count >= 6)
+
+	found_path := false
+	for i in 0 ..< table.record_count {
+		prim, prob := draw_record.read(table.records[i])
+		testing.expect_value(t, prob, draw_record.Problem.None)
+		if _, is_path := prim.(draw_record.Draw_Path); is_path {
+			found_path = true
+		}
+	}
+	testing.expect(t, found_path, "draw_icon must emit a valid Draw_Path record")
+}
+
+@(test)
+toolbar_layout_three_responsive_passes :: proc(t: ^testing.T) {
+	// Pass 1: wide area fits all items with full labels.
+	wide := Area{0, 0, 900, 34}
+	l_wide := icon_toolbar_layout_compute(nil, wide, SAMPLE_TOOLBAR[:])
+	testing.expect_value(t, l_wide.visible_count, len(SAMPLE_TOOLBAR))
+	testing.expect_value(t, l_wide.overflow_count, 0)
+	testing.expect(t, !l_wide.compact && !l_wide.has_overflow)
+	for i in 0 ..< l_wide.visible_count {
+		testing.expect(t, l_wide.visible[i].show_label, "Pass 1 keeps labels on all items")
+		r := l_wide.visible[i].rect
+		testing.expect(t, r.x >= wide.x && r.x + r.width <= wide.x + wide.width)
+	}
+	testing.expect(t, l_wide.visible[2].has_separator)
+	testing.expect(t, l_wide.visible[4].has_separator)
+
+	// Pass 2: medium area triggers compact mode (drops labels where !keep_label).
+	medium := Area{0, 0, 260, 34}
+	l_med := icon_toolbar_layout_compute(nil, medium, SAMPLE_TOOLBAR[:])
+	testing.expect_value(t, l_med.visible_count, len(SAMPLE_TOOLBAR))
+	testing.expect_value(t, l_med.overflow_count, 0)
+	testing.expect(t, l_med.compact && !l_med.has_overflow)
+	testing.expect(t, l_med.visible[0].show_label, "keep_label item preserves label in compact mode")
+	for i in 1 ..< l_med.visible_count {
+		testing.expect(t, !l_med.visible[i].show_label, "non-keep_label items become icon-only in compact mode")
+	}
+
+	// Pass 3: narrow area reserves overflow `...` button and spills remaining items.
+	narrow := Area{0, 0, 150, 34}
+	l_narrow := icon_toolbar_layout_compute(nil, narrow, SAMPLE_TOOLBAR[:])
+	testing.expect(t, l_narrow.compact && l_narrow.has_overflow)
+	testing.expect(t, l_narrow.visible_count > 0 && l_narrow.overflow_count > 0)
+	testing.expect_value(t, l_narrow.visible_count + l_narrow.overflow_count, len(SAMPLE_TOOLBAR))
+	for i in 0 ..< l_narrow.visible_count {
+		r := l_narrow.visible[i].rect
+		testing.expect(t, r.x + r.width <= l_narrow.overflow_button.x, "visible buttons must not overlap overflow button")
+	}
+}
+
+@(test)
+toolbar_interaction_and_overflow_menu :: proc(t: ^testing.T) {
+	records: [256]Draw_Record
+	text_buf: [32768]u8
+	table := Draw_Table{records = records[:], text = text_buf[:]}
+	area := Area{0, 0, 150, 34}
+	state: Icon_Toolbar_State
+
+	layout := icon_toolbar_layout_compute(&table, area, SAMPLE_TOOLBAR[:])
+	testing.expect(t, layout.has_overflow && layout.visible_count >= 1)
+
+	// Click first visible button -> triggers id 1.
+	first := layout.visible[0].rect
+	inp := Input{
+		pointer_x     = first.x + first.width / 2,
+		pointer_y     = first.y + first.height / 2,
+		pointer_known = true,
+		pressed       = true,
+	}
+	id := icon_toolbar_draw_and_handle(&table, &state, area, SAMPLE_TOOLBAR[:], &inp)
+	testing.expect_value(t, id, u32(1))
+	testing.expect(t, !table.full && !table.refused)
+
+	// Click overflow `...` button -> opens overflow menu.
+	draw_table_clear(&table)
+	ob := layout.overflow_button
+	inp = Input{
+		pointer_x     = ob.x + ob.width / 2,
+		pointer_y     = ob.y + ob.height / 2,
+		pointer_known = true,
+		pressed       = true,
+	}
+	id = icon_toolbar_draw_and_handle(&table, &state, area, SAMPLE_TOOLBAR[:], &inp)
+	testing.expect_value(t, id, u32(0))
+	testing.expect(t, state.overflow_open)
+	icon_toolbar_draw_overlay(&table, &state, area, SAMPLE_TOOLBAR[:])
+	testing.expect(t, !table.full && !table.refused)
+
+	// Click last overflow item (Settings, id = 6) -> triggers 6 and closes menu.
+	draw_table_clear(&table)
+	menu := icon_toolbar_overflow_menu_rect(area, &layout)
+	last_row := layout.overflow_count - 1
+	expected_id := SAMPLE_TOOLBAR[layout.overflow[last_row]].id
+	inp = Input{
+		pointer_x     = menu.x + menu.width / 2,
+		pointer_y     = menu.y + ICON_TOOLBAR_OVERFLOW_PAD_Y + last_row * ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT + ICON_TOOLBAR_OVERFLOW_ROW_HEIGHT / 2,
+		pointer_known = true,
+		pressed       = true,
+	}
+	id = icon_toolbar_draw_and_handle(&table, &state, area, SAMPLE_TOOLBAR[:], &inp)
+	testing.expect_value(t, id, expected_id)
+	testing.expect(t, !state.overflow_open)
+
+	// Re-open and close with Escape.
+	state.overflow_open = true
+	esc_inp := Input{key_count = 1}
+	esc_inp.keys[0] = {code = display.KEY_ESCAPE}
+	_ = icon_toolbar_draw_and_handle(&table, &state, area, SAMPLE_TOOLBAR[:], &esc_inp)
+	testing.expect(t, !state.overflow_open && esc_inp.keys[0].taken)
+}
+
+@(test)
+status_bar_drops_lower_priorities_and_never_collides :: proc(t: ^testing.T) {
+	// Wide bar: shows all priorities including .Optional.
+	wide := Area{0, 0, 640, 24}
+	l_wide := status_bar_layout_compute(nil, wide, SAMPLE_STATUS[:])
+	testing.expect_value(t, l_wide.max_priority_shown, Status_Priority.Optional)
+	for i in 0 ..< l_wide.count {
+		testing.expect(t, l_wide.items[i].visible)
+	}
+
+	// Medium bar: drops .Optional, keeps .Normal and .Essential.
+	med := Area{0, 0, 280, 24}
+	l_med := status_bar_layout_compute(nil, med, SAMPLE_STATUS[:])
+	testing.expect_value(t, l_med.max_priority_shown, Status_Priority.Normal)
+	testing.expect(t, l_med.items[0].visible && l_med.items[1].visible && l_med.items[4].visible)
+	testing.expect(t, !l_med.items[2].visible && !l_med.items[3].visible)
+
+	// Tight bar: drops .Optional and .Normal, keeps .Essential.
+	tight := Area{0, 0, 190, 24}
+	l_tight := status_bar_layout_compute(nil, tight, SAMPLE_STATUS[:])
+	testing.expect_value(t, l_tight.max_priority_shown, Status_Priority.Essential)
+	testing.expect(t, l_tight.items[0].visible && l_tight.items[4].visible)
+	testing.expect(t, !l_tight.items[1].visible && !l_tight.items[2].visible && !l_tight.items[3].visible)
+
+	// Verify zero overlap and zero clipping across a sweep of widths, including tiny.
+	widths := [?]int{640, 320, 240, 190, 140, 80, 40}
+	for w in widths {
+		area := Area{10, 50, w, 24}
+		layout := status_bar_layout_compute(nil, area, SAMPLE_STATUS[:])
+		for i in 0 ..< layout.count {
+			if !layout.items[i].visible {
+				continue
+			}
+			a := layout.items[i].rect
+			testing.expect(t, a.x >= area.x && a.x + a.width <= area.x + area.width, "status segment must stay inside bar bounds")
+			for j in i + 1 ..< layout.count {
+				if !layout.items[j].visible {
+					continue
+				}
+				b := layout.items[j].rect
+				overlaps := a.x < b.x + b.width && b.x < a.x + a.width
+				testing.expect(t, !overlaps, "visible status segments must never overlap")
+			}
+		}
+	}
+
+	// Drawing emits valid records with no table error.
+	records: [128]Draw_Record
+	text_buf: [32768]u8
+	table := Draw_Table{records = records[:], text = text_buf[:]}
+	status_bar_draw(&table, wide, SAMPLE_STATUS[:])
+	testing.expect(t, !table.full && !table.refused && table.record_count > 0)
+}
+
+run_toolbar_test :: proc() -> int {
+	state: testing.T
+	draw_icon_and_bordered_box_emit_valid_records(&state)
+	toolbar_layout_three_responsive_passes(&state)
+	toolbar_interaction_and_overflow_menu(&state)
+	status_bar_drops_lower_priorities_and_never_collides(&state)
+	return state.failed
+}
