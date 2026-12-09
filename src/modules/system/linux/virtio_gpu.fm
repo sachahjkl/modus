@@ -517,17 +517,21 @@ gpu_handle_control_cmd :: proc "contextless" (
 			}
 			if dmg, _, presented := gui_surface_present_commit(&dev.surface); presented {
 				dev.last_present_damage = dmg
-				// Mirror the flushed damage rect from the newly active front
-				// buffer into the new back buffer so subsequent partial
-				// Transfer_To_Host_2D updates never expose stale pixels.
-				stride := u64(dev.surface.stride_bytes)
-				row_len := u64(dmg.width) * GUI_BYTES_PER_PIXEL
-				for row in u32(0) ..< dmg.height {
-					y := u64(dmg.y + row)
-					src := dev.surface.front_offset + y * stride + u64(dmg.x) * GUI_BYTES_PER_PIXEL
-					dst := dev.surface.back_offset + y * stride + u64(dmg.x) * GUI_BYTES_PER_PIXEL
-					if src + row_len <= u64(len(dev.surface_pixels)) && dst + row_len <= u64(len(dev.surface_pixels)) {
-						copy(dev.surface_pixels[dst:dst + row_len], dev.surface_pixels[src:src + row_len])
+				// Mirror partial flushes into the new back buffer so subsequent
+				// partial Transfer_To_Host_2D updates never expose stale pixels.
+				// Skip the mirror copy on full-surface flushes because the next
+				// full-frame transfer overwrites the entire back buffer anyway.
+				is_full_flush := dmg.x == 0 && dmg.y == 0 && dmg.width == dev.surface.width && dmg.height == dev.surface.height
+				if !is_full_flush {
+					stride := u64(dev.surface.stride_bytes)
+					row_len := u64(dmg.width) * GUI_BYTES_PER_PIXEL
+					for row in u32(0) ..< dmg.height {
+						y := u64(dmg.y + row)
+						src := dev.surface.front_offset + y * stride + u64(dmg.x) * GUI_BYTES_PER_PIXEL
+						dst := dev.surface.back_offset + y * stride + u64(dmg.x) * GUI_BYTES_PER_PIXEL
+						if src + row_len <= u64(len(dev.surface_pixels)) && dst + row_len <= u64(len(dev.surface_pixels)) {
+							copy(dev.surface_pixels[dst:dst + row_len], dev.surface_pixels[src:src + row_len])
+						}
 					}
 				}
 			}

@@ -217,13 +217,10 @@ gui_window_blit_damage :: proc "contextless" (
 	for row in u32(0) ..< ch {
 		sy := clamped.y + row
 		src_off := surface.front_offset + u64(sy) * u64(surface.stride_bytes) + u64(clamped.x) * GUI_BYTES_PER_PIXEL
-		dst_row := int(sy) * canvas.stride + int(clamped.x)
+		src_words := ([^]u32)(&surface_pixels[src_off])
+		dst_row := canvas.pixels[int(sy) * canvas.stride + int(clamped.x):]
 		for col in u32(0) ..< cw {
-			b := u32(surface_pixels[src_off + 0])
-			g := u32(surface_pixels[src_off + 1])
-			r := u32(surface_pixels[src_off + 2])
-			canvas.pixels[dst_row + int(col)] = graphics.rgb(r, g, b)
-			src_off += GUI_BYTES_PER_PIXEL
+			dst_row[int(col)] = graphics.Color(src_words[int(col)] & 0x00FFFFFF)
 		}
 	}
 	return clamped, u64(cw) * u64(ch), true

@@ -39,6 +39,8 @@ in {
     kernelParams = [
       "console=hvc0"
       "loglevel=3"
+      "quiet"
+      "fbcon=map:9"
     ];
 
     initrd = {
@@ -96,12 +98,48 @@ in {
     firewall.enable = false;
   };
 
-  systemd.network = {
-    enable = true;
-    networks."10-eth0" = {
-      # Match eth0 (with net.ifnames=0) and fallback predictable ethernet names.
-      matchConfig.Type = "ether";
-      networkConfig.DHCP = "yes";
+  systemd = {
+    network = {
+      enable = true;
+      networks."10-eth0" = {
+        # Match eth0 (with net.ifnames=0) and fallback predictable ethernet names.
+        matchConfig.Type = "ether";
+        networkConfig.DHCP = "yes";
+      };
+    };
+
+    services = {
+      # Disable tty1 getty so fbcon/getty never paints a TTY onto virtio-gpu before Chromium.
+      "getty@tty1".enable = false;
+
+      # Register the pre-populated /nix/store closure on first boot.
+      register-nix-paths = {
+        description = "Register Nix Store Paths";
+        unitConfig = {
+          DefaultDependencies = false;
+          ConditionPathExists = "/nix-path-registration";
+        };
+        wantedBy = ["sysinit.target"];
+        before = [
+          "sysinit.target"
+          "shutdown.target"
+          "nix-daemon.socket"
+          "nix-daemon.service"
+        ];
+        after = ["local-fs.target"];
+        conflicts = ["shutdown.target"];
+        restartIfChanged = false;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          ${lib.getExe' config.nix.package.out "nix-store"} --load-db < /nix-path-registration
+          touch /etc/NIXOS
+          ${lib.getExe' config.nix.package.out "nix-env"} -p /nix/var/nix/profiles/system --set /run/current-system
+          rm -f /nix-path-registration
+        '';
+      };
     };
   };
 
@@ -114,35 +152,6 @@ in {
         "flakes"
       ];
     };
-  };
-
-  # Register the pre-populated /nix/store closure on first boot.
-  systemd.services.register-nix-paths = {
-    description = "Register Nix Store Paths";
-    unitConfig = {
-      DefaultDependencies = false;
-      ConditionPathExists = "/nix-path-registration";
-    };
-    wantedBy = ["sysinit.target"];
-    before = [
-      "sysinit.target"
-      "shutdown.target"
-      "nix-daemon.socket"
-      "nix-daemon.service"
-    ];
-    after = ["local-fs.target"];
-    conflicts = ["shutdown.target"];
-    restartIfChanged = false;
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-    };
-    script = ''
-      ${lib.getExe' config.nix.package.out "nix-store"} --load-db < /nix-path-registration
-      touch /etc/NIXOS
-      ${lib.getExe' config.nix.package.out "nix-env"} -p /nix/var/nix/profiles/system --set /run/current-system
-      rm -f /nix-path-registration
-    '';
   };
 
   environment = {

@@ -243,7 +243,7 @@ console_drain :: proc "contextless" (force_flush := false) {
 		if count == 0 {
 			break
 		}
-		if !started {
+		if !started && !guest_disk.has_pack {
 			vt_bridge_feed_boot(&vt_bridge, buffer[:count])
 		}
 		for value in buffer[:count] {
@@ -561,19 +561,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		refuse("The guest did not start: the object kernel of the store linux is not a kernel that the boot protocol of Linux loads.")
 	}
 	// Append kernel boot parameters from the MODUSLNX pack (e.g. root=LABEL=modus-root
-	// rw init=/nix/store/.../init console=hvc0) directly onto the kernel command line
-	// (before any "--") so Linux and NixOS stage-1 parse them as kernel parameters.
-	if extra_cmdline_len > 0 {
+	// rw init=/nix/store/.../init console=hvc0) and detach fbcon from virtio-gpu
+	// (fbcon=map:9) so tty1 never paints onto the Chrome GUI window before Wayland starts.
+	if extra_cmdline_len > 0 || workstation_bus.gpu.enabled {
 		if cmdline_mem, ok := guest_os.guest_memory_range(guest_memory, guest_os.LINUX_COMMAND_LINE_ADDRESS, guest_os.LINUX_COMMAND_LINE_BYTES_MOST); ok {
 			cur := 0
 			for cur < len(cmdline_mem) - 1 && cmdline_mem[cur] != 0 {
 				cur += 1
 			}
 			limit := min(u64(len(cmdline_mem) - 1), parsed.command_line_bytes_most)
-			if u64(cur) + 1 + u64(extra_cmdline_len) <= limit {
+			if extra_cmdline_len > 0 && u64(cur) + 1 + u64(extra_cmdline_len) <= limit {
 				cmdline_mem[cur] = ' '
 				copy(cmdline_mem[cur + 1:cur + 1 + extra_cmdline_len], extra_cmdline_buf[:extra_cmdline_len])
-				cmdline_mem[cur + 1 + extra_cmdline_len] = 0
+				cur += 1 + extra_cmdline_len
+				cmdline_mem[cur] = 0
+			}
+			if workstation_bus.gpu.enabled {
+				fbcon_arg :: "fbcon=map:9"
+				if u64(cur) + 1 + u64(len(fbcon_arg)) <= limit {
+					cmdline_mem[cur] = ' '
+					copy(cmdline_mem[cur + 1:cur + 1 + len(fbcon_arg)], fbcon_arg)
+					cur += 1 + len(fbcon_arg)
+					cmdline_mem[cur] = 0
+				}
 			}
 		}
 	}
