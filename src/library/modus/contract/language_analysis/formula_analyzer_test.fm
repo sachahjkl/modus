@@ -1,0 +1,337 @@
+#+build !freestanding
+#+build !modus
+// Unit tests for the freestanding Formula language analyzer.
+#module language_analysis
+
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+
+@(private = "file")
+formula_last_index :: proc(text: string, needle: string) -> int {
+	if len(needle) == 0 {
+		return len(text)
+	}
+	if len(needle) > len(text) {
+		return -1
+	}
+	text_bytes := transmute([]u8)text
+	needle_bytes := transmute([]u8)needle
+	for start := len(text_bytes) - len(needle_bytes); start >= 0; start -= 1 {
+		if memory.bytes_equal(text_bytes[start : start + len(needle_bytes)], needle_bytes) {
+			return start
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+find_token_at :: proc(bytes: []u8, hdr: Analysis_Snapshot_Header, offset: u32) -> (row: Semantic_Token_Row, found: bool) {
+	for idx in u32(0) ..< hdr.tokens_count {
+		tok := snapshot_token_at(bytes, hdr, idx)
+		if tok.start_offset == offset {
+			return tok, true
+		}
+	}
+	return {}, false
+}
+
+@(private = "file")
+find_completion :: proc(bytes: []u8, hdr: Analysis_Snapshot_Header, label: string) -> (row: Completion_Row, detail: string, found: bool) {
+	for idx in u32(0) ..< hdr.completions_count {
+		c := snapshot_completion_at(bytes, hdr, idx)
+		if snapshot_string_at(bytes, hdr, c.label_offset, c.label_bytes) == label {
+			return c, snapshot_string_at(bytes, hdr, c.detail_offset, c.detail_bytes), true
+		}
+	}
+	return {}, "", false
+}
+
+@(test)
+formula_analyzer_round_trip_tokens_defs_completions_and_hovers :: proc(t: ^testing.T) {
+	source := `// Formula sample module
+#module demo
+#import "std:memory"
+
+MAX_ITEMS :: 64
+
+Status :: enum u8 {
+	Ok    = 0,
+	Empty = 1,
+}
+
+Point :: struct {
+	x: u64,
+	y: u64,
+}
+
+entry :: proc() -> Status {
+	p: Point = Point{x = 1, y = 2}
+	sum := compute_sum(nil, p.x + MAX_ITEMS)
+	if sum == 0 {
+		return .Empty
+	}
+	return .Ok
+}
+
+compute_sum :: proc(items: []u8, limit: u64) -> u64 {
+	total := u64(0)
+	for b in items {
+		total += u64(b)
+		if total >= limit {
+			break
+		}
+	}
+	return total
+}
+`
+	out := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
+	defer _rt.heap_free(raw_data(out))
+	memory.bytes_zero(out)
+
+	written, ref := formula_analyze_into_snapshot(transmute([]u8)source, 42, out)
+	testing.expect_value(t, ref, Analysis_Refusal.None)
+	testing.expect(t, written > SNAPSHOT_HEADER_SIZE)
+
+	hdr, val_ref := snapshot_validate(out[:written])
+	testing.expect_value(t, val_ref, Analysis_Refusal.None)
+	testing.expect_value(t, hdr.document_generation, u64(42))
+	testing.expect_value(t, hdr.diagnostics_count, u32(0))
+	testing.expect(t, hdr.tokens_count > 40)
+	testing.expect(t, hdr.completions_count >= 40)
+	testing.expect(t, hdr.definitions_count >= 8)
+	testing.expect(t, hdr.hovers_count >= 15)
+
+	// Verify semantic token kinds.
+	mod_at := strings.index_string(source, "#module")
+	mod_tok, mod_ok := find_token_at(out[:written], hdr, u32(mod_at))
+	testing.expect(t, mod_ok)
+	testing.expect_value(t, Semantic_Token_Kind(mod_tok.kind_word), Semantic_Token_Kind.Keyword)
+
+	comment_tok, comment_ok := find_token_at(out[:written], hdr, 0)
+	testing.expect(t, comment_ok)
+	testing.expect_value(t, Semantic_Token_Kind(comment_tok.kind_word), Semantic_Token_Kind.Comment)
+
+	str_at := strings.index_string(source, "\"std:memory\"")
+	str_tok, str_ok := find_token_at(out[:written], hdr, u32(str_at))
+	testing.expect(t, str_ok)
+	testing.expect_value(t, Semantic_Token_Kind(str_tok.kind_word), Semantic_Token_Kind.Text_Literal)
+
+	enum_lit_at := strings.index_string(source, ".Empty")
+	enum_lit_tok, enum_lit_ok := find_token_at(out[:written], hdr, u32(enum_lit_at))
+	testing.expect(t, enum_lit_ok)
+	testing.expect_value(t, Semantic_Token_Kind(enum_lit_tok.kind_word), Semantic_Token_Kind.Enum_Member)
+
+	// Verify forward definition jump: call to `compute_sum` inside `entry` resolves to `compute_sum :: proc`.
+	call_at := strings.index_string(source, "compute_sum(nil")
+	decl_at := strings.index_string(source, "compute_sum :: proc")
+	testing.expect(t, call_at > 0 && decl_at > call_at)
+	def_proc, def_proc_ok := snapshot_definition_for_offset(out[:written], hdr, u32(call_at + 2))
+	testing.expect(t, def_proc_ok, "must resolve forward proc call definition")
+	testing.expect_value(t, snapshot_string_at(out[:written], hdr, def_proc.name_offset, def_proc.name_bytes), "compute_sum")
+	testing.expect_value(t, def_proc.target_start, u32(decl_at))
+
+	// Verify hover on `compute_sum` call site and declaration matches full signature.
+	hover_call, hover_call_ok := snapshot_hover_for_offset(out[:written], hdr, u32(call_at + 2))
+	testing.expect(t, hover_call_ok, "must provide hover on proc call site")
+	testing.expect_value(
+		t,
+		snapshot_string_at(out[:written], hdr, hover_call.signature_offset, hover_call.signature_bytes),
+		"proc compute_sum(items: []u8, limit: u64) -> u64",
+	)
+
+	// Verify definition and hover for `Point`, `Status`, and `MAX_ITEMS`.
+	point_ref_at := strings.index_string(source, "p: Point") + 3
+	def_point, def_point_ok := snapshot_definition_for_offset(out[:written], hdr, u32(point_ref_at))
+	testing.expect(t, def_point_ok, "must resolve Point type reference")
+	testing.expect_value(t, source[def_point.target_start:def_point.target_end], "Point")
+	hover_point, hover_point_ok := snapshot_hover_for_offset(out[:written], hdr, u32(point_ref_at))
+	testing.expect(t, hover_point_ok)
+	testing.expect_value(t, snapshot_string_at(out[:written], hdr, hover_point.signature_offset, hover_point.signature_bytes), "struct Point")
+
+	status_ref_at := strings.index_string(source, "-> Status") + 3
+	hover_status, hover_status_ok := snapshot_hover_for_offset(out[:written], hdr, u32(status_ref_at))
+	testing.expect(t, hover_status_ok)
+	testing.expect_value(t, snapshot_string_at(out[:written], hdr, hover_status.signature_offset, hover_status.signature_bytes), "enum Status")
+
+	max_ref_at := formula_last_index(source, "MAX_ITEMS")
+	def_max, def_max_ok := snapshot_definition_for_offset(out[:written], hdr, u32(max_ref_at))
+	testing.expect(t, def_max_ok, "must resolve MAX_ITEMS const reference")
+	testing.expect(t, def_max.target_start < def_max.use_start)
+	hover_max, hover_max_ok := snapshot_hover_for_offset(out[:written], hdr, u32(max_ref_at))
+	testing.expect(t, hover_max_ok)
+	testing.expect_value(t, snapshot_string_at(out[:written], hdr, hover_max.signature_offset, hover_max.signature_bytes), "const MAX_ITEMS")
+
+	// Verify parameter and local variable definitions (`limit`, `total`).
+	limit_use := formula_last_index(source, "limit")
+	def_limit, def_limit_ok := snapshot_definition_for_offset(out[:written], hdr, u32(limit_use))
+	testing.expect(t, def_limit_ok, "must resolve procedure parameter reference")
+	testing.expect_value(t, source[def_limit.target_start:def_limit.target_end], "limit")
+	testing.expect(t, def_limit.target_start < def_limit.use_start)
+
+	total_use := formula_last_index(source, "total")
+	def_total, def_total_ok := snapshot_definition_for_offset(out[:written], hdr, u32(total_use))
+	testing.expect(t, def_total_ok, "must resolve local variable reference")
+	testing.expect_value(t, source[def_total.target_start:def_total.target_end], "total")
+	testing.expect(t, def_total.target_start < def_total.use_start)
+
+	// Verify completions contain primitives, procs (with signature detail), structs, enums, consts, and locals.
+	u64_comp, _, u64_ok := find_completion(out[:written], hdr, "u64")
+	testing.expect(t, u64_ok)
+	testing.expect_value(t, Completion_Kind(u64_comp.kind_word), Completion_Kind.Keyword)
+
+	proc_comp, proc_detail, proc_ok := find_completion(out[:written], hdr, "compute_sum")
+	testing.expect(t, proc_ok)
+	testing.expect_value(t, Completion_Kind(proc_comp.kind_word), Completion_Kind.Command)
+	testing.expect_value(t, proc_detail, "proc compute_sum(items: []u8, limit: u64) -> u64")
+
+	_, struct_detail, struct_ok := find_completion(out[:written], hdr, "Point")
+	testing.expect(t, struct_ok)
+	testing.expect_value(t, struct_detail, "struct Point")
+
+	_, enum_detail, enum_ok := find_completion(out[:written], hdr, "Status")
+	testing.expect(t, enum_ok)
+	testing.expect_value(t, enum_detail, "enum Status")
+
+	_, const_detail, const_ok := find_completion(out[:written], hdr, "MAX_ITEMS")
+	testing.expect(t, const_ok)
+	testing.expect_value(t, const_detail, "const MAX_ITEMS")
+
+	_, local_detail, local_ok := find_completion(out[:written], hdr, "total")
+	testing.expect(t, local_ok)
+	testing.expect_value(t, local_detail, "var total")
+}
+
+@(test)
+formula_analyzer_diagnostics_holes_delimiters_and_duplicates :: proc(t: ^testing.T) {
+	broken := `#module broken
+
+foo :: proc(x: u64) -> u64 {
+	return ?
+}
+
+foo :: proc() -> u64 {
+	return (1 + 2
+}
+`
+	out := ([^]u8)(_rt.heap_alloc(32 * 1024))[:32 * 1024]
+	defer _rt.heap_free(raw_data(out))
+	memory.bytes_zero(out)
+
+	written, ref := formula_analyze_into_snapshot(transmute([]u8)broken, 7, out)
+	testing.expect_value(t, ref, Analysis_Refusal.None)
+
+	hdr, val_ref := snapshot_validate(out[:written])
+	testing.expect_value(t, val_ref, Analysis_Refusal.None)
+	testing.expect(t, hdr.diagnostics_count >= 3)
+
+	saw_hole_warning := false
+	saw_delim_error := false
+	saw_dup_error := false
+	for idx in u32(0) ..< hdr.diagnostics_count {
+		d := snapshot_diagnostic_at(out[:written], hdr, idx)
+		sev := Analysis_Diagnostic_Severity(d.severity_word)
+		msg := snapshot_string_at(out[:written], hdr, d.message_offset, d.message_bytes)
+		if sev == .Warning && strings.contains(msg, "hole") {
+			saw_hole_warning = true
+		}
+		if sev == .Error && strings.contains(msg, "delimiter") {
+			saw_delim_error = true
+		}
+		if sev == .Error && strings.contains(msg, "duplicate") {
+			saw_dup_error = true
+		}
+	}
+	testing.expect(t, saw_hole_warning, "must emit Warning diagnostic for unfilled '?' hole")
+	testing.expect(t, saw_delim_error, "must emit Error diagnostic for unbalanced delimiter")
+	testing.expect(t, saw_dup_error, "must emit Error diagnostic for duplicate top-level declaration")
+}
+
+@(test)
+formula_analyzer_refuses_small_buffer_and_capacity_overflow :: proc(t: ^testing.T) {
+	small_src := "x :: 1\n"
+	tiny_out: [SNAPSHOT_HEADER_SIZE]u8
+	_, small_ref := formula_analyze_into_snapshot(transmute([]u8)small_src, 1, tiny_out[:])
+	testing.expect_value(t, small_ref, Analysis_Refusal.Buffer_Too_Small)
+
+	// Exceeding FORMULA_ANALYZE_TOKENS_LIMIT returns Capacity_Exceeded cleanly.
+	scratch := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
+	defer _rt.heap_free(raw_data(scratch))
+	arena := memory.arena_make(scratch)
+	b := strings.builder_make(0, memory.arena_allocator(&arena))
+	{ _, werr := strings.builder_write_string(&b, "f :: proc() -> int { return "); testing.expect(t, werr == .None) }
+	for i in 0 ..< FORMULA_ANALYZE_TOKENS_LIMIT {
+		if i > 0 {
+			_, werr := strings.builder_write_string(&b, " + ")
+			testing.expect(t, werr == .None)
+		}
+		_, werr := strings.builder_write_string(&b, "1")
+		testing.expect(t, werr == .None)
+	}
+	{ _, werr := strings.builder_write_string(&b, " }"); testing.expect(t, werr == .None) }
+
+	out := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
+	defer _rt.heap_free(raw_data(out))
+	overflow_src := strings.to_string(&b)
+	_, overflow_ref := formula_analyze_into_snapshot(transmute([]u8)overflow_src, 2, out)
+	testing.expect_value(t, overflow_ref, Analysis_Refusal.Capacity_Exceeded)
+}
+
+@(test)
+formula_analyzer_scopes_calling_conventions_and_empty_input :: proc(t: ^testing.T) {
+	out := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
+	defer _rt.heap_free(raw_data(out))
+	memory.bytes_zero(out)
+
+	// Empty input produces a valid snapshot with static completions and zero diagnostics.
+	w_empty, ref_empty := formula_analyze_into_snapshot(nil, 99, out)
+	testing.expect_value(t, ref_empty, Analysis_Refusal.None)
+	hdr_empty, val_empty := snapshot_validate(out[:w_empty])
+	testing.expect_value(t, val_empty, Analysis_Refusal.None)
+	testing.expect_value(t, hdr_empty.document_generation, u64(99))
+	testing.expect_value(t, hdr_empty.diagnostics_count, u32(0))
+	testing.expect(t, hdr_empty.completions_count >= 35)
+
+	// Two procedures with identically named parameters `x` must resolve inside their own scopes.
+	scoped := `/* block comment */
+first :: proc "contextless" (x, y: u64) -> (sum: u64, ok: bool) {
+	return x + y, true
+}
+
+second :: proc(x: i32) -> i32 {
+	return x
+}
+`
+	w_scoped, ref_scoped := formula_analyze_into_snapshot(transmute([]u8)scoped, 100, out)
+	testing.expect_value(t, ref_scoped, Analysis_Refusal.None)
+	hdr_scoped, val_scoped := snapshot_validate(out[:w_scoped])
+	testing.expect_value(t, val_scoped, Analysis_Refusal.None)
+	testing.expect_value(t, hdr_scoped.diagnostics_count, u32(0))
+
+	// Check hover signature on `first` preserves params and multi-return.
+	first_at := strings.index_string(scoped, "first")
+	h_first, h_first_ok := snapshot_hover_for_offset(out[:w_scoped], hdr_scoped, u32(first_at))
+	testing.expect(t, h_first_ok)
+	testing.expect_value(
+		t,
+		snapshot_string_at(out[:w_scoped], hdr_scoped, h_first.signature_offset, h_first.signature_bytes),
+		"proc first(x, y: u64) -> (sum: u64, ok: bool)",
+	)
+
+	// `x` in `second` resolves to `second`'s parameter `x: i32`, not `first`'s `x`.
+	second_param_x := strings.index_string(scoped, "x: i32")
+	second_use_x := formula_last_index(scoped, "x")
+	def_x, def_x_ok := snapshot_definition_for_offset(out[:w_scoped], hdr_scoped, u32(second_use_x))
+	testing.expect(t, def_x_ok, "must resolve x in second")
+	testing.expect_value(t, def_x.target_start, u32(second_param_x))
+}
+
+run_formula_analyzer_test :: proc() -> int {
+	state: testing.T
+	formula_analyzer_round_trip_tokens_defs_completions_and_hovers(&state)
+	formula_analyzer_diagnostics_holes_delimiters_and_duplicates(&state)
+	formula_analyzer_refuses_small_buffer_and_capacity_overflow(&state)
+	formula_analyzer_scopes_calling_conventions_and_empty_input(&state)
+	return state.failed
+}

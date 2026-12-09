@@ -301,6 +301,176 @@ test_codec_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, !move_ok)
 }
 
+@(private = "file")
+test_whole_module_view_and_folding :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Whole-module view is enabled by default and projects all 4 sample declarations.
+	testing.expect(t, test_ed.whole_module_view)
+	for d_idx in 0 ..< int(test_mod.decl_count) {
+		testing.expect(t, test_ed.decl_first_line[d_idx] >= 0)
+	}
+	whole_lines := test_ed.line_count
+	testing.expect(t, whole_lines > 12)
+
+	// Folding decl 0 (compute_sum) collapses its body to 1 header line.
+	testing.expect(t, editor_toggle_decl_fold(&test_ed, &test_mod, 0))
+	testing.expect(t, test_ed.decl_collapsed[0])
+	testing.expect(t, test_ed.line_count < whole_lines)
+
+	// Unfolding restores the full line count.
+	testing.expect(t, editor_toggle_decl_fold(&test_ed, &test_mod, 0))
+	testing.expect(t, !test_ed.decl_collapsed[0])
+	testing.expect_value(t, test_ed.line_count, whole_lines)
+
+	// Selecting decl 1 (Point) in whole-module view focuses Point without hiding others.
+	testing.expect(t, editor_select_decl(&test_ed, &test_mod, 1))
+	testing.expect_value(t, test_ed.active_decl, 1)
+	testing.expect_value(t, test_ed.line_count, whole_lines)
+	tok := editor_focused_token(&test_ed)
+	testing.expect(t, tok != nil && tok.slot == .Decl_Name && int(tok.decl_index) == 1)
+
+	// Focus toggle (Alt+F) switches to single-declaration view and back.
+	editor_toggle_whole_module_view(&test_ed, &test_mod)
+	testing.expect(t, !test_ed.whole_module_view)
+	testing.expect(t, test_ed.line_count < whole_lines)
+	editor_toggle_whole_module_view(&test_ed, &test_mod)
+	testing.expect(t, test_ed.whole_module_view)
+	testing.expect_value(t, test_ed.line_count, whole_lines)
+}
+
+@(private = "file")
+test_dynamic_type_picker_and_wrappers :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Open type picker on param 0 ("items: []u8").
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 0))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	// Must include 16 built-ins + struct Point + enum Status = 18 items.
+	testing.expect_value(t, test_ed.picker_count, BUILTIN_TYPE_COUNT + 2)
+
+	// Clear existing "[]u8" and filter for "Poi" -> matches struct Point.
+	for _ in 0 ..< 4 {
+		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	}
+	for ch in "Poi" {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
+	}
+	testing.expect(t, test_ed.picker_filtered_count >= 1)
+	top := &test_ed.picker_items[test_ed.picker_filtered[0]]
+	testing.expect_value(t, picker_item_label(top), "Point")
+	testing.expect_value(t, top.badge, Picker_Kind_Badge.Struct)
+
+	// Confirming applies "Point".
+	testing.expect(t, editor_type_picker_confirm(&test_ed, &test_mod))
+	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[0]), "Point")
+
+	// Quick-wrap "Point" into "[]Point" using '[' wrapper.
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	testing.expect(t, editor_type_picker_wrap(&test_ed, &test_mod, "[]"))
+	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
+	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[0]), "[]Point")
+
+	// Quick-wrap enum "Status" into "^Status" using '^' wrapper.
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 1))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	for _ in 0 ..< 3 {
+		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	}
+	for ch in "Stat" {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
+	}
+	testing.expect(t, test_ed.picker_filtered_count >= 1)
+	testing.expect_value(t, test_ed.picker_items[test_ed.picker_filtered[0]].badge, Picker_Kind_Badge.Enum)
+	test_ed.picker_navigated = true
+	testing.expect(t, editor_type_picker_wrap(&test_ed, &test_mod, "^"))
+	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
+	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[1]), "^Status")
+}
+
+@(private = "file")
+test_mid_block_stmt_insertion_and_diagnostics :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Sample compute_sum has 4 statements: 0=Var, 1=For, 2=If, 3=Return.
+	testing.expect_value(t, int(test_mod.decls[0].stmt_count), 4)
+
+	// Focus stmt 1 (For) and open statement picker to insert ABOVE (Shift+O).
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Stmt_Expr, 1))
+	testing.expect(t, editor_open_stmt_picker(&test_ed, &test_mod, true))
+	testing.expect_value(t, test_ed.mode, Edit_Mode.Pick_Add_Stmt)
+	for ch in "def" {
+		testing.expect(t, editor_picker_type_char(&test_ed, u8(ch)))
+	}
+	testing.expect(t, test_ed.picker_filtered_count >= 1)
+	testing.expect(t, editor_picker_confirm(&test_ed, &test_mod))
+
+	// New Defer statement must be at index 1 (before For), with '?' hole focused!
+	testing.expect_value(t, int(test_mod.decls[0].stmt_count), 5)
+	testing.expect_value(t, test_mod.decls[0].stmts[1].kind, Stmt_Kind.Defer)
+	testing.expect_value(t, stmt_expr_str(&test_mod.decls[0].stmts[1]), "?")
+	ftok := editor_focused_token(&test_ed)
+	testing.expect(t, ftok != nil && ftok.slot == .Stmt_Expr && ftok.slot_index == 1)
+	// Unfilled '?' hole produces a Warning diagnostic on the focused token.
+	testing.expect_value(t, ftok.diag_severity, Diag_Severity.Warning)
+	testing.expect(t, test_ed.diagnostic_count >= 1)
+
+	// Unknown type produces an Error diagnostic.
+	testing.expect(t, decl_set_param_type(&test_mod, 0, 0, "No_Such_Type"))
+	editor_project(&test_ed, &test_mod)
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 0))
+	ptok := editor_focused_token(&test_ed)
+	testing.expect(t, ptok != nil && ptok.diag_severity == .Error)
+
+	// Switching to a valid user struct clears the unknown-type error.
+	testing.expect(t, decl_set_param_type(&test_mod, 0, 0, "[]Point"))
+	editor_project(&test_ed, &test_mod)
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 0))
+	ptok2 := editor_focused_token(&test_ed)
+	testing.expect(t, ptok2 != nil && ptok2.diag_severity == .None)
+}
+
+@(private = "file")
+test_goto_definition_and_nav_stack :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	// Point param 0 of compute_sum at []Point so F12 resolves to decl 1 (Point).
+	testing.expect(t, decl_set_param_type(&test_mod, 0, 0, "[]Point"))
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Collapse Point first to verify F12 automatically unfolds the target declaration.
+	testing.expect(t, editor_toggle_decl_fold(&test_ed, &test_mod, 1))
+	testing.expect(t, test_ed.decl_collapsed[1])
+
+	// Focus param 0 type ("[]Point") in decl 0 and press F12.
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 0))
+	testing.expect(t, editor_goto_definition(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.active_decl, 1)
+	testing.expect(t, !test_ed.decl_collapsed[1])
+	tok := editor_focused_token(&test_ed)
+	testing.expect(t, tok != nil && tok.slot == .Decl_Name && int(tok.decl_index) == 1)
+
+	// Alt+Left jumps back to decl 0's Param_Type slot 0.
+	testing.expect(t, editor_nav_back(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.active_decl, 0)
+	back_tok := editor_focused_token(&test_ed)
+	testing.expect(t, back_tok != nil && back_tok.slot == .Param_Type && back_tok.slot_index == 0)
+
+	// Alt+Right jumps forward to decl 1 (Point) again.
+	testing.expect(t, editor_nav_forward(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.active_decl, 1)
+}
+
 run_formula_ast_tests :: proc() -> int {
 	t: testing.T
 	test_window_surface_limits(&t)
@@ -308,5 +478,9 @@ run_formula_ast_tests :: proc() -> int {
 	test_structural_decl_member_stmt_and_undo(&t)
 	test_breadcrumb_and_hints(&t)
 	test_codec_roundtrip_and_refusals(&t)
+	test_whole_module_view_and_folding(&t)
+	test_dynamic_type_picker_and_wrappers(&t)
+	test_mid_block_stmt_insertion_and_diagnostics(&t)
+	test_goto_definition_and_nav_stack(&t)
 	return t.failed
 }

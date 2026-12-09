@@ -1,0 +1,2014 @@
+// Freestanding zero-allocation Formula analyzer producing language analysis snapshots
+// directly into a caller-supplied flat buffer (src/md/features/language_analysis.md).
+//
+// Self-contained inside modus:contract/language_analysis so contract packages
+// import no support packages.
+#module language_analysis
+
+// Inline capacity bounds sized for interactive Formula modules.
+FORMULA_ANALYZE_DIAGNOSTICS_LIMIT :: 64
+FORMULA_ANALYZE_TOKENS_LIMIT :: 512
+FORMULA_ANALYZE_COMPLETIONS_LIMIT :: 128
+FORMULA_ANALYZE_DEFINITIONS_LIMIT :: 128
+FORMULA_ANALYZE_HOVERS_LIMIT :: 128
+FORMULA_ANALYZE_SYMBOLS_LIMIT :: 128
+FORMULA_ANALYZE_DELIM_DEPTH_LIMIT :: 64
+FORMULA_ANALYZE_STRING_POOL_BYTES :: 8192
+
+// Caller-owned scratch workspace so formula analysis allocates zero heap memory.
+Formula_Analyzer_Workspace :: struct {
+	diagnostics:      [FORMULA_ANALYZE_DIAGNOSTICS_LIMIT]Diagnostic_Row,
+	diagnostic_count: int,
+	tokens:           [FORMULA_ANALYZE_TOKENS_LIMIT]Semantic_Token_Row,
+	token_count:      int,
+	raw_tokens:       [FORMULA_ANALYZE_TOKENS_LIMIT]Formula_Raw_Token,
+	raw_token_count:  int,
+	completions:      [FORMULA_ANALYZE_COMPLETIONS_LIMIT]Completion_Row,
+	completion_count: int,
+	definitions:      [FORMULA_ANALYZE_DEFINITIONS_LIMIT]Definition_Span,
+	definition_count: int,
+	hovers:           [FORMULA_ANALYZE_HOVERS_LIMIT]Hover_Entry,
+	hover_count:      int,
+	symbols:          [FORMULA_ANALYZE_SYMBOLS_LIMIT]Formula_Symbol_Record,
+	symbol_count:     int,
+	delim_stack:      [FORMULA_ANALYZE_DELIM_DEPTH_LIMIT]Formula_Delimiter_Frame,
+	delim_depth:      int,
+	strings:          [FORMULA_ANALYZE_STRING_POOL_BYTES]u8,
+	string_used:      int,
+}
+
+@(private = "file")
+Formula_Raw_Kind :: enum u8 {
+	Identifier  = 1,
+	Keyword     = 2,
+	Number      = 3,
+	Text        = 4,
+	Enum_Member = 5,
+	Operator    = 6,
+	Punctuation = 7,
+}
+
+@(private = "file")
+Formula_Raw_Token :: struct {
+	start:           u32,
+	end:             u32,
+	line:            u32,
+	column:          u32,
+	token_row_index: u32,
+	kind:            Formula_Raw_Kind,
+}
+
+@(private = "file")
+Formula_Symbol_Kind :: enum u8 {
+	Proc         = 1,
+	Struct       = 2,
+	Enum         = 3,
+	Union        = 4,
+	Const        = 5,
+	Param        = 6,
+	Field        = 7,
+	Enum_Variant = 8,
+	Local        = 9,
+}
+
+@(private = "file")
+Formula_Symbol_Record :: struct {
+	kind:             Formula_Symbol_Kind,
+	name_start:       u32,
+	name_end:         u32,
+	scope_start:      u32,
+	scope_end:        u32,
+	name_pool_off:    u32,
+	name_pool_len:    u32,
+	sig_pool_off:     u32,
+	sig_pool_len:     u32,
+	summary_pool_off: u32,
+	summary_pool_len: u32,
+}
+
+@(private = "file")
+Formula_Delimiter_Frame :: struct {
+	open_char: u8,
+	offset:    u32,
+	line:      u32,
+	column:    u32,
+}
+
+@(private = "file")
+bytes_equal :: proc "contextless" (a: []u8, b: []u8) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+bytes_equal_string :: proc "contextless" (a: []u8, b: string) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+pool_push_byte :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, b: u8) -> bool {
+	if ws.string_used >= len(ws.strings) {
+		return false
+	}
+	ws.strings[ws.string_used] = b
+	ws.string_used += 1
+	return true
+}
+
+@(private = "file")
+pool_push_bytes :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, data: []u8) -> bool {
+	if len(data) > len(ws.strings) - ws.string_used {
+		return false
+	}
+	for i in 0 ..< len(data) {
+		ws.strings[ws.string_used + i] = data[i]
+	}
+	ws.string_used += len(data)
+	return true
+}
+
+@(private = "file")
+pool_push_string :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, text: string) -> bool {
+	if len(text) > len(ws.strings) - ws.string_used {
+		return false
+	}
+	for i in 0 ..< len(text) {
+		ws.strings[ws.string_used + i] = text[i]
+	}
+	ws.string_used += len(text)
+	return true
+}
+
+@(private = "file")
+pool_push_collapsed :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, data: []u8) -> bool {
+	start := 0
+	for start < len(data) && is_space(data[start]) {
+		start += 1
+	}
+	end := len(data)
+	for end > start && is_space(data[end - 1]) {
+		end -= 1
+	}
+	prev_space := false
+	for i := start; i < end; i += 1 {
+		ch := data[i]
+		if is_space(ch) {
+			if !prev_space {
+				if !pool_push_byte(ws, ' ') {
+					return false
+				}
+				prev_space = true
+			}
+		} else {
+			if !pool_push_byte(ws, ch) {
+				return false
+			}
+			prev_space = false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+pool_append_string :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, text: string) -> (off: u32, length: u32, ok: bool) {
+	off = u32(ws.string_used)
+	if !pool_push_string(ws, text) {
+		return 0, 0, false
+	}
+	return off, u32(len(text)), true
+}
+
+@(private = "file")
+pool_append_bytes :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, data: []u8) -> (off: u32, length: u32, ok: bool) {
+	off = u32(ws.string_used)
+	if !pool_push_bytes(ws, data) {
+		return 0, 0, false
+	}
+	return off, u32(len(data)), true
+}
+
+@(private = "file")
+push_semantic_token :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, start, length: u32, kind: Semantic_Token_Kind) -> (row_index: u32, ok: bool) {
+	if ws.token_count >= len(ws.tokens) {
+		return 0, false
+	}
+	row_index = u32(ws.token_count)
+	ws.tokens[ws.token_count] = {
+		start_offset = start,
+		length       = length,
+		kind_word    = u32(kind),
+	}
+	ws.token_count += 1
+	return row_index, true
+}
+
+@(private = "file")
+push_token_pair :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	start, end, line, column: u32,
+	sem_kind: Semantic_Token_Kind,
+	raw_kind: Formula_Raw_Kind,
+) -> bool {
+	row_idx, ok := push_semantic_token(ws, start, end - start, sem_kind)
+	if !ok {
+		return false
+	}
+	if ws.raw_token_count >= len(ws.raw_tokens) {
+		return false
+	}
+	ws.raw_tokens[ws.raw_token_count] = {
+		start           = start,
+		end             = end,
+		line            = line,
+		column          = column,
+		token_row_index = row_idx,
+		kind            = raw_kind,
+	}
+	ws.raw_token_count += 1
+	return true
+}
+
+@(private = "file")
+push_diagnostic :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	start, end, line, column: u32,
+	severity: Analysis_Diagnostic_Severity,
+	message: string,
+) -> bool {
+	if ws.diagnostic_count >= len(ws.diagnostics) {
+		return false
+	}
+	off, count, ok := pool_append_string(ws, message)
+	if !ok {
+		return false
+	}
+	ws.diagnostics[ws.diagnostic_count] = {
+		start_offset   = start,
+		end_offset     = end,
+		line           = line,
+		column         = column,
+		severity_word  = u32(severity),
+		message_offset = off,
+		message_bytes  = count,
+	}
+	ws.diagnostic_count += 1
+	return true
+}
+
+@(private = "file")
+push_completion_raw :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	kind: Completion_Kind,
+	label_off, label_len, detail_off, detail_len: u32,
+) -> bool {
+	if ws.completion_count >= len(ws.completions) {
+		return false
+	}
+	ws.completions[ws.completion_count] = {
+		kind_word     = u32(kind),
+		label_offset  = label_off,
+		label_bytes   = label_len,
+		detail_offset = detail_off,
+		detail_bytes  = detail_len,
+	}
+	ws.completion_count += 1
+	return true
+}
+
+@(private = "file")
+push_completion_str :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, kind: Completion_Kind, label, detail: string) -> bool {
+	if ws.completion_count >= len(ws.completions) {
+		return false
+	}
+	l_off, l_len, l_ok := pool_append_string(ws, label)
+	d_off, d_len, d_ok := pool_append_string(ws, detail)
+	if !l_ok || !d_ok {
+		return false
+	}
+	return push_completion_raw(ws, kind, l_off, l_len, d_off, d_len)
+}
+
+@(private = "file")
+push_hover_raw :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	start, end: u32,
+	sig_off, sig_len, sum_off, sum_len: u32,
+) -> bool {
+	if ws.hover_count >= len(ws.hovers) {
+		return false
+	}
+	ws.hovers[ws.hover_count] = {
+		start_offset     = start,
+		end_offset       = end,
+		signature_offset = sig_off,
+		signature_bytes  = sig_len,
+		summary_offset   = sum_off,
+		summary_bytes    = sum_len,
+	}
+	ws.hover_count += 1
+	return true
+}
+
+@(private = "file")
+push_definition :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	use_start, use_end, target_start, target_end, name_off, name_len: u32,
+) -> bool {
+	if ws.definition_count >= len(ws.definitions) {
+		return false
+	}
+	ws.definitions[ws.definition_count] = {
+		use_start    = use_start,
+		use_end      = use_end,
+		target_start = target_start,
+		target_end   = target_end,
+		name_offset  = name_off,
+		name_bytes   = name_len,
+	}
+	ws.definition_count += 1
+	return true
+}
+
+@(private = "file")
+push_symbol :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, rec: Formula_Symbol_Record) -> bool {
+	if ws.symbol_count >= len(ws.symbols) {
+		return false
+	}
+	ws.symbols[ws.symbol_count] = rec
+	ws.symbol_count += 1
+	return true
+}
+
+@(private = "file")
+is_space :: proc "contextless" (ch: u8) -> bool {
+	return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+}
+
+@(private = "file")
+is_ident_start :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
+@(private = "file")
+is_ident_part :: proc "contextless" (ch: u8) -> bool {
+	return is_ident_start(ch) || (ch >= '0' && ch <= '9')
+}
+
+@(private = "file")
+is_digit :: proc "contextless" (ch: u8) -> bool {
+	return ch >= '0' && ch <= '9'
+}
+
+@(private = "file")
+is_hex_digit :: proc "contextless" (ch: u8) -> bool {
+	return is_digit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+}
+
+@(private = "file")
+is_formula_keyword_or_primitive :: proc "contextless" (word: []u8) -> bool {
+	switch len(word) {
+	case 2:
+		return bytes_equal_string(word, "if") ||
+			bytes_equal_string(word, "in") ||
+			bytes_equal_string(word, "do") ||
+			bytes_equal_string(word, "u8") ||
+			bytes_equal_string(word, "i8") ||
+			bytes_equal_string(word, "b8")
+	case 3:
+		return bytes_equal_string(word, "for") ||
+			bytes_equal_string(word, "nil") ||
+			bytes_equal_string(word, "int") ||
+			bytes_equal_string(word, "u16") ||
+			bytes_equal_string(word, "u32") ||
+			bytes_equal_string(word, "u64") ||
+			bytes_equal_string(word, "i16") ||
+			bytes_equal_string(word, "i32") ||
+			bytes_equal_string(word, "i64") ||
+			bytes_equal_string(word, "f16") ||
+			bytes_equal_string(word, "f32") ||
+			bytes_equal_string(word, "f64") ||
+			bytes_equal_string(word, "b16") ||
+			bytes_equal_string(word, "b32") ||
+			bytes_equal_string(word, "b64") ||
+			bytes_equal_string(word, "any") ||
+			bytes_equal_string(word, "map") ||
+			bytes_equal_string(word, "len") ||
+			bytes_equal_string(word, "cap") ||
+			bytes_equal_string(word, "min") ||
+			bytes_equal_string(word, "max") ||
+			bytes_equal_string(word, "abs")
+	case 4:
+		return bytes_equal_string(word, "proc") ||
+			bytes_equal_string(word, "enum") ||
+			bytes_equal_string(word, "else") ||
+			bytes_equal_string(word, "case") ||
+			bytes_equal_string(word, "true") ||
+			bytes_equal_string(word, "bool") ||
+			bytes_equal_string(word, "rune") ||
+			bytes_equal_string(word, "byte") ||
+			bytes_equal_string(word, "uint") ||
+			bytes_equal_string(word, "u128") ||
+			bytes_equal_string(word, "i128") ||
+			bytes_equal_string(word, "cast") ||
+			bytes_equal_string(word, "when") ||
+			bytes_equal_string(word, "copy")
+	case 5:
+		return bytes_equal_string(word, "union") ||
+			bytes_equal_string(word, "const") ||
+			bytes_equal_string(word, "defer") ||
+			bytes_equal_string(word, "break") ||
+			bytes_equal_string(word, "false") ||
+			bytes_equal_string(word, "using") ||
+			bytes_equal_string(word, "where") ||
+			bytes_equal_string(word, "clamp")
+	case 6:
+		return bytes_equal_string(word, "struct") ||
+			bytes_equal_string(word, "return") ||
+			bytes_equal_string(word, "switch") ||
+			bytes_equal_string(word, "string") ||
+			bytes_equal_string(word, "rawptr") ||
+			bytes_equal_string(word, "typeid") ||
+			bytes_equal_string(word, "import")
+	case 7:
+		return bytes_equal_string(word, "cstring") ||
+			bytes_equal_string(word, "uintptr") ||
+			bytes_equal_string(word, "size_of") ||
+			bytes_equal_string(word, "type_of") ||
+			bytes_equal_string(word, "bit_set") ||
+			bytes_equal_string(word, "or_else") ||
+			bytes_equal_string(word, "package") ||
+			bytes_equal_string(word, "foreign")
+	case 8:
+		return bytes_equal_string(word, "continue") ||
+			bytes_equal_string(word, "distinct") ||
+			bytes_equal_string(word, "align_of") ||
+			bytes_equal_string(word, "or_break")
+	case 9:
+		return bytes_equal_string(word, "transmute") ||
+			bytes_equal_string(word, "offset_of") ||
+			bytes_equal_string(word, "or_return")
+	case 11:
+		return bytes_equal_string(word, "fallthrough") ||
+			bytes_equal_string(word, "or_continue")
+	}
+	return false
+}
+
+@(private = "file")
+seed_formula_completions :: proc "contextless" (ws: ^Formula_Analyzer_Workspace) -> bool {
+	entries := [35][2]string{
+		{"#module", "Declare module name"},
+		{"#import", "Import a module"},
+		{"proc", "Declare a procedure"},
+		{"struct", "Declare a struct type"},
+		{"enum", "Declare an enum type"},
+		{"union", "Declare a tagged union type"},
+		{"const", "Declare a compile-time constant"},
+		{"return", "Return from procedure"},
+		{"if", "Conditional branch"},
+		{"else", "Alternate branch"},
+		{"for", "Loop statement"},
+		{"in", "Range or collection iterator"},
+		{"switch", "Multi-way branch"},
+		{"case", "Switch branch arm"},
+		{"defer", "Run statement at scope exit"},
+		{"break", "Exit loop or switch"},
+		{"continue", "Advance to next loop iteration"},
+		{"true", "Boolean true literal"},
+		{"false", "Boolean false literal"},
+		{"nil", "Zero pointer or slice value"},
+		{"u8", "Unsigned 8-bit integer"},
+		{"u16", "Unsigned 16-bit integer"},
+		{"u32", "Unsigned 32-bit integer"},
+		{"u64", "Unsigned 64-bit integer"},
+		{"i8", "Signed 8-bit integer"},
+		{"i16", "Signed 16-bit integer"},
+		{"i32", "Signed 32-bit integer"},
+		{"i64", "Signed 64-bit integer"},
+		{"f32", "32-bit floating-point number"},
+		{"f64", "64-bit floating-point number"},
+		{"int", "Platform-sized signed integer"},
+		{"bool", "Boolean type"},
+		{"string", "UTF-8 string slice"},
+		{"rawptr", "Untyped pointer"},
+		{"rune", "Unicode scalar value"},
+	}
+	for entry in entries {
+		if !push_completion_str(ws, .Keyword, entry[0], entry[1]) {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+raw_tok_bytes :: proc "contextless" (source: []u8, tok: Formula_Raw_Token) -> []u8 {
+	return source[tok.start:tok.end]
+}
+
+@(private = "file")
+raw_tok_is :: proc "contextless" (source: []u8, tok: Formula_Raw_Token, text: string) -> bool {
+	return bytes_equal_string(source[tok.start:tok.end], text)
+}
+
+@(private = "file")
+find_matching_close :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, source: []u8, open_idx: int, open_ch, close_ch: u8) -> (close_idx: int, found: bool) {
+	depth := 0
+	for i := open_idx; i < ws.raw_token_count; i += 1 {
+		tok := ws.raw_tokens[i]
+		if tok.end - tok.start == 1 {
+			b := source[tok.start]
+			if b == open_ch {
+				depth += 1
+			} else if b == close_ch {
+				depth -= 1
+				if depth == 0 {
+					return i, true
+				}
+			}
+		}
+	}
+	return -1, false
+}
+
+@(private = "file")
+has_top_level_symbol :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, source: []u8, name: []u8) -> bool {
+	for i in 0 ..< ws.symbol_count {
+		sym := ws.symbols[i]
+		if sym.kind == .Proc || sym.kind == .Struct || sym.kind == .Enum || sym.kind == .Union || sym.kind == .Const {
+			if bytes_equal(source[sym.name_start:sym.name_end], name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+@(private = "file")
+resolve_symbol_in_scope :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	source: []u8,
+	name: []u8,
+	use_start, use_end: u32,
+) -> (sym: Formula_Symbol_Record, found: bool) {
+	best_idx := -1
+	best_scope_start := u32(0)
+	for i in 0 ..< ws.symbol_count {
+		cand := ws.symbols[i]
+		if cand.kind == .Field || cand.kind == .Enum_Variant {
+			continue
+		}
+		if use_start < cand.scope_start || use_end > cand.scope_end {
+			continue
+		}
+		if !bytes_equal(source[cand.name_start:cand.name_end], name) {
+			continue
+		}
+		if best_idx < 0 || cand.scope_start >= best_scope_start {
+			best_idx = i
+			best_scope_start = cand.scope_start
+		}
+	}
+	if best_idx < 0 {
+		return {}, false
+	}
+	return ws.symbols[best_idx], true
+}
+
+@(private = "file")
+resolve_member_symbol :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	source: []u8,
+	name: []u8,
+	kind: Formula_Symbol_Kind,
+) -> (sym: Formula_Symbol_Record, found: bool) {
+	for i in 0 ..< ws.symbol_count {
+		cand := ws.symbols[i]
+		if cand.kind == kind && bytes_equal(source[cand.name_start:cand.name_end], name) {
+			return cand, true
+		}
+	}
+	return {}, false
+}
+
+@(private = "file")
+tokenize_formula :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, source: []u8) -> Analysis_Refusal {
+	pos := 0
+	line := u32(1)
+	column := u32(1)
+
+	for pos < len(source) {
+		ch := source[pos]
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			pos += 1
+			column += 1
+			continue
+		}
+		if ch == '\n' {
+			pos += 1
+			line += 1
+			column = 1
+			continue
+		}
+
+		// Line comment: // ...
+		if ch == '/' && pos + 1 < len(source) && source[pos + 1] == '/' {
+			start := pos
+			for pos < len(source) && source[pos] != '\n' {
+				pos += 1
+				column += 1
+			}
+			if _, ok := push_semantic_token(ws, u32(start), u32(pos - start), .Comment); !ok {
+				return .Capacity_Exceeded
+			}
+			continue
+		}
+
+		// Nested block comment: /* ... */
+		if ch == '/' && pos + 1 < len(source) && source[pos + 1] == '*' {
+			start := pos
+			start_line := line
+			start_col := column
+			pos += 2
+			column += 2
+			depth := 1
+			for pos < len(source) && depth > 0 {
+				if source[pos] == '/' && pos + 1 < len(source) && source[pos + 1] == '*' {
+					depth += 1
+					pos += 2
+					column += 2
+				} else if source[pos] == '*' && pos + 1 < len(source) && source[pos + 1] == '/' {
+					depth -= 1
+					pos += 2
+					column += 2
+				} else if source[pos] == '\n' {
+					pos += 1
+					line += 1
+					column = 1
+				} else {
+					pos += 1
+					column += 1
+				}
+			}
+			if _, ok := push_semantic_token(ws, u32(start), u32(pos - start), .Comment); !ok {
+				return .Capacity_Exceeded
+			}
+			if depth > 0 {
+				if !push_diagnostic(ws, u32(start), u32(pos), start_line, start_col, .Error, "unterminated block comment") {
+					return .Capacity_Exceeded
+				}
+			}
+			continue
+		}
+
+		// Quoted string literal: "..."
+		if ch == '"' {
+			start := pos
+			start_line := line
+			start_col := column
+			pos += 1
+			column += 1
+			closed := false
+			for pos < len(source) {
+				c := source[pos]
+				if c == '\\' && pos + 1 < len(source) {
+					pos += 2
+					column += 2
+					continue
+				}
+				if c == '\n' {
+					break
+				}
+				pos += 1
+				column += 1
+				if c == '"' {
+					closed = true
+					break
+				}
+			}
+			if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Text_Literal, .Text) {
+				return .Capacity_Exceeded
+			}
+			if !closed {
+				if !push_diagnostic(ws, u32(start), u32(pos), start_line, start_col, .Error, "unterminated text literal") {
+					return .Capacity_Exceeded
+				}
+			}
+			continue
+		}
+
+		// Raw string literal: `...`
+		if ch == '`' {
+			start := pos
+			start_line := line
+			start_col := column
+			pos += 1
+			column += 1
+			closed := false
+			for pos < len(source) {
+				c := source[pos]
+				pos += 1
+				if c == '\n' {
+					line += 1
+					column = 1
+				} else {
+					column += 1
+				}
+				if c == '`' {
+					closed = true
+					break
+				}
+			}
+			if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Text_Literal, .Text) {
+				return .Capacity_Exceeded
+			}
+			if !closed {
+				if !push_diagnostic(ws, u32(start), u32(pos), start_line, start_col, .Error, "unterminated raw string literal") {
+					return .Capacity_Exceeded
+				}
+			}
+			continue
+		}
+
+		// Rune literal: '...'
+		if ch == '\'' {
+			start := pos
+			start_line := line
+			start_col := column
+			pos += 1
+			column += 1
+			closed := false
+			for pos < len(source) {
+				c := source[pos]
+				if c == '\\' && pos + 1 < len(source) {
+					pos += 2
+					column += 2
+					continue
+				}
+				if c == '\n' {
+					break
+				}
+				pos += 1
+				column += 1
+				if c == '\'' {
+					closed = true
+					break
+				}
+			}
+			if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Text_Literal, .Text) {
+				return .Capacity_Exceeded
+			}
+			if !closed {
+				if !push_diagnostic(ws, u32(start), u32(pos), start_line, start_col, .Error, "unterminated rune literal") {
+					return .Capacity_Exceeded
+				}
+			}
+			continue
+		}
+
+		// Directives: #module, #import, #assert, etc.
+		if ch == '#' && pos + 1 < len(source) && is_ident_start(source[pos + 1]) {
+			start := pos
+			start_line := line
+			start_col := column
+			pos += 1
+			column += 1
+			for pos < len(source) && is_ident_part(source[pos]) {
+				pos += 1
+				column += 1
+			}
+			if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Keyword, .Keyword) {
+				return .Capacity_Exceeded
+			}
+			continue
+		}
+
+		// Dotted enum literal: .Ident (when not immediately after an expression token).
+		if ch == '.' && pos + 1 < len(source) && is_ident_start(source[pos + 1]) {
+			prev_is_expr := pos > 0 && (is_ident_part(source[pos - 1]) || source[pos - 1] == ')' || source[pos - 1] == ']' || source[pos - 1] == '^')
+			if !prev_is_expr {
+				start := pos
+				start_line := line
+				start_col := column
+				pos += 1
+				column += 1
+				for pos < len(source) && is_ident_part(source[pos]) {
+					pos += 1
+					column += 1
+				}
+				if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Enum_Member, .Enum_Member) {
+					return .Capacity_Exceeded
+				}
+				continue
+			}
+		}
+
+		// Numeric literal: decimal, hex (0x), binary (0b), float.
+		if is_digit(ch) {
+			start := pos
+			start_line := line
+			start_col := column
+			if ch == '0' && pos + 1 < len(source) && (source[pos + 1] == 'x' || source[pos + 1] == 'X') {
+				pos += 2
+				column += 2
+				for pos < len(source) && (is_hex_digit(source[pos]) || source[pos] == '_') {
+					pos += 1
+					column += 1
+				}
+			} else if ch == '0' && pos + 1 < len(source) && (source[pos + 1] == 'b' || source[pos + 1] == 'B') {
+				pos += 2
+				column += 2
+				for pos < len(source) && (source[pos] == '0' || source[pos] == '1' || source[pos] == '_') {
+					pos += 1
+					column += 1
+				}
+			} else {
+				for pos < len(source) && (is_digit(source[pos]) || source[pos] == '_') {
+					pos += 1
+					column += 1
+				}
+				if pos + 1 < len(source) && source[pos] == '.' && is_digit(source[pos + 1]) {
+					pos += 1
+					column += 1
+					for pos < len(source) && (is_digit(source[pos]) || source[pos] == '_') {
+						pos += 1
+						column += 1
+					}
+				}
+			}
+			if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Number, .Number) {
+				return .Capacity_Exceeded
+			}
+			continue
+		}
+
+		// Identifier or keyword / primitive type.
+		if is_ident_start(ch) {
+			start := pos
+			start_line := line
+			start_col := column
+			for pos < len(source) && is_ident_part(source[pos]) {
+				pos += 1
+				column += 1
+			}
+			word := source[start:pos]
+			if is_formula_keyword_or_primitive(word) {
+				if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Keyword, .Keyword) {
+					return .Capacity_Exceeded
+				}
+			} else {
+				if !push_token_pair(ws, u32(start), u32(pos), start_line, start_col, .Identifier, .Identifier) {
+					return .Capacity_Exceeded
+				}
+			}
+			continue
+		}
+
+		// Typed hole: `?` emits an operator token and a Warning diagnostic.
+		if ch == '?' {
+			if !push_token_pair(ws, u32(pos), u32(pos + 1), line, column, .Operator, .Operator) {
+				return .Capacity_Exceeded
+			}
+			if !push_diagnostic(ws, u32(pos), u32(pos + 1), line, column, .Warning, "unfilled typed hole '?'") {
+				return .Capacity_Exceeded
+			}
+			pos += 1
+			column += 1
+			continue
+		}
+
+		// Three-character operators: ..<, ..=, ---
+		if pos + 2 < len(source) {
+			b1 := source[pos + 1]
+			b2 := source[pos + 2]
+			if (ch == '.' && b1 == '.' && (b2 == '<' || b2 == '=')) || (ch == '-' && b1 == '-' && b2 == '-') {
+				if !push_token_pair(ws, u32(pos), u32(pos + 3), line, column, .Operator, .Operator) {
+					return .Capacity_Exceeded
+				}
+				pos += 3
+				column += 3
+				continue
+			}
+		}
+
+		// Two-character operators: ::, :=, ->, .., ==, !=, <=, >=, &&, ||, +=, -=, *=, /=, %=, &=, |=, ^=, <<, >>, &~
+		if pos + 1 < len(source) {
+			next := source[pos + 1]
+			is_two := (ch == ':' && (next == ':' || next == '=')) ||
+				(ch == '-' && (next == '>' || next == '=')) ||
+				(ch == '.' && next == '.') ||
+				(ch == '=' && next == '=') ||
+				(ch == '!' && next == '=') ||
+				(ch == '<' && (next == '=' || next == '<')) ||
+				(ch == '>' && (next == '=' || next == '>')) ||
+				(ch == '&' && (next == '&' || next == '=' || next == '~')) ||
+				(ch == '|' && (next == '|' || next == '=')) ||
+				(ch == '+' && next == '=') ||
+				(ch == '*' && next == '=') ||
+				(ch == '/' && next == '=') ||
+				(ch == '%' && next == '=') ||
+				(ch == '^' && next == '=')
+			if is_two {
+				if !push_token_pair(ws, u32(pos), u32(pos + 2), line, column, .Operator, .Operator) {
+					return .Capacity_Exceeded
+				}
+				pos += 2
+				column += 2
+				continue
+			}
+		}
+
+		// Opening delimiters tracked for balance diagnostics.
+		if ch == '{' || ch == '[' || ch == '(' {
+			if ws.delim_depth >= len(ws.delim_stack) {
+				return .Capacity_Exceeded
+			}
+			ws.delim_stack[ws.delim_depth] = {
+				open_char = ch,
+				offset    = u32(pos),
+				line      = line,
+				column    = column,
+			}
+			ws.delim_depth += 1
+			if !push_token_pair(ws, u32(pos), u32(pos + 1), line, column, .Punctuation, .Punctuation) {
+				return .Capacity_Exceeded
+			}
+			pos += 1
+			column += 1
+			continue
+		}
+
+		// Closing delimiters checked against top of stack.
+		if ch == '}' || ch == ']' || ch == ')' {
+			expected_open: u8 = ch == '}' ? '{' : (ch == ']' ? '[' : '(')
+			if ws.delim_depth == 0 || ws.delim_stack[ws.delim_depth - 1].open_char != expected_open {
+				if !push_diagnostic(ws, u32(pos), u32(pos + 1), line, column, .Error, "unmatched closing delimiter") {
+					return .Capacity_Exceeded
+				}
+			} else {
+				ws.delim_depth -= 1
+			}
+			if !push_token_pair(ws, u32(pos), u32(pos + 1), line, column, .Punctuation, .Punctuation) {
+				return .Capacity_Exceeded
+			}
+			pos += 1
+			column += 1
+			continue
+		}
+
+		// Single-character operators and punctuation.
+		if ch == '=' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' ||
+			ch == '<' || ch == '>' || ch == '!' || ch == '&' || ch == '|' || ch == '^' || ch == '~' {
+			if !push_token_pair(ws, u32(pos), u32(pos + 1), line, column, .Operator, .Operator) {
+				return .Capacity_Exceeded
+			}
+		} else {
+			if !push_token_pair(ws, u32(pos), u32(pos + 1), line, column, .Punctuation, .Punctuation) {
+				return .Capacity_Exceeded
+			}
+		}
+		pos += 1
+		column += 1
+	}
+
+	// Report any unclosed opening delimiters.
+	for index := ws.delim_depth - 1; index >= 0; index -= 1 {
+		frame := ws.delim_stack[index]
+		if !push_diagnostic(ws, frame.offset, frame.offset + 1, frame.line, frame.column, .Error, "unclosed delimiter") {
+			return .Capacity_Exceeded
+		}
+	}
+
+	return .None
+}
+
+// index_proc_params records parameter bindings inside `(...)` scoped to `[scope_start, scope_end)`.
+@(private = "file")
+index_proc_params :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	source: []u8,
+	open_paren_idx, close_paren_idx: int,
+	scope_start, scope_end: u32,
+) -> Analysis_Refusal {
+	// Walk comma-separated groups inside `(...)` at nested depth 0.
+	group_start := open_paren_idx + 1
+	depth := 0
+	for i := open_paren_idx + 1; i <= close_paren_idx; i += 1 {
+		at_end := i == close_paren_idx
+		is_comma := false
+		if !at_end {
+			tok := ws.raw_tokens[i]
+			if tok.end - tok.start == 1 {
+				b := source[tok.start]
+				if b == '(' || b == '[' || b == '{' {
+					depth += 1
+				} else if b == ')' || b == ']' || b == '}' {
+					if depth > 0 {
+						depth -= 1
+					}
+				} else if b == ',' && depth == 0 {
+					is_comma = true
+				}
+			}
+		}
+		if !at_end && !is_comma {
+			continue
+		}
+
+		// Find first top-level `:` in [group_start, i) to split parameter name(s) from type.
+		colon_idx := -1
+		inner_depth := 0
+		for j := group_start; j < i; j += 1 {
+			t := ws.raw_tokens[j]
+			if t.end - t.start == 1 {
+				b := source[t.start]
+				if b == '(' || b == '[' || b == '{' {
+					inner_depth += 1
+				} else if b == ')' || b == ']' || b == '}' {
+					if inner_depth > 0 {
+						inner_depth -= 1
+					}
+				} else if b == ':' && inner_depth == 0 {
+					colon_idx = j
+					break
+				}
+			}
+		}
+
+		if colon_idx > group_start {
+			// Determine type slice [type_start, type_end) stopping before `=` if default value exists.
+			type_tok_end := i
+			for j := colon_idx + 1; j < i; j += 1 {
+				if raw_tok_is(source, ws.raw_tokens[j], "=") {
+					type_tok_end = j
+					break
+				}
+			}
+			has_type := colon_idx + 1 < type_tok_end
+			type_bytes: []u8
+			if has_type {
+				type_bytes = source[ws.raw_tokens[colon_idx + 1].start:ws.raw_tokens[type_tok_end - 1].end]
+			}
+
+			// Every identifier immediately before `:` (supports `a, b: u64` in one group if comma was earlier;
+			// here each comma split happens above, so check the identifier before `:`).
+			name_tok := ws.raw_tokens[colon_idx - 1]
+			if name_tok.kind == .Identifier {
+				ws.tokens[name_tok.token_row_index].kind_word = u32(Semantic_Token_Kind.Binding)
+				name_bytes := raw_tok_bytes(source, name_tok)
+				n_off, n_len, n_ok := pool_append_bytes(ws, name_bytes)
+				if !n_ok {
+					return .Capacity_Exceeded
+				}
+				sig_off := u32(ws.string_used)
+				if !pool_push_string(ws, "param ") || !pool_push_bytes(ws, name_bytes) {
+					return .Capacity_Exceeded
+				}
+				if has_type {
+					if !pool_push_string(ws, ": ") || !pool_push_collapsed(ws, type_bytes) {
+						return .Capacity_Exceeded
+					}
+				}
+				sig_len := u32(ws.string_used) - sig_off
+				sum_off, sum_len, sum_ok := pool_append_string(ws, "Procedure parameter")
+				if !sum_ok {
+					return .Capacity_Exceeded
+				}
+				if !push_symbol(ws, {
+					kind             = .Param,
+					name_start       = name_tok.start,
+					name_end         = name_tok.end,
+					scope_start      = scope_start,
+					scope_end        = scope_end,
+					name_pool_off    = n_off,
+					name_pool_len    = n_len,
+					sig_pool_off     = sig_off,
+					sig_pool_len     = sig_len,
+					summary_pool_off = sum_off,
+					summary_pool_len = sum_len,
+				}) {
+					return .Capacity_Exceeded
+				}
+				if !push_hover_raw(ws, name_tok.start, name_tok.end, sig_off, sig_len, sum_off, sum_len) {
+					return .Capacity_Exceeded
+				}
+				if !push_completion_raw(ws, .Binding, n_off, n_len, sig_off, sig_len) {
+					return .Capacity_Exceeded
+				}
+			}
+		}
+
+		group_start = i + 1
+	}
+
+	// Also handle multi-name parameters like `a, b: u64` where `a` had no `:` in its own comma group.
+	// Backfill any identifier immediately before `,` whose following group had a `:`.
+	for i := open_paren_idx + 1; i + 1 < close_paren_idx; i += 1 {
+		tok := ws.raw_tokens[i]
+		if tok.kind != .Identifier {
+			continue
+		}
+		if ws.tokens[tok.token_row_index].kind_word == u32(Semantic_Token_Kind.Binding) {
+			continue
+		}
+		if raw_tok_is(source, ws.raw_tokens[i + 1], ",") {
+			// Check if preceded by `(` or `,`.
+			prev_ok := i == open_paren_idx + 1 || raw_tok_is(source, ws.raw_tokens[i - 1], ",")
+			if !prev_ok {
+				continue
+			}
+			// Look ahead at depth 0 for a `:` before `)`.
+			found_colon := -1
+			d := 0
+			for j := i + 2; j < close_paren_idx; j += 1 {
+				t := ws.raw_tokens[j]
+				if t.end - t.start == 1 {
+					b := source[t.start]
+					if b == '(' || b == '[' || b == '{' {
+						d += 1
+					} else if b == ')' || b == ']' || b == '}' {
+						if d > 0 {
+							d -= 1
+						}
+					} else if b == ':' && d == 0 {
+						found_colon = j
+						break
+					}
+				}
+			}
+			if found_colon < 0 {
+				continue
+			}
+			// Find end of type after found_colon.
+			type_end_idx := close_paren_idx
+			d = 0
+			for j := found_colon + 1; j < close_paren_idx; j += 1 {
+				t := ws.raw_tokens[j]
+				if t.end - t.start == 1 {
+					b := source[t.start]
+					if b == '(' || b == '[' || b == '{' {
+						d += 1
+					} else if b == ')' || b == ']' || b == '}' {
+						if d > 0 {
+							d -= 1
+						}
+					} else if (b == ',' || b == '=') && d == 0 {
+						type_end_idx = j
+						break
+					}
+				}
+			}
+			ws.tokens[tok.token_row_index].kind_word = u32(Semantic_Token_Kind.Binding)
+			name_bytes := raw_tok_bytes(source, tok)
+			n_off, n_len, n_ok := pool_append_bytes(ws, name_bytes)
+			if !n_ok {
+				return .Capacity_Exceeded
+			}
+			sig_off := u32(ws.string_used)
+			if !pool_push_string(ws, "param ") || !pool_push_bytes(ws, name_bytes) {
+				return .Capacity_Exceeded
+			}
+			if found_colon + 1 < type_end_idx {
+				type_bytes := source[ws.raw_tokens[found_colon + 1].start:ws.raw_tokens[type_end_idx - 1].end]
+				if !pool_push_string(ws, ": ") || !pool_push_collapsed(ws, type_bytes) {
+					return .Capacity_Exceeded
+				}
+			}
+			sig_len := u32(ws.string_used) - sig_off
+			sum_off, sum_len, sum_ok := pool_append_string(ws, "Procedure parameter")
+			if !sum_ok {
+				return .Capacity_Exceeded
+			}
+			if !push_symbol(ws, {
+				kind             = .Param,
+				name_start       = tok.start,
+				name_end         = tok.end,
+				scope_start      = scope_start,
+				scope_end        = scope_end,
+				name_pool_off    = n_off,
+				name_pool_len    = n_len,
+				sig_pool_off     = sig_off,
+				sig_pool_len     = sig_len,
+				summary_pool_off = sum_off,
+				summary_pool_len = sum_len,
+			}) {
+				return .Capacity_Exceeded
+			}
+			if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+				return .Capacity_Exceeded
+			}
+			if !push_completion_raw(ws, .Binding, n_off, n_len, sig_off, sig_len) {
+				return .Capacity_Exceeded
+			}
+		}
+	}
+
+	return .None
+}
+
+@(private = "file")
+index_struct_fields :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	source: []u8,
+	struct_name: []u8,
+	open_brace_idx, close_brace_idx: int,
+) -> Analysis_Refusal {
+	depth := 0
+	for i := open_brace_idx + 1; i < close_brace_idx; i += 1 {
+		tok := ws.raw_tokens[i]
+		if tok.end - tok.start == 1 {
+			b := source[tok.start]
+			if b == '{' || b == '(' || b == '[' {
+				depth += 1
+				continue
+			}
+			if b == '}' || b == ')' || b == ']' {
+				if depth > 0 {
+					depth -= 1
+				}
+				continue
+			}
+		}
+		if depth != 0 {
+			continue
+		}
+		if tok.kind == .Identifier && i + 1 < close_brace_idx && raw_tok_is(source, ws.raw_tokens[i + 1], ":") {
+			// Find end of field type (comma or newline or close brace at depth 0).
+			type_start_idx := i + 2
+			type_end_idx := type_start_idx
+			d := 0
+			field_line := tok.line
+			for j := type_start_idx; j < close_brace_idx; j += 1 {
+				t := ws.raw_tokens[j]
+				if d == 0 && t.line != field_line {
+					break
+				}
+				if t.end - t.start == 1 {
+					b := source[t.start]
+					if b == '{' || b == '(' || b == '[' {
+						d += 1
+					} else if b == '}' || b == ')' || b == ']' {
+						if d > 0 {
+							d -= 1
+						}
+					} else if b == ',' && d == 0 {
+						break
+					}
+				}
+				type_end_idx = j + 1
+			}
+
+			ws.tokens[tok.token_row_index].kind_word = u32(Semantic_Token_Kind.Binding)
+			name_bytes := raw_tok_bytes(source, tok)
+			n_off, n_len, n_ok := pool_append_bytes(ws, name_bytes)
+			if !n_ok {
+				return .Capacity_Exceeded
+			}
+			sig_off := u32(ws.string_used)
+			if !pool_push_bytes(ws, struct_name) || !pool_push_byte(ws, '.') || !pool_push_bytes(ws, name_bytes) {
+				return .Capacity_Exceeded
+			}
+			if type_start_idx < type_end_idx {
+				type_bytes := source[ws.raw_tokens[type_start_idx].start:ws.raw_tokens[type_end_idx - 1].end]
+				if !pool_push_string(ws, ": ") || !pool_push_collapsed(ws, type_bytes) {
+					return .Capacity_Exceeded
+				}
+			}
+			sig_len := u32(ws.string_used) - sig_off
+			sum_off, sum_len, sum_ok := pool_append_string(ws, "Struct field")
+			if !sum_ok {
+				return .Capacity_Exceeded
+			}
+			if !push_symbol(ws, {
+				kind             = .Field,
+				name_start       = tok.start,
+				name_end         = tok.end,
+				scope_start      = ws.raw_tokens[open_brace_idx].start,
+				scope_end        = ws.raw_tokens[close_brace_idx].end,
+				name_pool_off    = n_off,
+				name_pool_len    = n_len,
+				sig_pool_off     = sig_off,
+				sig_pool_len     = sig_len,
+				summary_pool_off = sum_off,
+				summary_pool_len = sum_len,
+			}) {
+				return .Capacity_Exceeded
+			}
+			if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+				return .Capacity_Exceeded
+			}
+			if !push_completion_raw(ws, .Field, n_off, n_len, sig_off, sig_len) {
+				return .Capacity_Exceeded
+			}
+		}
+	}
+	return .None
+}
+
+@(private = "file")
+index_enum_variants :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	source: []u8,
+	enum_name: []u8,
+	open_brace_idx, close_brace_idx: int,
+) -> Analysis_Refusal {
+	expect_variant := true
+	depth := 0
+	for i := open_brace_idx + 1; i < close_brace_idx; i += 1 {
+		tok := ws.raw_tokens[i]
+		if tok.end - tok.start == 1 {
+			b := source[tok.start]
+			if b == '{' || b == '(' || b == '[' {
+				depth += 1
+				expect_variant = false
+				continue
+			}
+			if b == '}' || b == ')' || b == ']' {
+				if depth > 0 {
+					depth -= 1
+				}
+				continue
+			}
+			if b == ',' && depth == 0 {
+				expect_variant = true
+				continue
+			}
+		}
+		if depth != 0 {
+			continue
+		}
+		if !expect_variant && i > open_brace_idx + 1 && tok.line != ws.raw_tokens[i - 1].line {
+			expect_variant = true
+		}
+		if expect_variant && tok.kind == .Identifier {
+			expect_variant = false
+			ws.tokens[tok.token_row_index].kind_word = u32(Semantic_Token_Kind.Enum_Member)
+			name_bytes := raw_tok_bytes(source, tok)
+			n_off, n_len, n_ok := pool_append_bytes(ws, name_bytes)
+			if !n_ok {
+				return .Capacity_Exceeded
+			}
+			sig_off := u32(ws.string_used)
+			if !pool_push_bytes(ws, enum_name) || !pool_push_byte(ws, '.') || !pool_push_bytes(ws, name_bytes) {
+				return .Capacity_Exceeded
+			}
+			sig_len := u32(ws.string_used) - sig_off
+			sum_off, sum_len, sum_ok := pool_append_string(ws, "Enum variant")
+			if !sum_ok {
+				return .Capacity_Exceeded
+			}
+			if !push_symbol(ws, {
+				kind             = .Enum_Variant,
+				name_start       = tok.start,
+				name_end         = tok.end,
+				scope_start      = ws.raw_tokens[open_brace_idx].start,
+				scope_end        = ws.raw_tokens[close_brace_idx].end,
+				name_pool_off    = n_off,
+				name_pool_len    = n_len,
+				sig_pool_off     = sig_off,
+				sig_pool_len     = sig_len,
+				summary_pool_off = sum_off,
+				summary_pool_len = sum_len,
+			}) {
+				return .Capacity_Exceeded
+			}
+			if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+				return .Capacity_Exceeded
+			}
+			if !push_completion_raw(ws, .Enum_Member, n_off, n_len, sig_off, sig_len) {
+				return .Capacity_Exceeded
+			}
+		}
+	}
+	return .None
+}
+
+// Pass 2: Index top-level declarations (`proc`, `struct`, `enum`, `union`, `const`),
+// detect duplicate top-level names, and index proc params, struct fields, and enum variants.
+@(private = "file")
+index_top_level_declarations :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, source: []u8) -> Analysis_Refusal {
+	brace_depth := 0
+	paren_depth := 0
+	source_end := u32(len(source))
+
+	for i := 0; i < ws.raw_token_count; i += 1 {
+		tok := ws.raw_tokens[i]
+		if tok.end - tok.start == 1 {
+			b := source[tok.start]
+			if b == '{' {
+				brace_depth += 1
+				continue
+			}
+			if b == '}' {
+				if brace_depth > 0 {
+					brace_depth -= 1
+				}
+				continue
+			}
+			if b == '(' {
+				paren_depth += 1
+				continue
+			}
+			if b == ')' {
+				if paren_depth > 0 {
+					paren_depth -= 1
+				}
+				continue
+			}
+		}
+
+		if brace_depth != 0 || paren_depth != 0 {
+			continue
+		}
+
+		if tok.kind != .Identifier || i + 2 >= ws.raw_token_count {
+			continue
+		}
+		if !raw_tok_is(source, ws.raw_tokens[i + 1], "::") {
+			continue
+		}
+
+		name_bytes := raw_tok_bytes(source, tok)
+		if has_top_level_symbol(ws, source, name_bytes) {
+			if !push_diagnostic(ws, tok.start, tok.end, tok.line, tok.column, .Error, "duplicate top-level declaration") {
+				return .Capacity_Exceeded
+			}
+		}
+
+		ws.tokens[tok.token_row_index].kind_word = u32(Semantic_Token_Kind.Binding)
+		rhs := ws.raw_tokens[i + 2]
+
+		n_off, n_len, n_ok := pool_append_bytes(ws, name_bytes)
+		if !n_ok {
+			return .Capacity_Exceeded
+		}
+
+		if raw_tok_is(source, rhs, "proc") {
+			// Skip optional calling convention string like `"contextless"` before `(`.
+			open_paren := i + 3
+			if open_paren < ws.raw_token_count && ws.raw_tokens[open_paren].kind == .Text {
+				open_paren += 1
+			}
+			close_paren := -1
+			has_params := false
+			if open_paren < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[open_paren], "(") {
+				close_paren, has_params = find_matching_close(ws, source, open_paren, '(', ')')
+			}
+
+			// Find return type and body `{ ... }`.
+			sig_end_byte := rhs.end
+			body_open := -1
+			if has_params {
+				sig_end_byte = ws.raw_tokens[close_paren].end
+				scan := close_paren + 1
+				if scan < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[scan], "->") {
+					scan += 1
+					d := 0
+					for scan < ws.raw_token_count {
+						st := ws.raw_tokens[scan]
+						if d == 0 && raw_tok_is(source, st, "{") {
+							body_open = scan
+							break
+						}
+						if d == 0 && st.line != ws.raw_tokens[close_paren].line && scan > close_paren + 2 {
+							break
+						}
+						if st.end - st.start == 1 {
+							b := source[st.start]
+							if b == '(' || b == '[' {
+								d += 1
+							} else if b == ')' || b == ']' {
+								if d > 0 {
+									d -= 1
+								}
+							}
+						}
+						sig_end_byte = st.end
+						scan += 1
+					}
+				} else if scan < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[scan], "{") {
+					body_open = scan
+				}
+			}
+
+			// Build normalized signature: `proc <name>(...) -> <ret>`
+			sig_off := u32(ws.string_used)
+			if !pool_push_string(ws, "proc ") || !pool_push_bytes(ws, name_bytes) {
+				return .Capacity_Exceeded
+			}
+			if has_params {
+				params_and_ret := source[ws.raw_tokens[open_paren].start:sig_end_byte]
+				if !pool_push_collapsed(ws, params_and_ret) {
+					return .Capacity_Exceeded
+				}
+			}
+			sig_len := u32(ws.string_used) - sig_off
+			sum_off, sum_len, sum_ok := pool_append_string(ws, "Procedure declaration")
+			if !sum_ok {
+				return .Capacity_Exceeded
+			}
+
+			if !push_symbol(ws, {
+				kind             = .Proc,
+				name_start       = tok.start,
+				name_end         = tok.end,
+				scope_start      = 0,
+				scope_end        = source_end,
+				name_pool_off    = n_off,
+				name_pool_len    = n_len,
+				sig_pool_off     = sig_off,
+				sig_pool_len     = sig_len,
+				summary_pool_off = sum_off,
+				summary_pool_len = sum_len,
+			}) {
+				return .Capacity_Exceeded
+			}
+			if !push_completion_raw(ws, .Command, n_off, n_len, sig_off, sig_len) {
+				return .Capacity_Exceeded
+			}
+			if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+				return .Capacity_Exceeded
+			}
+
+			if has_params {
+				param_scope_start := ws.raw_tokens[open_paren].start
+				param_scope_end := ws.raw_tokens[close_paren].end
+				if body_open >= 0 {
+					if body_close, ok := find_matching_close(ws, source, body_open, '{', '}'); ok {
+						param_scope_end = ws.raw_tokens[body_close].end
+					} else {
+						param_scope_end = source_end
+					}
+				}
+				if err := index_proc_params(ws, source, open_paren, close_paren, param_scope_start, param_scope_end); err != .None {
+					return err
+				}
+			}
+			continue
+		}
+
+		if raw_tok_is(source, rhs, "struct") {
+			sig_off := u32(ws.string_used)
+			if !pool_push_string(ws, "struct ") || !pool_push_bytes(ws, name_bytes) {
+				return .Capacity_Exceeded
+			}
+			sig_len := u32(ws.string_used) - sig_off
+			sum_off, sum_len, sum_ok := pool_append_string(ws, "Struct declaration")
+			if !sum_ok {
+				return .Capacity_Exceeded
+			}
+			if !push_symbol(ws, {
+				kind             = .Struct,
+				name_start       = tok.start,
+				name_end         = tok.end,
+				scope_start      = 0,
+				scope_end        = source_end,
+				name_pool_off    = n_off,
+				name_pool_len    = n_len,
+				sig_pool_off     = sig_off,
+				sig_pool_len     = sig_len,
+				summary_pool_off = sum_off,
+				summary_pool_len = sum_len,
+			}) {
+				return .Capacity_Exceeded
+			}
+			if !push_completion_raw(ws, .Binding, n_off, n_len, sig_off, sig_len) {
+				return .Capacity_Exceeded
+			}
+			if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+				return .Capacity_Exceeded
+			}
+
+			// Find `{ ... }` of struct body and index its fields.
+			scan := i + 3
+			for scan < ws.raw_token_count && !raw_tok_is(source, ws.raw_tokens[scan], "{") {
+				if ws.raw_tokens[scan].line != rhs.line {
+					break
+				}
+				scan += 1
+			}
+			if scan < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[scan], "{") {
+				if close_brace, ok := find_matching_close(ws, source, scan, '{', '}'); ok {
+					if err := index_struct_fields(ws, source, name_bytes, scan, close_brace); err != .None {
+						return err
+					}
+				}
+			}
+			continue
+		}
+
+		if raw_tok_is(source, rhs, "enum") {
+			sig_off := u32(ws.string_used)
+			if !pool_push_string(ws, "enum ") || !pool_push_bytes(ws, name_bytes) {
+				return .Capacity_Exceeded
+			}
+			sig_len := u32(ws.string_used) - sig_off
+			sum_off, sum_len, sum_ok := pool_append_string(ws, "Enum declaration")
+			if !sum_ok {
+				return .Capacity_Exceeded
+			}
+			if !push_symbol(ws, {
+				kind             = .Enum,
+				name_start       = tok.start,
+				name_end         = tok.end,
+				scope_start      = 0,
+				scope_end        = source_end,
+				name_pool_off    = n_off,
+				name_pool_len    = n_len,
+				sig_pool_off     = sig_off,
+				sig_pool_len     = sig_len,
+				summary_pool_off = sum_off,
+				summary_pool_len = sum_len,
+			}) {
+				return .Capacity_Exceeded
+			}
+			if !push_completion_raw(ws, .Binding, n_off, n_len, sig_off, sig_len) {
+				return .Capacity_Exceeded
+			}
+			if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+				return .Capacity_Exceeded
+			}
+
+			// Find `{ ... }` of enum body (skipping optional backing type like `u8`).
+			scan := i + 3
+			for scan < ws.raw_token_count && !raw_tok_is(source, ws.raw_tokens[scan], "{") {
+				if ws.raw_tokens[scan].line != rhs.line {
+					break
+				}
+				scan += 1
+			}
+			if scan < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[scan], "{") {
+				if close_brace, ok := find_matching_close(ws, source, scan, '{', '}'); ok {
+					if err := index_enum_variants(ws, source, name_bytes, scan, close_brace); err != .None {
+						return err
+					}
+				}
+			}
+			continue
+		}
+
+		if raw_tok_is(source, rhs, "union") {
+			sig_off := u32(ws.string_used)
+			if !pool_push_string(ws, "union ") || !pool_push_bytes(ws, name_bytes) {
+				return .Capacity_Exceeded
+			}
+			sig_len := u32(ws.string_used) - sig_off
+			sum_off, sum_len, sum_ok := pool_append_string(ws, "Union declaration")
+			if !sum_ok {
+				return .Capacity_Exceeded
+			}
+			if !push_symbol(ws, {
+				kind             = .Union,
+				name_start       = tok.start,
+				name_end         = tok.end,
+				scope_start      = 0,
+				scope_end        = source_end,
+				name_pool_off    = n_off,
+				name_pool_len    = n_len,
+				sig_pool_off     = sig_off,
+				sig_pool_len     = sig_len,
+				summary_pool_off = sum_off,
+				summary_pool_len = sum_len,
+			}) {
+				return .Capacity_Exceeded
+			}
+			if !push_completion_raw(ws, .Binding, n_off, n_len, sig_off, sig_len) {
+				return .Capacity_Exceeded
+			}
+			if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+				return .Capacity_Exceeded
+			}
+			continue
+		}
+
+		// Top-level constant: `NAME :: <expr>`
+		sig_off := u32(ws.string_used)
+		if !pool_push_string(ws, "const ") || !pool_push_bytes(ws, name_bytes) {
+			return .Capacity_Exceeded
+		}
+		sig_len := u32(ws.string_used) - sig_off
+		sum_off, sum_len, sum_ok := pool_append_string(ws, "Constant declaration")
+		if !sum_ok {
+			return .Capacity_Exceeded
+		}
+		if !push_symbol(ws, {
+			kind             = .Const,
+			name_start       = tok.start,
+			name_end         = tok.end,
+			scope_start      = 0,
+			scope_end        = source_end,
+			name_pool_off    = n_off,
+			name_pool_len    = n_len,
+			sig_pool_off     = sig_off,
+			sig_pool_len     = sig_len,
+			summary_pool_off = sum_off,
+			summary_pool_len = sum_len,
+		}) {
+			return .Capacity_Exceeded
+		}
+		if !push_completion_raw(ws, .Binding, n_off, n_len, sig_off, sig_len) {
+			return .Capacity_Exceeded
+		}
+		if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+			return .Capacity_Exceeded
+		}
+	}
+
+	return .None
+}
+
+@(private = "file")
+register_local_binding :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	source: []u8,
+	tok: Formula_Raw_Token,
+	scope_end: u32,
+	type_bytes: []u8,
+) -> Analysis_Refusal {
+	ws.tokens[tok.token_row_index].kind_word = u32(Semantic_Token_Kind.Binding)
+	name_bytes := raw_tok_bytes(source, tok)
+	n_off, n_len, n_ok := pool_append_bytes(ws, name_bytes)
+	if !n_ok {
+		return .Capacity_Exceeded
+	}
+	sig_off := u32(ws.string_used)
+	if !pool_push_string(ws, "var ") || !pool_push_bytes(ws, name_bytes) {
+		return .Capacity_Exceeded
+	}
+	if len(type_bytes) > 0 {
+		if !pool_push_string(ws, ": ") || !pool_push_collapsed(ws, type_bytes) {
+			return .Capacity_Exceeded
+		}
+	}
+	sig_len := u32(ws.string_used) - sig_off
+	sum_off, sum_len, sum_ok := pool_append_string(ws, "Local variable")
+	if !sum_ok {
+		return .Capacity_Exceeded
+	}
+	if !push_symbol(ws, {
+		kind             = .Local,
+		name_start       = tok.start,
+		name_end         = tok.end,
+		scope_start      = tok.start,
+		scope_end        = scope_end,
+		name_pool_off    = n_off,
+		name_pool_len    = n_len,
+		sig_pool_off     = sig_off,
+		sig_pool_len     = sig_len,
+		summary_pool_off = sum_off,
+		summary_pool_len = sum_len,
+	}) {
+		return .Capacity_Exceeded
+	}
+	if !push_completion_raw(ws, .Binding, n_off, n_len, sig_off, sig_len) {
+		return .Capacity_Exceeded
+	}
+	if !push_hover_raw(ws, tok.start, tok.end, sig_off, sig_len, sum_off, sum_len) {
+		return .Capacity_Exceeded
+	}
+	return .None
+}
+
+// Pass 3: Index local bindings (`name := ...`, `name: T = ...`, `for x in ...`)
+// and resolve every identifier/type reference to Definition_Span and Hover_Entry.
+@(private = "file")
+index_locals_and_resolve_refs :: proc "contextless" (ws: ^Formula_Analyzer_Workspace, source: []u8) -> Analysis_Refusal {
+	brace_end_stack: [FORMULA_ANALYZE_DELIM_DEPTH_LIMIT]u32
+	brace_is_type_body: [FORMULA_ANALYZE_DELIM_DEPTH_LIMIT]bool
+	brace_depth := 0
+	source_end := u32(len(source))
+
+	for i := 0; i < ws.raw_token_count; i += 1 {
+		tok := ws.raw_tokens[i]
+		if tok.end - tok.start == 1 {
+			b := source[tok.start]
+			if b == '{' {
+				is_type := false
+				if i > 0 {
+					prev := ws.raw_tokens[i - 1]
+					if raw_tok_is(source, prev, "struct") || raw_tok_is(source, prev, "enum") || raw_tok_is(source, prev, "union") {
+						is_type = true
+					} else if i > 1 && raw_tok_is(source, ws.raw_tokens[i - 2], "enum") {
+						is_type = true
+					}
+				}
+				end_off := source_end
+				if close_idx, ok := find_matching_close(ws, source, i, '{', '}'); ok {
+					end_off = ws.raw_tokens[close_idx].end
+				}
+				if brace_depth < len(brace_end_stack) {
+					brace_end_stack[brace_depth] = end_off
+					brace_is_type_body[brace_depth] = is_type
+				}
+				brace_depth += 1
+				continue
+			}
+			if b == '}' {
+				if brace_depth > 0 {
+					brace_depth -= 1
+				}
+				continue
+			}
+		}
+
+		if tok.kind != .Identifier {
+			continue
+		}
+
+		// Already classified as a declaration binding or enum variant in Pass 2.
+		existing_sem := Semantic_Token_Kind(ws.tokens[tok.token_row_index].kind_word)
+		if existing_sem == .Binding || existing_sem == .Enum_Member {
+			continue
+		}
+
+		in_code_block := brace_depth > 0 && brace_depth <= len(brace_is_type_body) && !brace_is_type_body[brace_depth - 1]
+		scope_end := source_end
+		if brace_depth > 0 && brace_depth <= len(brace_end_stack) {
+			scope_end = brace_end_stack[brace_depth - 1]
+		}
+
+		if in_code_block {
+			// Local short declaration: `name := ...` or `a, b := ...`
+			if i + 1 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], ":=") {
+				if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+					return err
+				}
+				continue
+			}
+			// Multi-target short declaration: `a, b := ...` (check if followed by `, <ident> :=`).
+			if i + 3 < ws.raw_token_count &&
+				raw_tok_is(source, ws.raw_tokens[i + 1], ",") &&
+				ws.raw_tokens[i + 2].kind == .Identifier &&
+				raw_tok_is(source, ws.raw_tokens[i + 3], ":=") {
+				if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+					return err
+				}
+				continue
+			}
+
+			// Loop variable: `for item in ...` or `for item, idx in ...`
+			if i > 0 && raw_tok_is(source, ws.raw_tokens[i - 1], "for") {
+				if (i + 1 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], "in")) ||
+					(i + 3 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], ",") && raw_tok_is(source, ws.raw_tokens[i + 3], "in")) {
+					if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+						return err
+					}
+					continue
+				}
+			}
+			if i > 2 && raw_tok_is(source, ws.raw_tokens[i - 3], "for") &&
+				raw_tok_is(source, ws.raw_tokens[i - 1], ",") &&
+				i + 1 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], "in") {
+				if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+					return err
+				}
+				continue
+			}
+
+			// Typed local declaration: `name: Type` or `name: Type = expr` at statement start.
+			if i + 1 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], ":") {
+				stmt_start := i == 0 ||
+					ws.raw_tokens[i - 1].line != tok.line ||
+					raw_tok_is(source, ws.raw_tokens[i - 1], "{") ||
+					raw_tok_is(source, ws.raw_tokens[i - 1], ";")
+				if stmt_start {
+					type_start_idx := i + 2
+					type_end_idx := type_start_idx
+					d := 0
+					for j := type_start_idx; j < ws.raw_token_count; j += 1 {
+						t := ws.raw_tokens[j]
+						if d == 0 && (t.line != tok.line || raw_tok_is(source, t, "=") || raw_tok_is(source, t, ";") || raw_tok_is(source, t, "}")) {
+							break
+						}
+						if t.end - t.start == 1 {
+							b := source[t.start]
+							if b == '(' || b == '[' || b == '{' {
+								d += 1
+							} else if b == ')' || b == ']' || b == '}' {
+								if d > 0 {
+									d -= 1
+								}
+							}
+						}
+						type_end_idx = j + 1
+					}
+					type_bytes: []u8
+					if type_start_idx < type_end_idx {
+						type_bytes = source[ws.raw_tokens[type_start_idx].start:ws.raw_tokens[type_end_idx - 1].end]
+					}
+					if err := register_local_binding(ws, source, tok, scope_end, type_bytes); err != .None {
+						return err
+					}
+					continue
+				}
+			}
+		}
+
+		// Reference resolution: skip unqualified lookup after `.` (member access).
+		name_bytes := raw_tok_bytes(source, tok)
+		if i > 0 && raw_tok_is(source, ws.raw_tokens[i - 1], ".") {
+			if sym, ok := resolve_member_symbol(ws, source, name_bytes, .Field); ok {
+				if !push_definition(ws, tok.start, tok.end, sym.name_start, sym.name_end, sym.name_pool_off, sym.name_pool_len) {
+					return .Capacity_Exceeded
+				}
+				if !push_hover_raw(ws, tok.start, tok.end, sym.sig_pool_off, sym.sig_pool_len, sym.summary_pool_off, sym.summary_pool_len) {
+					return .Capacity_Exceeded
+				}
+			} else if esym, eok := resolve_member_symbol(ws, source, name_bytes, .Enum_Variant); eok {
+				if !push_definition(ws, tok.start, tok.end, esym.name_start, esym.name_end, esym.name_pool_off, esym.name_pool_len) {
+					return .Capacity_Exceeded
+				}
+				if !push_hover_raw(ws, tok.start, tok.end, esym.sig_pool_off, esym.sig_pool_len, esym.summary_pool_off, esym.summary_pool_len) {
+					return .Capacity_Exceeded
+				}
+			}
+			continue
+		}
+
+		if sym, found := resolve_symbol_in_scope(ws, source, name_bytes, tok.start, tok.end); found {
+			if tok.start != sym.name_start {
+				if !push_definition(ws, tok.start, tok.end, sym.name_start, sym.name_end, sym.name_pool_off, sym.name_pool_len) {
+					return .Capacity_Exceeded
+				}
+				if !push_hover_raw(ws, tok.start, tok.end, sym.sig_pool_off, sym.sig_pool_len, sym.summary_pool_off, sym.summary_pool_len) {
+					return .Capacity_Exceeded
+				}
+			}
+		}
+	}
+
+	return .None
+}
+
+// formula_analyze_into_snapshot_with_workspace analyzes Formula source using
+// caller-supplied workspace memory and writes a validated binary snapshot into out.
+formula_analyze_into_snapshot_with_workspace :: proc "contextless" (
+	ws: ^Formula_Analyzer_Workspace,
+	source: []u8,
+	document_generation: u64,
+	out: []u8,
+) -> (written: int, refusal: Analysis_Refusal) {
+	if ws == nil {
+		return 0, .Bad_Request
+	}
+	// Language analysis stores byte offsets as u32; refuse inputs whose offsets would truncate.
+	if len(source) > int(max(u32)) {
+		return 0, .Bad_Size
+	}
+
+	ws.diagnostic_count = 0
+	ws.token_count = 0
+	ws.raw_token_count = 0
+	ws.completion_count = 0
+	ws.definition_count = 0
+	ws.hover_count = 0
+	ws.symbol_count = 0
+	ws.delim_depth = 0
+	ws.string_used = 0
+
+	if !seed_formula_completions(ws) {
+		return 0, .Capacity_Exceeded
+	}
+	if err := tokenize_formula(ws, source); err != .None {
+		return 0, err
+	}
+	if err := index_top_level_declarations(ws, source); err != .None {
+		return 0, err
+	}
+	if err := index_locals_and_resolve_refs(ws, source); err != .None {
+		return 0, err
+	}
+
+	tables := Snapshot_Tables{
+		document_generation = document_generation,
+		diagnostics         = ws.diagnostics[:ws.diagnostic_count],
+		tokens              = ws.tokens[:ws.token_count],
+		completions         = ws.completions[:ws.completion_count],
+		definitions         = ws.definitions[:ws.definition_count],
+		hovers              = ws.hovers[:ws.hover_count],
+		strings             = ws.strings[:ws.string_used],
+	}
+	return snapshot_encode(tables, out)
+}
+
+// formula_analyze_into_snapshot analyzes a Formula document with zero heap
+// allocation and writes a complete language analysis snapshot into out.
+formula_analyze_into_snapshot :: proc "contextless" (source: []u8, document_generation: u64, out: []u8) -> (written: int, refusal: Analysis_Refusal) {
+	ws: Formula_Analyzer_Workspace
+	return formula_analyze_into_snapshot_with_workspace(&ws, source, document_generation, out)
+}

@@ -354,6 +354,17 @@ tiling_hides_stale_surface_during_pending_resize :: proc(t: ^testing.T) {
 	client.resize_pictures = nil
 	testing.expect(t, !client_hides_stale_tiled_surface(&client, true))
 
+	// Subsequent live drag resizes (surface_serial > 1) never hide the current surface
+	// so tiled window text never flickers during divider dragging.
+	client.surface_serial = 2
+	client.resize_asked = true
+	testing.expect(t, !client_hides_stale_tiled_surface(&client, true))
+	client.resize_asked = false
+	client.resize_pictures = &dummy_pixel
+	testing.expect(t, !client_hides_stale_tiled_surface(&client, true))
+	client.resize_pictures = nil
+	client.surface_serial = 1
+
 	// Floating Modus Desktop session never suppresses surfaces.
 	client.resize_asked = true
 	tiling_session_i3 = false

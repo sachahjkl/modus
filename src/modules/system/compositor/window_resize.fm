@@ -25,12 +25,16 @@ op :: #import "modus:contract/operation"
 // for it.
 
 
-// client_hides_stale_tiled_surface reports whether a tiled resizable window in
-// i3 mode has a pending resize whose target size differs from its current
-// surface. Suppressing the stale surface avoids flashing an undersized initial
-// window before the first resized Present arrives.
+// client_hides_stale_tiled_surface reports whether a newly opened tiled
+// resizable window (surface_serial <= 1) in i3 mode is still waiting for its
+// first tiled resize. Once the window has presented a resized surface
+// (surface_serial > 1), keep showing its current surface cropped 1:1 during
+// subsequent live drag resizes so window text never flickers.
 client_hides_stale_tiled_surface :: proc "contextless" (client: ^Client, is_tiled: bool) -> bool {
 	if client == nil || !is_tiled || !tiling_session_is_i3() || !client.resizable {
+		return false
+	}
+	if client.surface_serial > 1 {
 		return false
 	}
 	if client.resize_asked {

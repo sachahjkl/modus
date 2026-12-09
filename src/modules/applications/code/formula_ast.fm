@@ -55,6 +55,29 @@ TYPE_PRESETS := [TYPE_PRESET_COUNT]string {
 	"[]u8",
 }
 
+// Plan value: full set of Formula primitive types for the searchable type picker.
+BUILTIN_TYPE_COUNT :: 16
+
+@(rodata)
+BUILTIN_TYPES := [BUILTIN_TYPE_COUNT]string {
+	"u8",
+	"u16",
+	"u32",
+	"u64",
+	"i8",
+	"i16",
+	"i32",
+	"i64",
+	"f32",
+	"f64",
+	"int",
+	"bool",
+	"string",
+	"rawptr",
+	"[]u8",
+	"[]i64",
+}
+
 // Closed set of top-level Formula declaration kinds.
 Decl_Kind :: enum u8 {
 	Proc   = 0,
@@ -71,6 +94,7 @@ Stmt_Kind :: enum u8 {
 	If       = 3,
 	For      = 4,
 	Call     = 5,
+	Defer    = 6,
 }
 
 // Closed set of binary codec outcomes.
@@ -219,8 +243,36 @@ stmt_kind_tag :: proc "contextless" (kind: Stmt_Kind) -> string {
 		return "for"
 	case .Call:
 		return "call"
+	case .Defer:
+		return "defer"
 	}
 	return "return"
+}
+
+// is_builtin_type reports whether base_type is a Formula built-in primitive type.
+is_builtin_type :: proc "contextless" (base_type: string) -> bool {
+	for i in 0 ..< BUILTIN_TYPE_COUNT {
+		if BUILTIN_TYPES[i] == base_type {
+			return true
+		}
+	}
+	return base_type == "rune" || base_type == "uint" || base_type == "uintptr" || base_type == "byte" || base_type == "any"
+}
+
+// strip_type_prefixes removes leading slice ("[]"), pointer ("^"), and polymorphic ("$")
+// modifiers from a Formula type annotation to yield its base type identifier.
+strip_type_prefixes :: proc "contextless" (s: string) -> string {
+	i := 0
+	for i < len(s) {
+		if i + 1 < len(s) && s[i] == '[' && s[i + 1] == ']' {
+			i += 2
+		} else if s[i] == '^' || s[i] == '$' || s[i] == ' ' {
+			i += 1
+		} else {
+			break
+		}
+	}
+	return s[i:]
 }
 
 // ident_valid reports whether s is a non-empty ASCII identifier within IDENT_LIMIT.
@@ -898,24 +950,26 @@ decl_insert_stmt :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, aft
 	s.kind = kind
 	switch kind {
 	case .Return:
-		copy_expr(&s.expr, &s.expr_len, "0")
+		copy_expr(&s.expr, &s.expr_len, "?")
 	case .Var_Decl:
 		copy_ident(&s.target, &s.target_len, "val")
 		copy_type(&s.type_text, &s.type_len, "int")
-		copy_expr(&s.expr, &s.expr_len, "0")
+		copy_expr(&s.expr, &s.expr_len, "?")
 	case .Assign:
 		copy_ident(&s.target, &s.target_len, "val")
-		copy_expr(&s.expr, &s.expr_len, "0")
+		copy_expr(&s.expr, &s.expr_len, "?")
 	case .If:
-		copy_expr(&s.expr, &s.expr_len, "true")
-		copy_expr(&s.body_expr, &s.body_expr_len, "return 0")
+		copy_expr(&s.expr, &s.expr_len, "?")
+		copy_expr(&s.body_expr, &s.body_expr_len, "?")
 	case .For:
 		copy_ident(&s.target, &s.target_len, "i")
-		copy_expr(&s.expr, &s.expr_len, "0 ..< 10")
-		copy_expr(&s.body_expr, &s.body_expr_len, "val += i")
+		copy_expr(&s.expr, &s.expr_len, "?")
+		copy_expr(&s.body_expr, &s.body_expr_len, "?")
 	case .Call:
 		copy_ident(&s.target, &s.target_len, "work")
-		copy_expr(&s.expr, &s.expr_len, "")
+		copy_expr(&s.expr, &s.expr_len, "?")
+	case .Defer:
+		copy_expr(&s.expr, &s.expr_len, "?")
 	}
 	d.stmt_count += 1
 	decl_recompute_hash(d)
@@ -968,7 +1022,7 @@ decl_set_stmt_target :: proc "contextless" (mod: ^Formula_Module, decl_idx: int,
 		return false
 	}
 	s := &d.stmts[stmt_idx]
-	if s.kind == .Return || s.kind == .If {
+	if s.kind == .Return || s.kind == .If || s.kind == .Defer {
 		return false
 	}
 	copy_ident(&s.target, &s.target_len, target)
@@ -1106,6 +1160,10 @@ emit_stmt_source :: proc "contextless" (w: ^Source_Writer, s: ^Stmt) {
 		sw_put(w, "(")
 		sw_put(w, stmt_expr_str(s))
 		sw_put(w, ")\n")
+	case .Defer:
+		sw_put(w, "    defer ")
+		sw_put(w, stmt_expr_str(s))
+		sw_put(w, "\n")
 	}
 }
 
@@ -1174,6 +1232,87 @@ emit_decl_source :: proc "contextless" (w: ^Source_Writer, d: ^Decl) {
 		sw_put(w, decl_const_value_str(d))
 		sw_put(w, "\n")
 	}
+}
+
+// decl_format_signature formats a one-line hover signature for d into out.
+decl_format_signature :: proc "contextless" (d: ^Decl, out: []u8) -> string {
+	w := Source_Writer{buf = out}
+	switch d.kind {
+	case .Proc:
+		sw_put(&w, "proc ")
+		sw_put(&w, decl_name_str(d))
+		sw_put(&w, "(")
+		for i in 0 ..< int(d.param_count) {
+			if i > 0 {
+				sw_put(&w, ", ")
+			}
+			sw_put(&w, member_name_str(&d.params[i]))
+			sw_put(&w, ": ")
+			sw_put(&w, member_type_str(&d.params[i]))
+		}
+		sw_put(&w, ")")
+		if d.return_type_len > 0 {
+			sw_put(&w, " -> ")
+			sw_put(&w, decl_return_type_str(d))
+		}
+	case .Struct:
+		sw_put(&w, "struct ")
+		sw_put(&w, decl_name_str(d))
+		sw_put(&w, " { ")
+		for i in 0 ..< min(int(d.field_count), 4) {
+			if i > 0 {
+				sw_put(&w, ", ")
+			}
+			sw_put(&w, member_name_str(&d.fields[i]))
+			sw_put(&w, ": ")
+			sw_put(&w, member_type_str(&d.fields[i]))
+		}
+		if d.field_count > 4 {
+			sw_put(&w, ", ...")
+		}
+		sw_put(&w, " }")
+	case .Enum:
+		sw_put(&w, "enum ")
+		sw_put(&w, decl_name_str(d))
+		if d.backing_type_len > 0 {
+			sw_put(&w, " : ")
+			sw_put(&w, decl_backing_type_str(d))
+		}
+		sw_put(&w, " { ")
+		for i in 0 ..< min(int(d.variant_count), 4) {
+			if i > 0 {
+				sw_put(&w, ", ")
+			}
+			sw_put(&w, member_name_str(&d.variants[i]))
+		}
+		if d.variant_count > 4 {
+			sw_put(&w, ", ...")
+		}
+		sw_put(&w, " }")
+	case .Const:
+		sw_put(&w, "const ")
+		sw_put(&w, decl_name_str(d))
+		if d.const_type_len > 0 {
+			sw_put(&w, " : ")
+			sw_put(&w, decl_const_type_str(d))
+		}
+		sw_put(&w, " = ")
+		sw_put(&w, decl_const_value_str(d))
+	}
+	return string(out[:w.pos])
+}
+
+// formula_emit_decl renders a single declaration to valid Formula source text.
+formula_emit_decl :: proc "contextless" (d: ^Decl, out: []u8) -> (written: int, ok: bool) {
+	if len(out) == 0 || d == nil {
+		return 0, false
+	}
+	w := Source_Writer{buf = out}
+	emit_decl_source(&w, d)
+	if w.overflow {
+		return 0, false
+	}
+	return w.pos, true
 }
 
 // formula_emit_module renders the entire Formula_Module to valid Formula source text.
@@ -1381,6 +1520,8 @@ stmt_kind_from_byte :: proc "contextless" (b: u8) -> (kind: Stmt_Kind, ok: bool)
 		return .For, true
 	case u8(Stmt_Kind.Call):
 		return .Call, true
+	case u8(Stmt_Kind.Defer):
+		return .Defer, true
 	}
 	return .Return, false
 }
