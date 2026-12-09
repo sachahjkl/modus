@@ -2363,6 +2363,7 @@ cache_serve_quic_start :: proc(
 	bind_addr: net.Socket_Address,
 	private_key: [quic.ED25519_KEY_SIZE]u8,
 	max_connections: int = CACHE_SERVE_QUIC_DEFAULT_CONNECTIONS,
+	spawn_thread: bool = true,
 ) -> (running: ^Cache_Serve_Quic_Running, err_text: string) {
 	if server == nil do return nil, "cache server is nil"
 	if max_connections < 1 || max_connections > CACHE_SERVE_QUIC_MAX_CONNECTIONS {
@@ -2448,13 +2449,15 @@ cache_serve_quic_start :: proc(
 		return nil, "quic.server_init failed"
 	}
 
-	th, tok := threads.thread_spawn(cs_quic_worker_entry, rawptr(running))
-	if !tok {
-		cs_quic_free_resources(running)
-		return nil, "cannot spawn QUIC worker thread"
+	if spawn_thread {
+		th, tok := threads.thread_spawn(cs_quic_worker_entry, rawptr(running))
+		if !tok {
+			cs_quic_free_resources(running)
+			return nil, "cannot spawn QUIC worker thread"
+		}
+		running.worker = th
+		running.worker_running = true
 	}
-	running.worker = th
-	running.worker_running = true
 	return running, ""
 }
 
@@ -2948,6 +2951,7 @@ cache_serve_status_start :: proc(
 	server: ^Cache_Serve_Server,
 	page: Cache_Serve_Page_Settings,
 	bind_addr: net.Socket_Address,
+	spawn_thread: bool = true,
 ) -> (running: ^Cache_Serve_Status_Running, err_text: string) {
 	listener, lerr := socket.tcp_listen(bind_addr, 64)
 	if lerr != .None do return nil, "cannot bind status HTTP listener"
@@ -2972,16 +2976,18 @@ cache_serve_status_start :: proc(
 	site_clone, _ := strings.clone(page.site_address, alloc)
 	running.page = Cache_Serve_Page_Settings{endpoint = ep_clone, site_address = site_clone}
 
-	th, tok := threads.thread_spawn(cs_status_worker_entry, rawptr(running))
-	if !tok {
-		socket.listener_close(&running.listener)
-		memory.free_string(running.page.endpoint, alloc)
-		memory.free_string(running.page.site_address, alloc)
-		memory.free_slice(([^]u8)(running)[:size_of(Cache_Serve_Status_Running)], alloc)
-		return nil, "cannot spawn status HTTP thread"
+	if spawn_thread {
+		th, tok := threads.thread_spawn(cs_status_worker_entry, rawptr(running))
+		if !tok {
+			socket.listener_close(&running.listener)
+			memory.free_string(running.page.endpoint, alloc)
+			memory.free_string(running.page.site_address, alloc)
+			memory.free_slice(([^]u8)(running)[:size_of(Cache_Serve_Status_Running)], alloc)
+			return nil, "cannot spawn status HTTP thread"
+		}
+		running.worker = th
+		running.worker_running = true
 	}
-	running.worker = th
-	running.worker_running = true
 	return running, ""
 }
 
@@ -3042,7 +3048,7 @@ cache_serve_start :: proc(
 		page := options.page
 		if len(page.endpoint) == 0 do page.endpoint = listen_text
 		if len(page.site_address) == 0 do page.site_address = CACHE_SERVE_DEFAULT_SITE
-		sr, serr := cache_serve_status_start(&running.server, page, status_addr)
+		sr, serr := cache_serve_status_start(&running.server, page, status_addr, background)
 		if sr == nil {
 			cache_serve_stop(running)
 			return false, serr
@@ -3060,7 +3066,7 @@ cache_serve_start :: proc(
 		}
 		defer crypto_compat.zero_explicit(&quic_key, size_of(quic_key))
 		quic_conns := options.quic_connections if options.quic_connections > 0 else CACHE_SERVE_QUIC_DEFAULT_CONNECTIONS
-		qr, qerr := cache_serve_quic_start(&running.server, running.tcp_bound, quic_key, quic_conns)
+		qr, qerr := cache_serve_quic_start(&running.server, running.tcp_bound, quic_key, quic_conns, background)
 		if qr == nil {
 			cache_serve_stop(running)
 			return false, qerr
@@ -3199,6 +3205,92 @@ cmd_cache_serve :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_fmt(arena, "modustool: cache-serve: status page on http://{}/\n", s_str)
 	}
 
-	cs_tcp_serve_loop(&running.server, running.tcp_listener)
+	cs_foreground_serve_loop(&running)
 	return EXIT_OK
+}
+
+// Single-threaded multiplexed event loop for CLI `modustool cache-serve`.
+// Avoids spawning threads (and any RW->RX trampoline mprotect) so the daemon
+// runs cleanly under strict systemd hardening (`MemoryDenyWriteExecute=true`).
+@(private = "file")
+cs_foreground_serve_loop :: proc(running: ^Cache_Serve_Running) {
+	alloc := os.heap_allocator()
+	status_slab, slab_ok := os.memory_allocate(4 * 1024 * 1024)
+	if !slab_ok do return
+	defer _ = os.memory_free(status_slab)
+	status_arena := memory.arena_make(status_slab)
+
+	receive_buffer: [quic.DATAGRAM_LIMIT]u8
+	answer_buffer: [quic.MAX_DATAGRAM_SIZE]u8
+	released: []quic.Remote
+	if running.quic_running != nil {
+		r, rerr := memory.make_slice(quic.Remote, running.quic_running.max_connections, alloc)
+		if rerr == .None {
+			released = r
+		}
+	}
+	defer if len(released) > 0 do memory.free_slice(released, alloc)
+
+	for running.server.stop_flag.load(.Acquire) == 0 {
+		// 1. Poll TCP cache listener (5 ms pace keeps CPU idle at ~0%).
+		tcp_ready, tperr := socket.poll_readable_handle(running.tcp_listener.handle, 5 * temporal.Millisecond)
+		if tperr == .None && tcp_ready {
+			stream, _, aerr := socket.tcp_accept(running.tcp_listener)
+			if aerr == .None {
+				cs_tcp_serve_connection(&running.server, stream)
+				socket.tcp_close(&stream)
+			}
+		}
+
+		// 2. Poll HTTP status listener without blocking.
+		if running.status_running != nil {
+			for _ in 0 ..< 16 {
+				st_ready, sperr := socket.poll_readable_handle(running.status_running.listener.handle, 0)
+				if sperr != .None || !st_ready do break
+				stream, _, aerr := socket.tcp_accept(running.status_running.listener)
+				if aerr != .None do break
+				memory.arena_clear(&status_arena)
+				cs_status_handle_connection(running.status_running, stream, &status_arena)
+				_ = socket.shutdown(stream, .Send)
+				socket.tcp_close(&stream)
+			}
+		}
+
+		// 3. Poll QUIC UDP socket and advance QUIC timers/streams.
+		if qr := running.quic_running; qr != nil {
+			q_ready, qperr := socket.poll_readable_handle(qr.udp_sock.handle, 0)
+			if qperr == .None && q_ready {
+				for _ in 0 ..< 64 {
+					n, sender, uerr := socket.udp_recv_from(qr.udp_sock, receive_buffer[:])
+					if uerr != .None || n <= 0 do break
+					if remote, rok := cs_socket_addr_to_quic_remote(sender); rok {
+						now := cs_quic_now_us(qr)
+						outcome := quic.server_datagram_receive(&qr.quic_server, receive_buffer[:n], remote, answer_buffer[:], now)
+						if outcome.answer_length > 0 {
+							_, _ = socket.udp_send_to(qr.udp_sock, answer_buffer[:outcome.answer_length], sender)
+						}
+						if outcome.validate_remote && outcome.record >= 0 {
+							quic.server_validation_confirmed(&qr.quic_server, outcome.record, qr.records[outcome.record].generation, true)
+						}
+					}
+					more_ready, mperr := socket.poll_readable_handle(qr.udp_sock.handle, 0)
+					if mperr != .None || !more_ready do break
+				}
+			}
+			now := cs_quic_now_us(qr)
+			for idx in 0 ..< qr.max_connections {
+				cs_quic_slot_service_streams(qr, idx)
+			}
+			quic.server_time_passes(&qr.quic_server, now)
+			cs_quic_drain_sends(qr, now)
+			if len(released) > 0 {
+				_ = quic.server_sweep(&qr.quic_server, released)
+			}
+			for idx in 0 ..< qr.max_connections {
+				if !qr.records[idx].in_use && qr.slots[idx].generation != 0 {
+					cs_quic_slot_reset(&qr.slots[idx], 0)
+				}
+			}
+		}
+	}
 }
