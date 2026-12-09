@@ -86,6 +86,7 @@ Cli_Options :: struct {
 	boot_image_path:   string,
 	efi_path:          string,
 	linux_rootfs_path: string,
+	yes_wipe_device:   bool,
 	positional:        []string,
 	error_message:     string,
 }
@@ -843,6 +844,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 				return opts
 			}
 			opts.linux_rootfs_path = val
+		} else if arg == "--yes-wipe-device" {
+			opts.yes_wipe_device = true
 		} else if strings.has_prefix(arg, "-") {
 			msg := format.to_string("unknown option `{}`", arg, allocator = memory.arena_allocator(arena))
 			if len(msg) > 0 {

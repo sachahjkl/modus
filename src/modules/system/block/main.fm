@@ -65,9 +65,11 @@
 // docs/STORAGE.md.
 #module block_service
 
+#import "base:intrinsics"
 #import "modus:contract/call_outcome"
 #import "modus:contract/block"
 #import "modus:contract/errors"
+#import "modus:contract/gpt_disk"
 op :: #import "modus:contract/operation"
 #import "modus:contract/ring"
 #import "modus:contract/value_kinds"
@@ -91,10 +93,14 @@ Header :: struct {
 }
 
 // The memory of the queue (pci.QUEUE_PAGES): pages 0 to 2 the virtqueue,
-// page 3 the header and the status of each request.
+// page 3 the header and the status of each request, page 4 the startup GPT
+// probe scratch buffer.
 PAGE_REQUESTS :: virtio.QUEUE_PAGES
+PAGE_GPT_SCRATCH :: PAGE_REQUESTS + 1
 STATUS_PLACE :: 2048 // In the page of the requests: the status bytes.
 REQUEST_BLOCKS_LIMIT :: 64 // The most blocks of one request: 256 KiB.
+SECTORS_PER_BLOCK :: u64(block.BLOCK_SIZE / SECTOR_SIZE)
+GPT_SCRATCH_SECTORS :: u64(system.PAGE_SIZE / SECTOR_SIZE)
 
 // A request in flight: one place, with three descriptors.
 Slot :: struct {
@@ -118,6 +124,9 @@ slot_count: u32
 in_flight: u32
 
 disk_blocks: u64
+partition_window: gpt_disk.Partition_Window
+gpt_head_buf: [gpt_disk.GPT_HEAD_BYTES]u8
+gpt_tail_buf: [gpt_disk.GPT_TAIL_BYTES]u8
 has_flush: bool
 machine: system.Handle
 interrupt: system.Handle
@@ -187,6 +196,98 @@ start :: proc "contextless" (queues: system.Handle) {
 		queue.descriptors[first] = {address = requests + u64(slot) * size_of(Header), length = size_of(Header), flags = virtio.DESCRIPTOR_NEXT, next = u16(first + 1)}
 		queue.descriptors[first + 2] = {address = requests + STATUS_PLACE + u64(slot), length = 1, flags = virtio.DESCRIPTOR_DEVICE_WRITES}
 	}
+
+	probe_virtio_gpt(sectors, ([^]u8)(base + PAGE_GPT_SCRATCH * system.PAGE_SIZE), physical + PAGE_GPT_SCRATCH * system.PAGE_SIZE)
+}
+
+// virtio_read_sectors_sync reads a contiguous range of 512-byte sectors at
+// startup using slot 0 and the dedicated DMA scratch page.
+@(private = "file")
+virtio_read_sectors_sync :: proc "contextless" (
+	start_lba: u64,
+	sector_count: u64,
+	dest: []u8,
+	scratch_virt: [^]u8,
+	scratch_phys: u64,
+) -> bool {
+	if slot_count == 0 || sector_count == 0 || u64(len(dest)) < sector_count * SECTOR_SIZE {
+		return false
+	}
+	lba := start_lba
+	remaining := sector_count
+	done_bytes := 0
+	for remaining > 0 {
+		chunk := min(remaining, GPT_SCRATCH_SECTORS)
+		chunk_bytes := int(chunk * SECTOR_SIZE)
+		headers[0] = {kind = REQUEST_READ, sector = lba}
+		queue.descriptors[0].next = 1
+		queue.descriptors[1] = {
+			address = scratch_phys,
+			length  = u32(chunk_bytes),
+			flags   = virtio.DESCRIPTOR_NEXT | virtio.DESCRIPTOR_DEVICE_WRITES,
+			next    = 2,
+		}
+		statuses[0] = 0xFF
+		virtio.give(&queue, 0)
+		virtio.notify(&queue)
+
+		deadline := system.answer_deadline(system.time())
+		completed := false
+		for !completed {
+			wait := system.wait_begin()
+			for used in virtio.used(&queue) {
+				if used.id == 0 {
+					completed = true
+					break
+				}
+			}
+			if completed {
+				break
+			}
+			if virtio.status_read(&device) & virtio.STATUS_NEEDS_RESET != 0 {
+				return false
+			}
+			if system.time() >= deadline {
+				return false
+			}
+			system.wait_end(&wait, deadline)
+		}
+		if statuses[0] != 0 {
+			return false
+		}
+		intrinsics.mem_copy_non_overlapping(&dest[done_bytes], scratch_virt, chunk_bytes)
+		lba += chunk
+		remaining -= chunk
+		done_bytes += chunk_bytes
+	}
+	return true
+}
+
+// probe_virtio_gpt inspects the protective MBR, primary GPT, and backup GPT
+// at startup. When a valid GPT contains a GUID_MODUS_STORE partition, it
+// activates partition_window and reports that partition's logical block count.
+@(private = "file")
+probe_virtio_gpt :: proc "contextless" (total_sectors: u64, scratch_virt: [^]u8, scratch_phys: u64) {
+	partition_window = {}
+	if total_sectors < gpt_disk.GPT_MIN_DISK_SECTORS {
+		return
+	}
+	if !virtio_read_sectors_sync(0, gpt_disk.GPT_HEAD_SECTORS, gpt_head_buf[:], scratch_virt, scratch_phys) {
+		return
+	}
+	if !virtio_read_sectors_sync(total_sectors - gpt_disk.GPT_TAIL_SECTORS, gpt_disk.GPT_TAIL_SECTORS, gpt_tail_buf[:], scratch_virt, scratch_phys) {
+		return
+	}
+	layout, problem := gpt_disk.gpt_validate_regions(gpt_head_buf[:], gpt_tail_buf[:], total_sectors)
+	if problem != .None {
+		return
+	}
+	win, found := gpt_disk.partition_window_find(layout, gpt_disk.GUID_MODUS_STORE)
+	if !found {
+		return
+	}
+	partition_window = win
+	disk_blocks = win.sector_count / SECTORS_PER_BLOCK
 }
 
 complete :: proc "contextless" (tag: u32, outcome: call_outcome.Call_Outcome, values: [7]u64 = {}) {
@@ -259,6 +360,14 @@ submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (end
 	} else if !has_flush {
 		return .Succeeded, .Done, {} // The device keeps no write in a cache.
 	}
+	abs_sector: u64
+	if kind == .Read || kind == .Write {
+		win_ok: bool
+		abs_sector, win_ok = gpt_disk.partition_window_translate(partition_window, first * SECTORS_PER_BLOCK, count * SECTORS_PER_BLOCK)
+		if !win_ok {
+			return .Argument_Refused, .Done, errors.ring_fail(command.kind, .Out_Of_Range, .Blocks, 1, i64(min(first, 1 << 62) + count), i64(disk_blocks))
+		}
+	}
 	slot: u32 = SLOT_CAPACITY
 	for candidate in 0 ..< slot_count {
 		if !slots[candidate].busy {
@@ -273,7 +382,7 @@ submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (end
 	descriptors := queue.descriptors
 	switch kind {
 	case .Read, .Write:
-		headers[slot] = {kind = kind == .Read ? REQUEST_READ : REQUEST_WRITE, sector = first * (block.BLOCK_SIZE / SECTOR_SIZE)}
+		headers[slot] = {kind = kind == .Read ? REQUEST_READ : REQUEST_WRITE, sector = abs_sector}
 		descriptors[head].next = u16(head + 1)
 		descriptors[head + 1] = {address = region_physical + offset, length = u32(count * block.BLOCK_SIZE), flags = virtio.DESCRIPTOR_NEXT | (kind == .Read ? virtio.DESCRIPTOR_DEVICE_WRITES : 0), next = u16(head + 2)}
 	case .Flush:
@@ -497,4 +606,4 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 #assert(block.NO_ANSWER_BOUND_MILLISECONDS == system.ANSWER_BOUND_MILLISECONDS)
 #assert(SLOT_CAPACITY <= block.RING_CAPACITY)
 #assert(op.PAGE_SIZE == block.BLOCK_SIZE)
-#assert(PAGE_REQUESTS < pci.QUEUE_PAGES)
+#assert(PAGE_GPT_SCRATCH < pci.QUEUE_PAGES)

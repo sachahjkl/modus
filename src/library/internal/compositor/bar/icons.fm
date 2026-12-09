@@ -51,7 +51,7 @@ icon_of :: proc "contextless" (name: string) -> Icon {
 		return .Settings
 	case "clock":
 		return .Clock
-	case "pages", "address_space", "disk", "files", "imports":
+	case "pages", "address_space", "disk", "files", "imports", "installer":
 		return .Disk
 	case "remote", "remote_display", "network", "flow", "net", "quic_echo", "rings", "server":
 		return .Network

@@ -1,0 +1,66 @@
+// Pure, freestanding GPT partition window lookup and bounds-checked LBA
+// translation with zero external imports.
+#module gpt_disk
+
+// Active LBA slice constraining block I/O to one GPT partition.
+// When `active` is false, translation acts as an identity pass-through.
+Partition_Window :: struct {
+	first_lba:    u64,
+	sector_count: u64,
+	active:       bool,
+}
+
+// Finds the first partition in `layout` matching `type_guid` and returns its
+// active LBA window. Returns `found = false` if `type_guid` is zero or absent.
+partition_window_find :: proc "contextless" (layout: Gpt_Layout, type_guid: Gpt_Guid) -> (win: Partition_Window, found: bool) {
+	if gpt_guid_is_zero(type_guid) {
+		return {}, false
+	}
+	limit := layout.partition_count
+	if limit <= 0 {
+		return {}, false
+	}
+	if limit > GPT_MAX_PARTITIONS {
+		limit = GPT_MAX_PARTITIONS
+	}
+	for i in 0 ..< limit {
+		part := layout.partitions[i]
+		if !gpt_guid_equal(part.type_guid, type_guid) {
+			continue
+		}
+		if part.last_lba < part.first_lba {
+			return {}, false
+		}
+		span := part.last_lba - part.first_lba
+		if span == max(u64) {
+			return {}, false
+		}
+		return Partition_Window{
+			first_lba    = part.first_lba,
+			sector_count = span + 1,
+			active       = true,
+		}, true
+	}
+	return {}, false
+}
+
+// Translates a partition-relative sector range `[rel_lba, rel_lba + count)`
+// into an absolute disk LBA. Refuses zero-length, out-of-bounds, and
+// u64-overflowing ranges when `win.active` is true. When `!win.active`,
+// returns `rel_lba, true` unchanged.
+partition_window_translate :: proc "contextless" (win: Partition_Window, rel_lba: u64, count: u64) -> (abs_lba: u64, ok: bool) {
+	if !win.active {
+		return rel_lba, true
+	}
+	if count == 0 || rel_lba >= win.sector_count || count > win.sector_count - rel_lba {
+		return 0, false
+	}
+	if rel_lba > max(u64) - win.first_lba {
+		return 0, false
+	}
+	abs := win.first_lba + rel_lba
+	if count > max(u64) - abs {
+		return 0, false
+	}
+	return abs, true
+}

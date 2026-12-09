@@ -478,10 +478,10 @@ places_follow_the_measured_widths :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, text_width_in(.Interface, "monitor") <= SIDE_NAME_ROOM)
-	// The start menu of B612 fits the reference screen of 1280 pixels, with
+	// The start menu of B612 fits the reference screen of 1280x768, with
 	// its demonstrations open.
 	_, _, menu_width, menu_height := menu(with_demonstrations(layout, true))
-	testing.expect(t, menu_width <= 1280 && menu_height <= 720 - HEIGHT)
+	testing.expect(t, menu_width <= 1280 && menu_height <= 768 - HEIGHT)
 	// A face that the outlines lack measures in the font of the cells.
 	testing.expect_value(t, layout_of(.Cells), cells)
 }

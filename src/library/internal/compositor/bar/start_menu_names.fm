@@ -12,6 +12,7 @@ names := [?]string {
 	"doom",
 	"files",
 	"grants",
+	"installer",
 	"notes",
 	"boot",
 	"console",
@@ -78,6 +79,7 @@ name_icons := [?]Icon {
 	.Window,
 	.Disk,
 	.Grant,
+	.Disk,
 	.Document,
 	.Monitor,
 	.Console,
@@ -137,5 +139,5 @@ name_icons := [?]Icon {
 }
 #assert(len(name_icons) == len(names))
 
-APPLICATION_COUNT :: 6 // The applications: the first names.
+APPLICATION_COUNT :: 7 // The applications: the first names.
 TOOL_COUNT :: 12 // The tools: the names after the applications.

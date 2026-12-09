@@ -120,7 +120,7 @@ machine_parts_page_create :: proc "contextless" () {
 			device, found := classified_device_at(place)
 			return found && device.role == role
 		}
-		if classified_at({device = pci.DATA_DISK_DEVICE}, .Block_Device) {
+		if classified_at(data_disk_place(), .Block_Device) {
 			parts += {.Data_Disk}
 		}
 		if classified_at(scratch_disk_place(), .Block_Device) {

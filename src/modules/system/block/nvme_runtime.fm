@@ -13,6 +13,7 @@
 #import "modus:contract/byte_order"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
+#import "modus:contract/gpt_disk"
 #import "modus:contract/nvme"
 #import "modus:contract/ring"
 #import "modus:contract/value_kinds"
@@ -139,6 +140,7 @@ Nvme_Runtime :: struct {
 	sector_size:        u32,
 	namespace_blocks:   u64,
 	disk_blocks:        u64,
+	partition_window:   gpt_disk.Partition_Window,
 	poll_limit:         u32,
 
 	admin_qp:           nvme.Queue_Pair_State,
@@ -499,6 +501,112 @@ nvme_runtime_start :: proc "contextless" (
 	return .None
 }
 
+// nvme_read_sectors_sync reads a contiguous range of 512-byte sectors through
+// the I/O queue pair at startup using the 4 KiB identify DMA page as scratch.
+@(private = "file")
+nvme_read_sectors_sync :: proc "contextless" (
+	rt: ^Nvme_Runtime,
+	start_lba: u64,
+	sector_count: u64,
+	dest: []u8,
+) -> bool {
+	if rt == nil || !rt.initialized || rt.sector_size != gpt_disk.GPT_SECTOR_SIZE {
+		return false
+	}
+	if sector_count == 0 || u64(len(dest)) < sector_count * u64(rt.sector_size) {
+		return false
+	}
+	sectors_per_page := u64(nvme.PAGE_SIZE) / u64(rt.sector_size)
+	limit := rt.poll_limit > 0 ? rt.poll_limit : NVME_POLL_BOUND
+	lba := start_lba
+	remaining := sector_count
+	done_bytes := 0
+	for remaining > 0 {
+		chunk := min(remaining, sectors_per_page)
+		chunk_bytes := int(chunk * u64(rt.sector_size))
+		cid := nvme_next_command_id(rt)
+		sqe, build_ref := nvme.build_io_read({
+			command_id         = cid,
+			nsid               = NVME_PRIMARY_NSID,
+			lba                = lba,
+			sector_count       = u32(chunk),
+			sector_size        = rt.sector_size,
+			namespace_blocks   = rt.namespace_blocks,
+			max_transfer_bytes = rt.max_transfer_bytes,
+			prp1               = rt.identify_phys,
+			prp2               = 0,
+		})
+		if build_ref != .None {
+			return false
+		}
+		sq_slot, new_tail, sub_ref := nvme.queue_pair_submit(&rt.io_qp, cid)
+		if sub_ref != .None {
+			return false
+		}
+		rt.io_sq[sq_slot] = sqe
+		intrinsics.atomic_thread_fence(.Seq_Cst)
+		rt.bar_ops.write_32(rt.bar_ops.user, rt.io_sq_db_offset, u32(new_tail))
+
+		done := false
+		for _ in u32(0) ..< limit {
+			cqe, ready := nvme_load_cqe_acquired(&rt.io_cq[rt.io_qp.cq_head], rt.io_qp.cq_phase)
+			if !ready {
+				continue
+			}
+			_, _, _, comp_ref := nvme.queue_pair_complete(&rt.io_qp, cqe)
+			rt.bar_ops.write_32(rt.bar_ops.user, rt.io_cq_db_offset, u32(rt.io_qp.cq_head))
+			if comp_ref != .None || cqe.command_id != cid {
+				return false
+			}
+			done = true
+			break
+		}
+		if !done {
+			return false
+		}
+		intrinsics.mem_copy_non_overlapping(&dest[done_bytes], rt.identify_buf, chunk_bytes)
+		lba += chunk
+		remaining -= chunk
+		done_bytes += chunk_bytes
+	}
+	return true
+}
+
+// nvme_runtime_probe_gpt inspects LBA 0..33 and the last 33 sectors on an
+// initialized 512-byte-sector NVMe namespace. When a valid GPT contains a
+// GUID_MODUS_STORE partition, it activates rt.partition_window and sets
+// rt.disk_blocks to that partition's logical 4 KiB block count.
+nvme_runtime_probe_gpt :: proc "contextless" (rt: ^Nvme_Runtime, head_buf: []u8, tail_buf: []u8) -> bool {
+	if rt == nil || !rt.initialized {
+		return false
+	}
+	rt.partition_window = {}
+	if rt.sector_size != gpt_disk.GPT_SECTOR_SIZE || rt.namespace_blocks < gpt_disk.GPT_MIN_DISK_SECTORS {
+		return false
+	}
+	if len(head_buf) < gpt_disk.GPT_HEAD_BYTES || len(tail_buf) < gpt_disk.GPT_TAIL_BYTES {
+		return false
+	}
+	if !nvme_read_sectors_sync(rt, 0, gpt_disk.GPT_HEAD_SECTORS, head_buf[:gpt_disk.GPT_HEAD_BYTES]) {
+		return false
+	}
+	if !nvme_read_sectors_sync(rt, rt.namespace_blocks - gpt_disk.GPT_TAIL_SECTORS, gpt_disk.GPT_TAIL_SECTORS, tail_buf[:gpt_disk.GPT_TAIL_BYTES]) {
+		return false
+	}
+	layout, problem := gpt_disk.gpt_validate_regions(head_buf[:gpt_disk.GPT_HEAD_BYTES], tail_buf[:gpt_disk.GPT_TAIL_BYTES], rt.namespace_blocks)
+	if problem != .None {
+		return false
+	}
+	win, found := gpt_disk.partition_window_find(layout, gpt_disk.GUID_MODUS_STORE)
+	if !found {
+		return false
+	}
+	sectors_per_block := u64(block.BLOCK_SIZE) / u64(rt.sector_size)
+	rt.partition_window = win
+	rt.disk_blocks = win.sector_count / sectors_per_block
+	return true
+}
+
 // nvme_runtime_submit_block translates one validated block ring Read, Write,
 // or Flush command into an NVMe I/O SQE and rings the I/O SQ doorbell.
 nvme_runtime_submit_block :: proc "contextless" (
@@ -565,6 +673,10 @@ nvme_runtime_submit_block :: proc "contextless" (
 	switch kind {
 	case .Read, .Write:
 		sectors_per_block := u64(block.BLOCK_SIZE) / u64(rt.sector_size)
+		abs_lba, win_ok := gpt_disk.partition_window_translate(rt.partition_window, first * sectors_per_block, count * sectors_per_block)
+		if !win_ok {
+			return .Argument_Refused, .Done, errors.ring_fail(command.kind, .Out_Of_Range, .Blocks, 1, i64(min(first, 1 << 62) + count), i64(rt.disk_blocks))
+		}
 		prp1 := region_phys + offset
 		prp2: u64 = 0
 		if count == 2 {
@@ -594,7 +706,7 @@ nvme_runtime_submit_block :: proc "contextless" (
 		params := nvme.Io_Transfer_Params{
 			command_id         = cid,
 			nsid               = NVME_PRIMARY_NSID,
-			lba                = first * sectors_per_block,
+			lba                = abs_lba,
 			sector_count       = u32(count * sectors_per_block),
 			sector_size        = rt.sector_size,
 			namespace_blocks   = rt.namespace_blocks,
@@ -777,6 +889,8 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 	if start_ref != .None {
 		fail("the nvme controller did not start")
 	}
+
+	_ = nvme_runtime_probe_gpt(&nvme_state, gpt_head_buf[:], gpt_tail_buf[:])
 
 	disk_blocks = nvme_state.disk_blocks
 	has_flush = true

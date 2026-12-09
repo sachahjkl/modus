@@ -289,7 +289,7 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// A client of a block service: the service of its disk starts first.
 	status: call_outcome.Call_Outcome
 	if .Data_Disk in grants || .Scratch_Disk in grants {
-		place := .Data_Disk in grants ? pci.Place{device = pci.DATA_DISK_DEVICE} : scratch_disk_place()
+		place := .Data_Disk in grants ? data_disk_place() : scratch_disk_place()
 		work.driver, work.device_ring, status = driver_start(place, name == "iommu" ? DRIVER_IOMMU_DEVICE : DRIVER_BLOCK)
 	} else if work.start_grant_set.guest_disk && .Scratch_Disk in machine_parts {
 		work.driver, work.device_ring, status = driver_start(scratch_disk_place(), DRIVER_BLOCK)
@@ -1092,7 +1092,7 @@ storage_start :: proc "contextless" (refusal: ^[7]u64 = nil) -> call_outcome.Cal
 	// read-only image tree.
 	if .Data_Disk in work.start_grant_set.grants && .Data_Disk in machine_parts {
 		driver_status: call_outcome.Call_Outcome
-		work.driver, work.device_ring, driver_status = driver_start(pci.Place{device = pci.DATA_DISK_DEVICE}, DRIVER_BLOCK)
+		work.driver, work.device_ring, driver_status = driver_start(data_disk_place(), DRIVER_BLOCK)
 		if driver_status != .Succeeded {
 			start_abandon(&work)
 			return start_kernel_refused(&work, driver_status)

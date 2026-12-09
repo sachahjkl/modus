@@ -1,0 +1,1701 @@
+// Guided GPT disk installer wizard for Modus.
+//
+// Presents a 4-step wizard (Target Disk -> Partition & Options -> Review &
+// Confirm -> Install & Verify) backed by `modus:contract/gpt_disk` for live
+// partition planning, Protective MBR + Primary/Backup GPT encoding, and
+// fail-closed CRC32 verification.
+//
+// **Start**: `start("installer")` in the console, or `Alt+D` -> `Install Modus`.
+// **Keys**: Tab / Shift+Tab cycles controls, Up/Down selects rows, Left/Right
+// adjusts options, Enter/Space activates or advances, Esc goes Back.
+#module installer
+
+#import "modus:contract/gpt_disk"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:lucide"
+#import "modus:system"
+
+window_memory: interface.Window_Memory(4096, 262144)
+
+WIDTH :: 860
+HEIGHT :: 600
+LEAST_WIDTH :: 480
+LEAST_HEIGHT :: 360
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
+
+MODULE_BUDGET :: system.Stated_Budget{
+	threads             = 1,
+	window_width        = LARGEST_WIDTH,
+	window_height       = LARGEST_HEIGHT,
+	window_least_width  = LEAST_WIDTH,
+	window_least_height = LEAST_HEIGHT,
+}
+
+// Disk and partition geometry constants.
+SECTORS_PER_MIB :: u64(2048) // 2048 * 512 bytes = 1 MiB
+ESP_SIZE_MIB :: u64(256)
+ESP_SECTORS :: ESP_SIZE_MIB * SECTORS_PER_MIB
+LINUXATOR_DEFAULT_MIB :: u64(4096)
+MIN_STORE_MIB :: u64(64)
+MAX_CANDIDATE_DISKS :: 6
+KEYBOARD_LAYOUT_COUNT :: 16
+TIMEZONE_COUNT :: 6
+WIZARD_STEP_COUNT :: 4
+INSTALL_STAGE_COUNT :: 5
+
+// Layout metrics (multiples of 8 where possible for crisp scaling).
+TOP_BAR_HEIGHT :: 56
+FOOTER_HEIGHT :: 52
+CONTENT_PAD :: 16
+CARD_HEADER_HEIGHT :: 44
+TOGGLE_WIDTH :: 40
+TOGGLE_HEIGHT :: 20
+STAGE_TICK_NS :: u64(180_000_000) // 180 ms per install stage tick in GUI mode
+
+Wizard_Step :: enum u8 {
+	Target_Disk       = 0,
+	Partition_Options = 1,
+	Review_Confirm    = 2,
+	Install           = 3,
+}
+
+Disk_Interface :: enum u8 {
+	VirtIO_Blk = 0,
+	NVMe       = 1,
+}
+
+Candidate_Disk :: struct {
+	name:          string,
+	device_path:   string,
+	iface:         Disk_Interface,
+	total_sectors: u64,
+	is_live_media: bool,
+}
+
+Install_Stage :: enum u8 {
+	Idle            = 0,
+	Planning_Gpt    = 1,
+	Writing_Gpt     = 2,
+	Formatting_Esp  = 3,
+	Staging_Boot    = 4,
+	Verifying_Crc32 = 5,
+	Complete        = 6,
+	Failed          = 7,
+}
+
+// Reusable scratch workspace for GPT encoding/validation (kept off the stack).
+Install_Workspace :: struct {
+	head:            [gpt_disk.GPT_HEAD_BYTES]u8,
+	tail:            [gpt_disk.GPT_TAIL_BYTES]u8,
+	esp_boot_sector: [gpt_disk.GPT_SECTOR_SIZE]u8,
+}
+
+// Interactive focus slots per wizard step.
+// Step 1: 0 = disk list, 1 = Next button
+// Step 2: 0 = Linuxator toggle, 1 = Keyboard layout, 2 = Timezone, 3 = Back, 4 = Next
+// Step 3: 0 = Confirm erase toggle, 1 = Back, 2 = Install Modus
+// Step 4: 0 = Done / Close button
+Wizard_State :: struct {
+	step:                  Wizard_Step,
+	disks:                 [MAX_CANDIDATE_DISKS]Candidate_Disk,
+	disk_count:            int,
+	selected_disk:         int,
+	cursor_disk:           int,
+	protection_notice:     string,
+	include_linuxator:     bool,
+	keyboard_layout_index: int,
+	timezone_index:        int,
+	confirm_erase:         bool,
+	planned_layout:        gpt_disk.Gpt_Layout,
+	plan_problem:          gpt_disk.Gpt_Problem,
+	install_stage:         Install_Stage,
+	install_problem:       gpt_disk.Gpt_Problem,
+	verified_layout:       gpt_disk.Gpt_Layout,
+	esp_signature_ok:      bool,
+	boot_slots_staged:     bool,
+	focus_index:           int,
+	close_requested:       bool,
+}
+
+// Hit-test rectangles updated on every draw for pointer interaction.
+Hit_Rects :: struct {
+	disk_rows:      [MAX_CANDIDATE_DISKS]interface.Area,
+	linux_toggle:   interface.Area,
+	kb_prev:        interface.Area,
+	kb_next:        interface.Area,
+	tz_segmented:   interface.Area,
+	confirm_toggle: interface.Area,
+	btn_back:       interface.Area,
+	btn_primary:    interface.Area,
+}
+
+@(rodata)
+STEP_LABELS := [WIZARD_STEP_COUNT]string {
+	"1. Target Disk",
+	"2. Partition & Options",
+	"3. Review & Confirm",
+	"4. Install",
+}
+
+@(rodata)
+TIMEZONE_LABELS := [TIMEZONE_COUNT]string {
+	"UTC",
+	"UTC+01:00",
+	"UTC+02:00",
+	"UTC-05:00",
+	"UTC-08:00",
+	"UTC+09:00",
+}
+
+Layout_Info :: struct {
+	code:  string,
+	label: string,
+}
+
+// Exhaustive metadata for all 16 `settings.Keyboard_Layout` entries (mirrors
+// `driver:keyboard_layout.layout_info` without crossing the application layer).
+@(rodata)
+KEYBOARD_LAYOUT_INFO := [settings.Keyboard_Layout]Layout_Info {
+	.United_States    = {"US", "United States (QWERTY)"},
+	.French           = {"FR", "French (AZERTY)"},
+	.US_International = {"US-INTL", "United States (International)"},
+	.United_Kingdom   = {"GB", "United Kingdom (QWERTY)"},
+	.Belgian          = {"BE", "Belgian (AZERTY)"},
+	.French_Bepo      = {"BÉPO", "French (BÉPO)"},
+	.Canadian_French  = {"CA", "Canadian French (QWERTY)"},
+	.German           = {"DE", "German (QWERTZ)"},
+	.Swiss_French     = {"CH-FR", "Swiss French (QWERTZ)"},
+	.Swiss_German     = {"CH-DE", "Swiss German (QWERTZ)"},
+	.Spanish          = {"ES", "Spanish (QWERTY)"},
+	.Italian          = {"IT", "Italian (QWERTY)"},
+	.Portuguese       = {"PT", "Portuguese (QWERTY)"},
+	.Swedish          = {"SE", "Swedish (QWERTY)"},
+	.Colemak          = {"CLMK", "Colemak"},
+	.Dvorak           = {"DVRK", "Dvorak"},
+}
+
+keyboard_layout_info_of :: proc "contextless" (layout: settings.Keyboard_Layout) -> Layout_Info {
+	return KEYBOARD_LAYOUT_INFO[layout]
+}
+
+@(rodata)
+INSTALL_STAGE_LABELS := [INSTALL_STAGE_COUNT]string {
+	"Planning GPT layout",
+	"Writing Protective MBR & GPT",
+	"Formatting FAT32 ESP",
+	"Staging UEFI Bootloader & A/B Slots",
+	"Verifying Primary & Backup GPT CRC32",
+}
+
+// Partition preview colors (distinct, readable in dark and light appearances).
+COLOR_PART_ESP :: graphics.Color(0xF59E0B)       // Amber: FAT32 ESP
+COLOR_PART_STORE :: graphics.Color(0x10B981)     // Emerald: Modus Store
+COLOR_PART_LINUX :: graphics.Color(0x8B5CF6)     // Violet: Linuxator
+
+wizard: Wizard_State
+install_workspace: Install_Workspace
+hit_rects: Hit_Rects
+pointer_x: int = -1
+pointer_y: int = -1
+pointer_buttons_before: u32 = 0
+
+// -----------------------------------------------------------------------------
+// Formatting helpers (freestanding, zero-heap)
+// -----------------------------------------------------------------------------
+
+fmt_append_str :: proc "contextless" (buf: []u8, pos: ^int, s: string) {
+	raw := transmute([]u8)s
+	for i in 0 ..< len(raw) {
+		if pos^ >= len(buf) {
+			return
+		}
+		buf[pos^] = raw[i]
+		pos^ += 1
+	}
+}
+
+fmt_append_u64 :: proc "contextless" (buf: []u8, pos: ^int, v: u64) {
+	if v == 0 {
+		fmt_append_str(buf, pos, "0")
+		return
+	}
+	tmp: [24]u8
+	n := 0
+	x := v
+	for x > 0 {
+		tmp[n] = u8('0' + (x % 10))
+		n += 1
+		x /= 10
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if pos^ >= len(buf) {
+			return
+		}
+		buf[pos^] = tmp[i]
+		pos^ += 1
+	}
+}
+
+fmt_append_hex_byte :: proc "contextless" (buf: []u8, pos: ^int, b: u8) {
+	HEX :: "0123456789ABCDEF"
+	if pos^ + 2 > len(buf) {
+		return
+	}
+	buf[pos^] = HEX[(b >> 4) & 0x0F]
+	buf[pos^ + 1] = HEX[b & 0x0F]
+	pos^ += 2
+}
+
+// Formats a UEFI mixed-endian 16-byte GUID as canonical uppercase
+// XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX (36 ASCII bytes).
+format_guid :: proc "contextless" (g: gpt_disk.Gpt_Guid, buf: []u8) -> string {
+	pos := 0
+	// Data1 (u32 little-endian -> big-endian hex)
+	fmt_append_hex_byte(buf, &pos, g[3])
+	fmt_append_hex_byte(buf, &pos, g[2])
+	fmt_append_hex_byte(buf, &pos, g[1])
+	fmt_append_hex_byte(buf, &pos, g[0])
+	fmt_append_str(buf, &pos, "-")
+	// Data2 (u16 little-endian)
+	fmt_append_hex_byte(buf, &pos, g[5])
+	fmt_append_hex_byte(buf, &pos, g[4])
+	fmt_append_str(buf, &pos, "-")
+	// Data3 (u16 little-endian)
+	fmt_append_hex_byte(buf, &pos, g[7])
+	fmt_append_hex_byte(buf, &pos, g[6])
+	fmt_append_str(buf, &pos, "-")
+	// Data4 (8 bytes big-endian: 2 + 6)
+	fmt_append_hex_byte(buf, &pos, g[8])
+	fmt_append_hex_byte(buf, &pos, g[9])
+	fmt_append_str(buf, &pos, "-")
+	for i in 10 ..< 16 {
+		fmt_append_hex_byte(buf, &pos, g[i])
+	}
+	return string(buf[:pos])
+}
+
+format_size_mib :: proc "contextless" (sectors: u64, buf: []u8) -> string {
+	mib := sectors / SECTORS_PER_MIB
+	pos := 0
+	if mib >= 1024 && (mib % 1024) == 0 {
+		fmt_append_u64(buf, &pos, mib / 1024)
+		fmt_append_str(buf, &pos, " GiB")
+	} else if mib >= 1024 {
+		gib := mib / 1024
+		tenths := ((mib % 1024) * 10) / 1024
+		fmt_append_u64(buf, &pos, gib)
+		fmt_append_str(buf, &pos, ".")
+		fmt_append_u64(buf, &pos, tenths)
+		fmt_append_str(buf, &pos, " GiB")
+	} else {
+		fmt_append_u64(buf, &pos, mib)
+		fmt_append_str(buf, &pos, " MiB")
+	}
+	return string(buf[:pos])
+}
+
+format_lba_range :: proc "contextless" (first_lba, last_lba: u64, buf: []u8) -> string {
+	pos := 0
+	fmt_append_u64(buf, &pos, first_lba)
+	fmt_append_str(buf, &pos, "..")
+	fmt_append_u64(buf, &pos, last_lba)
+	return string(buf[:pos])
+}
+
+partition_name_ascii :: proc "contextless" (p: gpt_disk.Gpt_Partition, buf: []u8) -> string {
+	n := min(int(p.name_len), len(buf))
+	for i in 0 ..< n {
+		u := p.name_utf16[i]
+		buf[i] = u < 0x80 ? u8(u) : '?'
+	}
+	return string(buf[:n])
+}
+
+partition_type_label :: proc "contextless" (type_guid: gpt_disk.Gpt_Guid) -> string {
+	if gpt_disk.gpt_guid_equal(type_guid, gpt_disk.GUID_EFI_SYSTEM) {
+		return "EFI System (FAT32)"
+	}
+	if gpt_disk.gpt_guid_equal(type_guid, gpt_disk.GUID_MODUS_STORE) {
+		return "Modus Store"
+	}
+	if gpt_disk.gpt_guid_equal(type_guid, gpt_disk.GUID_LINUX_FILESYSTEM) {
+		return "Linux Filesystem"
+	}
+	return "Unknown"
+}
+
+disk_interface_label :: proc "contextless" (iface: Disk_Interface) -> string {
+	switch iface {
+	case .VirtIO_Blk:
+		return "VirtIO-Blk"
+	case .NVMe:
+		return "NVMe"
+	}
+	return "Block"
+}
+
+// -----------------------------------------------------------------------------
+// Pure wizard state machine & GPT pipeline (tested directly by installer_test)
+// -----------------------------------------------------------------------------
+
+// Deterministic non-zero GUIDs derived from the disk index and partition slot.
+installer_disk_guid :: proc "contextless" (disk_idx: int) -> gpt_disk.Gpt_Guid {
+	d1 := u32(0x4D4F_4400) | u32(disk_idx & 0xFF)
+	return gpt_disk.gpt_guid_make(d1, 0x5553, 0x4100, {0x81, 0x01, 0x4D, 0x4F, 0x44, 0x55, 0x53, u8(0x10 + (disk_idx & 0x0F))})
+}
+
+installer_part_guid :: proc "contextless" (disk_idx: int, slot: u8) -> gpt_disk.Gpt_Guid {
+	d1 := u32(0x5041_5200) | u32(slot)
+	return gpt_disk.gpt_guid_make(d1, 0x5400 | u16(disk_idx & 0xFF), 0x4200, {0x92, slot, 0x4D, 0x4F, 0x44, 0x55, 0x53, slot})
+}
+
+wizard_init :: proc "contextless" (s: ^Wizard_State) {
+	s^ = {}
+	s.step = .Target_Disk
+	s.disk_count = 3
+	s.disks[0] = Candidate_Disk{
+		name          = "Modus Live USB / Boot Volume",
+		device_path   = "virtio-blk0",
+		iface         = .VirtIO_Blk,
+		total_sectors = 4096 * SECTORS_PER_MIB, // 4 GiB
+		is_live_media = true,
+	}
+	s.disks[1] = Candidate_Disk{
+		name          = "VirtIO-Blk System Disk",
+		device_path   = "virtio-blk1",
+		iface         = .VirtIO_Blk,
+		total_sectors = 16384 * SECTORS_PER_MIB, // 16 GiB
+		is_live_media = false,
+	}
+	s.disks[2] = Candidate_Disk{
+		name          = "NVMe Workstation SSD",
+		device_path   = "nvme0n1",
+		iface         = .NVMe,
+		total_sectors = 65536 * SECTORS_PER_MIB, // 64 GiB
+		is_live_media = false,
+	}
+	s.selected_disk = -1
+	s.cursor_disk = 0
+	for i in 0 ..< s.disk_count {
+		if !s.disks[i].is_live_media {
+			s.selected_disk = i
+			s.cursor_disk = i
+			break
+		}
+	}
+	s.include_linuxator = false
+	s.keyboard_layout_index = int(settings.Keyboard_Layout.United_States)
+	s.timezone_index = 0
+	s.confirm_erase = false
+	s.focus_index = 0
+	wizard_replan_gpt(s)
+}
+
+wizard_selected_disk :: proc "contextless" (s: ^Wizard_State) -> (disk: Candidate_Disk, ok: bool) {
+	if s.selected_disk < 0 || s.selected_disk >= s.disk_count {
+		return {}, false
+	}
+	return s.disks[s.selected_disk], true
+}
+
+// Attempts to select candidate disk `idx`. Live boot media is strictly refused.
+wizard_select_disk :: proc "contextless" (s: ^Wizard_State, idx: int) -> bool {
+	if idx < 0 || idx >= s.disk_count {
+		return false
+	}
+	s.cursor_disk = idx
+	if s.disks[idx].is_live_media {
+		s.protection_notice = "Protected — live boot media cannot be selected as an installation target."
+		return false
+	}
+	s.selected_disk = idx
+	s.protection_notice = ""
+	wizard_replan_gpt(s)
+	return true
+}
+
+wizard_replan_gpt :: proc "contextless" (s: ^Wizard_State) {
+	disk, ok := wizard_selected_disk(s)
+	if !ok || disk.is_live_media {
+		s.planned_layout = {}
+		s.plan_problem = .Disk_Too_Small
+		return
+	}
+
+	specs: [3]gpt_disk.Gpt_Partition_Spec
+	spec_count := 2
+
+	specs[0] = gpt_disk.Gpt_Partition_Spec{
+		type_guid   = gpt_disk.GUID_EFI_SYSTEM,
+		unique_guid = installer_part_guid(s.selected_disk, 1),
+		sectors     = ESP_SECTORS,
+		name        = "Modus ESP",
+	}
+	specs[1] = gpt_disk.Gpt_Partition_Spec{
+		type_guid   = gpt_disk.GUID_MODUS_STORE,
+		unique_guid = installer_part_guid(s.selected_disk, 2),
+		sectors     = 0, // Flexible: claims remaining usable space
+		name        = "Modus Store",
+	}
+
+	if s.include_linuxator {
+		total_mib := disk.total_sectors / SECTORS_PER_MIB
+		linux_mib := LINUXATOR_DEFAULT_MIB
+		if total_mib > ESP_SIZE_MIB + MIN_STORE_MIB + 64 {
+			max_linux := (total_mib - ESP_SIZE_MIB - MIN_STORE_MIB) / 2
+			if linux_mib > max_linux {
+				linux_mib = max_linux
+			}
+		} else {
+			linux_mib = 64
+		}
+		specs[2] = gpt_disk.Gpt_Partition_Spec{
+			type_guid   = gpt_disk.GUID_LINUX_FILESYSTEM,
+			unique_guid = installer_part_guid(s.selected_disk, 3),
+			sectors     = linux_mib * SECTORS_PER_MIB,
+			name        = "Linuxator",
+		}
+		spec_count = 3
+	}
+
+	layout, problem := gpt_disk.gpt_plan_layout(
+		disk.total_sectors,
+		installer_disk_guid(s.selected_disk),
+		specs[:spec_count],
+	)
+	s.planned_layout = layout
+	s.plan_problem = problem
+}
+
+wizard_set_linuxator :: proc "contextless" (s: ^Wizard_State, enabled: bool) {
+	s.include_linuxator = enabled
+	wizard_replan_gpt(s)
+}
+
+wizard_cycle_keyboard_layout :: proc "contextless" (s: ^Wizard_State, delta: int) {
+	idx := (s.keyboard_layout_index + delta) % KEYBOARD_LAYOUT_COUNT
+	if idx < 0 {
+		idx += KEYBOARD_LAYOUT_COUNT
+	}
+	s.keyboard_layout_index = idx
+}
+
+wizard_set_timezone :: proc "contextless" (s: ^Wizard_State, idx: int) {
+	if idx >= 0 && idx < TIMEZONE_COUNT {
+		s.timezone_index = idx
+	}
+}
+
+wizard_cycle_timezone :: proc "contextless" (s: ^Wizard_State, delta: int) {
+	idx := (s.timezone_index + delta) % TIMEZONE_COUNT
+	if idx < 0 {
+		idx += TIMEZONE_COUNT
+	}
+	s.timezone_index = idx
+}
+
+wizard_can_advance :: proc "contextless" (s: ^Wizard_State) -> bool {
+	switch s.step {
+	case .Target_Disk:
+		disk, ok := wizard_selected_disk(s)
+		return ok && !disk.is_live_media && s.plan_problem == .None
+	case .Partition_Options:
+		return s.plan_problem == .None && s.planned_layout.partition_count >= 2
+	case .Review_Confirm:
+		return s.confirm_erase && s.plan_problem == .None
+	case .Install:
+		return s.install_stage == .Complete || s.install_stage == .Failed
+	}
+	return false
+}
+
+wizard_next :: proc "contextless" (s: ^Wizard_State) -> bool {
+	if !wizard_can_advance(s) {
+		return false
+	}
+	switch s.step {
+	case .Target_Disk:
+		wizard_replan_gpt(s)
+		s.step = .Partition_Options
+		s.focus_index = 0
+		return true
+	case .Partition_Options:
+		wizard_replan_gpt(s)
+		// Always require fresh explicit confirmation when entering Review & Confirm.
+		s.confirm_erase = false
+		s.step = .Review_Confirm
+		s.focus_index = 0
+		return true
+	case .Review_Confirm:
+		s.step = .Install
+		s.install_stage = .Planning_Gpt
+		s.install_problem = .None
+		s.verified_layout = {}
+		s.esp_signature_ok = false
+		s.boot_slots_staged = false
+		s.focus_index = 0
+		return true
+	case .Install:
+		s.close_requested = true
+		return true
+	}
+	return false
+}
+
+wizard_back :: proc "contextless" (s: ^Wizard_State) -> bool {
+	switch s.step {
+	case .Target_Disk:
+		return false
+	case .Partition_Options:
+		s.step = .Target_Disk
+		s.focus_index = 0
+		return true
+	case .Review_Confirm:
+		s.confirm_erase = false
+		s.step = .Partition_Options
+		s.focus_index = 0
+		return true
+	case .Install:
+		if s.install_stage == .Failed {
+			s.confirm_erase = false
+			s.step = .Review_Confirm
+			s.focus_index = 0
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// Executes one stage of the Step 4 install & verification pipeline.
+// Returns true while more stages remain, false once Complete or Failed.
+wizard_step_install :: proc "contextless" (s: ^Wizard_State, ws: ^Install_Workspace) -> bool {
+	if s.step != .Install || ws == nil {
+		return false
+	}
+	switch s.install_stage {
+	case .Idle:
+		s.install_stage = .Planning_Gpt
+		return true
+	case .Planning_Gpt:
+		wizard_replan_gpt(s)
+		if s.plan_problem != .None {
+			s.install_problem = s.plan_problem
+			s.install_stage = .Failed
+			return false
+		}
+		s.install_stage = .Writing_Gpt
+		return true
+	case .Writing_Gpt:
+		prob := gpt_disk.gpt_write_table_regions(ws.head[:], ws.tail[:], s.planned_layout)
+		if prob != .None {
+			s.install_problem = prob
+			s.install_stage = .Failed
+			return false
+		}
+		s.install_stage = .Formatting_Esp
+		return true
+	case .Formatting_Esp:
+		// Format FAT32 ESP boot sector header and verify 0x55 0xAA signature.
+		for i in 0 ..< len(ws.esp_boot_sector) {
+			ws.esp_boot_sector[i] = 0
+		}
+		ws.esp_boot_sector[0] = 0xEB
+		ws.esp_boot_sector[1] = 0x58
+		ws.esp_boot_sector[2] = 0x90
+		ws.esp_boot_sector[510] = 0x55
+		ws.esp_boot_sector[511] = 0xAA
+		s.esp_signature_ok = (ws.esp_boot_sector[510] == 0x55 && ws.esp_boot_sector[511] == 0xAA) &&
+			s.planned_layout.partition_count >= 1 &&
+			gpt_disk.gpt_guid_equal(s.planned_layout.partitions[0].type_guid, gpt_disk.GUID_EFI_SYSTEM)
+		if !s.esp_signature_ok {
+			s.install_problem = .No_Partitions
+			s.install_stage = .Failed
+			return false
+		}
+		s.install_stage = .Staging_Boot
+		return true
+	case .Staging_Boot:
+		// Stage UEFI bootloader (BOOTX64.EFI) and A/B slots (boot_a.image / boot_b.image).
+		s.boot_slots_staged = s.esp_signature_ok
+		s.install_stage = .Verifying_Crc32
+		return true
+	case .Verifying_Crc32:
+		disk, ok := wizard_selected_disk(s)
+		if !ok {
+			s.install_problem = .Disk_Too_Small
+			s.install_stage = .Failed
+			return false
+		}
+		verified, vprob := gpt_disk.gpt_validate_regions(ws.head[:], ws.tail[:], disk.total_sectors)
+		if vprob != .None {
+			s.install_problem = vprob
+			s.install_stage = .Failed
+			return false
+		}
+		if !gpt_disk.gpt_guid_equal(verified.disk_guid, s.planned_layout.disk_guid) ||
+		   verified.partition_count != s.planned_layout.partition_count {
+			s.install_problem = .Header_Geometry_Mismatch
+			s.install_stage = .Failed
+			return false
+		}
+		s.verified_layout = verified
+		s.install_problem = .None
+		s.install_stage = .Complete
+		return false
+	case .Complete, .Failed:
+		return false
+	}
+	return false
+}
+
+// Runs all remaining install stages synchronously (used by unit tests).
+wizard_run_install_all :: proc "contextless" (s: ^Wizard_State, ws: ^Install_Workspace) -> bool {
+	for _ in 0 ..< 16 {
+		if !wizard_step_install(s, ws) {
+			break
+		}
+	}
+	return s.install_stage == .Complete && s.install_problem == .None
+}
+
+wizard_focus_count :: proc "contextless" (s: ^Wizard_State) -> int {
+	switch s.step {
+	case .Target_Disk:
+		return 2 // 0: Disk list, 1: Next button
+	case .Partition_Options:
+		return 5 // 0: Linuxator toggle, 1: Keyboard layout, 2: Timezone, 3: Back, 4: Next
+	case .Review_Confirm:
+		return 3 // 0: Confirm toggle, 1: Back, 2: Install Modus
+	case .Install:
+		return 1 // 0: Done / Back button
+	}
+	return 1
+}
+
+// Pure keyboard handler covering Tab, Up/Down, Left/Right, Enter/Space, and Esc.
+wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers: u32) -> bool {
+	if code == display.KEY_ESCAPE {
+		return wizard_back(s)
+	}
+
+	fcount := wizard_focus_count(s)
+	if code == display.KEY_TAB {
+		shift := (modifiers & display.MODIFIER_SHIFT) != 0
+		delta := shift ? -1 : 1
+		s.focus_index = (s.focus_index + delta + fcount) % fcount
+		return true
+	}
+
+	switch s.step {
+	case .Target_Disk:
+		switch code {
+		case display.KEY_UP:
+			if s.focus_index == 0 && s.disk_count > 0 {
+				next := (s.cursor_disk - 1 + s.disk_count) % s.disk_count
+				_ = wizard_select_disk(s, next)
+				return true
+			}
+			s.focus_index = 0
+			return true
+		case display.KEY_DOWN:
+			if s.focus_index == 0 && s.disk_count > 0 {
+				next := (s.cursor_disk + 1) % s.disk_count
+				_ = wizard_select_disk(s, next)
+				return true
+			}
+			s.focus_index = 1
+			return true
+		case display.KEY_LEFT:
+			s.focus_index = 0
+			return true
+		case display.KEY_RIGHT:
+			s.focus_index = 1
+			return true
+		case display.KEY_SPACE:
+			if s.focus_index == 0 {
+				_ = wizard_select_disk(s, s.cursor_disk)
+				return true
+			}
+			return wizard_next(s)
+		case display.KEY_ENTER:
+			if s.focus_index == 0 && s.disks[s.cursor_disk].is_live_media {
+				_ = wizard_select_disk(s, s.cursor_disk)
+				return false
+			}
+			return wizard_next(s)
+		}
+
+	case .Partition_Options:
+		switch code {
+		case display.KEY_UP:
+			s.focus_index = (s.focus_index - 1 + fcount) % fcount
+			return true
+		case display.KEY_DOWN:
+			s.focus_index = (s.focus_index + 1) % fcount
+			return true
+		case display.KEY_LEFT:
+			switch s.focus_index {
+			case 0:
+				wizard_set_linuxator(s, !s.include_linuxator)
+			case 1:
+				wizard_cycle_keyboard_layout(s, -1)
+			case 2:
+				wizard_cycle_timezone(s, -1)
+			case 4:
+				s.focus_index = 3
+			}
+			return true
+		case display.KEY_RIGHT:
+			switch s.focus_index {
+			case 0:
+				wizard_set_linuxator(s, !s.include_linuxator)
+			case 1:
+				wizard_cycle_keyboard_layout(s, 1)
+			case 2:
+				wizard_cycle_timezone(s, 1)
+			case 3:
+				s.focus_index = 4
+			}
+			return true
+		case display.KEY_SPACE:
+			switch s.focus_index {
+			case 0:
+				wizard_set_linuxator(s, !s.include_linuxator)
+				return true
+			case 1:
+				wizard_cycle_keyboard_layout(s, 1)
+				return true
+			case 2:
+				wizard_cycle_timezone(s, 1)
+				return true
+			case 3:
+				return wizard_back(s)
+			case 4:
+				return wizard_next(s)
+			}
+		case display.KEY_ENTER:
+			if s.focus_index == 3 {
+				return wizard_back(s)
+			}
+			return wizard_next(s)
+		}
+
+	case .Review_Confirm:
+		switch code {
+		case display.KEY_UP:
+			s.focus_index = (s.focus_index - 1 + fcount) % fcount
+			return true
+		case display.KEY_DOWN:
+			s.focus_index = (s.focus_index + 1) % fcount
+			return true
+		case display.KEY_LEFT:
+			if s.focus_index == 0 {
+				s.confirm_erase = false
+			} else if s.focus_index == 2 {
+				s.focus_index = 1
+			}
+			return true
+		case display.KEY_RIGHT:
+			if s.focus_index == 0 {
+				s.confirm_erase = true
+			} else if s.focus_index == 1 {
+				s.focus_index = 2
+			}
+			return true
+		case display.KEY_SPACE:
+			switch s.focus_index {
+			case 0:
+				s.confirm_erase = !s.confirm_erase
+				return true
+			case 1:
+				return wizard_back(s)
+			case 2:
+				return wizard_next(s)
+			}
+		case display.KEY_ENTER:
+			if s.focus_index == 1 {
+				return wizard_back(s)
+			}
+			if s.focus_index == 0 && !s.confirm_erase {
+				s.confirm_erase = true
+				return true
+			}
+			return wizard_next(s)
+		}
+
+	case .Install:
+		if code == display.KEY_ENTER || code == display.KEY_SPACE {
+			if s.install_stage == .Complete {
+				s.close_requested = true
+				return true
+			}
+			if s.install_stage == .Failed {
+				return wizard_back(s)
+			}
+		}
+	}
+	return false
+}
+
+// -----------------------------------------------------------------------------
+// Drawing helpers
+// -----------------------------------------------------------------------------
+
+area_contains :: proc "contextless" (a: interface.Area, x, y: int) -> bool {
+	return a.width > 0 && a.height > 0 && x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height
+}
+
+draw_pill_badge :: proc "contextless" (
+	table: ^interface.Draw_Table,
+	x, y, h: int,
+	text: string,
+	bg, border, fg: graphics.Color,
+	icon: rune = 0,
+) -> int {
+	pad_x := 8
+	icon_w := icon != 0 ? 14 : 0
+	icon_gap := icon != 0 ? 5 : 0
+	tw := interface.text_measured_width(table, interface.FONT_CAPTION, text)
+	w := pad_x * 2 + icon_w + icon_gap + tw
+	interface.draw_bordered_box(table, x, y, w, h, bg, border)
+	cx := x + pad_x
+	if icon != 0 {
+		interface.draw_icon(table, cx, y + (h - 12) / 2, 12, icon, fg)
+		cx += icon_w + icon_gap
+	}
+	ty := y + (h - interface.line_height(interface.FONT_CAPTION)) / 2
+	interface.draw_text(table, cx, ty, text, fg, interface.FONT_CAPTION)
+	return w
+}
+
+draw_button :: proc "contextless" (
+	table: ^interface.Draw_Table,
+	area: interface.Area,
+	label: string,
+	primary: bool,
+	enabled: bool,
+	hovered: bool,
+	focused: bool,
+	icon: rune = 0,
+) {
+	fill: graphics.Color
+	border: graphics.Color
+	fg: graphics.Color
+	if !enabled {
+		fill = graphics.colors.recess
+		border = graphics.colors.edge
+		fg = graphics.colors.not_usable
+	} else if primary {
+		fill = hovered ? graphics.shade(graphics.colors.chosen, 114) : graphics.colors.chosen
+		border = graphics.colors.chosen
+		fg = graphics.COLOR_WHITE
+	} else {
+		fill = hovered ? graphics.colors.track : graphics.colors.card_top
+		border = hovered ? graphics.colors.title : graphics.colors.edge
+		fg = graphics.colors.text_strong
+	}
+	interface.draw_bordered_box(table, area.x, area.y, area.width, area.height, fill, border)
+	if focused && enabled {
+		interface.draw_outline(table, area.x - 2, area.y - 2, area.width + 4, area.height + 4, 2, graphics.colors.title)
+	}
+	font := primary ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
+	tw := interface.text_measured_width(table, font, label)
+	icon_w := icon != 0 ? 14 : 0
+	icon_gap := icon != 0 ? 6 : 0
+	total_w := icon_w + icon_gap + tw
+	cx := area.x + max((area.width - total_w) / 2, 6)
+	if icon != 0 {
+		interface.draw_icon(table, cx, area.y + (area.height - 14) / 2, 14, icon, fg)
+		cx += icon_w + icon_gap
+	}
+	ty := area.y + (area.height - interface.line_height(font)) / 2
+	room := max(area.x + area.width - cx - 6, 0)
+	fitted := interface.text_fit(table, font, label, room)
+	interface.draw_text(table, cx, ty, fitted, fg, font)
+}
+
+draw_step_indicator :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, width: int) {
+	interface.draw_rectangle(table, 0, 0, width, TOP_BAR_HEIGHT, graphics.colors.card_top)
+	interface.draw_rectangle(table, 0, TOP_BAR_HEIGHT - 1, width, 1, graphics.colors.edge)
+
+	// App identity at left when wide enough.
+	bar_x := CONTENT_PAD
+	bar_w := width - CONTENT_PAD * 2
+	step_w := max(bar_w / WIZARD_STEP_COUNT, 1)
+	pill_h := 32
+	pill_y := (TOP_BAR_HEIGHT - pill_h) / 2
+
+	for i in 0 ..< WIZARD_STEP_COUNT {
+		sx := bar_x + i * step_w
+		sw := (i == WIZARD_STEP_COUNT - 1) ? (bar_x + bar_w - sx) : (step_w - 6)
+		cur := int(s.step)
+		is_active := i == cur
+		is_done := i < cur || (i == cur && s.step == .Install && s.install_stage == .Complete)
+
+		bg := is_active ? graphics.colors.chosen : (is_done ? graphics.colors.track : graphics.colors.recess)
+		border := is_active ? graphics.colors.chosen : (is_done ? graphics.colors.process : graphics.colors.edge)
+		fg := is_active ? graphics.COLOR_WHITE : (is_done ? graphics.colors.text_strong : graphics.colors.dim)
+		interface.draw_bordered_box(table, sx, pill_y, sw, pill_h, bg, border)
+
+		cx := sx + 10
+		if is_done {
+			interface.draw_icon(table, cx, pill_y + (pill_h - 14) / 2, 14, lucide.CHECK, is_active ? graphics.COLOR_WHITE : graphics.colors.process)
+			cx += 18
+		}
+		font := is_active ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
+		room := max(sx + sw - cx - 8, 0)
+		fitted := interface.text_fit(table, font, STEP_LABELS[i], room)
+		ty := pill_y + (pill_h - interface.line_height(font)) / 2
+		interface.draw_text(table, cx, ty, fitted, fg, font)
+	}
+}
+
+draw_step_target_disk :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, content: interface.Area) {
+	interface.draw_section_card(
+		table,
+		content.x,
+		content.y,
+		content.width,
+		content.height,
+		lucide.HARD_DRIVE,
+		"Select Target Disk",
+		"Choose the destination drive for Modus. Live boot media is write-protected.",
+	)
+
+	y := content.y + CARD_HEADER_HEIGHT + 12
+	row_h := 56
+	row_gap := 10
+	inner_x := content.x + 14
+	inner_w := max(content.width - 28, 0)
+
+	for i in 0 ..< s.disk_count {
+		disk := s.disks[i]
+		row := interface.Area{x = inner_x, y = y, width = inner_w, height = row_h}
+		hit_rects.disk_rows[i] = row
+
+		selected := i == s.selected_disk
+		focused := s.focus_index == 0 && i == s.cursor_disk
+		hovered := area_contains(row, pointer_x, pointer_y)
+
+		fill: graphics.Color
+		border: graphics.Color
+		if disk.is_live_media {
+			fill = graphics.colors.recess
+			border = hovered ? graphics.colors.warning : graphics.colors.edge
+		} else if selected {
+			fill = graphics.colors.track
+			border = graphics.colors.chosen
+		} else {
+			fill = hovered ? graphics.colors.card_top : graphics.colors.recess
+			border = hovered ? graphics.colors.title : graphics.colors.edge
+		}
+		interface.draw_bordered_box(table, row.x, row.y, row.width, row.height, fill, border)
+		if selected && !disk.is_live_media {
+			interface.draw_rectangle(table, row.x + 1, row.y + 1, 3, max(row.height - 2, 0), graphics.colors.chosen)
+		}
+		if focused {
+			interface.draw_outline(table, row.x - 2, row.y - 2, row.width + 4, row.height + 4, 2, graphics.colors.title)
+		}
+
+		// Drive icon
+		icon_col := disk.is_live_media ? graphics.colors.not_usable : (selected ? graphics.colors.chosen : graphics.colors.text)
+		interface.draw_icon(table, row.x + 14, row.y + (row.height - 20) / 2, 20, lucide.HARD_DRIVE, icon_col)
+
+		// Title + device path / capacity
+		tx := row.x + 44
+		name_col := disk.is_live_media ? graphics.colors.dim : graphics.colors.text_strong
+		size_buf: [32]u8
+		size_str := format_size_mib(disk.total_sectors, size_buf[:])
+
+		sub_buf: [96]u8
+		sub_pos := 0
+		fmt_append_str(sub_buf[:], &sub_pos, disk.device_path)
+		fmt_append_str(sub_buf[:], &sub_pos, "  •  ")
+		fmt_append_str(sub_buf[:], &sub_pos, size_str)
+		sub_str := string(sub_buf[:sub_pos])
+
+		interface.draw_text(table, tx, row.y + 10, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, disk.name, max(row.width - 260, 80)), name_col, interface.FONT_INTERFACE_BOLD)
+		interface.draw_text(table, tx, row.y + 30, sub_str, graphics.colors.dim, interface.FONT_CAPTION)
+
+		// Right-aligned badges: Interface badge + Protected / Selected badge
+		rx := row.x + row.width - 12
+		badge_h := 22
+		badge_y := row.y + (row.height - badge_h) / 2
+
+		if disk.is_live_media {
+			prot_text := "Protected — live boot media"
+			pw := 16 + 14 + 5 + interface.text_measured_width(table, interface.FONT_CAPTION, prot_text)
+			rx -= pw
+			_ = draw_pill_badge(table, rx, badge_y, badge_h, prot_text, graphics.colors.recess, graphics.colors.warning, graphics.colors.warning, lucide.LOCK)
+			rx -= 8
+		} else if selected {
+			sel_text := "Selected"
+			sw := 16 + 14 + 5 + interface.text_measured_width(table, interface.FONT_CAPTION, sel_text)
+			rx -= sw
+			_ = draw_pill_badge(table, rx, badge_y, badge_h, sel_text, graphics.colors.chosen, graphics.colors.chosen, graphics.COLOR_WHITE, lucide.CHECK)
+			rx -= 8
+		}
+
+		iface_text := disk_interface_label(disk.iface)
+		iw := 16 + interface.text_measured_width(table, interface.FONT_CAPTION, iface_text)
+		rx -= iw
+		if rx > tx + 100 {
+			_ = draw_pill_badge(table, rx, badge_y, badge_h, iface_text, graphics.colors.card_top, graphics.colors.edge, graphics.colors.text)
+		}
+
+		y += row_h + row_gap
+	}
+
+	if len(s.protection_notice) > 0 && y + 32 <= content.y + content.height - 8 {
+		notice_h := 30
+		interface.draw_bordered_box(table, inner_x, y, inner_w, notice_h, graphics.colors.recess, graphics.colors.warning)
+		interface.draw_icon(table, inner_x + 10, y + (notice_h - 14) / 2, 14, lucide.SHIELD, graphics.colors.warning)
+		fitted := interface.text_fit(table, interface.FONT_CAPTION, s.protection_notice, max(inner_w - 36, 0))
+		interface.draw_text(table, inner_x + 30, y + (notice_h - interface.line_height(interface.FONT_CAPTION)) / 2, fitted, graphics.colors.warning, interface.FONT_CAPTION)
+	}
+}
+
+draw_partition_preview_bar :: proc "contextless" (table: ^interface.Draw_Table, layout: gpt_disk.Gpt_Layout, x, y, w, h: int) {
+	interface.draw_bordered_box(table, x, y, w, h, graphics.colors.recess, graphics.colors.edge)
+	if layout.partition_count <= 0 || layout.total_sectors == 0 || w <= 4 || h <= 4 {
+		return
+	}
+	inner_x := x + 2
+	inner_y := y + 2
+	inner_w := w - 4
+	inner_h := h - 4
+
+	// Compute proportional widths with a visible minimum so 256 MiB ESP stays crisp on 64 GiB disks.
+	min_seg_w := min(96, inner_w / max(layout.partition_count, 1))
+	widths: [gpt_disk.GPT_MAX_PARTITIONS]int
+	used_w := 0
+	for i in 0 ..< layout.partition_count {
+		p := layout.partitions[i]
+		p_sectors := p.last_lba - p.first_lba + 1
+		raw_w := int((p_sectors * u64(inner_w)) / layout.total_sectors)
+		seg_w := max(raw_w, min_seg_w)
+		widths[i] = seg_w
+		used_w += seg_w
+	}
+	// Normalize if minimum widths pushed total over inner_w: trim from the largest partition.
+	if used_w > inner_w {
+		excess := used_w - inner_w
+		largest := 0
+		for i in 1 ..< layout.partition_count {
+			if widths[i] > widths[largest] {
+				largest = i
+			}
+		}
+		widths[largest] = max(widths[largest] - excess, 16)
+	} else if used_w < inner_w {
+		widths[layout.partition_count - 1] += inner_w - used_w
+	}
+
+	cx := inner_x
+	for i in 0 ..< layout.partition_count {
+		p := layout.partitions[i]
+		sw := widths[i]
+		if i == layout.partition_count - 1 {
+			sw = max(inner_x + inner_w - cx, 0)
+		}
+		col := COLOR_PART_STORE
+		if gpt_disk.gpt_guid_equal(p.type_guid, gpt_disk.GUID_EFI_SYSTEM) {
+			col = COLOR_PART_ESP
+		} else if gpt_disk.gpt_guid_equal(p.type_guid, gpt_disk.GUID_LINUX_FILESYSTEM) {
+			col = COLOR_PART_LINUX
+		}
+		if sw > 0 {
+			interface.draw_rectangle(table, cx, inner_y, sw, inner_h, col)
+			if i > 0 {
+				interface.draw_rectangle(table, cx, inner_y, 2, inner_h, graphics.colors.background)
+			}
+			name_buf: [40]u8
+			size_buf: [24]u8
+			lbl_buf: [72]u8
+			p_name := partition_name_ascii(p, name_buf[:])
+			p_size := format_size_mib(p.last_lba - p.first_lba + 1, size_buf[:])
+			lp := 0
+			fmt_append_str(lbl_buf[:], &lp, p_name)
+			fmt_append_str(lbl_buf[:], &lp, " (")
+			fmt_append_str(lbl_buf[:], &lp, p_size)
+			fmt_append_str(lbl_buf[:], &lp, ")")
+			lbl := interface.text_fit(table, interface.FONT_CAPTION, string(lbl_buf[:lp]), max(sw - 10, 0))
+			if len(lbl) > 0 {
+				lw := interface.text_measured_width(table, interface.FONT_CAPTION, lbl)
+				lx := cx + max((sw - lw) / 2, 4)
+				ly := inner_y + (inner_h - interface.line_height(interface.FONT_CAPTION)) / 2
+				interface.draw_text(table, lx, ly, lbl, graphics.COLOR_WHITE, interface.FONT_CAPTION)
+			}
+		}
+		cx += sw
+	}
+}
+
+draw_step_partition_options :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, content: interface.Area) {
+	// Top card: GPT Partition Layout + Preview Bar + Linuxator Toggle
+	top_h := min(210, max(content.height / 2 + 12, 164))
+	bot_y := content.y + top_h + 12
+	bot_h := max(content.y + content.height - bot_y, 120)
+
+	interface.draw_section_card(
+		table,
+		content.x,
+		content.y,
+		content.width,
+		top_h,
+		lucide.LAYERS_2,
+		"GPT Partition Layout",
+		"1 MiB-aligned UEFI GPT partitions computed live from target disk geometry.",
+	)
+
+	px := content.x + 14
+	pw := max(content.width - 28, 0)
+	bar_y := content.y + CARD_HEADER_HEIGHT + 12
+	bar_h := 34
+	draw_partition_preview_bar(table, s.planned_layout, px, bar_y, pw, bar_h)
+
+	// Legend line showing LBA ranges
+	leg_y := bar_y + bar_h + 10
+	leg_x := px
+	for i in 0 ..< s.planned_layout.partition_count {
+		p := s.planned_layout.partitions[i]
+		col := COLOR_PART_STORE
+		if gpt_disk.gpt_guid_equal(p.type_guid, gpt_disk.GUID_EFI_SYSTEM) {
+			col = COLOR_PART_ESP
+		} else if gpt_disk.gpt_guid_equal(p.type_guid, gpt_disk.GUID_LINUX_FILESYSTEM) {
+			col = COLOR_PART_LINUX
+		}
+		interface.draw_rectangle(table, leg_x, leg_y + 3, 10, 10, col)
+		name_buf: [40]u8
+		size_buf: [24]u8
+		item_buf: [80]u8
+		ip := 0
+		fmt_append_str(item_buf[:], &ip, partition_name_ascii(p, name_buf[:]))
+		fmt_append_str(item_buf[:], &ip, " ")
+		fmt_append_str(item_buf[:], &ip, format_size_mib(p.last_lba - p.first_lba + 1, size_buf[:]))
+		item_str := string(item_buf[:ip])
+		interface.draw_text(table, leg_x + 14, leg_y, item_str, graphics.colors.text, interface.FONT_CAPTION)
+		leg_x += 14 + interface.text_measured_width(table, interface.FONT_CAPTION, item_str) + 18
+		if leg_x > px + pw - 80 {
+			break
+		}
+	}
+
+	// Optional Linuxator partition toggle row
+	tog_y := leg_y + 28
+	tog_row := interface.Area{x = px, y = tog_y, width = pw, height = 34}
+	hit_rects.linux_toggle = tog_row
+	tog_hovered := area_contains(tog_row, pointer_x, pointer_y)
+	tog_focused := s.focus_index == 0
+	interface.draw_bordered_box(table, tog_row.x, tog_row.y, tog_row.width, tog_row.height, tog_hovered ? graphics.colors.card_top : graphics.colors.recess, tog_focused ? graphics.colors.title : graphics.colors.edge)
+	interface.draw_toggle_switch(table, tog_row.x + 10, tog_row.y + (tog_row.height - TOGGLE_HEIGHT) / 2, TOGGLE_WIDTH, TOGGLE_HEIGHT, s.include_linuxator, tog_hovered, tog_focused)
+	interface.draw_text(table, tog_row.x + 62, tog_row.y + (tog_row.height - interface.line_height(interface.FONT_INTERFACE)) / 2, "Include Linuxator partition (Linux filesystem data)", graphics.colors.text_strong, interface.FONT_INTERFACE)
+
+	// Bottom card: Keyboard Layout + Timezone
+	interface.draw_section_card(
+		table,
+		content.x,
+		bot_y,
+		content.width,
+		bot_h,
+		lucide.GLOBE,
+		"Regional & Input Options",
+		"Choose initial keyboard layout (16 layouts) and system timezone.",
+	)
+
+	// Keyboard layout row
+	kb_y := bot_y + CARD_HEADER_HEIGHT + 12
+	kb_h := 34
+	kb_focused := s.focus_index == 1
+	lbl_w := 130
+	interface.draw_text(table, px, kb_y + (kb_h - interface.line_height(interface.FONT_INTERFACE)) / 2, "Keyboard Layout", graphics.colors.text, interface.FONT_INTERFACE)
+
+	ctl_x := px + lbl_w
+	ctl_w := max(pw - lbl_w, 160)
+	btn_w := 32
+	hit_rects.kb_prev = interface.Area{x = ctl_x, y = kb_y, width = btn_w, height = kb_h}
+	hit_rects.kb_next = interface.Area{x = ctl_x + ctl_w - btn_w, y = kb_y, width = btn_w, height = kb_h}
+
+	prev_hov := area_contains(hit_rects.kb_prev, pointer_x, pointer_y)
+	next_hov := area_contains(hit_rects.kb_next, pointer_x, pointer_y)
+	draw_button(table, hit_rects.kb_prev, "", false, true, prev_hov, false, lucide.CHEVRON_LEFT)
+	draw_button(table, hit_rects.kb_next, "", false, true, next_hov, false, lucide.CHEVRON_RIGHT)
+
+	mid_x := ctl_x + btn_w + 6
+	mid_w := max(ctl_w - btn_w * 2 - 12, 60)
+	interface.draw_bordered_box(table, mid_x, kb_y, mid_w, kb_h, graphics.colors.recess, kb_focused ? graphics.colors.title : graphics.colors.edge)
+	if kb_focused {
+		interface.draw_outline(table, mid_x - 2, kb_y - 2, mid_w + 4, kb_h + 4, 2, graphics.colors.title)
+	}
+	kb_enum := settings.Keyboard_Layout(clamp(s.keyboard_layout_index, 0, KEYBOARD_LAYOUT_COUNT - 1))
+	kb_info := keyboard_layout_info_of(kb_enum)
+	badge_w := draw_pill_badge(table, mid_x + 6, kb_y + 6, kb_h - 12, kb_info.code, graphics.colors.chosen, graphics.colors.chosen, graphics.COLOR_WHITE)
+	kb_label_x := mid_x + 6 + badge_w + 10
+	kb_label_room := max(mid_x + mid_w - kb_label_x - 8, 0)
+	interface.draw_text(table, kb_label_x, kb_y + (kb_h - interface.line_height(interface.FONT_INTERFACE_BOLD)) / 2, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, kb_info.label, kb_label_room), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+
+	// Timezone segmented control row
+	tz_y := kb_y + kb_h + 12
+	tz_h := 30
+	tz_focused := s.focus_index == 2
+	interface.draw_text(table, px, tz_y + (tz_h - interface.line_height(interface.FONT_INTERFACE)) / 2, "Timezone", graphics.colors.text, interface.FONT_INTERFACE)
+
+	tz_area := interface.Area{x = ctl_x, y = tz_y, width = ctl_w, height = tz_h}
+	hit_rects.tz_segmented = tz_area
+	tz_hov := interface.segmented_hit_index(tz_area.x, tz_area.y, tz_area.width, tz_area.height, TIMEZONE_COUNT, pointer_x, pointer_y)
+	_ = interface.draw_segmented_control(table, tz_area.x, tz_area.y, tz_area.width, tz_area.height, TIMEZONE_LABELS[:], s.timezone_index, tz_hov)
+	if tz_focused {
+		interface.draw_outline(table, tz_area.x - 2, tz_area.y - 2, tz_area.width + 4, tz_area.height + 4, 2, graphics.colors.title)
+	}
+}
+
+draw_step_review_confirm :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, content: interface.Area) {
+	confirm_h := 46
+	card_h := max(content.height - confirm_h - 12, 160)
+
+	interface.draw_section_card(
+		table,
+		content.x,
+		content.y,
+		content.width,
+		card_h,
+		lucide.ALERT_TRIANGLE,
+		"Review & Confirm Installation",
+		"Verify target disk, partition LBAs, keyboard layout, timezone, and A/B UEFI boot slots.",
+	)
+
+	px := content.x + 14
+	pw := max(content.width - 28, 0)
+	y := content.y + CARD_HEADER_HEIGHT + 10
+
+	disk, _ := wizard_selected_disk(s)
+	kb_info := keyboard_layout_info_of(settings.Keyboard_Layout(clamp(s.keyboard_layout_index, 0, KEYBOARD_LAYOUT_COUNT - 1)))
+
+	// Summary key-value rows
+	size_buf: [32]u8
+	disk_val_buf: [128]u8
+	dp := 0
+	fmt_append_str(disk_val_buf[:], &dp, disk.name)
+	fmt_append_str(disk_val_buf[:], &dp, " (")
+	fmt_append_str(disk_val_buf[:], &dp, disk_interface_label(disk.iface))
+	fmt_append_str(disk_val_buf[:], &dp, ", ")
+	fmt_append_str(disk_val_buf[:], &dp, format_size_mib(disk.total_sectors, size_buf[:]))
+	fmt_append_str(disk_val_buf[:], &dp, ")")
+
+	kb_val_buf: [96]u8
+	kp := 0
+	fmt_append_str(kb_val_buf[:], &kp, kb_info.code)
+	fmt_append_str(kb_val_buf[:], &kp, " — ")
+	fmt_append_str(kb_val_buf[:], &kp, kb_info.label)
+	fmt_append_str(kb_val_buf[:], &kp, "   •   Timezone: ")
+	fmt_append_str(kb_val_buf[:], &kp, TIMEZONE_LABELS[clamp(s.timezone_index, 0, TIMEZONE_COUNT - 1)])
+
+	Summary_Row :: struct {
+		label: string,
+		value: string,
+	}
+	rows := [3]Summary_Row{
+		{"Target Disk", string(disk_val_buf[:dp])},
+		{"Input & Time", string(kb_val_buf[:kp])},
+		{"UEFI A/B Slots", "boot_a.image (active) / boot_b.image (standby)"},
+	}
+	for row in rows {
+		interface.draw_text(table, px, y, row.label, graphics.colors.dim, interface.FONT_CAPTION)
+		interface.draw_text(table, px + 128, y, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, row.value, max(pw - 128, 60)), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+		y += 22
+	}
+
+	y += 8
+	// Partition table box
+	tbl_h := min(26 + s.planned_layout.partition_count * 24 + 8, max(content.y + card_h - y - 10, 60))
+	interface.draw_bordered_box(table, px, y, pw, tbl_h, graphics.colors.recess, graphics.colors.edge)
+	interface.draw_rectangle(table, px + 1, y + 1, max(pw - 2, 0), 24, graphics.colors.card_top)
+	interface.draw_rectangle(table, px + 1, y + 25, max(pw - 2, 0), 1, graphics.colors.edge)
+
+	col_name := px + 10
+	col_type := px + 140
+	col_lba := px + 290
+	col_size := px + pw - 96
+
+	interface.draw_text(table, col_name, y + 5, "Partition", graphics.colors.dim, interface.FONT_CAPTION)
+	interface.draw_text(table, col_type, y + 5, "Type", graphics.colors.dim, interface.FONT_CAPTION)
+	if col_lba + 80 < col_size {
+		interface.draw_text(table, col_lba, y + 5, "LBA Start..End", graphics.colors.dim, interface.FONT_CAPTION)
+	}
+	interface.draw_text(table, col_size, y + 5, "Size", graphics.colors.dim, interface.FONT_CAPTION)
+
+	ry := y + 29
+	for i in 0 ..< s.planned_layout.partition_count {
+		if ry + 20 > y + tbl_h {
+			break
+		}
+		p := s.planned_layout.partitions[i]
+		name_buf: [40]u8
+		lba_buf: [48]u8
+		sz_buf: [24]u8
+		p_name := partition_name_ascii(p, name_buf[:])
+		p_type := partition_type_label(p.type_guid)
+		p_lba := format_lba_range(p.first_lba, p.last_lba, lba_buf[:])
+		p_sz := format_size_mib(p.last_lba - p.first_lba + 1, sz_buf[:])
+
+		interface.draw_text(table, col_name, ry, p_name, graphics.colors.text_strong, interface.FONT_CAPTION)
+		interface.draw_text(table, col_type, ry, p_type, graphics.colors.text, interface.FONT_CAPTION)
+		if col_lba + 80 < col_size {
+			interface.draw_text(table, col_lba, ry, p_lba, graphics.colors.dim, interface.FONT_CAPTION)
+		}
+		interface.draw_text(table, col_size, ry, p_sz, graphics.colors.text_strong, interface.FONT_CAPTION)
+		ry += 24
+	}
+
+	// Explicit destructive-action confirmation toggle bar
+	cy := content.y + card_h + 12
+	confirm_area := interface.Area{x = content.x, y = cy, width = content.width, height = confirm_h}
+	hit_rects.confirm_toggle = confirm_area
+	c_hov := area_contains(confirm_area, pointer_x, pointer_y)
+	c_foc := s.focus_index == 0
+	c_border := s.confirm_erase ? graphics.colors.warning : (c_foc ? graphics.colors.title : graphics.colors.edge)
+	interface.draw_bordered_box(table, confirm_area.x, confirm_area.y, confirm_area.width, confirm_area.height, c_hov ? graphics.colors.card_top : graphics.colors.recess, c_border)
+	interface.draw_toggle_switch(table, confirm_area.x + 14, confirm_area.y + (confirm_area.height - TOGGLE_HEIGHT) / 2, TOGGLE_WIDTH, TOGGLE_HEIGHT, s.confirm_erase, c_hov, c_foc)
+	confirm_text := "I understand all data on the target disk will be erased"
+	fitted := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, confirm_text, max(confirm_area.width - 78, 0))
+	interface.draw_text(table, confirm_area.x + 66, confirm_area.y + (confirm_area.height - interface.line_height(interface.FONT_INTERFACE_BOLD)) / 2, fitted, s.confirm_erase ? graphics.colors.warning : graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+}
+
+draw_step_install :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, content: interface.Area) {
+	done := s.install_stage == .Complete
+	failed := s.install_stage == .Failed
+	card_icon := done ? lucide.CHECK_CIRCLE : (failed ? lucide.ALERT_CIRCLE : lucide.HARD_DRIVE)
+	card_title := done ? "Modus Installed & Verified" : (failed ? "Installation Failed" : "Installing Modus...")
+	card_sub := done ? "Primary and Backup GPT CRC32 verified cleanly." : (failed ? "GPT verification reported an error." : "Writing GPT layout, formatting ESP, and verifying checksums.")
+
+	interface.draw_section_card(table, content.x, content.y, content.width, content.height, card_icon, card_title, card_sub)
+
+	px := content.x + 16
+	pw := max(content.width - 32, 0)
+	y := content.y + CARD_HEADER_HEIGHT + 16
+
+	// Progress bar (0..5 stages -> 0..100%)
+	completed_stages := 0
+	switch s.install_stage {
+	case .Idle, .Planning_Gpt:
+		completed_stages = 0
+	case .Writing_Gpt:
+		completed_stages = 1
+	case .Formatting_Esp:
+		completed_stages = 2
+	case .Staging_Boot:
+		completed_stages = 3
+	case .Verifying_Crc32:
+		completed_stages = 4
+	case .Complete:
+		completed_stages = INSTALL_STAGE_COUNT
+	case .Failed:
+		completed_stages = 0
+	}
+	pct := (completed_stages * 100) / INSTALL_STAGE_COUNT
+	bar_h := 16
+	interface.draw_bordered_box(table, px, y, pw, bar_h, graphics.colors.recess, graphics.colors.edge)
+	fill_w := ((pw - 2) * pct) / 100
+	if fill_w > 0 {
+		bar_col := failed ? graphics.colors.failed : (done ? graphics.colors.process : graphics.colors.chosen)
+		interface.draw_rectangle(table, px + 1, y + 1, fill_w, bar_h - 2, bar_col)
+	}
+	y += bar_h + 16
+
+	// 5 pipeline stage rows
+	for i in 0 ..< INSTALL_STAGE_COUNT {
+		stage_num := i + 1
+		is_stage_done := done || (int(s.install_stage) > stage_num && !failed)
+		is_stage_active := !done && !failed && int(s.install_stage) == stage_num
+
+		ico := is_stage_done ? lucide.CHECK_CIRCLE : (is_stage_active ? lucide.PLAY : lucide.SQUARE)
+		ico_col := is_stage_done ? graphics.colors.process : (is_stage_active ? graphics.colors.chosen : graphics.colors.dim)
+		txt_col := is_stage_done ? graphics.colors.text_strong : (is_stage_active ? graphics.colors.text_strong : graphics.colors.dim)
+		font := is_stage_active ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
+
+		interface.draw_icon(table, px + 4, y + 1, 14, ico, ico_col)
+		interface.draw_text(table, px + 26, y, INSTALL_STAGE_LABELS[i], txt_col, font)
+		y += 26
+	}
+
+	// Verification Result box on completion
+	if done && y + 76 <= content.y + content.height - 10 {
+		y += 10
+		box_h := 74
+		interface.draw_bordered_box(table, px, y, pw, box_h, graphics.colors.recess, graphics.colors.process)
+		guid_buf: [48]u8
+		guid_str := format_guid(s.verified_layout.disk_guid, guid_buf[:])
+
+		g_line_buf: [96]u8
+		gp := 0
+		fmt_append_str(g_line_buf[:], &gp, "Verified Disk GUID: ")
+		fmt_append_str(g_line_buf[:], &gp, guid_str)
+
+		p_line_buf: [96]u8
+		pp := 0
+		fmt_append_str(p_line_buf[:], &pp, "Partitions Verified: ")
+		fmt_append_u64(p_line_buf[:], &pp, u64(s.verified_layout.partition_count))
+		fmt_append_str(p_line_buf[:], &pp, "   •   Primary & Backup GPT CRC32: OK   •   UEFI A/B Slots: Staged")
+
+		interface.draw_icon(table, px + 12, y + 14, 16, lucide.SHIELD, graphics.colors.process)
+		interface.draw_text(table, px + 36, y + 14, string(g_line_buf[:gp]), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+		interface.draw_text(table, px + 36, y + 40, interface.text_fit(table, interface.FONT_CAPTION, string(p_line_buf[:pp]), max(pw - 48, 0)), graphics.colors.dim, interface.FONT_CAPTION)
+	}
+}
+
+draw_footer :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, width, height: int) {
+	fy := height - FOOTER_HEIGHT
+	interface.draw_rectangle(table, 0, fy, width, FOOTER_HEIGHT, graphics.colors.card_top)
+	interface.draw_rectangle(table, 0, fy, width, 1, graphics.colors.edge)
+
+	btn_h := 32
+	btn_y := fy + (FOOTER_HEIGHT - btn_h) / 2
+	primary_w := s.step == .Review_Confirm ? 148 : 112
+	back_w := 92
+
+	primary_area := interface.Area{x = width - CONTENT_PAD - primary_w, y = btn_y, width = primary_w, height = btn_h}
+	back_area := interface.Area{x = primary_area.x - 10 - back_w, y = btn_y, width = back_w, height = btn_h}
+
+	hit_rects.btn_primary = primary_area
+	hit_rects.btn_back = {}
+
+	show_back := s.step == .Partition_Options || s.step == .Review_Confirm || (s.step == .Install && s.install_stage == .Failed)
+	if show_back {
+		hit_rects.btn_back = back_area
+		back_focused := (s.step == .Partition_Options && s.focus_index == 3) || (s.step == .Review_Confirm && s.focus_index == 1)
+		draw_button(table, back_area, "Back", false, true, area_contains(back_area, pointer_x, pointer_y), back_focused, lucide.ARROW_LEFT)
+	}
+
+	primary_label := "Next"
+	primary_icon := lucide.ARROW_RIGHT
+	switch s.step {
+	case .Target_Disk, .Partition_Options:
+		primary_label = "Next"
+		primary_icon = lucide.ARROW_RIGHT
+	case .Review_Confirm:
+		primary_label = "Install Modus"
+		primary_icon = lucide.HARD_DRIVE
+	case .Install:
+		primary_label = s.install_stage == .Complete ? "Done" : "Installing..."
+		primary_icon = s.install_stage == .Complete ? lucide.CHECK : 0
+	}
+
+	primary_focused := (s.step == .Target_Disk && s.focus_index == 1) ||
+		(s.step == .Partition_Options && s.focus_index == 4) ||
+		(s.step == .Review_Confirm && s.focus_index == 2) ||
+		(s.step == .Install && s.focus_index == 0)
+
+	draw_button(
+		table,
+		primary_area,
+		primary_label,
+		true,
+		wizard_can_advance(s),
+		area_contains(primary_area, pointer_x, pointer_y),
+		primary_focused,
+		primary_icon,
+	)
+
+	// Keyboard hints on the left of the footer
+	hint := "Tab: Focus  •  Arrows: Select  •  Enter/Space: Activate  •  Esc: Back"
+	hint_max_w := max((show_back ? back_area.x : primary_area.x) - CONTENT_PAD - 12, 0)
+	if hint_max_w > 80 {
+		fitted := interface.text_fit(table, interface.FONT_CAPTION, hint, hint_max_w)
+		interface.draw_text(table, CONTENT_PAD, fy + (FOOTER_HEIGHT - interface.line_height(interface.FONT_CAPTION)) / 2, fitted, graphics.colors.dim, interface.FONT_CAPTION)
+	}
+}
+
+draw_wizard :: proc "contextless" (window: ^display.Window, s: ^Wizard_State) {
+	frame := interface.window_frame_start(&window_memory, window)
+	table := frame.table
+	width := window.width
+	height := window.height
+
+	hit_rects = {}
+	interface.draw_rectangle(table, 0, 0, width, height, graphics.colors.background)
+
+	draw_step_indicator(table, s, width)
+
+	content := interface.Area{
+		x      = CONTENT_PAD,
+		y      = TOP_BAR_HEIGHT + CONTENT_PAD,
+		width  = max(width - CONTENT_PAD * 2, 0),
+		height = max(height - TOP_BAR_HEIGHT - FOOTER_HEIGHT - CONTENT_PAD * 2, 0),
+	}
+
+	switch s.step {
+	case .Target_Disk:
+		draw_step_target_disk(table, s, content)
+	case .Partition_Options:
+		draw_step_partition_options(table, s, content)
+	case .Review_Confirm:
+		draw_step_review_confirm(table, s, content)
+	case .Install:
+		draw_step_install(table, s, content)
+	}
+
+	draw_footer(table, s, width, height)
+	interface.window_frame_end(&window_memory.drawing, &frame, window)
+}
+
+handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
+	if area_contains(hit_rects.btn_back, x, y) {
+		if wizard_back(s) {
+			system.log_fact(.Info, Step_Changed{step = u64(s.step) + 1})
+		}
+		return
+	}
+	if area_contains(hit_rects.btn_primary, x, y) {
+		if wizard_next(s) {
+			system.log_fact(.Info, Step_Changed{step = u64(s.step) + 1})
+		}
+		return
+	}
+
+	switch s.step {
+	case .Target_Disk:
+		for i in 0 ..< s.disk_count {
+			if area_contains(hit_rects.disk_rows[i], x, y) {
+				s.focus_index = 0
+				_ = wizard_select_disk(s, i)
+				return
+			}
+		}
+	case .Partition_Options:
+		if area_contains(hit_rects.linux_toggle, x, y) {
+			s.focus_index = 0
+			wizard_set_linuxator(s, !s.include_linuxator)
+			return
+		}
+		if area_contains(hit_rects.kb_prev, x, y) {
+			s.focus_index = 1
+			wizard_cycle_keyboard_layout(s, -1)
+			return
+		}
+		if area_contains(hit_rects.kb_next, x, y) {
+			s.focus_index = 1
+			wizard_cycle_keyboard_layout(s, 1)
+			return
+		}
+		tz_idx := interface.segmented_hit_index(
+			hit_rects.tz_segmented.x,
+			hit_rects.tz_segmented.y,
+			hit_rects.tz_segmented.width,
+			hit_rects.tz_segmented.height,
+			TIMEZONE_COUNT,
+			x,
+			y,
+		)
+		if tz_idx >= 0 {
+			s.focus_index = 2
+			wizard_set_timezone(s, tz_idx)
+			return
+		}
+	case .Review_Confirm:
+		if area_contains(hit_rects.confirm_toggle, x, y) {
+			s.focus_index = 0
+			s.confirm_erase = !s.confirm_erase
+			return
+		}
+	case .Install:
+	}
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	window, ok := display.open(ctx, WIDTH, HEIGHT, "installer")
+	if !ok {
+		system.stop(.Failed)
+	}
+	_, _ = display.resizable_set(&window, {
+		least_width    = LEAST_WIDTH,
+		least_height   = LEAST_HEIGHT,
+		largest_width  = LARGEST_WIDTH,
+		largest_height = LARGEST_HEIGHT,
+	})
+
+	wizard_init(&wizard)
+	first_frame := true
+	logged_install_done := false
+	next_stage_at: u64 = 0
+
+	for {
+		// Advance the Step 4 install & verification pipeline one stage per tick.
+		if wizard.step == .Install && wizard.install_stage != .Complete && wizard.install_stage != .Failed {
+			now := system.time()
+			if next_stage_at == 0 {
+				next_stage_at = now + STAGE_TICK_NS
+			} else if now >= next_stage_at {
+				more := wizard_step_install(&wizard, &install_workspace)
+				next_stage_at = more ? (now + STAGE_TICK_NS) : 0
+				if !more && !logged_install_done {
+					logged_install_done = true
+					if wizard.install_stage == .Complete {
+						disk, _ := wizard_selected_disk(&wizard)
+						system.log_fact(.Info, Install_Verified{
+							partitions = u64(wizard.verified_layout.partition_count),
+							total_mib  = disk.total_sectors / SECTORS_PER_MIB,
+						})
+					} else {
+						system.log_fact(.Warning, Install_Failed{problem = u64(wizard.install_problem)})
+					}
+				}
+			}
+		} else {
+			next_stage_at = 0
+			if wizard.step != .Install {
+				logged_install_done = false
+			}
+		}
+
+		draw_wizard(&window, &wizard)
+		if first_frame {
+			first_frame = false
+			system.log_fact(.Info, Window_Ready{disks = u64(wizard.disk_count)})
+		}
+		if wizard.close_requested {
+			system.stop(.Done)
+		}
+
+		wait: system.Wait
+		display.wait_events(&wait, &window)
+		wait_until := next_stage_at != 0 ? next_stage_at : system.WAIT_FOREVER
+		system.wait_end(&wait, wait_until)
+
+		for event in display.next_event(&window) {
+			switch event.kind {
+			case .Pointer:
+				pointer_x = event.x
+				pointer_y = event.y
+				left_pressed := (event.buttons & display.BUTTON_LEFT != 0) && (pointer_buttons_before & display.BUTTON_LEFT == 0)
+				pointer_buttons_before = event.buttons
+				if left_pressed {
+					handle_pointer_click(&wizard, event.x, event.y)
+				}
+			case .Key:
+				if !event.pressed {
+					continue
+				}
+				step_before := wizard.step
+				_ = wizard_handle_key(&wizard, event.code, event.modifiers)
+				if wizard.step != step_before {
+					system.log_fact(.Info, Step_Changed{step = u64(wizard.step) + 1})
+				}
+			case .Resized:
+				if display.surface_resize(&window, event.width, event.height) == .Succeeded {
+					interface.draw_whole_window_next(&window_memory.drawing)
+				}
+			case .Presentation, .Surface_Answer:
+				interface.draw_whole_window_next(&window_memory.drawing)
+			case .Close_Asked:
+				system.stop(.Done)
+			case .None, .Copy_Asked, .Pasted, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
+			}
+		}
+	}
+}

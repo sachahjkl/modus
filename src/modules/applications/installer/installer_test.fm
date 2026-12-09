@@ -1,0 +1,219 @@
+#+build !freestanding
+#+build !modus
+#module installer
+
+#import "modus:contract/gpt_disk"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "std:testing"
+
+@(test)
+installer_live_media_protection_refuses_selection :: proc(t: ^testing.T) {
+	s: Wizard_State
+	wizard_init(&s)
+
+	// Default selection must skip live boot media (disk 0) and pick disk 1.
+	testing.expect(t, s.disks[0].is_live_media, "disk 0 must be live boot media")
+	testing.expect_value(t, s.selected_disk, 1)
+	testing.expect(t, wizard_can_advance(&s), "valid target disk must allow advancing")
+
+	// Attempting to select live boot media must be refused and keep disk 1 selected.
+	ok := wizard_select_disk(&s, 0)
+	testing.expect(t, !ok, "live boot media selection must be refused")
+	testing.expect_value(t, s.selected_disk, 1)
+	testing.expect(t, len(s.protection_notice) > 0, "refusal must populate protection_notice")
+
+	// Selecting a valid NVMe disk (disk 2) succeeds and clears the protection notice.
+	ok2 := wizard_select_disk(&s, 2)
+	testing.expect(t, ok2, "non-live NVMe disk must be selectable")
+	testing.expect_value(t, s.selected_disk, 2)
+	testing.expect_value(t, len(s.protection_notice), 0)
+
+	// Defense in depth: even if selected_disk were forced to live media, advance is blocked.
+	s.selected_disk = 0
+	testing.expect(t, !wizard_can_advance(&s), "wizard_can_advance must refuse live media")
+	testing.expect(t, !wizard_next(&s), "wizard_next must refuse live media")
+}
+
+@(test)
+installer_confirmation_gate_and_four_step_state_machine :: proc(t: ^testing.T) {
+	s: Wizard_State
+	ws: Install_Workspace
+	wizard_init(&s)
+
+	testing.expect_value(t, s.step, Wizard_Step.Target_Disk)
+	testing.expect(t, !wizard_back(&s), "cannot go back from Step 1")
+
+	// Step 1 -> Step 2
+	testing.expect(t, wizard_next(&s))
+	testing.expect_value(t, s.step, Wizard_Step.Partition_Options)
+
+	// Step 2 -> Step 3
+	testing.expect(t, wizard_next(&s))
+	testing.expect_value(t, s.step, Wizard_Step.Review_Confirm)
+	testing.expect(t, !s.confirm_erase, "confirm_erase must start false")
+
+	// Confirmation gate blocks Install until explicitly toggled on.
+	testing.expect(t, !wizard_can_advance(&s), "Install must be disabled before confirmation")
+	testing.expect(t, !wizard_next(&s), "wizard_next must refuse without confirmation")
+	testing.expect_value(t, s.step, Wizard_Step.Review_Confirm)
+
+	// Enable confirmation, then go Back: confirmation must reset to false.
+	s.confirm_erase = true
+	testing.expect(t, wizard_can_advance(&s))
+	testing.expect(t, wizard_back(&s))
+	testing.expect_value(t, s.step, Wizard_Step.Partition_Options)
+	testing.expect(t, !s.confirm_erase, "going Back must clear confirm_erase")
+
+	// Return to Step 3, confirm, and advance to Step 4.
+	testing.expect(t, wizard_next(&s))
+	testing.expect_value(t, s.step, Wizard_Step.Review_Confirm)
+	testing.expect(t, !s.confirm_erase)
+	s.confirm_erase = true
+	testing.expect(t, wizard_next(&s))
+	testing.expect_value(t, s.step, Wizard_Step.Install)
+	testing.expect_value(t, s.install_stage, Install_Stage.Planning_Gpt)
+
+	// Step 4 pipeline executes all 5 stages and completes with verified layout.
+	testing.expect(t, wizard_run_install_all(&s, &ws))
+	testing.expect_value(t, s.install_stage, Install_Stage.Complete)
+	testing.expect_value(t, s.install_problem, gpt_disk.Gpt_Problem.None)
+	testing.expect(t, s.esp_signature_ok)
+	testing.expect(t, s.boot_slots_staged)
+
+	// Pressing Done on Step 4 requests clean close.
+	testing.expect(t, wizard_next(&s))
+	testing.expect(t, s.close_requested)
+}
+
+@(test)
+installer_gpt_plan_write_and_validate_roundtrip :: proc(t: ^testing.T) {
+	s: Wizard_State
+	ws: Install_Workspace
+	wizard_init(&s)
+
+	// Case A: Default 2-partition layout (ESP 256 MiB + Modus Store).
+	testing.expect_value(t, s.plan_problem, gpt_disk.Gpt_Problem.None)
+	testing.expect_value(t, s.planned_layout.partition_count, 2)
+	esp := s.planned_layout.partitions[0]
+	store := s.planned_layout.partitions[1]
+	testing.expect(t, gpt_disk.gpt_guid_equal(esp.type_guid, gpt_disk.GUID_EFI_SYSTEM))
+	testing.expect(t, gpt_disk.gpt_guid_equal(store.type_guid, gpt_disk.GUID_MODUS_STORE))
+	testing.expect_value(t, esp.last_lba - esp.first_lba + 1, ESP_SECTORS)
+	testing.expect_value(t, esp.first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
+	testing.expect_value(t, store.first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
+
+	// Run full write + validate round-trip.
+	testing.expect(t, wizard_next(&s)) // -> Partition_Options
+	testing.expect(t, wizard_next(&s)) // -> Review_Confirm
+	s.confirm_erase = true
+	testing.expect(t, wizard_next(&s)) // -> Install
+	testing.expect(t, wizard_run_install_all(&s, &ws))
+	testing.expect_value(t, s.verified_layout.partition_count, 2)
+	testing.expect(t, gpt_disk.gpt_guid_equal(s.verified_layout.disk_guid, s.planned_layout.disk_guid))
+
+	// Verify formatted Disk GUID string is canonical 36-char UUID with dashes.
+	guid_buf: [48]u8
+	guid_str := format_guid(s.verified_layout.disk_guid, guid_buf[:])
+	testing.expect_value(t, len(guid_str), 36)
+	testing.expect_value(t, guid_str[8], u8('-'))
+	testing.expect_value(t, guid_str[13], u8('-'))
+	testing.expect_value(t, guid_str[18], u8('-'))
+	testing.expect_value(t, guid_str[23], u8('-'))
+
+	// Case B: 3-partition layout with Linuxator enabled on 64 GiB NVMe disk.
+	wizard_init(&s)
+	testing.expect(t, wizard_select_disk(&s, 2))
+	wizard_set_linuxator(&s, true)
+	testing.expect_value(t, s.plan_problem, gpt_disk.Gpt_Problem.None)
+	testing.expect_value(t, s.planned_layout.partition_count, 3)
+	testing.expect(t, gpt_disk.gpt_guid_equal(s.planned_layout.partitions[2].type_guid, gpt_disk.GUID_LINUX_FILESYSTEM))
+
+	testing.expect(t, wizard_next(&s))
+	testing.expect(t, wizard_next(&s))
+	s.confirm_erase = true
+	testing.expect(t, wizard_next(&s))
+	testing.expect(t, wizard_run_install_all(&s, &ws))
+	testing.expect_value(t, s.verified_layout.partition_count, 3)
+	testing.expect_value(t, s.install_problem, gpt_disk.Gpt_Problem.None)
+}
+
+@(test)
+installer_keyboard_layouts_and_timezones :: proc(t: ^testing.T) {
+	s: Wizard_State
+	wizard_init(&s)
+
+	// Cycle through all 16 international keyboard layouts and verify wrap-around.
+	for i in 0 ..< KEYBOARD_LAYOUT_COUNT {
+		info := keyboard_layout_info_of(settings.Keyboard_Layout(s.keyboard_layout_index))
+		testing.expect(t, len(info.code) > 0, "layout code must be non-empty")
+		testing.expect(t, len(info.label) > 0, "layout label must be non-empty")
+		testing.expect_value(t, s.keyboard_layout_index, i)
+		wizard_cycle_keyboard_layout(&s, 1)
+	}
+	testing.expect_value(t, s.keyboard_layout_index, 0)
+	wizard_cycle_keyboard_layout(&s, -1)
+	testing.expect_value(t, s.keyboard_layout_index, KEYBOARD_LAYOUT_COUNT - 1)
+
+	// Cycle through all 6 timezones.
+	for i in 0 ..< TIMEZONE_COUNT {
+		testing.expect_value(t, s.timezone_index, i)
+		wizard_cycle_timezone(&s, 1)
+	}
+	testing.expect_value(t, s.timezone_index, 0)
+}
+
+@(test)
+installer_pure_keyboard_navigation_end_to_end :: proc(t: ^testing.T) {
+	s: Wizard_State
+	ws: Install_Workspace
+	wizard_init(&s)
+
+	// Step 1: Down selects NVMe disk 2, Up selects disk 1, Enter advances to Step 2.
+	_ = wizard_handle_key(&s, display.KEY_DOWN, 0)
+	testing.expect_value(t, s.selected_disk, 2)
+	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
+	testing.expect_value(t, s.step, Wizard_Step.Partition_Options)
+
+	// Step 2: Space toggles Linuxator on, Tab moves to Keyboard Layout, Right picks French,
+	// Tab moves to Timezone, Right picks UTC+01:00, Enter advances to Step 3.
+	_ = wizard_handle_key(&s, display.KEY_SPACE, 0)
+	testing.expect(t, s.include_linuxator)
+	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
+	_ = wizard_handle_key(&s, display.KEY_RIGHT, 0)
+	testing.expect_value(t, s.keyboard_layout_index, int(settings.Keyboard_Layout.French))
+	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
+	_ = wizard_handle_key(&s, display.KEY_RIGHT, 0)
+	testing.expect_value(t, s.timezone_index, 1)
+	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
+	testing.expect_value(t, s.step, Wizard_Step.Review_Confirm)
+
+	// Esc goes back to Step 2, Enter returns to Step 3.
+	_ = wizard_handle_key(&s, display.KEY_ESCAPE, 0)
+	testing.expect_value(t, s.step, Wizard_Step.Partition_Options)
+	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
+	testing.expect_value(t, s.step, Wizard_Step.Review_Confirm)
+
+	// Step 3: Space toggles confirm_erase on, Tab -> Back, Tab -> Install Modus, Enter starts Install.
+	_ = wizard_handle_key(&s, display.KEY_SPACE, 0)
+	testing.expect(t, s.confirm_erase)
+	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
+	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
+	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
+	testing.expect_value(t, s.step, Wizard_Step.Install)
+
+	// Complete install & verify, then Enter closes.
+	testing.expect(t, wizard_run_install_all(&s, &ws))
+	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
+	testing.expect(t, s.close_requested)
+}
+
+run_installer_test :: proc() -> int {
+	state: testing.T
+	installer_live_media_protection_refuses_selection(&state)
+	installer_confirmation_gate_and_four_step_state_machine(&state)
+	installer_gpt_plan_write_and_validate_roundtrip(&state)
+	installer_keyboard_layouts_and_timezones(&state)
+	installer_pure_keyboard_navigation_end_to_end(&state)
+	return state.failed
+}

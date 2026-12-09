@@ -798,14 +798,15 @@ test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 }
 
 test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	// 1. CLI parsing for `install`.
-	a1 := [6]string{
+	// 1. CLI parsing for `install` including `--yes-wipe-device`.
+	a1 := [7]string{
 		"install",
 		"--out=/tmp/test.img",
 		"--size-mib=384",
 		"--boot-image=build/boot.image",
 		"--efi=build/BOOTX64.EFI",
 		"--linux-rootfs=build/linux.ext4",
+		"--yes-wipe-device",
 	}
 	o1 := commands.parse_cli_args(arena, a1[:])
 	testing.expect_value(t, o1.command, .Install)
@@ -814,11 +815,31 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect_value(t, o1.boot_image_path, "build/boot.image")
 	testing.expect_value(t, o1.efi_path, "build/BOOTX64.EFI")
 	testing.expect_value(t, o1.linux_rootfs_path, "build/linux.ext4")
+	testing.expect_value(t, o1.yes_wipe_device, true)
 	testing.expect_value(t, o1.error_message, "")
+
+	a_default := [2]string{"install", "--out=/dev/sdb"}
+	o_default := commands.parse_cli_args(arena, a_default[:])
+	testing.expect_value(t, o_default.yes_wipe_device, false)
+	testing.expect_value(t, o_default.error_message, "")
 
 	a_bad := [2]string{"install", "--size-mib=0"}
 	o_bad := commands.parse_cli_args(arena, a_bad[:])
 	testing.expect(t, len(o_bad.error_message) > 0)
+
+	// 1b. `/proc/mounts` block-device & partition detection guards.
+	sample_mounts := "/dev/nvme0n1p1 /boot vfat rw 0 0\n/dev/sdb2 /mnt/data ext4 rw 0 0\n/dev/vda1 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n"
+	testing.expect(t, commands.is_device_mounted_in_proc_mounts(sample_mounts, "/dev/nvme0n1"))
+	testing.expect(t, commands.is_device_mounted_in_proc_mounts(sample_mounts, "/dev/nvme0n1p1"))
+	testing.expect(t, commands.is_device_mounted_in_proc_mounts(sample_mounts, "/dev/sdb"))
+	testing.expect(t, commands.is_device_mounted_in_proc_mounts(sample_mounts, "/dev/vda"))
+	testing.expect(t, !commands.is_device_mounted_in_proc_mounts(sample_mounts, "/dev/nvme0n10"))
+	testing.expect(t, !commands.is_device_mounted_in_proc_mounts(sample_mounts, "/dev/sda"))
+	testing.expect(t, !commands.is_device_mounted_in_proc_mounts(sample_mounts, "/dev/vdb"))
+	testing.expect(t, !commands.is_same_device_or_partition("/dev/sdba", "/dev/sdb"))
+	testing.expect(t, !commands.is_same_device_or_partition("/dev/nvme0n10", "/dev/nvme0n1"))
+	testing.expect(t, commands.is_same_device_or_partition("/dev/loop0p1", "/dev/loop0"))
+	testing.expect(t, !commands.is_same_device_or_partition("/dev/loop01", "/dev/loop0"))
 
 	// 2. Write synthetic EFI, boot.image, and linux rootfs inputs.
 	tmp_efi := "/tmp/modustool_install_test_efi.bin"
@@ -862,7 +883,7 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect_value(t, res2.layout.partitions[0].first_lba, u64(2048))
 	testing.expect_value(t, res2.layout.partitions[1].first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
 
-	// 4. Install 3-partition disk (96 MiB -> ESP + Modus Store + Linux rootfs).
+	// 4. Install 3-partition disk (96 MiB -> ESP + Modus Store + streamed Linux rootfs).
 	res3, ok3 := commands.install_disk_image(arena, commands.Install_Config{
 		out_path          = tmp_disk3,
 		size_mib          = 96,

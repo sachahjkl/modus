@@ -353,6 +353,8 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// The content-addressed binary AST codebase (`codebase.ast`) and its
 	// versions live in its private store.
 	{name = "code", scope = .Session, grants = {.Store}, terms = {store_blocks = 4500}},
+	// Guided GPT disk installer wizard: a window is all that it needs.
+	{name = "installer", scope = .Session},
 	// The test of persistence: its note, its count and their versions live
 	// in its private store: the versions of a run of 1000 commits of the
 	// count (4 blocks each), then thinning at the limit.
@@ -797,6 +799,7 @@ font_consumer_names := [?]string{
 	"heron",
 	"imports",
 	"inspect",
+	"installer",
 	"interface_elements",
 	"interface_font",
 	"interface_through_module",

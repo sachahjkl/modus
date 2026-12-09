@@ -351,6 +351,24 @@ configuration_open :: proc "contextless" () -> call_outcome.Call_Outcome {
 	return status
 }
 
+// data_disk_place gives the place of the data disk: its fixed slot
+// pci.DATA_DISK_DEVICE when classified as a block device, or the first other
+// classified block device (excluding scratch_disk_place) so a machine booting
+// from a single GPT disk still starts block and storage on that drive.
+data_disk_place :: proc "contextless" () -> pci.Place {
+	fixed := pci.Place{device = pci.DATA_DISK_DEVICE}
+	if _, found := classified_identity_at(fixed, .Block_Device); found {
+		return fixed
+	}
+	scratch := scratch_disk_place()
+	for item in classified_devices[:classified_device_count] {
+		if item.role == .Block_Device && item.place != scratch {
+			return item.place
+		}
+	}
+	return fixed
+}
+
 // scratch_disk_place gives the place of the disk of the measures: its place
 // of bus 0, or, when that place holds no virtio device and a bridge is at
 // pci.SCRATCH_BRIDGE_DEVICE, the place 0 of the secondary bus of the

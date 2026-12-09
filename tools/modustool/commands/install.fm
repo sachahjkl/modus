@@ -18,12 +18,18 @@
 #import "std:strings"
 #import "std:sys/linux"
 
-INSTALL_DEFAULT_SIZE_MIB  :: 512
-INSTALL_DEFAULT_ESP_MIB   :: 256
-INSTALL_MIN_ESP_MIB       :: 64
-INSTALL_MIN_DISK_MIB      :: 80
-INSTALL_SECTORS_PER_MIB   :: u64(2048)
-INSTALL_BOOT_SLOT_CONTENT :: "A\n"
+INSTALL_DEFAULT_SIZE_MIB   :: 512
+INSTALL_DEFAULT_ESP_MIB    :: 256
+INSTALL_MIN_ESP_MIB        :: 64
+INSTALL_MIN_DISK_MIB       :: 80
+INSTALL_MIN_BLOCK_DISK_MIB :: 320
+INSTALL_SECTORS_PER_MIB    :: u64(2048)
+INSTALL_STREAM_CHUNK_BYTES :: 4 * 1024 * 1024
+INSTALL_BOOT_SLOT_CONTENT  :: "A\n"
+
+// Linux x86-64 ioctl request code to query block device size in bytes (`u64`).
+@(private = "file")
+BLKGETSIZE64 :: u64(0x80081272)
 
 @(private = "file")
 SYS_PREAD64 :: uintptr(17)
@@ -38,6 +44,7 @@ Install_Config :: struct {
 	efi_path:          string,
 	boot_image_path:   string,
 	linux_rootfs_path: string,
+	yes_wipe_device:   bool,
 }
 
 Install_Result :: struct {
@@ -81,6 +88,85 @@ pread_all :: proc "contextless" (fd: i32, buf: []u8, offset: i64) -> bool {
 		if n == i64(linux.EINTR) do continue
 		if n <= 0 do return false
 		read_so_far += int(n)
+	}
+	return true
+}
+
+@(private = "file")
+is_ascii_digits :: proc "contextless" (s: string) -> bool {
+	if len(s) == 0 do return false
+	for i in 0 ..< len(s) {
+		c := s[i]
+		if c < '0' || c > '9' do return false
+	}
+	return true
+}
+
+// Returns true when `mount_src` names `target_dev` itself or one of its Linux
+// partitions (`/dev/sdb1`, `/dev/nvme0n1p1`, `/dev/vda2`, `/dev/loop0p1`).
+is_same_device_or_partition :: proc "contextless" (mount_src: string, target_dev: string) -> bool {
+	if len(mount_src) == 0 || len(target_dev) == 0 do return false
+	if mount_src == target_dev do return true
+	if len(mount_src) <= len(target_dev) do return false
+	for i in 0 ..< len(target_dev) {
+		if mount_src[i] != target_dev[i] do return false
+	}
+	suffix := mount_src[len(target_dev):]
+	last_char := target_dev[len(target_dev) - 1]
+	if last_char >= '0' && last_char <= '9' {
+		// Devices ending in a digit (nvme0n1, mmcblk0, loop0) use `p<digits>` for partitions.
+		return len(suffix) >= 2 && suffix[0] == 'p' && is_ascii_digits(suffix[1:])
+	}
+	// Devices ending in a letter (sda, sdb, vda) append `<digits>` directly.
+	return is_ascii_digits(suffix)
+}
+
+// Parses `/proc/mounts` lines and reports whether `target_dev` or any of its
+// partitions appears as the mount source of an active mount.
+is_device_mounted_in_proc_mounts :: proc "contextless" (mounts_text: string, target_dev: string) -> bool {
+	if len(target_dev) == 0 do return false
+	i := 0
+	for i < len(mounts_text) {
+		line_start := i
+		for i < len(mounts_text) && mounts_text[i] != '\n' {
+			i += 1
+		}
+		line := mounts_text[line_start:i]
+		if i < len(mounts_text) && mounts_text[i] == '\n' {
+			i += 1
+		}
+		if len(line) == 0 do continue
+		// First whitespace-delimited field is the mount source device.
+		src_end := 0
+		for src_end < len(line) && line[src_end] != ' ' && line[src_end] != '\t' {
+			src_end += 1
+		}
+		if src_end > 0 && is_same_device_or_partition(line[:src_end], target_dev) {
+			return true
+		}
+	}
+	return false
+}
+
+// Streams `total_bytes` from `src_fd` (offset 0) to `dst_fd` (`dst_offset`)
+// in constant 4 MiB chunks so multi-GiB rootfs images do not load into RAM.
+@(private = "file")
+stream_copy_fd_to_fd :: proc(src_fd: i32, dst_fd: i32, dst_offset: i64, total_bytes: u64) -> bool {
+	if total_bytes == 0 do return true
+	chunk_buf, alloc_ok := os.memory_allocate(INSTALL_STREAM_CHUNK_BYTES)
+	if !alloc_ok do return false
+	defer _ = os.memory_free(chunk_buf)
+
+	copied := u64(0)
+	for copied < total_bytes {
+		remaining := total_bytes - copied
+		n := int(remaining)
+		if remaining > u64(INSTALL_STREAM_CHUNK_BYTES) {
+			n = INSTALL_STREAM_CHUNK_BYTES
+		}
+		if !pread_all(src_fd, chunk_buf[:n], i64(copied)) do return false
+		if !pwrite_all(dst_fd, chunk_buf[:n], dst_offset + i64(copied)) do return false
+		copied += u64(n)
 	}
 	return true
 }
@@ -405,18 +491,51 @@ install_write_esp_fat32 :: proc(
 	return "", true
 }
 
-// Writes a complete, GPT-partitioned Modus disk image according to `cfg`, then
-// reads back and validates its GPT tables via `gpt_disk.gpt_validate_regions`.
+// Writes a complete, GPT-partitioned Modus disk image or real block device
+// according to `cfg`, then reads back and validates its Primary+Backup GPT
+// tables (`gpt_disk.gpt_validate_regions`) and FAT32 ESP boot-sector signature.
 install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: Install_Result, ok: bool) {
 	if len(cfg.out_path) == 0 || len(cfg.out_path) >= 1024 {
 		res.error_message = "`--out` path is empty or too long"
 		return res, false
 	}
-	size_mib := cfg.size_mib
-	if size_mib <= 0 do size_mib = INSTALL_DEFAULT_SIZE_MIB
-	if size_mib < INSTALL_MIN_DISK_MIB {
-		res.error_message = "disk size must be at least 80 MiB"
+
+	cpath: [1024]u8
+	for i in 0 ..< len(cfg.out_path) do cpath[i] = cfg.out_path[i]
+	cpath[len(cfg.out_path)] = 0
+
+	target_st: linux.File_Status
+	target_stat_res := linux.file_status(&cpath[0], &target_st)
+	if target_stat_res == 0 && (target_st.mode & linux.S_IFMT) == linux.S_IFDIR {
+		res.error_message = "`--out` path is a directory"
 		return res, false
+	}
+	is_block_device := target_stat_res == 0 && (target_st.mode & linux.S_IFMT) == linux.S_IFBLK
+
+	// Fail-closed safety guards for real block devices before opening or touching the disk.
+	if is_block_device {
+		if !cfg.yes_wipe_device {
+			res.error_message = "refusing to wipe block device without `--yes-wipe-device`"
+			return res, false
+		}
+		mounts_text, mounts_ok := read_text_file(arena, "/proc/mounts")
+		if !mounts_ok {
+			res.error_message = "cannot read /proc/mounts to verify block device is unmounted"
+			return res, false
+		}
+		if is_device_mounted_in_proc_mounts(mounts_text, cfg.out_path) {
+			res.error_message = "target block device or one of its partitions is currently mounted"
+			return res, false
+		}
+	}
+
+	size_mib := cfg.size_mib
+	if !is_block_device {
+		if size_mib <= 0 do size_mib = INSTALL_DEFAULT_SIZE_MIB
+		if size_mib < INSTALL_MIN_DISK_MIB {
+			res.error_message = "disk size must be at least 80 MiB"
+			return res, false
+		}
 	}
 
 	efi_bytes, efi_ok := read_file_bytes(arena, cfg.efi_path)
@@ -430,21 +549,80 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		return res, false
 	}
 
-	linux_bytes: []u8
+	// Open optional Linux rootfs for streaming copy (constant 4 MiB RAM).
 	has_linux := len(cfg.linux_rootfs_path) > 0
+	linux_fd: i32 = -1
+	defer if linux_fd >= 0 {
+		_ = linux.file_close(linux_fd)
+	}
+	linux_size := u64(0)
 	if has_linux {
-		lb, lok := read_file_bytes(arena, cfg.linux_rootfs_path)
-		if !lok || len(lb) == 0 {
-			res.error_message = "cannot read Linux rootfs image (`--linux-rootfs`)"
+		if len(cfg.linux_rootfs_path) >= 1024 {
+			res.error_message = "`--linux-rootfs` path is too long"
 			return res, false
 		}
-		linux_bytes = lb
+		clinux: [1024]u8
+		for i in 0 ..< len(cfg.linux_rootfs_path) do clinux[i] = cfg.linux_rootfs_path[i]
+		clinux[len(cfg.linux_rootfs_path)] = 0
+		lfd_raw := linux.file_open(&clinux[0], linux.O_RDONLY | linux.O_CLOEXEC, 0)
+		if lfd_raw < 0 {
+			res.error_message = "cannot open Linux rootfs image (`--linux-rootfs`)"
+			return res, false
+		}
+		linux_fd = i32(lfd_raw)
+		linux_st: linux.File_Status
+		if linux.file_status_fd(linux_fd, &linux_st) != 0 || linux_st.size <= 0 {
+			res.error_message = "cannot stat non-empty Linux rootfs image (`--linux-rootfs`)"
+			return res, false
+		}
+		linux_size = u64(linux_st.size)
 	}
 
-	// Size ESP: 256 MiB for standard disks (>= 320 MiB), 64 MiB for compact test disks.
-	esp_mib := INSTALL_DEFAULT_ESP_MIB if size_mib >= 320 else INSTALL_MIN_ESP_MIB
+	fd: i32 = -1
+	defer if fd >= 0 {
+		_ = linux.file_close(fd)
+	}
+
+	total_sectors: u64
+	disk_bytes: u64
+	esp_mib: int
+
+	if is_block_device {
+		// Open block device without O_CREAT or O_TRUNC and query exact byte size via BLKGETSIZE64.
+		fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CLOEXEC, 0)
+		if fd_raw < 0 {
+			res.error_message = "cannot open block device for writing"
+			return res, false
+		}
+		fd = i32(fd_raw)
+
+		fd_st: linux.File_Status
+		if linux.file_status_fd(fd, &fd_st) != 0 || (fd_st.mode & linux.S_IFMT) != linux.S_IFBLK {
+			res.error_message = "target path is no longer a block device"
+			return res, false
+		}
+
+		blk_bytes: u64 = 0
+		if linux.descriptor_ioctl(fd, BLKGETSIZE64, u64(uintptr(&blk_bytes))) != 0 || blk_bytes == 0 {
+			res.error_message = "cannot query block device size via BLKGETSIZE64"
+			return res, false
+		}
+		min_block_bytes := u64(INSTALL_MIN_BLOCK_DISK_MIB) * 1024 * 1024
+		if blk_bytes < min_block_bytes {
+			res.error_message = "block device is smaller than 320 MiB minimum"
+			return res, false
+		}
+		total_sectors = blk_bytes / gpt_disk.GPT_SECTOR_SIZE
+		disk_bytes = total_sectors * gpt_disk.GPT_SECTOR_SIZE
+		esp_mib = INSTALL_DEFAULT_ESP_MIB
+	} else {
+		// Size ESP: 256 MiB for standard disks (>= 320 MiB), 64 MiB for compact test disks.
+		esp_mib = INSTALL_DEFAULT_ESP_MIB if size_mib >= INSTALL_MIN_BLOCK_DISK_MIB else INSTALL_MIN_ESP_MIB
+		total_sectors = u64(size_mib) * INSTALL_SECTORS_PER_MIB
+		disk_bytes = total_sectors * gpt_disk.GPT_SECTOR_SIZE
+	}
+
 	esp_sectors := u64(esp_mib) * INSTALL_SECTORS_PER_MIB
-	total_sectors := u64(size_mib) * INSTALL_SECTORS_PER_MIB
 
 	seed_hash := blake3.hash(boot_bytes)
 	disk_guid := derive_install_guid("modus-disk-guid", seed_hash)
@@ -467,7 +645,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 	}
 	spec_count := 2
 	if has_linux {
-		linux_sectors := (u64(len(linux_bytes)) + gpt_disk.GPT_SECTOR_SIZE - 1) / gpt_disk.GPT_SECTOR_SIZE
+		linux_sectors := (linux_size + gpt_disk.GPT_SECTOR_SIZE - 1) / gpt_disk.GPT_SECTOR_SIZE
 		if linux_sectors < gpt_disk.GPT_ALIGN_SECTORS {
 			linux_sectors = gpt_disk.GPT_ALIGN_SECTORS
 		}
@@ -486,23 +664,19 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		return res, false
 	}
 
-	// Open/create target file and size it cleanly.
-	cpath: [1024]u8
-	for i in 0 ..< len(cfg.out_path) do cpath[i] = cfg.out_path[i]
-	cpath[len(cfg.out_path)] = 0
+	// Open/create regular output image file and size it cleanly.
+	if !is_block_device {
+		fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
+		if fd_raw < 0 {
+			res.error_message = "cannot open output disk path for writing"
+			return res, false
+		}
+		fd = i32(fd_raw)
 
-	fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
-	if fd_raw < 0 {
-		res.error_message = "cannot open output disk path for writing"
-		return res, false
-	}
-	fd := i32(fd_raw)
-	defer _ = linux.file_close(fd)
-
-	disk_bytes := total_sectors * gpt_disk.GPT_SECTOR_SIZE
-	if linux.file_truncate(fd, i64(disk_bytes)) != 0 {
-		res.error_message = "cannot size output disk image"
-		return res, false
+		if linux.file_truncate(fd, i64(disk_bytes)) != 0 {
+			res.error_message = "cannot size output disk image"
+			return res, false
+		}
 	}
 
 	// 1. Encode and write Protective MBR + Primary GPT (head) + Backup GPT (tail).
@@ -537,18 +711,18 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		return res, false
 	}
 
-	// 4. Copy optional Linux rootfs directly into Partition 3.
+	// 4. Stream optional Linux rootfs in 4 MiB chunks directly into Partition 3.
 	if has_linux {
 		linux_off := i64(layout.partitions[2].first_lba) * gpt_disk.GPT_SECTOR_SIZE
-		if !pwrite_all(fd, linux_bytes, linux_off) {
-			res.error_message = "failed to write Linux rootfs to Partition 3"
+		if !stream_copy_fd_to_fd(linux_fd, fd, linux_off, linux_size) {
+			res.error_message = "failed to stream Linux rootfs to Partition 3"
 			return res, false
 		}
 	}
 
 	_ = intrinsics.syscall(SYS_FSYNC, uintptr(fd))
 
-	// 5. Fail-closed read-back verification of GPT tables from disk.
+	// 5. Fail-closed read-back verification of Primary+Backup GPT CRC32 and FAT32 ESP signature.
 	verify_head: [gpt_disk.GPT_HEAD_BYTES]u8
 	verify_tail: [gpt_disk.GPT_TAIL_BYTES]u8
 	if !pread_all(fd, verify_head[:], 0) || !pread_all(fd, verify_tail[:], tail_offset) {
@@ -561,17 +735,29 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		return res, false
 	}
 
+	verify_esp_boot: [VOLUME_SECTOR]u8
+	esp_boot_off := i64(verified.partitions[0].first_lba) * gpt_disk.GPT_SECTOR_SIZE
+	if !pread_all(fd, verify_esp_boot[:], esp_boot_off) {
+		res.error_message = "failed to read back FAT32 ESP boot sector for verification"
+		return res, false
+	}
+	if verify_esp_boot[510] != 0x55 || verify_esp_boot[511] != 0xAA {
+		res.error_message = "read-back FAT32 ESP boot-sector signature verification failed"
+		return res, false
+	}
+
 	res.layout = verified
 	res.disk_bytes = disk_bytes
 	res.efi_bytes = len(efi_bytes)
 	res.boot_image_size = len(boot_bytes)
-	res.linux_bytes = len(linux_bytes)
+	res.linux_bytes = int(linux_size)
 	return res, true
 }
 
 @(private = "file")
 resolve_default_efi :: proc() -> string {
-	candidates := [3]string{
+	candidates := [4]string{
+		WORK_MACHINE_DIR + "/desktop/BOOTX64.EFI",
 		"build/BOOTX64.EFI",
 		WORK_BOOT_DIR + "/BOOTX64.EFI",
 		"build/boot/main/BOOTX64.EFI",
@@ -584,9 +770,11 @@ resolve_default_efi :: proc() -> string {
 
 @(private = "file")
 resolve_default_boot_image :: proc() -> string {
-	candidates := [3]string{
-		"build/boot.image",
+	candidates := [5]string{
+		WORK_MACHINE_DIR + "/desktop/boot_desktop.image",
+		WORK_MACHINE_DIR + "/desktop/boot.image",
 		"build/boot_desktop.image",
+		"build/boot.image",
 		WORK_BOOT_RUN_DIR + "/boot_signed.image",
 	}
 	for c in candidates {
@@ -629,6 +817,7 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		efi_path          = efi_path,
 		boot_image_path   = boot_path,
 		linux_rootfs_path = opts.linux_rootfs_path,
+		yes_wipe_device   = opts.yes_wipe_device,
 	}
 
 	res, ok := install_disk_image(arena, cfg)
@@ -638,11 +827,12 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
+	written_mib := res.disk_bytes / (1024 * 1024)
 	out_fmt(
 		arena,
 		"modustool: [INSTALL] wrote GPT disk `{}` ({} MiB, {} partitions, verified in {})\n",
 		cfg.out_path,
-		size_mib,
+		written_mib,
 		res.layout.partition_count,
 		format_duration_ms(arena, elapsed),
 	)

@@ -1,0 +1,30 @@
+#module installer
+
+// Structured log facts for the Modus Disk Installer wizard.
+// Text fields stay last because the log fact wire line stops at the final
+// non-zero byte.
+
+// The installer window presented its first frame.
+@(log_fact = "installer: window ready, {disks} candidate disks")
+Window_Ready :: struct {
+	disks: u64,
+}
+
+// The wizard moved to a new step (1..4).
+@(log_fact = "installer: step {step}")
+Step_Changed :: struct {
+	step: u64,
+}
+
+// The install and GPT verification pipeline completed cleanly.
+@(log_fact = "installer: verified {partitions} partitions on {total_mib} MiB disk")
+Install_Verified :: struct {
+	partitions: u64,
+	total_mib:  u64,
+}
+
+// The install and GPT verification pipeline failed with a GPT problem code.
+@(log_fact = "installer: failed, problem {problem}")
+Install_Failed :: struct {
+	problem: u64,
+}

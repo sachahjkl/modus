@@ -10,6 +10,7 @@
 #import "modus:contract/block"
 #import "modus:contract/byte_order"
 #import "modus:contract/call_outcome"
+#import "modus:contract/gpt_disk"
 #import "modus:contract/nvme"
 #import "modus:system"
 
@@ -47,6 +48,7 @@ Sim_Nvme_Controller :: struct {
 	last_io_sqe:        nvme.Submission_Entry,
 	io_doorbell_writes: u32,
 	io_cq_db_writes:    u32,
+	disk_image:         []u8,
 }
 
 @(private = "file")
@@ -202,6 +204,19 @@ sim_write_32 :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 			sim.io_sq_head = (sim.io_sq_head + 1) & (qsize - 1)
 			sc := sim.fail_next_io ? u8(0x81) : u8(0)
 			sim.fail_next_io = false
+			if sc == 0 && len(sim.disk_image) > 0 && sqe.opcode == u8(nvme.Io_Opcode.Read) {
+				slba := u64(sqe.cdw10) | (u64(sqe.cdw11) << 32)
+				nsectors := u64((sqe.cdw12 & 0xFFFF) + 1)
+				sector_bytes := u64(1) << uint(sim.lbads)
+				src_off := slba * sector_bytes
+				byte_len := nsectors * sector_bytes
+				if src_off + byte_len <= u64(len(sim.disk_image)) {
+					dst := ([^]u8)(sim_phys_to_virt(sim, sqe.prp1))
+					for i in u64(0) ..< byte_len {
+						dst[i] = sim.disk_image[src_off + i]
+					}
+				}
+			}
 			sim_post_io_cqe(sim, sqe.command_id, sc)
 		}
 	}
@@ -511,10 +526,96 @@ maxio_map1202_quirks_clamp_queue_depth_transfer_size_and_keep_hmb_disabled :: pr
 	return 0
 }
 
+@(private = "file")
+test_gpt_disk_buf: [8192 * gpt_disk.GPT_SECTOR_SIZE]u8
+
+@(private = "file")
+gpt_partition_window_slices_nvme_capacity_and_translates_lba :: proc() -> int {
+	// 1. Build a valid 4 MiB GPT disk with ESP (2048) + Modus Store (remaining).
+	for i in 0 ..< len(test_gpt_disk_buf) {
+		test_gpt_disk_buf[i] = 0
+	}
+	disk_guid := gpt_disk.gpt_guid_make(0x11223344, 0x5566, 0x7788, [8]u8{1, 2, 3, 4, 5, 6, 7, 8})
+	specs := [2]gpt_disk.Gpt_Partition_Spec{
+		{
+			type_guid   = gpt_disk.GUID_EFI_SYSTEM,
+			unique_guid = gpt_disk.gpt_guid_make(0xAAAA0001, 0x1111, 0x2222, [8]u8{1, 2, 3, 4, 5, 6, 7, 1}),
+			sectors     = 2048,
+			name        = "MODUS_ESP",
+		},
+		{
+			type_guid   = gpt_disk.GUID_MODUS_STORE,
+			unique_guid = gpt_disk.gpt_guid_make(0xAAAA0002, 0x1111, 0x2222, [8]u8{1, 2, 3, 4, 5, 6, 7, 2}),
+			sectors     = 0,
+			name        = "MODUS_STORE",
+		},
+	}
+	layout, plan_err := gpt_disk.gpt_plan_layout(8192, disk_guid, specs[:])
+	if plan_err != .None do return 90
+	if gpt_disk.gpt_write_tables(test_gpt_disk_buf[:], layout) != .None do return 91
+
+	test_nvme_queue_mem = {}
+	test_nvme_rt = {}
+	rt := &test_nvme_rt
+	sim := Sim_Nvme_Controller{
+		cap             = u64(255) | (u64(0) << 32) | (u64(1) << 37),
+		queue_base_virt = uintptr(raw_data(test_nvme_queue_mem[:])),
+		queue_base_phys = 0x7000_0000,
+		admin_cq_phase  = true,
+		io_cq_phase     = true,
+		ns_sectors      = 8192,
+		lbads           = 9,
+		mdts            = 0,
+		disk_image      = test_gpt_disk_buf[:],
+	}
+	ops := make_sim_ops(&sim)
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .None do return 92
+	if rt.disk_blocks != 1024 do return 93
+
+	if !nvme_runtime_probe_gpt(rt, gpt_head_buf[:], gpt_tail_buf[:]) do return 94
+	expected_sectors := u64((8192 - 34) - 4096 + 1)
+	expected_blocks := expected_sectors / 8
+	if !rt.partition_window.active || rt.partition_window.first_lba != 4096 || rt.partition_window.sector_count != expected_sectors do return 95
+	if rt.disk_blocks != expected_blocks do return 96
+
+	// Block 0 must translate to absolute LBA 4096.
+	o, p, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 1, values = {0 = 0, 1 = 1, 2 = 0}}, .Write, true, 0x8000_0000, 4 * block.BLOCK_SIZE, 100)
+	if o != .Succeeded || p != .Sent do return 97
+	slba := u64(sim.last_io_sqe.cdw10) | (u64(sim.last_io_sqe.cdw11) << 32)
+	if slba != 4096 do return 98
+
+	// Out-of-bounds block must be refused before reaching the device.
+	o_oob, p_oob, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 2, values = {0 = expected_blocks, 1 = 1, 2 = 0}}, .Write, true, 0x8000_0000, 4 * block.BLOCK_SIZE, 100)
+	if o_oob != .Argument_Refused || p_oob != .Done do return 99
+
+	// 2. Raw (non-GPT) disk keeps partition_window inactive and full capacity.
+	for i in 0 ..< len(test_gpt_disk_buf) {
+		test_gpt_disk_buf[i] = 0
+	}
+	test_nvme_queue_mem = {}
+	test_nvme_rt = {}
+	sim = Sim_Nvme_Controller{
+		cap             = u64(255) | (u64(0) << 32) | (u64(1) << 37),
+		queue_base_virt = uintptr(raw_data(test_nvme_queue_mem[:])),
+		queue_base_phys = 0x7000_0000,
+		admin_cq_phase  = true,
+		io_cq_phase     = true,
+		ns_sectors      = 8192,
+		lbads           = 9,
+		mdts            = 0,
+		disk_image      = test_gpt_disk_buf[:],
+	}
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .None do return 100
+	if nvme_runtime_probe_gpt(rt, gpt_head_buf[:], gpt_tail_buf[:]) do return 101
+	if rt.partition_window.active || rt.disk_blocks != 1024 do return 102
+	return 0
+}
+
 run_nvme_runtime_tests :: proc() -> int {
 	if rc := pci_nvme_class_detection_refuses_other_devices(); rc != 0 do return rc
 	if rc := nvme_runtime_refuses_bad_hardware_and_serves_live_io_roundtrip(); rc != 0 do return rc
 	if rc := nvme_fault_injection_and_deterministic_reset_replay(); rc != 0 do return rc
 	if rc := maxio_map1202_quirks_clamp_queue_depth_transfer_size_and_keep_hmb_disabled(); rc != 0 do return rc
+	if rc := gpt_partition_window_slices_nvme_capacity_and_translates_lba(); rc != 0 do return rc
 	return 0
 }
