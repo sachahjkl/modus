@@ -63,6 +63,7 @@ SYSTEM_MODULES := [?]string {
 	"iommu_device",
 	"lexicons",
 	"linux",
+	"linuxulator",
 	"log",
 	"manual",
 	"module_files",

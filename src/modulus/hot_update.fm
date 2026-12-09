@@ -7,6 +7,7 @@ build_target :: #import "base:target"
 kh :: #import "modus:contract/kernel_handoff"
 op :: #import "modus:contract/operation"
 #import "modus:contract/ring"
+#import "modulus:budget_tree"
 
 // Live state-preserving microkernel hot-update (src/md/features/kernel_hot_update.md).
 //
@@ -504,11 +505,7 @@ hot_update_restore :: proc "contextless" (handoff_phys: u64, handoff_bytes: u64)
 		budgets[b.budget_id].live = true
 		budgets[b.budget_id].parent = b.parent_id
 		budgets[b.budget_id].amounts.processor = b.cpu_quota
-		budget_page_nodes[b.budget_id].live = true
-		budget_page_nodes[b.budget_id].parent = b.parent_id
-		budget_page_nodes[b.budget_id].limit = b.memory_pages_limit
-		budget_page_nodes[b.budget_id].reserved = b.memory_pages_reserved
-		budget_page_nodes[b.budget_id].sub_used = b.memory_pages_used
+		budget_tree.restore_node(budget_page_nodes[:], b.budget_id, b.parent_id, b.memory_pages_reserved, b.memory_pages_limit, b.memory_pages_used)
 	}
 
 	// Restore memory object descriptors without touching user physical pages.

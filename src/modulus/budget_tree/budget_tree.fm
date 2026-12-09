@@ -673,3 +673,17 @@ check_invariants :: proc "contextless" (nodes: []Node, root_index: u32, total_pa
 	}
 	return true
 }
+
+// restore_node restores one budget accounting node from a validated kernel
+// hot-update handoff snapshot so all mutations to `budget_page_nodes` remain
+// encapsulated inside `budget_tree`.
+restore_node :: proc "contextless" (nodes: []Node, id, parent: u32, reserved, limit, sub_used: u64) {
+	if int(id) <= 0 || int(id) >= len(nodes) {
+		return
+	}
+	nodes[id].live = true
+	nodes[id].parent = parent
+	nodes[id].reserved = reserved
+	nodes[id].limit = limit
+	nodes[id].sub_used = sub_used
+}

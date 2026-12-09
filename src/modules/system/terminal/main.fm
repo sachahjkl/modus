@@ -117,7 +117,7 @@ WORKING_MEMORY_PAGES :: 4832
 // Two threads run the interface loop and the terminal ring reader; the tool
 // counts the module, its stacks, its window, WORKING_MEMORY_PAGES and
 // MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WINDOW_FLOOR_WIDTH, window_height = WINDOW_FLOOR_HEIGHT, working_memory_pages = WORKING_MEMORY_PAGES}
+MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WINDOW_FLOOR_WIDTH, window_height = WINDOW_FLOOR_HEIGHT, working_memory_pages = 4832}
 
 COLUMNS_LIMIT :: terminal.COLUMNS_LIMIT
 ROWS_LIMIT :: terminal.ROWS_LIMIT

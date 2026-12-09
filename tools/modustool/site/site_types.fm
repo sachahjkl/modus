@@ -938,7 +938,7 @@ site_type_target_dependence_decl :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Pa
 // declarations of the sources are the same set, so a new type of the
 // contract stops `modustool site` until it has its row.
 site_contract_type_rows :: proc() -> []Site_Type_Row {
-	rows := [168]Site_Type_Row {
+	rows := [172]Site_Type_Row {
 		// src/library/modus/contract/operation
 		{"operation", "Form", size_of(op.Form), align_of(op.Form)},
 		{"operation", "Parameter_Form", size_of(op.Parameter_Form), align_of(op.Parameter_Form)},
@@ -1110,6 +1110,11 @@ site_contract_type_rows :: proc() -> []Site_Type_Row {
 		{"module", "Error", size_of(module.Error), align_of(module.Error)},
 		{"module", "Bound_Import", size_of(module.Bound_Import), align_of(module.Bound_Import)},
 		{"module", "Replacement", size_of(module.Replacement), align_of(module.Replacement)},
+		// src/library/modus/contract/operation/boot_log.fm
+		{"operation", "Boot_Log_Section", size_of(op.Boot_Log_Section), align_of(op.Boot_Log_Section)},
+		{"operation", "Boot_Log_Status", size_of(op.Boot_Log_Status), align_of(op.Boot_Log_Status)},
+		{"operation", "Boot_Log_Entry", size_of(op.Boot_Log_Entry), align_of(op.Boot_Log_Entry)},
+		{"operation", "Boot_Log_Report", size_of(op.Boot_Log_Report), align_of(op.Boot_Log_Report)},
 		// src/library/modus/contract/start_grant
 		{"start_grant", "Grant", size_of(start_grant.Grant), align_of(start_grant.Grant)},
 	}

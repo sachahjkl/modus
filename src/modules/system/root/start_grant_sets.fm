@@ -132,6 +132,10 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// - **guest_disk**: optional Scratch_Disk block ring for booting and
 	//   mounting a persistent Linux workstation rootfs.
 	{name = "linux", scope = .Session, grants = {.Terminal, .Store}, terms = {store_blocks = 8192, display_window = true, guest_disk = true}},
+	// Runs unmodified static/dynamic x86-64 Linux ELF64 binaries inside a Modus
+	// process without a virtual machine, translating Linux syscalls onto its
+	// terminal and private mutable storage workspace (src/md/features/linuxulator.md).
+	{name = "linuxulator", scope = .Session, grants = {.Terminal, .Store}, terms = {store_blocks = 8192}},
 	// A developer tool: it reads the reports of the machine and the names
 	// of the modules, and serves the same facts (docs/TOOLS.md).
 	{name = "inspect", scope = .Session, grants = {.Inspect, .Image, .Serve, .Debug_Image}},

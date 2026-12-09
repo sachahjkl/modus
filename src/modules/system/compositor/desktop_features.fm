@@ -70,7 +70,7 @@ workspace_move_labels := [bar.Workspace]string {
 	.Four  = "Move to workspace 4",
 }
 
-// The workspace that the screen shows (src/md/features/workspaces.md,
+// The workspace that the screen shows (src/md/features/workspaces.md and
 // src/md/features/tiling_window_manager.md): 0..8 for workspaces 1..9.
 desktop_workspace_shown: bar.Workspace
 desktop_workspace_index: int

@@ -345,7 +345,7 @@ Client :: struct {
 	given_name_length: int,
 	minimized:       bool,
 	// The workspace of the window: the screen shows it only while its
-	// workspace is shown (src/md/features/workspaces.md,
+	// workspace is shown (src/md/features/workspaces.md and
 	// src/md/features/tiling_window_manager.md).
 	workspace:        bar.Workspace,
 	workspace_index:  int,
@@ -1653,7 +1653,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	send(client, .Surface_Answer, {0 = u64(display.Surface_Answer_Kind.Create_Taken), 1 = 1, 2 = u64(given)})
 	client.created = true
 	// A window opens on the workspace that the screen shows
-	// (src/md/features/workspaces.md, src/md/features/tiling_window_manager.md).
+	// (src/md/features/workspaces.md and src/md/features/tiling_window_manager.md).
 	client.workspace = desktop_workspace_shown
 	client.workspace_index = desktop_workspace_index
 	client.tiling_hidden = false
