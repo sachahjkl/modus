@@ -7,6 +7,7 @@
 // page unmapping, protection updates, and process cloning/reset.
 #module linuxulator
 
+#import "base:intrinsics"
 #import "modus:contract/byte_order"
 #import "modus:contract/linux_elf"
 sm :: #import "modus:contract/software_machine"
@@ -52,6 +53,9 @@ address_space_tlb_flush_all :: proc "contextless" (space: ^Linuxulator_Address_S
 		space.tlb_generation = 1
 	}
 	sm.tlb_flush_all(&space.cpu.tlb)
+	if space.cpu.blocks != nil {
+		sm.block_cache_bump_epoch(space.cpu.blocks)
+	}
 }
 
 address_space_tlb_flush_page :: proc "contextless" (space: ^Linuxulator_Address_Space, vaddr: u64) {
@@ -61,6 +65,17 @@ address_space_tlb_flush_page :: proc "contextless" (space: ^Linuxulator_Address_
 		slot.valid = false
 	}
 	sm.tlb_flush_page(&space.cpu.tlb, vaddr)
+	if space.cpu.blocks != nil {
+		sm.block_cache_bump_epoch(space.cpu.blocks)
+	}
+}
+
+address_space_attach_block_cache :: proc "contextless" (space: ^Linuxulator_Address_Space, cache: ^sm.Block_Cache) {
+	space.cpu.blocks = cache
+	if cache != nil {
+		cache.trust_write_tracking = true
+		sm.block_cache_bump_epoch(cache)
+	}
 }
 
 address_space_alloc_frame :: proc "contextless" (space: ^Linuxulator_Address_Space) -> (frame: u64, ok: bool) {
@@ -69,9 +84,7 @@ address_space_alloc_frame :: proc "contextless" (space: ^Linuxulator_Address_Spa
 	}
 	frame = space.next_frame
 	space.next_frame += sm.PAGE_SIZE
-	for &b in space.ram[int(frame):int(frame + sm.PAGE_SIZE)] {
-		b = 0
-	}
+	intrinsics.mem_zero(&space.ram[int(frame)], int(sm.PAGE_SIZE))
 	return frame, true
 }
 
@@ -95,7 +108,12 @@ address_space_init :: proc "contextless" (space: ^Linuxulator_Address_Space, ram
 // backing RAM slice, used by `execve` to load a fresh ELF64 image in place.
 address_space_reset :: proc "contextless" (space: ^Linuxulator_Address_Space) -> bool {
 	ram := space.ram
-	return address_space_init(space, ram)
+	blocks := space.cpu.blocks
+	if !address_space_init(space, ram) {
+		return false
+	}
+	address_space_attach_block_cache(space, blocks)
+	return true
 }
 
 // address_space_clone deep-copies the live physical frames, page tables, and
@@ -106,12 +124,13 @@ address_space_clone :: proc "contextless" (dst: ^Linuxulator_Address_Space, src:
 		return false
 	}
 	n := int(src.next_frame)
-	for i in 0 ..< n {
-		dst.ram[i] = src.ram[i]
+	if n > 0 {
+		intrinsics.mem_copy_non_overlapping(&dst.ram[0], &src.ram[0], n)
 	}
 	dst.next_frame = src.next_frame
 	dst.cr3 = src.cr3
 	dst.cpu = src.cpu
+	dst.cpu.blocks = nil
 	dst.mapped_pages = src.mapped_pages
 	dst.peak_pages = src.peak_pages
 	dst.tlb_hits = 0
@@ -192,6 +211,9 @@ address_space_map_4k :: proc "contextless" (
 		valid      = true,
 	}
 	sm.tlb_flush_page(&space.cpu.tlb, vaddr)
+	if space.cpu.blocks != nil {
+		sm.block_cache_note_frame_write(space.cpu.blocks, frame & sm.PAGE_ADDRESS_MASK)
+	}
 	return true
 }
 
@@ -341,10 +363,7 @@ address_space_read_bytes :: proc "contextless" (
 		}
 		src_off := int(frame + page_off)
 		dst_off := int(done)
-		n := int(chunk)
-		for i in 0 ..< n {
-			dst[dst_off + i] = space.ram[src_off + i]
-		}
+		intrinsics.mem_copy(&dst[dst_off], &space.ram[src_off], int(chunk))
 		done += chunk
 	}
 	return true
@@ -366,6 +385,19 @@ address_space_write_bytes :: proc "contextless" (
 	if vaddr > max(u64) - total {
 		return false
 	}
+	// Fast path: single-page write needs only one TLB lookup.
+	page_off := vaddr & sm.PAGE_OFFSET_MASK
+	if page_off + total <= sm.PAGE_SIZE {
+		frame, ok := address_space_lookup_page(space, vaddr >> 12, need_write, need_user)
+		if !ok {
+			return false
+		}
+		intrinsics.mem_copy(&space.ram[int(frame + page_off)], raw_data(src), int(total))
+		if space.cpu.blocks != nil {
+			sm.block_cache_note_frame_write(space.cpu.blocks, frame)
+		}
+		return true
+	}
 	// Pre-check permissions on all touched pages for atomicity on page-straddling writes.
 	check_done := u64(0)
 	for check_done < total {
@@ -374,8 +406,8 @@ address_space_write_bytes :: proc "contextless" (
 		if !ok {
 			return false
 		}
-		page_off := cur & sm.PAGE_OFFSET_MASK
-		chunk := sm.PAGE_SIZE - page_off
+		cur_off := cur & sm.PAGE_OFFSET_MASK
+		chunk := sm.PAGE_SIZE - cur_off
 		if chunk > total - check_done {
 			chunk = total - check_done
 		}
@@ -389,16 +421,16 @@ address_space_write_bytes :: proc "contextless" (
 		if !ok {
 			return false
 		}
-		page_off := cur & sm.PAGE_OFFSET_MASK
-		chunk := sm.PAGE_SIZE - page_off
+		cur_off := cur & sm.PAGE_OFFSET_MASK
+		chunk := sm.PAGE_SIZE - cur_off
 		if chunk > total - done {
 			chunk = total - done
 		}
-		dst_off := int(frame + page_off)
+		dst_off := int(frame + cur_off)
 		src_off := int(done)
-		n := int(chunk)
-		for i in 0 ..< n {
-			space.ram[dst_off + i] = src[src_off + i]
+		intrinsics.mem_copy(&space.ram[dst_off], &src[src_off], int(chunk))
+		if space.cpu.blocks != nil {
+			sm.block_cache_note_frame_write(space.cpu.blocks, frame)
 		}
 		done += chunk
 	}

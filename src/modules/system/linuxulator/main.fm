@@ -80,6 +80,10 @@ exec_elf_buf: [LIVE_ELF_MAX_BYTES]u8
 fork_child_space: Linuxulator_Address_Space
 @(private = "file")
 fork_child_rt: Linuxulator_Runtime
+// Decoded basic-block cache for the active Linuxulator software processor.
+// Stored as a module static so stack-allocated address spaces stay small.
+@(private = "file")
+exec_block_cache: sm.Block_Cache
 
 @(private = "file")
 read_workspace_whole_file :: proc "contextless" (
@@ -332,7 +336,15 @@ run_cpu_loop :: proc "contextless" (
 							fork_child_rt.fs_base = pf.tls
 							fork_child_space.cpu.fs_base = pf.tls
 						}
+						// Share the decoded block cache across the cooperative child run,
+						// bumping the verification epoch at entry and exit.
+						if space.cpu.blocks != nil {
+							address_space_attach_block_cache(&fork_child_space, space.cpu.blocks)
+						}
 						child_sys, child_steps, _ := run_cpu_loop(&fork_child_space, &fork_child_rt, steps_left, false)
+						if space.cpu.blocks != nil {
+							sm.block_cache_bump_epoch(space.cpu.blocks)
+						}
 						syscalls += child_sys
 						steps_ran += child_steps
 						close_all_fds_on_exit(&fork_child_rt)
@@ -396,6 +408,11 @@ linuxulator_execute_elf :: proc "contextless" (
 	envp: []string,
 	max_total_steps: u64,
 ) -> Linuxulator_Run_Result {
+	if space.cpu.blocks == nil {
+		address_space_attach_block_cache(space, &exec_block_cache)
+	} else {
+		sm.block_cache_bump_epoch(space.cpu.blocks)
+	}
 	initial_pc, initial_rsp, load_err := load_elf_image_into_space(space, rt, elf_bytes, argv, envp)
 	if load_err != .None {
 		return Linuxulator_Run_Result{elf_error = load_err}

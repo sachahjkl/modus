@@ -30,6 +30,11 @@ Gpu_Backing_Entry :: struct {
 	length: u32,
 }
 
+Gpu_Backing_Cursor :: struct {
+	entry_index:  int,
+	entry_offset: u64,
+}
+
 Gpu_Resource_2D :: struct {
 	resource_id:   u32, // Non-zero iff this slot is allocated.
 	format:        vgpu.Pixel_Format,
@@ -242,29 +247,43 @@ gpu_reply :: proc "contextless" (
 	return vgpu.CTRL_HEADER_SIZE
 }
 
-gpu_read_backing_entries :: proc "contextless" (
+gpu_read_backing_cursor :: proc "contextless" (
 	entries: []Gpu_Backing_Entry,
 	backing_bytes: u64,
 	memory: guest_os.Guest_Memory,
 	byte_offset: u64,
 	dst: []u8,
+	cursor: ^Gpu_Backing_Cursor,
 ) -> bool {
 	if byte_offset > backing_bytes || u64(len(dst)) > backing_bytes - byte_offset {
 		return false
 	}
-	remaining := u64(len(dst))
-	written := u64(0)
-	cursor := u64(0)
-	for entry in entries {
-		if remaining == 0 {
+	if len(dst) == 0 {
+		return true
+	}
+	local_cursor: Gpu_Backing_Cursor
+	c := cursor != nil ? cursor : &local_cursor
+	if byte_offset < c.entry_offset || c.entry_index < 0 || c.entry_index > len(entries) {
+		c^ = {}
+	}
+	for c.entry_index < len(entries) {
+		elen := u64(entries[c.entry_index].length)
+		if c.entry_offset + elen > byte_offset {
 			break
 		}
+		c.entry_offset += elen
+		c.entry_index += 1
+	}
+	remaining := u64(len(dst))
+	written := u64(0)
+	for remaining > 0 && c.entry_index < len(entries) {
+		entry := entries[c.entry_index]
 		elen := u64(entry.length)
-		if cursor + elen <= byte_offset {
-			cursor += elen
+		if elen == 0 {
+			c.entry_index += 1
 			continue
 		}
-		start_in_entry := byte_offset + written > cursor ? byte_offset + written - cursor : 0
+		start_in_entry := (byte_offset + written) - c.entry_offset
 		avail := elen - start_in_entry
 		take := min(avail, remaining)
 		src, ok := guest_os.guest_memory_range(memory, entry.addr + start_in_entry, take)
@@ -274,19 +293,23 @@ gpu_read_backing_entries :: proc "contextless" (
 		copy(dst[written:written + take], src)
 		written += take
 		remaining -= take
-		cursor += elen
+		if start_in_entry + take == elen {
+			c.entry_offset += elen
+			c.entry_index += 1
+		}
 	}
 	return remaining == 0
 }
 
-@(private = "file")
-gpu_read_backing_slice :: proc "contextless" (
-	res: ^Gpu_Resource_2D,
+gpu_read_backing_entries :: proc "contextless" (
+	entries: []Gpu_Backing_Entry,
+	backing_bytes: u64,
 	memory: guest_os.Guest_Memory,
 	byte_offset: u64,
 	dst: []u8,
 ) -> bool {
-	return gpu_read_backing_entries(res.backing[:res.backing_count], res.backing_bytes, memory, byte_offset, dst)
+	cursor: Gpu_Backing_Cursor
+	return gpu_read_backing_cursor(entries, backing_bytes, memory, byte_offset, dst, &cursor)
 }
 
 gpu_convert_pixel :: proc "contextless" (src_format: vgpu.Pixel_Format, dst_format: Gui_Pixel_Format, src: [4]u8) -> [4]u8 {
@@ -491,32 +514,42 @@ gpu_handle_control_cmd :: proc "contextless" (
 		}
 		res_stride := u64(res.width) * GUI_BYTES_PER_PIXEL
 		row_bytes := u64(rw) * GUI_BYTES_PER_PIXEL
-		if row_bytes > u64(len(dev.row_scratch)) {
+		fast_copy := (res.format == .B8G8R8A8_Unorm || res.format == .B8G8R8X8_Unorm) && dev.surface.format == .Bgra_8888
+		if !fast_copy && row_bytes > u64(len(dev.row_scratch)) {
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 		}
+		if offset > res.backing_bytes {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
+		}
+		backing := res.backing[:res.backing_count]
+		cursor: Gpu_Backing_Cursor
 		for dy in u32(0) ..< rh {
-			src_off := offset + u64(dy) * res_stride
-			if src_off > res.backing_bytes || row_bytes > res.backing_bytes - src_off {
+			row_rel := u64(dy) * res_stride
+			if row_rel > res.backing_bytes - offset || row_bytes > res.backing_bytes - offset - row_rel {
 				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
+			src_off := offset + row_rel
 			dst_y := ry + dy
-			if dst_y >= dev.surface.height {
+			if dst_y >= dev.surface.height || rx >= dev.surface.width {
 				continue
-			}
-			if !gpu_read_backing_slice(res, memory, src_off, dev.row_scratch[:row_bytes]) {
-				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
 			copy_w := min(rw, dev.surface.width - rx)
-			if rx >= dev.surface.width || copy_w == 0 {
+			if copy_w == 0 {
 				continue
 			}
+			copy_bytes := u64(copy_w) * GUI_BYTES_PER_PIXEL
 			dst_off, ok := gui_surface_pixel_offset(&dev.surface, rx, dst_y, true)
-			if !ok || dst_off + u64(copy_w) * GUI_BYTES_PER_PIXEL > u64(len(dev.surface_pixels)) {
+			if !ok || dst_off + copy_bytes > u64(len(dev.surface_pixels)) {
 				continue
 			}
-			if (res.format == .B8G8R8A8_Unorm || res.format == .B8G8R8X8_Unorm) && dev.surface.format == .Bgra_8888 {
-				copy(dev.surface_pixels[dst_off:dst_off + u64(copy_w) * GUI_BYTES_PER_PIXEL], dev.row_scratch[:u64(copy_w) * GUI_BYTES_PER_PIXEL])
+			if fast_copy {
+				if !gpu_read_backing_cursor(backing, res.backing_bytes, memory, src_off, dev.surface_pixels[dst_off:dst_off + copy_bytes], &cursor) {
+					return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
+				}
 			} else {
+				if !gpu_read_backing_cursor(backing, res.backing_bytes, memory, src_off, dev.row_scratch[:copy_bytes], &cursor) {
+					return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
+				}
 				for dx in u32(0) ..< copy_w {
 					p := u64(dx) * GUI_BYTES_PER_PIXEL
 					src_px := [4]u8{dev.row_scratch[p + 0], dev.row_scratch[p + 1], dev.row_scratch[p + 2], dev.row_scratch[p + 3]}

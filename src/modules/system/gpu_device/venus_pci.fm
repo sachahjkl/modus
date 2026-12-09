@@ -1,0 +1,502 @@
+// PCI VirtIO-GPU 3D/Venus host backend for gpu_device
+// (src/md/features/gpu_access.md).
+//
+// Negotiates FEATURE_VIRGL | FEATURE_RESOURCE_BLOB | FEATURE_CONTEXT_INIT,
+// discovers Capset_Id.Venus via Get_Capset_Info + Get_Capset, caches the host
+// Venus_Capset_Config, and implements Venus_Backend_Ops by encoding exact
+// modus:contract/virtio_gpu wire commands over a pluggable controlq transport.
+//
+// Zero-heap, freestanding, contextless, and fail-closed on every host error
+// response or fence mismatch.
+#module gpu_device_service
+
+#import "modus:contract/enum_word"
+vgpu :: #import "modus:contract/virtio_gpu"
+
+// Required VirtIO-GPU feature bits for a host Venus 3D backend.
+VENUS_PCI_REQUIRED_FEATURES :: u32(
+	(1 << vgpu.FEATURE_VIRGL) |
+	(1 << vgpu.FEATURE_RESOURCE_BLOB) |
+	(1 << vgpu.FEATURE_CONTEXT_INIT),
+)
+
+// Bound on capability sets probed during initialization.
+VENUS_PCI_MAX_CAPSETS_PROBED :: u32(16)
+
+// Scratch buffer sizes matching gpu_device's controlq DMA buffers.
+VENUS_PCI_TX_BUF_BYTES :: 16 * 1024
+VENUS_PCI_RX_BUF_BYTES :: vgpu.RESP_DISPLAY_INFO_SIZE
+#assert(vgpu.CTRL_HEADER_SIZE + vgpu.VENUS_CAPSET_CONFIG_SIZE <= VENUS_PCI_RX_BUF_BYTES)
+#assert(vgpu.RESP_CAPSET_INFO_SIZE <= VENUS_PCI_RX_BUF_BYTES)
+#assert(vgpu.RESP_MAP_INFO_SIZE <= VENUS_PCI_RX_BUF_BYTES)
+
+// Pluggable PCI VirtIO-GPU controlq transport.
+// Submits request_bytes on controlq, copies up to len(response_buf) bytes of
+// the host response into response_buf, and returns the received byte count and
+// whether the exchange completed.
+Pci_Controlq_Submit_Proc :: proc "contextless" (
+	user_data: rawptr,
+	request_bytes: []u8,
+	response_buf: []u8,
+) -> (received: int, ok: bool)
+
+// Closed set of errors returned by Venus_Pci_Backend operations.
+Venus_Pci_Error :: enum u8 {
+	None                   = 0,
+	Nil_Input              = 1,
+	No_Transport           = 2,
+	Not_Ready              = 3,
+	Missing_Features       = 4,
+	No_Capsets             = 5,
+	Venus_Capset_Not_Found = 6,
+	Encode_Failed          = 7,
+	Transport_Failed       = 8,
+	Decode_Failed          = 9,
+	Device_Error_Response  = 10,
+	Invalid_Venus_Capset   = 11,
+	Fence_Mismatch         = 12,
+}
+
+venus_pci_error_of_word :: proc "contextless" (word: u64) -> (err: Venus_Pci_Error, ok: bool) {
+	return enum_word.member_of_word(Venus_Pci_Error, word)
+}
+
+// Host PCI VirtIO-GPU 3D/Venus backend state.
+Venus_Pci_Backend :: struct {
+	ready:                bool,
+	negotiated_features:  u32,
+	num_capsets:          u32,
+	venus_capset_index:   u32,
+	venus_max_version:    u32,
+	venus_max_size:       u32,
+	capset_config:        vgpu.Venus_Capset_Config,
+
+	submit_controlq:      Pci_Controlq_Submit_Proc,
+	transport_data:       rawptr,
+
+	last_submitted_fence: u64,
+	last_completed_fence: u64,
+	fences_completed:     u64,
+
+	last_error:           Venus_Pci_Error,
+	last_device_response: vgpu.Command_Type,
+	commands_submitted:   u64,
+	commands_failed:      u64,
+
+	tx_buf:               [VENUS_PCI_TX_BUF_BYTES]u8,
+	rx_buf:               [VENUS_PCI_RX_BUF_BYTES]u8,
+}
+
+@(private = "file")
+venus_pci_fail :: proc "contextless" (b: ^Venus_Pci_Backend, err: Venus_Pci_Error) -> Venus_Pci_Error {
+	b.commands_failed += 1
+	b.last_error = err
+	return err
+}
+
+@(private = "file")
+venus_pci_check_fence :: proc "contextless" (b: ^Venus_Pci_Backend, header: vgpu.Ctrl_Header, expected_fence: u64) -> Venus_Pci_Error {
+	if expected_fence == 0 {
+		return .None
+	}
+	if !(.Fence in header.flags) || header.fence_id != expected_fence {
+		return venus_pci_fail(b, .Fence_Mismatch)
+	}
+	b.last_completed_fence = expected_fence
+	b.fences_completed += 1
+	return .None
+}
+
+@(private = "file")
+venus_pci_submit_nodata :: proc "contextless" (b: ^Venus_Pci_Backend, request_len: int, expected_fence: u64) -> Venus_Pci_Error {
+	if expected_fence != 0 {
+		b.last_submitted_fence = expected_fence
+	}
+	received, ok := b.submit_controlq(b.transport_data, b.tx_buf[:request_len], b.rx_buf[:vgpu.CTRL_HEADER_SIZE])
+	if !ok || received < 0 || received > vgpu.CTRL_HEADER_SIZE {
+		return venus_pci_fail(b, .Transport_Failed)
+	}
+	header, dec_prob := vgpu.nodata_response_decode(b.rx_buf[:received])
+	if dec_prob != .None {
+		if dec_prob == .Device_Error_Response {
+			b.last_device_response = header.command_type
+			return venus_pci_fail(b, .Device_Error_Response)
+		}
+		return venus_pci_fail(b, .Decode_Failed)
+	}
+	if fence_err := venus_pci_check_fence(b, header, expected_fence); fence_err != .None {
+		return fence_err
+	}
+	b.commands_submitted += 1
+	b.last_error = .None
+	return .None
+}
+
+// venus_pci_backend_init negotiates FEATURE_VIRGL | FEATURE_RESOURCE_BLOB |
+// FEATURE_CONTEXT_INIT, probes capability sets up to num_capsets for
+// Capset_Id.Venus via Get_Capset_Info, fetches the Venus capset payload via
+// Get_Capset, and caches the validated host Venus_Capset_Config.
+venus_pci_backend_init :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	offered_features: u32,
+	num_capsets: u32,
+	submit_controlq: Pci_Controlq_Submit_Proc,
+	transport_data: rawptr = nil,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	b^ = {}
+	if submit_controlq == nil {
+		b.last_error = .No_Transport
+		return .No_Transport
+	}
+	negotiated := offered_features & VENUS_PCI_REQUIRED_FEATURES
+	if negotiated != VENUS_PCI_REQUIRED_FEATURES {
+		b.last_error = .Missing_Features
+		return .Missing_Features
+	}
+	if num_capsets == 0 {
+		b.last_error = .No_Capsets
+		return .No_Capsets
+	}
+
+	b.negotiated_features = negotiated
+	b.num_capsets = num_capsets
+	b.submit_controlq = submit_controlq
+	b.transport_data = transport_data
+
+	limit := min(num_capsets, VENUS_PCI_MAX_CAPSETS_PROBED)
+	venus_found := false
+	for idx in u32(0) ..< limit {
+		written, enc_prob := vgpu.get_capset_info_encode(idx, b.tx_buf[:])
+		if enc_prob != .None {
+			return venus_pci_fail(b, .Encode_Failed)
+		}
+		received, ok := b.submit_controlq(b.transport_data, b.tx_buf[:written], b.rx_buf[:vgpu.RESP_CAPSET_INFO_SIZE])
+		if !ok || received < 0 || received > vgpu.RESP_CAPSET_INFO_SIZE {
+			return venus_pci_fail(b, .Transport_Failed)
+		}
+		info, dec_prob := vgpu.capset_info_response_decode(b.rx_buf[:received])
+		if dec_prob != .None {
+			if dec_prob == .Device_Error_Response {
+				b.last_device_response = info.header.command_type
+				return venus_pci_fail(b, .Device_Error_Response)
+			}
+			return venus_pci_fail(b, .Decode_Failed)
+		}
+		b.commands_submitted += 1
+		if info.capset_id == .Venus {
+			b.venus_capset_index = idx
+			b.venus_max_version = info.capset_max_version
+			b.venus_max_size = info.capset_max_size
+			venus_found = true
+			break
+		}
+	}
+	if !venus_found {
+		b.last_error = .Venus_Capset_Not_Found
+		return .Venus_Capset_Not_Found
+	}
+
+	written, enc_prob := vgpu.get_capset_encode(.Venus, b.venus_max_version, b.tx_buf[:])
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	max_data := u32(VENUS_PCI_RX_BUF_BYTES - vgpu.CTRL_HEADER_SIZE)
+	want_data := b.venus_max_size
+	if want_data == 0 || want_data > max_data {
+		want_data = max_data
+	}
+	expected_resp := vgpu.CTRL_HEADER_SIZE + int(want_data)
+	received, ok := b.submit_controlq(b.transport_data, b.tx_buf[:written], b.rx_buf[:expected_resp])
+	if !ok || received < 0 || received > expected_resp {
+		return venus_pci_fail(b, .Transport_Failed)
+	}
+	capset_resp, resp_prob := vgpu.capset_response_decode(b.rx_buf[:received])
+	if resp_prob != .None {
+		if resp_prob == .Device_Error_Response {
+			b.last_device_response = capset_resp.header.command_type
+			return venus_pci_fail(b, .Device_Error_Response)
+		}
+		return venus_pci_fail(b, .Decode_Failed)
+	}
+	cfg, cfg_prob := vgpu.venus_capset_decode(capset_resp.data)
+	if cfg_prob != .None || cfg.wire_format_version != vgpu.VENUS_WIRE_FORMAT_VERSION {
+		return venus_pci_fail(b, .Invalid_Venus_Capset)
+	}
+
+	b.commands_submitted += 1
+	b.capset_config = cfg
+	b.ready = true
+	b.last_error = .None
+	return .None
+}
+
+// venus_pci_ctx_create encodes and submits Ctx_Create on the PCI controlq.
+venus_pci_ctx_create :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	ctx_id: u32,
+	capset: vgpu.Capset_Id,
+	name: string,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.ctx_create_encode(ctx_id, capset, name, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+// venus_pci_ctx_destroy encodes and submits Ctx_Destroy on the PCI controlq.
+venus_pci_ctx_destroy :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	ctx_id: u32,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.ctx_destroy_encode(ctx_id, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+// venus_pci_ctx_attach_resource encodes and submits Ctx_Attach_Resource.
+venus_pci_ctx_attach_resource :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	ctx_id: u32,
+	res_id: u32,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.ctx_attach_resource_encode(ctx_id, res_id, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+// venus_pci_ctx_detach_resource encodes and submits Ctx_Detach_Resource.
+venus_pci_ctx_detach_resource :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	ctx_id: u32,
+	res_id: u32,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.ctx_detach_resource_encode(ctx_id, res_id, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+// venus_pci_blob_create encodes and submits Resource_Create_Blob.
+venus_pci_blob_create :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	res_id: u32,
+	ctx_id: u32,
+	blob_mem: vgpu.Blob_Memory,
+	blob_flags: vgpu.Blob_Flags,
+	blob_id: u64,
+	size: u64,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.resource_create_blob_encode(ctx_id, res_id, blob_mem, blob_flags, 0, blob_id, size, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+// venus_pci_blob_destroy encodes and submits Resource_Unref for a blob resource.
+venus_pci_blob_destroy :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	res_id: u32,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.resource_unref_encode(res_id, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+// venus_pci_map_blob encodes and submits Resource_Map_Blob and validates the
+// host Response_Ok_Map_Info reply and optional fence completion.
+venus_pci_map_blob :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	res_id: u32,
+	offset: u64,
+	fence_id: u64 = 0,
+) -> (cache: vgpu.Map_Cache, err: Venus_Pci_Error) {
+	if b == nil {
+		return .None, .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .None, .Not_Ready
+	}
+	written, enc_prob := vgpu.resource_map_blob_encode(res_id, offset, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return .None, venus_pci_fail(b, .Encode_Failed)
+	}
+	if fence_id != 0 {
+		b.last_submitted_fence = fence_id
+	}
+	received, ok := b.submit_controlq(b.transport_data, b.tx_buf[:written], b.rx_buf[:vgpu.RESP_MAP_INFO_SIZE])
+	if !ok || received < 0 || received > vgpu.RESP_MAP_INFO_SIZE {
+		return .None, venus_pci_fail(b, .Transport_Failed)
+	}
+	info, dec_prob := vgpu.map_info_response_decode(b.rx_buf[:received])
+	if dec_prob != .None {
+		if dec_prob == .Device_Error_Response {
+			b.last_device_response = info.header.command_type
+			return .None, venus_pci_fail(b, .Device_Error_Response)
+		}
+		return .None, venus_pci_fail(b, .Decode_Failed)
+	}
+	if fence_err := venus_pci_check_fence(b, info.header, fence_id); fence_err != .None {
+		return .None, fence_err
+	}
+	b.commands_submitted += 1
+	b.last_error = .None
+	return info.cache, .None
+}
+
+// venus_pci_unmap_blob encodes and submits Resource_Unmap_Blob.
+venus_pci_unmap_blob :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	res_id: u32,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.resource_unmap_blob_encode(res_id, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+// venus_pci_submit_3d encodes and submits Submit_3D with optional fence tracking.
+venus_pci_submit_3d :: proc "contextless" (
+	b: ^Venus_Pci_Backend,
+	ctx_id: u32,
+	cmd_bytes: []u8,
+	fence_id: u64 = 0,
+) -> Venus_Pci_Error {
+	if b == nil {
+		return .Nil_Input
+	}
+	if !b.ready || b.submit_controlq == nil {
+		b.last_error = .Not_Ready
+		return .Not_Ready
+	}
+	written, enc_prob := vgpu.submit_3d_encode(ctx_id, cmd_bytes, b.tx_buf[:], fence_id)
+	if enc_prob != .None {
+		return venus_pci_fail(b, .Encode_Failed)
+	}
+	return venus_pci_submit_nodata(b, written, fence_id)
+}
+
+@(private = "file")
+venus_pci_op_ctx_create :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, capset: vgpu.Capset_Id, name: string) -> bool {
+	_ = owner_pid
+	b := (^Venus_Pci_Backend)(user_data)
+	return venus_pci_ctx_create(b, ctx_id, capset, name) == .None
+}
+
+@(private = "file")
+venus_pci_op_ctx_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32) -> bool {
+	_ = owner_pid
+	b := (^Venus_Pci_Backend)(user_data)
+	return venus_pci_ctx_destroy(b, ctx_id) == .None
+}
+
+@(private = "file")
+venus_pci_op_submit_3d :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, cmd_bytes: []u8, fence_id: u64) -> bool {
+	_ = owner_pid
+	b := (^Venus_Pci_Backend)(user_data)
+	return venus_pci_submit_3d(b, ctx_id, cmd_bytes, fence_id) == .None
+}
+
+@(private = "file")
+venus_pci_op_blob_create :: proc "contextless" (
+	user_data: rawptr,
+	owner_pid: u64,
+	res_id: u32,
+	ctx_id: u32,
+	blob_mem: vgpu.Blob_Memory,
+	blob_flags: vgpu.Blob_Flags,
+	blob_id: u64,
+	size: u64,
+) -> bool {
+	_ = owner_pid
+	b := (^Venus_Pci_Backend)(user_data)
+	return venus_pci_blob_create(b, res_id, ctx_id, blob_mem, blob_flags, blob_id, size) == .None
+}
+
+@(private = "file")
+venus_pci_op_blob_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, res_id: u32) -> bool {
+	_ = owner_pid
+	b := (^Venus_Pci_Backend)(user_data)
+	return venus_pci_blob_destroy(b, res_id) == .None
+}
+
+// venus_pci_backend_ops returns a Venus_Backend_Ops table wired to b.
+venus_pci_backend_ops :: proc "contextless" (b: ^Venus_Pci_Backend) -> Venus_Backend_Ops {
+	return Venus_Backend_Ops{
+		user_data       = b,
+		on_ctx_create   = venus_pci_op_ctx_create,
+		on_ctx_destroy  = venus_pci_op_ctx_destroy,
+		on_submit_3d    = venus_pci_op_submit_3d,
+		on_blob_create  = venus_pci_op_blob_create,
+		on_blob_destroy = venus_pci_op_blob_destroy,
+	}
+}

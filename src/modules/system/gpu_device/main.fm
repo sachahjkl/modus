@@ -93,6 +93,8 @@ venus_context_id: u32
 venus_ring_resource_id: u32
 venus_ring_cache: virtio_gpu.Map_Cache
 venus_ring_runtime: Venus_Ring_Runtime
+venus_pci_backend: Venus_Pci_Backend
+venus_pci_ops: Venus_Backend_Ops
 venus_shm_bar_handle: system.Handle
 venus_shm_offset: u64
 venus_shm_length: u64
@@ -186,6 +188,30 @@ control_nodata :: proc "contextless" (name: string, request_bytes: int) -> (head
 		return decoded, false
 	}
 	return decoded, true
+}
+
+// gpu_device_controlq_submit bridges Venus_Pci_Backend to the live PCI
+// VirtIO-GPU control virtqueue.
+gpu_device_controlq_submit :: proc "contextless" (
+	user_data: rawptr,
+	request_bytes: []u8,
+	response_buf: []u8,
+) -> (received: int, ok: bool) {
+	_ = user_data
+	if len(request_bytes) == 0 || len(request_bytes) > REQUEST_BUFFER_BYTES || len(response_buf) == 0 {
+		return 0, false
+	}
+	intrinsics.mem_copy_non_overlapping(request_buffer, raw_data(request_bytes), len(request_bytes))
+	expected := u32(min(len(response_buf), RESPONSE_COPY_BYTES))
+	response, got_bytes, answered := control_exchange("VENUS_PCI", u32(len(request_bytes)), expected)
+	if !answered {
+		return 0, false
+	}
+	copy_len := int(min(got_bytes, u32(len(response_buf))))
+	if copy_len > 0 {
+		intrinsics.mem_copy_non_overlapping(raw_data(response_buf), &response[0], copy_len)
+	}
+	return copy_len, true
 }
 
 // query_display_info executes Get_Display_Info and selects the first enabled
@@ -580,6 +606,9 @@ start_device :: proc "contextless" (queues: system.Handle) {
 	poll_display_events()
 	probe_venus_capsets()
 	venus_context_start()
+	if venus_pci_backend_init(&venus_pci_backend, offered_features, num_capsets, gpu_device_controlq_submit) == .None {
+		venus_pci_ops = venus_pci_backend_ops(&venus_pci_backend)
+	}
 	system.log_fact(.Info, Device_Ready{
 		scanout    = u64(active_scanout_id),
 		width      = u64(display_width),

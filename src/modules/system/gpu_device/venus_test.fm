@@ -307,9 +307,434 @@ venus_backend_forwarding_fence_progression_and_validation :: proc() -> int {
 	return 0
 }
 
+// =============================================================================
+// Venus_Pci_Backend mock PCI controlq & unit tests
+// =============================================================================
+
+@(private = "file")
+MOCK_PCI_MAX_RECORDED :: 32
+@(private = "file")
+MOCK_PCI_MAX_PACKET :: 256
+
+@(private = "file")
+Mock_Pci_Packet :: struct {
+	len:   int,
+	bytes: [MOCK_PCI_MAX_PACKET]u8,
+}
+
+@(private = "file")
+Mock_Pci_Controlq :: struct {
+	// Capset table advertised by the mock host device.
+	capsets:          [4]vgpu.Capset_Info_Response,
+	capset_count:     u32,
+	venus_cfg:        vgpu.Venus_Capset_Config,
+	map_cache:        vgpu.Map_Cache,
+
+	// Fault injection knobs.
+	fail_transport:   bool,
+	inject_error:     vgpu.Command_Type,
+	error_on_cmd:     vgpu.Command_Type, // 0 = any command when inject_error != 0
+	corrupt_fence:    bool,
+	omit_fence_flag:  bool,
+
+	// Recorded outbound wire packets.
+	recorded:         [MOCK_PCI_MAX_RECORDED]Mock_Pci_Packet,
+	recorded_count:   int,
+}
+
+@(private = "file")
+mock_pci_bytes_equal :: proc "contextless" (a, b: []u8) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+mock_pci_controlq_submit :: proc "contextless" (
+	user_data: rawptr,
+	request_bytes: []u8,
+	response_buf: []u8,
+) -> (received: int, ok: bool) {
+	m := (^Mock_Pci_Controlq)(user_data)
+	if m == nil || m.fail_transport {
+		return 0, false
+	}
+	if m.recorded_count < MOCK_PCI_MAX_RECORDED {
+		slot := &m.recorded[m.recorded_count]
+		n := min(len(request_bytes), MOCK_PCI_MAX_PACKET)
+		slot.len = n
+		for i in 0 ..< n {
+			slot.bytes[i] = request_bytes[i]
+		}
+		m.recorded_count += 1
+	}
+
+	req_hdr, hdr_prob := vgpu.ctrl_header_decode(request_bytes)
+	if hdr_prob != .None {
+		return 0, false
+	}
+
+	// Build response header echoing fence per VIRTIO 1.2 section 5.7.6.7.
+	resp_hdr := vgpu.Ctrl_Header{
+		flags    = req_hdr.flags,
+		fence_id = req_hdr.fence_id,
+		ctx_id   = req_hdr.ctx_id,
+		ring_idx = req_hdr.ring_idx,
+	}
+	if m.corrupt_fence && (.Fence in resp_hdr.flags) {
+		resp_hdr.fence_id += 99
+	}
+	if m.omit_fence_flag {
+		resp_hdr.flags = {}
+	}
+
+	// Fault injection: return a Response_Err_* header.
+	if m.inject_error != vgpu.Command_Type(0) && (m.error_on_cmd == vgpu.Command_Type(0) || m.error_on_cmd == req_hdr.command_type) {
+		resp_hdr.command_type = m.inject_error
+		written, prob := vgpu.ctrl_header_encode(resp_hdr, response_buf)
+		if prob != .None {
+			return 0, false
+		}
+		return written, true
+	}
+
+	#partial switch req_hdr.command_type {
+	case .Get_Capset_Info:
+		req, prob := vgpu.get_capset_info_decode(request_bytes)
+		if prob != .None || req.capset_index >= m.capset_count {
+			resp_hdr.command_type = .Response_Err_Invalid_Parameter
+			w, _ := vgpu.ctrl_header_encode(resp_hdr, response_buf)
+			return w, true
+		}
+		info := m.capsets[req.capset_index]
+		info.header = resp_hdr
+		w, enc_prob := vgpu.capset_info_response_encode(info, response_buf)
+		if enc_prob != .None {
+			return 0, false
+		}
+		return w, true
+
+	case .Get_Capset:
+		req, prob := vgpu.get_capset_decode(request_bytes)
+		if prob != .None || req.capset_id != .Venus {
+			resp_hdr.command_type = .Response_Err_Invalid_Parameter
+			w, _ := vgpu.ctrl_header_encode(resp_hdr, response_buf)
+			return w, true
+		}
+		cfg_buf: [vgpu.VENUS_CAPSET_CONFIG_SIZE]u8
+		cfg_w, cfg_prob := vgpu.venus_capset_encode(m.venus_cfg, cfg_buf[:])
+		if cfg_prob != .None {
+			return 0, false
+		}
+		w, enc_prob := vgpu.capset_response_encode(resp_hdr, cfg_buf[:cfg_w], response_buf)
+		if enc_prob != .None {
+			return 0, false
+		}
+		return w, true
+
+	case .Resource_Map_Blob:
+		if _, prob := vgpu.resource_map_blob_decode(request_bytes); prob != .None {
+			resp_hdr.command_type = .Response_Err_Invalid_Parameter
+			w, _ := vgpu.ctrl_header_encode(resp_hdr, response_buf)
+			return w, true
+		}
+		info := vgpu.Map_Info_Response{
+			header = resp_hdr,
+			cache  = m.map_cache,
+		}
+		w, enc_prob := vgpu.map_info_response_encode(info, response_buf)
+		if enc_prob != .None {
+			return 0, false
+		}
+		return w, true
+
+	case .Ctx_Create, .Ctx_Destroy, .Ctx_Attach_Resource, .Ctx_Detach_Resource, .Resource_Create_Blob, .Resource_Unref, .Resource_Unmap_Blob, .Submit_3D:
+		resp_hdr.command_type = .Response_Ok_Nodata
+		w, enc_prob := vgpu.ctrl_header_encode(resp_hdr, response_buf)
+		if enc_prob != .None {
+			return 0, false
+		}
+		return w, true
+	}
+
+	resp_hdr.command_type = .Response_Err_Unspec
+	w, _ := vgpu.ctrl_header_encode(resp_hdr, response_buf)
+	return w, true
+}
+
+@(private = "file")
+make_default_mock_pci :: proc "contextless" () -> Mock_Pci_Controlq {
+	m := Mock_Pci_Controlq{
+		capset_count = 3,
+		venus_cfg    = vgpu.Venus_Capset_Config{
+			wire_format_version                       = vgpu.VENUS_WIRE_FORMAT_VERSION,
+			vk_xml_version                            = 0x0040_3100, // Vulkan 1.3.256
+			vk_ext_command_serialization_spec_version = 1,
+			vk_mesa_venus_protocol_spec_version       = 100000,
+			supports_blob_id_0                        = 1,
+		},
+		map_cache = .Write_Combined,
+	}
+	m.capsets[0] = vgpu.Capset_Info_Response{capset_id = .Virgl, capset_max_version = 1, capset_max_size = 512}
+	m.capsets[1] = vgpu.Capset_Info_Response{capset_id = .Virgl2, capset_max_version = 2, capset_max_size = 512}
+	m.capsets[2] = vgpu.Capset_Info_Response{capset_id = .Venus, capset_max_version = 0, capset_max_size = 160}
+	return m
+}
+
+@(private = "file")
+venus_pci_negotiation_and_capset_discovery :: proc() -> int {
+	// Closed enum word border check.
+	if _, ok := venus_pci_error_of_word(999); ok do return 100
+	if err, ok := venus_pci_error_of_word(u64(Venus_Pci_Error.Fence_Mismatch)); !ok || err != .Fence_Mismatch do return 101
+
+	backend: Venus_Pci_Backend
+	mock := make_default_mock_pci()
+
+	// Nil input & nil transport refused.
+	if venus_pci_backend_init(nil, VENUS_PCI_REQUIRED_FEATURES, 3, mock_pci_controlq_submit, &mock) != .Nil_Input do return 102
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 3, nil, &mock) != .No_Transport do return 103
+
+	// Missing any of FEATURE_VIRGL | FEATURE_RESOURCE_BLOB | FEATURE_CONTEXT_INIT refused.
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES &~ u32(1 << vgpu.FEATURE_VIRGL), 3, mock_pci_controlq_submit, &mock) != .Missing_Features do return 104
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES &~ u32(1 << vgpu.FEATURE_RESOURCE_BLOB), 3, mock_pci_controlq_submit, &mock) != .Missing_Features do return 105
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES &~ u32(1 << vgpu.FEATURE_CONTEXT_INIT), 3, mock_pci_controlq_submit, &mock) != .Missing_Features do return 106
+
+	// Zero capsets refused.
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 0, mock_pci_controlq_submit, &mock) != .No_Capsets do return 107
+
+	// Operations on uninitialized backend refused with .Not_Ready.
+	if venus_pci_ctx_create(&backend, 1, .Venus, "uninit") != .Not_Ready do return 108
+
+	// Device advertising only Virgl/Virgl2 (no Venus capset) refused with .Venus_Capset_Not_Found.
+	mock_no_venus := make_default_mock_pci()
+	mock_no_venus.capset_count = 2
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 2, mock_pci_controlq_submit, &mock_no_venus) != .Venus_Capset_Not_Found do return 109
+	if backend.ready do return 110
+
+	// Invalid Venus wire_format_version refused with .Invalid_Venus_Capset.
+	mock_bad_ver := make_default_mock_pci()
+	mock_bad_ver.venus_cfg.wire_format_version = 99
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 3, mock_pci_controlq_submit, &mock_bad_ver) != .Invalid_Venus_Capset do return 111
+	if backend.ready do return 112
+
+	// Successful negotiation + multi-capset discovery (index 0=Virgl, 1=Virgl2, 2=Venus) + Get_Capset.
+	offered := VENUS_PCI_REQUIRED_FEATURES | u32(1 << vgpu.FEATURE_EDID) | u32(1 << vgpu.FEATURE_RESOURCE_UUID)
+	if venus_pci_backend_init(&backend, offered, 3, mock_pci_controlq_submit, &mock) != .None do return 113
+	if !backend.ready do return 114
+	if backend.negotiated_features != VENUS_PCI_REQUIRED_FEATURES do return 115
+	if backend.num_capsets != 3 || backend.venus_capset_index != 2 do return 116
+	if backend.venus_max_version != 0 || backend.venus_max_size != 160 do return 117
+	if backend.capset_config.wire_format_version != vgpu.VENUS_WIRE_FORMAT_VERSION do return 118
+	if backend.capset_config.vk_xml_version != 0x0040_3100 do return 119
+	if backend.capset_config.vk_mesa_venus_protocol_spec_version != 100000 do return 120
+	if backend.capset_config.supports_blob_id_0 != 1 do return 121
+
+	// Verify exact wire bytes emitted during discovery: 3x Get_Capset_Info + 1x Get_Capset.
+	if mock.recorded_count != 4 do return 122
+	expected_buf: [128]u8
+	for idx in u32(0) ..< u32(3) {
+		w, p := vgpu.get_capset_info_encode(idx, expected_buf[:])
+		if p != .None do return 123
+		pkt := &mock.recorded[idx]
+		if !mock_pci_bytes_equal(pkt.bytes[:pkt.len], expected_buf[:w]) do return 124
+	}
+	w_cap, p_cap := vgpu.get_capset_encode(.Venus, 0, expected_buf[:])
+	if p_cap != .None do return 125
+	if !mock_pci_bytes_equal(mock.recorded[3].bytes[:mock.recorded[3].len], expected_buf[:w_cap]) do return 126
+	return 0
+}
+
+@(private = "file")
+venus_pci_multi_client_forwarding_and_exact_wire_bytes :: proc() -> int {
+	COMPOSITOR_PID :: u64(10)
+	LINUX_PID :: u64(20)
+
+	backend: Venus_Pci_Backend
+	mock := make_default_mock_pci()
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 3, mock_pci_controlq_submit, &mock) != .None do return 130
+	// Clear discovery packets so recorded[0..] tracks only lifecycle forwarding.
+	mock.recorded_count = 0
+
+	ops := venus_pci_backend_ops(&backend)
+	ctxs: Venus_Context_Table
+	blobs: Venus_Blob_Table
+	venus_ctx_table_init(&ctxs)
+	venus_blob_table_init(&blobs)
+
+	// Client 1 (compositor) creates context 1, blob 101, maps it, submits 3D with fence 1.
+	if venus_ctx_create(&ctxs, COMPOSITOR_PID, 1, .Venus, "compositor", &ops) != .None do return 131
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 101, 1, .Host3D, {.Use_Mappable}, 1, 8192, &ops) != .None do return 132
+	if venus_pci_ctx_attach_resource(&backend, 1, 101) != .None do return 133
+	cache, map_err := venus_pci_map_blob(&backend, 101, 4096, 10)
+	if map_err != .None || cache != .Write_Combined do return 134
+	if backend.last_completed_fence != 10 || backend.fences_completed != 1 do return 135
+
+	cmd_comp := [8]u8{0x01, 0x02, 0x03, 0x04, 0xAA, 0xBB, 0xCC, 0xDD}
+	if venus_ctx_submit_3d(&ctxs, COMPOSITOR_PID, 1, cmd_comp[:], 11, &ops) != .None do return 136
+	if backend.last_submitted_fence != 11 || backend.last_completed_fence != 11 || backend.fences_completed != 2 do return 137
+
+	// Client 2 (Linux guest) creates context 2, blob 201, submits 3D with fence 1 (independent per-context fence).
+	if venus_ctx_create(&ctxs, LINUX_PID, 2, .Venus, "linux-vk", &ops) != .None do return 138
+	if venus_blob_create(&blobs, LINUX_PID, 201, 2, .Host3D, {.Use_Mappable, .Use_Shareable}, 2, 16384, &ops) != .None do return 139
+	cmd_linux := [4]u8{0xDE, 0xAD, 0xBE, 0xEF}
+	if venus_ctx_submit_3d(&ctxs, LINUX_PID, 2, cmd_linux[:], 1, &ops) != .None do return 140
+	if backend.last_completed_fence != 1 || backend.fences_completed != 3 do return 141
+
+	// Unmap, detach, destroy blobs and contexts.
+	if venus_pci_unmap_blob(&backend, 101) != .None do return 142
+	if venus_pci_ctx_detach_resource(&backend, 1, 101) != .None do return 143
+	if venus_blob_destroy(&blobs, COMPOSITOR_PID, 101, &ops) != .None do return 144
+	if venus_ctx_destroy(&ctxs, COMPOSITOR_PID, 1, &ops) != .None do return 145
+	if venus_blob_destroy(&blobs, LINUX_PID, 201, &ops) != .None do return 146
+	if venus_ctx_destroy(&ctxs, LINUX_PID, 2, &ops) != .None do return 147
+
+	// Verify exact byte-for-byte wire encoding of all 14 controlq commands.
+	if mock.recorded_count != 14 do return 148
+	exp: [256]u8
+
+	w0, _ := vgpu.ctx_create_encode(1, .Venus, "compositor", exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[0].bytes[:mock.recorded[0].len], exp[:w0]) do return 150
+
+	w1, _ := vgpu.resource_create_blob_encode(1, 101, .Host3D, {.Use_Mappable}, 0, 1, 8192, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[1].bytes[:mock.recorded[1].len], exp[:w1]) do return 151
+
+	w2, _ := vgpu.ctx_attach_resource_encode(1, 101, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[2].bytes[:mock.recorded[2].len], exp[:w2]) do return 152
+
+	w3, _ := vgpu.resource_map_blob_encode(101, 4096, exp[:], 10)
+	if !mock_pci_bytes_equal(mock.recorded[3].bytes[:mock.recorded[3].len], exp[:w3]) do return 153
+
+	w4, _ := vgpu.submit_3d_encode(1, cmd_comp[:], exp[:], 11)
+	if !mock_pci_bytes_equal(mock.recorded[4].bytes[:mock.recorded[4].len], exp[:w4]) do return 154
+
+	w5, _ := vgpu.ctx_create_encode(2, .Venus, "linux-vk", exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[5].bytes[:mock.recorded[5].len], exp[:w5]) do return 155
+
+	w6, _ := vgpu.resource_create_blob_encode(2, 201, .Host3D, {.Use_Mappable, .Use_Shareable}, 0, 2, 16384, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[6].bytes[:mock.recorded[6].len], exp[:w6]) do return 156
+
+	w7, _ := vgpu.submit_3d_encode(2, cmd_linux[:], exp[:], 1)
+	if !mock_pci_bytes_equal(mock.recorded[7].bytes[:mock.recorded[7].len], exp[:w7]) do return 157
+
+	w8, _ := vgpu.resource_unmap_blob_encode(101, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[8].bytes[:mock.recorded[8].len], exp[:w8]) do return 158
+
+	w9, _ := vgpu.ctx_detach_resource_encode(1, 101, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[9].bytes[:mock.recorded[9].len], exp[:w9]) do return 159
+
+	w10, _ := vgpu.resource_unref_encode(101, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[10].bytes[:mock.recorded[10].len], exp[:w10]) do return 160
+
+	w11, _ := vgpu.ctx_destroy_encode(1, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[11].bytes[:mock.recorded[11].len], exp[:w11]) do return 161
+
+	w12, _ := vgpu.resource_unref_encode(201, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[12].bytes[:mock.recorded[12].len], exp[:w12]) do return 162
+
+	w13, _ := vgpu.ctx_destroy_encode(2, exp[:])
+	if !mock_pci_bytes_equal(mock.recorded[13].bytes[:mock.recorded[13].len], exp[:w13]) do return 163
+
+	return 0
+}
+
+@(private = "file")
+venus_pci_fail_closed_on_host_errors_and_fence_mismatch :: proc() -> int {
+	backend: Venus_Pci_Backend
+	mock := make_default_mock_pci()
+
+	// Host error during Get_Capset_Info fails init closed.
+	mock.inject_error = .Response_Err_Unspec
+	mock.error_on_cmd = .Get_Capset_Info
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 3, mock_pci_controlq_submit, &mock) != .Device_Error_Response do return 170
+	if backend.ready || backend.last_device_response != .Response_Err_Unspec do return 171
+
+	// Host error during Get_Capset fails init closed.
+	mock.inject_error = .Response_Err_Out_Of_Memory
+	mock.error_on_cmd = .Get_Capset
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 3, mock_pci_controlq_submit, &mock) != .Device_Error_Response do return 172
+	if backend.ready || backend.last_device_response != .Response_Err_Out_Of_Memory do return 173
+
+	// Clean init.
+	mock.inject_error = vgpu.Command_Type(0)
+	mock.error_on_cmd = vgpu.Command_Type(0)
+	if venus_pci_backend_init(&backend, VENUS_PCI_REQUIRED_FEATURES, 3, mock_pci_controlq_submit, &mock) != .None do return 174
+
+	ops := venus_pci_backend_ops(&backend)
+	ctxs: Venus_Context_Table
+	blobs: Venus_Blob_Table
+	venus_ctx_table_init(&ctxs)
+	venus_blob_table_init(&blobs)
+
+	// Host refuses Ctx_Create -> table returns .Backend_Failed and leaks no slot.
+	mock.inject_error = .Response_Err_Out_Of_Memory
+	mock.error_on_cmd = .Ctx_Create
+	if venus_ctx_create(&ctxs, 10, 1, .Venus, "oom", &ops) != .Backend_Failed do return 175
+	if ctxs.count != 0 || backend.last_error != .Device_Error_Response || backend.last_device_response != .Response_Err_Out_Of_Memory do return 176
+	mock.inject_error = vgpu.Command_Type(0)
+
+	// Create context 1 cleanly.
+	if venus_ctx_create(&ctxs, 10, 1, .Venus, "ok", &ops) != .None do return 177
+
+	// Host refuses Resource_Create_Blob -> table leaks no blob slot.
+	mock.inject_error = .Response_Err_Invalid_Parameter
+	mock.error_on_cmd = .Resource_Create_Blob
+	if venus_blob_create(&blobs, 10, 50, 1, .Host3D, {.Use_Mappable}, 1, 4096, &ops) != .Backend_Failed do return 178
+	if blobs.count != 0 || backend.last_device_response != .Response_Err_Invalid_Parameter do return 179
+	mock.inject_error = vgpu.Command_Type(0)
+
+	// Host refuses Resource_Map_Blob with Response_Err_Invalid_Resource_Id.
+	mock.inject_error = .Response_Err_Invalid_Resource_Id
+	mock.error_on_cmd = .Resource_Map_Blob
+	if _, err := venus_pci_map_blob(&backend, 50, 0); err != .Device_Error_Response do return 180
+	if backend.last_device_response != .Response_Err_Invalid_Resource_Id do return 181
+	mock.inject_error = vgpu.Command_Type(0)
+
+	// Host refuses Submit_3D with Response_Err_Invalid_Context_Id -> context counters stay untouched.
+	cmd := [4]u8{1, 2, 3, 4}
+	mock.inject_error = .Response_Err_Invalid_Context_Id
+	mock.error_on_cmd = .Submit_3D
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd[:], 1, &ops) != .Backend_Failed do return 182
+	if backend.last_device_response != .Response_Err_Invalid_Context_Id do return 183
+	c1, found := venus_ctx_find(&ctxs, 1)
+	if !found || c1.submitted_commands != 0 || c1.last_fence_id != 0 do return 184
+	mock.inject_error = vgpu.Command_Type(0)
+
+	// Fence mismatch: host echoes wrong fence_id -> fails closed with .Fence_Mismatch.
+	mock.corrupt_fence = true
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd[:], 2, &ops) != .Backend_Failed do return 185
+	if backend.last_error != .Fence_Mismatch || backend.fences_completed != 0 do return 186
+	mock.corrupt_fence = false
+
+	// Fence mismatch: host omits Header_Flag.Fence -> fails closed with .Fence_Mismatch.
+	mock.omit_fence_flag = true
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd[:], 3, &ops) != .Backend_Failed do return 187
+	if backend.last_error != .Fence_Mismatch || backend.fences_completed != 0 do return 188
+	mock.omit_fence_flag = false
+
+	// Transport failure fails closed with .Transport_Failed.
+	mock.fail_transport = true
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd[:], 4, &ops) != .Backend_Failed do return 189
+	if backend.last_error != .Transport_Failed do return 190
+	mock.fail_transport = false
+
+	// Subsequent valid submission succeeds and records fence completion.
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd[:], 4, &ops) != .None do return 191
+	if backend.last_completed_fence != 4 || backend.fences_completed != 1 do return 192
+	return 0
+}
+
 run_venus_tests :: proc() -> int {
 	if rc := venus_multi_client_isolation_refuses_cross_owner_access(); rc != 0 do return rc
 	if rc := venus_blob_lifecycle_host_visible_allocator_and_cleanup(); rc != 0 do return rc
 	if rc := venus_backend_forwarding_fence_progression_and_validation(); rc != 0 do return rc
+	if rc := venus_pci_negotiation_and_capset_discovery(); rc != 0 do return rc
+	if rc := venus_pci_multi_client_forwarding_and_exact_wire_bytes(); rc != 0 do return rc
+	if rc := venus_pci_fail_closed_on_host_errors_and_fence_mismatch(); rc != 0 do return rc
 	return 0
 }

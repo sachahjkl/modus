@@ -219,6 +219,8 @@ gpu_venus_flush_scanout_blob :: proc "contextless" (
 	}
 
 	fast_copy := (sb.format == .B8G8R8A8_Unorm || sb.format == .B8G8R8X8_Unorm) && dev.surface.format == .Bgra_8888
+	backing := blob.backing[:blob.backing_count]
+	cursor: Gpu_Backing_Cursor
 	for dy in u32(0) ..< ch {
 		src_y := u64(sb.rect.y) + u64(ry) + u64(dy)
 		src_x := u64(sb.rect.x) + u64(rx)
@@ -251,15 +253,17 @@ gpu_venus_flush_scanout_blob :: proc "contextless" (
 				}
 			}
 		} else {
-			if row_bytes > u64(len(dev.row_scratch)) {
-				return false
-			}
-			if !gpu_read_backing_entries(blob.backing[:blob.backing_count], blob.backing_bytes, memory, src_off, dev.row_scratch[:row_bytes]) {
-				return false
-			}
 			if fast_copy {
-				copy(dev.surface_pixels[dst_off:dst_off + row_bytes], dev.row_scratch[:row_bytes])
+				if !gpu_read_backing_cursor(backing, blob.backing_bytes, memory, src_off, dev.surface_pixels[dst_off:dst_off + row_bytes], &cursor) {
+					return false
+				}
 			} else {
+				if row_bytes > u64(len(dev.row_scratch)) {
+					return false
+				}
+				if !gpu_read_backing_cursor(backing, blob.backing_bytes, memory, src_off, dev.row_scratch[:row_bytes], &cursor) {
+					return false
+				}
 				for dx in u32(0) ..< row_w {
 					p := u64(dx) * GUI_BYTES_PER_PIXEL
 					src_px := [4]u8{dev.row_scratch[p + 0], dev.row_scratch[p + 1], dev.row_scratch[p + 2], dev.row_scratch[p + 3]}

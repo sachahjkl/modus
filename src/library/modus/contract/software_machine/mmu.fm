@@ -88,21 +88,25 @@ Memory_Translation_Status :: enum u8 {
 	Physical_Address_Out_Of_Bounds = 3,
 }
 
+// Permission and state flags packed into `Tlb_Entry.flags` so each entry is 32 bytes.
+TLB_FLAG_VALID      :: u8(1 << 0)
+TLB_FLAG_WRITABLE   :: u8(1 << 1)
+TLB_FLAG_USER       :: u8(1 << 2)
+TLB_FLAG_EXECUTABLE :: u8(1 << 3)
+TLB_FLAG_DIRTY      :: u8(1 << 4)
+TLB_FLAG_LARGE_PAGE :: u8(1 << 5)
+
 // One cached 4 KiB virtual-to-physical translation in the software TLB.
-// A 2 MiB large page caches the resolved 4 KiB subpage and sets `large_page`
+// A 2 MiB large page caches the resolved 4 KiB subpage and sets `TLB_FLAG_LARGE_PAGE`
 // so `tlb_flush_page` invalidates every cached subpage of that 2 MiB region.
 Tlb_Entry :: struct {
 	virtual_page:    u64,
 	physical_page:   u64,
 	page_table_root: u64,
 	generation:      u32,
-	valid:           bool,
-	writable:        bool,
-	user_accessible: bool,
-	executable:      bool,
-	dirty:           bool,
-	large_page:      bool,
+	flags:           u8,
 }
+#assert(size_of(Tlb_Entry) == 32)
 
 // Direct-mapped per-processor software TLB.
 Software_Tlb :: struct {
@@ -175,7 +179,7 @@ tlb_flush_all :: proc "contextless" (tlb: ^Software_Tlb) {
 	tlb.generation += 1
 	if tlb.generation == 0 {
 		for &entry in tlb.entries {
-			entry.valid = false
+			entry.flags = 0
 		}
 	}
 	tlb.has_large_page_entries = false
@@ -194,8 +198,8 @@ tlb_flush_page :: proc "contextless" (tlb: ^Software_Tlb, virtual_address: u64) 
 	tlb.fetch_page.valid = false
 	target_page := virtual_address & ~PAGE_OFFSET_MASK
 	slot := (target_page >> 12) & TLB_INDEX_MASK
-	if tlb.entries[slot].valid && tlb.entries[slot].generation == tlb.generation && tlb.entries[slot].virtual_page == target_page {
-		tlb.entries[slot].valid = false
+	if (tlb.entries[slot].flags & TLB_FLAG_VALID) != 0 && tlb.entries[slot].generation == tlb.generation && tlb.entries[slot].virtual_page == target_page {
+		tlb.entries[slot].flags = 0
 	}
 	if !tlb.has_large_page_entries {
 		return
@@ -203,11 +207,11 @@ tlb_flush_page :: proc "contextless" (tlb: ^Software_Tlb, virtual_address: u64) 
 	target_large_page := virtual_address & ~LARGE_PAGE_OFFSET_MASK
 	any_large_remaining := false
 	for &entry in tlb.entries {
-		if !entry.valid || entry.generation != tlb.generation || !entry.large_page {
+		if (entry.flags & (TLB_FLAG_VALID | TLB_FLAG_LARGE_PAGE)) != (TLB_FLAG_VALID | TLB_FLAG_LARGE_PAGE) || entry.generation != tlb.generation {
 			continue
 		}
 		if (entry.virtual_page & ~LARGE_PAGE_OFFSET_MASK) == target_large_page {
-			entry.valid = false
+			entry.flags = 0
 		} else {
 			any_large_remaining = true
 		}
@@ -291,26 +295,25 @@ translate_virtual_address_internal :: proc "contextless" (
 	if commit_side_effects && tlb != nil {
 		slot := (virtual_page >> 12) & TLB_INDEX_MASK
 		cached := &tlb.entries[slot]
-		if cached.valid && cached.generation == tlb.generation && cached.page_table_root == page_table_root && cached.virtual_page == virtual_page {
-			privilege_ok := privilege == .Supervisor || cached.user_accessible
-			access_ok := true
-			switch access {
-			case .Read:
-				access_ok = true
-			case .Write:
-				access_ok = cached.writable && cached.dirty
-			case .Execute:
-				access_ok = cached.executable
+		req := TLB_FLAG_VALID
+		if privilege == .User {
+			req |= TLB_FLAG_USER
+		}
+		switch access {
+		case .Read:
+		case .Write:
+			req |= TLB_FLAG_WRITABLE | TLB_FLAG_DIRTY
+		case .Execute:
+			req |= TLB_FLAG_EXECUTABLE
+		}
+		if (cached.flags & req) == req && cached.generation == tlb.generation && cached.page_table_root == page_table_root && cached.virtual_page == virtual_page {
+			tlb.hits += 1
+			if access == .Write {
+				code_frame_write_note(tlb, cached.physical_page)
 			}
-			if privilege_ok && access_ok {
-				tlb.hits += 1
-				if access == .Write {
-					code_frame_write_note(tlb, cached.physical_page)
-				}
-				return Translation_Result {
-					physical_address = cached.physical_page | page_offset,
-					status           = .Ok,
-				}
+			return Translation_Result {
+				physical_address = cached.physical_page | page_offset,
+				status           = .Ok,
 			}
 		}
 		tlb.misses += 1
@@ -468,17 +471,28 @@ translate_virtual_address_internal :: proc "contextless" (
 			}
 			leaf_entry := byte_order.read_u64_little_endian(physical_memory, int(walked_offsets[walked_count - 1]))
 			slot := (virtual_page >> 12) & TLB_INDEX_MASK
+			entry_flags := TLB_FLAG_VALID
+			if effective_writable {
+				entry_flags |= TLB_FLAG_WRITABLE
+			}
+			if effective_user {
+				entry_flags |= TLB_FLAG_USER
+			}
+			if !effective_no_execute {
+				entry_flags |= TLB_FLAG_EXECUTABLE
+			}
+			if (leaf_entry & PAGE_DIRTY) != 0 {
+				entry_flags |= TLB_FLAG_DIRTY
+			}
+			if resolved_large {
+				entry_flags |= TLB_FLAG_LARGE_PAGE
+			}
 			tlb.entries[slot] = Tlb_Entry {
 				virtual_page    = virtual_page,
 				physical_page   = resolved_frame,
 				page_table_root = page_table_root,
 				generation      = tlb.generation,
-				valid           = true,
-				writable        = effective_writable,
-				user_accessible = effective_user,
-				executable      = !effective_no_execute,
-				dirty           = (leaf_entry & PAGE_DIRTY) != 0,
-				large_page      = resolved_large,
+				flags           = entry_flags,
 			}
 			if resolved_large {
 				tlb.has_large_page_entries = true
@@ -732,23 +746,22 @@ tlb_translate_fast :: #force_inline proc "contextless" (
 	virtual_page := virtual_address & ~PAGE_OFFSET_MASK
 	slot := (virtual_page >> 12) & TLB_INDEX_MASK
 	cached := &tlb.entries[slot]
-	if !cached.valid || cached.generation != tlb.generation || cached.page_table_root != page_table_root || cached.virtual_page != virtual_page {
-		return 0, false
-	}
-	if privilege == .User && !cached.user_accessible {
-		return 0, false
+	req := TLB_FLAG_VALID
+	if privilege == .User {
+		req |= TLB_FLAG_USER
 	}
 	switch access {
 	case .Read:
 	case .Write:
-		if !cached.writable || !cached.dirty {
-			return 0, false
-		}
-		code_frame_write_note(tlb, cached.physical_page)
+		req |= TLB_FLAG_WRITABLE | TLB_FLAG_DIRTY
 	case .Execute:
-		if !cached.executable {
-			return 0, false
-		}
+		req |= TLB_FLAG_EXECUTABLE
+	}
+	if (cached.flags & req) != req || cached.generation != tlb.generation || cached.page_table_root != page_table_root || cached.virtual_page != virtual_page {
+		return 0, false
+	}
+	if access == .Write {
+		code_frame_write_note(tlb, cached.physical_page)
 	}
 	tlb.hits += 1
 	return cached.physical_page | (virtual_address & PAGE_OFFSET_MASK), true

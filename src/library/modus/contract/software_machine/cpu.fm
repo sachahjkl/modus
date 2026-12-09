@@ -261,8 +261,65 @@ Instruction_Cursor :: struct {
 	fetched_bytes: [MAX_INSTRUCTION_BYTES]u8,
 }
 
-// One instruction of a decoded block: the result of its prefix loop, and
-// its place in the bytes of the block.
+// Pre-decoded fast-path operation tag for hot x86-64 instructions inside a
+// Decoded_Block. `.Fallback` dispatches through `instruction_execute_opcode`.
+@(private)
+Fast_Op_Kind :: enum u8 {
+	Fallback = 0,
+	Nop,
+	Mov_RR32,
+	Mov_RR64,
+	Mov_RI32,
+	Mov_RI64,
+	Mov_RM32,
+	Mov_RM64,
+	Mov_MR32,
+	Mov_MR64,
+	Mov_MR8,
+	Movzx_RM8,
+	Lea32,
+	Lea64,
+	Alu_RR32,
+	Alu_RR64,
+	Alu_RI32,
+	Alu_RI64,
+	Test_RR32,
+	Test_RR64,
+	Test_RI8,
+	Test_RI32,
+	Test_RI64,
+	Cmov_RR32,
+	Cmov_RR64,
+	Shift_RI32,
+	Shift_RI64,
+	Push_R64,
+	Pop_R64,
+	Jcc_Rel,
+	Jmp_Rel,
+	Call_Rel,
+	Ret,
+}
+
+@(private)
+FAST_REG_NONE :: u8(0xFF)
+@(private)
+FAST_REG_RIP  :: u8(0xFE)
+
+@(private)
+Fast_Decoded_Op :: struct {
+	kind:  Fast_Op_Kind,
+	sub:   u8,
+	dst:   u8,
+	src:   u8,
+	base:  u8,
+	index: u8,
+	scale: u8,
+	_pad:  u8,
+	imm:   i32,
+}
+
+// One instruction of a decoded block: the result of its prefix loop, its
+// pre-decoded fast-path operands when eligible, and its place in the block.
 @(private)
 Decoded_Instruction :: struct {
 	prefixes:   Decoded_Prefixes,
@@ -270,6 +327,7 @@ Decoded_Instruction :: struct {
 	opcode_end: u8, // The count of its bytes up to and with the opcode.
 	offset:     u8, // Its first byte, from the first byte of the block.
 	length:     u8,
+	fast:       Fast_Decoded_Op,
 }
 
 @(private)
@@ -777,11 +835,8 @@ fetch_sign_extended_immediate :: proc "contextless" (
 // Parity flag is 1 when the least-significant byte has an even count of 1 bits.
 @(private)
 parity_even :: #force_inline proc "contextless" (value: u8) -> bool {
-	folded := value
-	folded ~= folded >> 4
-	folded ~= folded >> 2
-	folded ~= folded >> 1
-	return (folded & 1) == 0
+	nibble := (value ~ (value >> 4)) & 0x0F
+	return ((u16(0x6996) >> nibble) & 1) == 0
 }
 
 @(private)
@@ -3112,19 +3167,27 @@ processor_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u
 	// Each instruction that runs counts at least one step, so the count of
 	// the calls is a second bound that never binds before the budget.
 	steps_at_start := cpu.steps_executed
-	for _ in 0 ..< max_steps {
-		steps_used := cpu.steps_executed - steps_at_start
-		if steps_used >= max_steps {
-			break
+	if cpu.blocks != nil {
+		for _ in 0 ..< max_steps {
+			steps_used := cpu.steps_executed - steps_at_start
+			if steps_used >= max_steps {
+				break
+			}
+			outcome := block_step(cpu, physical_memory, max_steps - steps_used)
+			if outcome != .Running {
+				return outcome
+			}
 		}
-		outcome: Step_Outcome
-		if cpu.blocks != nil {
-			outcome = block_step(cpu, physical_memory, max_steps - steps_used)
-		} else {
-			outcome = processor_step_within(cpu, physical_memory, max_steps - steps_used)
-		}
-		if outcome != .Running {
-			return outcome
+	} else {
+		for _ in 0 ..< max_steps {
+			steps_used := cpu.steps_executed - steps_at_start
+			if steps_used >= max_steps {
+				break
+			}
+			outcome := processor_step_within(cpu, physical_memory, max_steps - steps_used)
+			if outcome != .Running {
+				return outcome
+			}
 		}
 	}
 	cpu.outcome = .Step_Budget_Exhausted
