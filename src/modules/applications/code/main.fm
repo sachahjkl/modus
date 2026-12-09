@@ -39,8 +39,8 @@ SIDEBAR_HEADING_HEIGHT :: 28
 SIDEBAR_ROW_HEIGHT :: graphics.CELL_HEIGHT + 10
 SIDEBAR_PADDING :: 10
 CODE_PADDING :: 12
-LINE_NUM_WIDTH :: 36
-FOLD_GUTTER_WIDTH :: 18
+LINE_NUM_WIDTH :: 34
+FOLD_GUTTER_WIDTH :: 16
 CARET_WIDTH :: 2
 
 // PS/2 Set 1 scan codes for F2 and F12.
@@ -2219,7 +2219,14 @@ draw :: proc "contextless" (window: ^display.Window) {
 
 	code_area := area_of(boxes.code_area)
 	code_view_area = code_area
-	code_fold_left = code_area.x + 50
+	line_count_now := view_mode == .Formula_Source ? source_preview_line_count : editor.line_count
+	extra_digits := 0
+	if line_count_now >= 1000 {
+		extra_digits = 2
+	} else if line_count_now >= 100 {
+		extra_digits = 1
+	}
+	code_fold_left = code_area.x + LINE_NUM_WIDTH + extra_digits * graphics.CELL_WIDTH
 	code_gutter_right = code_fold_left + FOLD_GUTTER_WIDTH
 	code_text_left = code_gutter_right + 8
 	code_text_top = code_area.y + CODE_PADDING
