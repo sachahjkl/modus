@@ -1,6 +1,8 @@
 #module monitor
 
 #import "std:testing"
+#import "modus:contract/draw_record"
+bus :: #import "modus:contract/session_bus"
 #import "internal:monitor/sample_history"
 #import "modus:interface"
 #import "modus:layout"
@@ -93,9 +95,201 @@ monitor_layout_at_the_start_size :: proc(t: ^testing.T) {
 	testing.expect(t, result.table_rows.height >= 10 * LINE + LINE)
 }
 
+// Live_Ring keeps the last 60 samples in age order, wraps cleanly, and
+// recomputes peaks when an older peak ages out.
+@(private = "file")
+live_ring_stores_60_samples_wraps_and_tracks_peaks :: proc(t: ^testing.T) {
+	ring: Live_Ring
+	_, ok := live_ring_latest(&ring)
+	testing.expect(t, !ok, "empty ring should have no latest sample")
+
+	// Push an early spike at index 0, then 65 normal samples so the spike ages out.
+	live_ring_push(&ring, {cpu_percent = 95, memory_percent = 80, ipc_rate = 5000, gpu_presents = 120, timestamp_ms = 500})
+	testing.expect_value(t, ring.count, 1)
+	testing.expect_value(t, ring.cpu_peak, u64(95))
+	testing.expect_value(t, ring.memory_peak, u64(80))
+	testing.expect_value(t, ring.ipc_peak, u64(5000))
+	testing.expect_value(t, ring.gpu_peak, u64(120))
+
+	for i in 1 ..< LIVE_HISTORY_CAPACITY + 5 {
+		live_ring_push(&ring, {
+			cpu_percent    = u64(i % 40),
+			memory_percent = 30 + u64(i % 20),
+			ipc_rate       = 100 + u64(i),
+			gpu_presents   = u64(i),
+			timestamp_ms   = u64(i + 1) * 500,
+		})
+	}
+	testing.expect_value(t, ring.count, LIVE_HISTORY_CAPACITY)
+	testing.expect_value(t, ring.total_pushed, u64(LIVE_HISTORY_CAPACITY + 5))
+	// Early spike of 95% CPU and 5000 IPC aged out after 60 newer samples.
+	testing.expect(t, ring.cpu_peak <= 39, "aged-out CPU peak should no longer persist")
+	testing.expect_value(t, ring.ipc_peak, u64(100 + LIVE_HISTORY_CAPACITY + 4))
+	testing.expect_value(t, ring.gpu_peak, u64(LIVE_HISTORY_CAPACITY + 4))
+
+	oldest, oldest_ok := live_ring_at(&ring, 0)
+	latest, latest_ok := live_ring_latest(&ring)
+	testing.expect(t, oldest_ok && latest_ok)
+	testing.expect_value(t, oldest.timestamp_ms, u64(6 * 500))
+	testing.expect_value(t, latest.timestamp_ms, u64((LIVE_HISTORY_CAPACITY + 5) * 500))
+}
+
+// Sparkline projection generates valid stroke and closed area paths for CPU,
+// Memory, IPC rate, and GPU presents, and rejects < 2 samples or invalid boxes.
+@(private = "file")
+live_ring_sparkline_points_projects_area_and_stroke :: proc(t: ^testing.T) {
+	ring: Live_Ring
+	stroke: [LIVE_STROKE_CAPACITY]draw_record.Path_Point
+	area: [LIVE_AREA_CAPACITY]draw_record.Path_Point
+	box := sample_history.Graph_Box{left = 10, top = 20, width = 200, height = 40}
+
+	// Fewer than 2 samples produces no path.
+	live_ring_push(&ring, {cpu_percent = 25, memory_percent = 50, ipc_rate = 300, gpu_presents = 10})
+	sc, ac, _ := live_ring_sparkline_points(&ring, .Cpu, box, stroke[:], area[:])
+	testing.expect_value(t, sc, 0)
+	testing.expect_value(t, ac, 0)
+
+	// Push more samples and verify stroke/area counts and endpoints.
+	live_ring_push(&ring, {cpu_percent = 50, memory_percent = 60, ipc_rate = 900, gpu_presents = 25})
+	live_ring_push(&ring, {cpu_percent = 100, memory_percent = 75, ipc_rate = 1500, gpu_presents = 40})
+
+	sc, ac, top := live_ring_sparkline_points(&ring, .Cpu, box, stroke[:], area[:])
+	testing.expect_value(t, sc, 3)
+	testing.expect_value(t, ac, 6)
+	testing.expect_value(t, top, u64(100))
+	testing.expect_value(t, stroke[0].command, draw_record.Path_Command.Move)
+	testing.expect_value(t, stroke[2].command, draw_record.Path_Command.Line)
+	testing.expect_value(t, area[0].command, draw_record.Path_Command.Move)
+	testing.expect_value(t, area[5].command, draw_record.Path_Command.Close)
+	// 100% CPU sits at the top edge (box.top + 1) * UNITS_PER_PIXEL.
+	testing.expect_value(t, stroke[2].y, i32((box.top + 1) * draw_record.UNITS_PER_PIXEL))
+	// Monotonically increasing x coordinates from oldest to newest.
+	testing.expect(t, stroke[0].x < stroke[1].x && stroke[1].x < stroke[2].x)
+
+	// IPC rate uses rounded top (1500 -> 2000).
+	sc_ipc, ac_ipc, top_ipc := live_ring_sparkline_points(&ring, .Ipc_Rate, box, stroke[:], area[:])
+	testing.expect_value(t, sc_ipc, 3)
+	testing.expect_value(t, ac_ipc, 6)
+	testing.expect_value(t, top_ipc, u64(2000))
+
+	// Invalid box is rejected cleanly.
+	sc_bad, ac_bad, _ := live_ring_sparkline_points(&ring, .Memory, {left = -1, top = 0, width = 100, height = 40}, stroke[:], area[:])
+	testing.expect_value(t, sc_bad, 0)
+	testing.expect_value(t, ac_bad, 0)
+}
+
+// live_sample_from_kernel computes accurate CPU %, Memory %, and IPC rate.
+@(private = "file")
+live_sample_from_kernel_computes_live_metrics :: proc(t: ^testing.T) {
+	// 2 processors, 500 ms elapsed -> 1000 ms total CPU capacity; 250 ms run time = 25%.
+	// 512 used of 2048 pages = 25%.
+	// 400 entries in 500 ms = 800 entries/sec.
+	s := live_sample_from_kernel(512, 2048, 250, 500, 2, 400, 42, 12, 5000)
+	testing.expect_value(t, s.cpu_percent, u64(25))
+	testing.expect_value(t, s.memory_percent, u64(25))
+	testing.expect_value(t, s.ipc_rate, u64(800))
+	testing.expect_value(t, s.gpu_presents, u64(42))
+	testing.expect_value(t, s.process_count, u64(12))
+	testing.expect_value(t, s.timestamp_ms, u64(5000))
+
+	// Round-trip through modus.bus.v1 Metrics_Snapshot.
+	snap := live_sample_to_bus(s)
+	testing.expect_value(t, bus.metrics_snapshot_validate(&snap), bus.Bus_Status.Ok)
+	back := live_sample_from_bus(snap)
+	testing.expect_value(t, back.cpu_percent, s.cpu_percent)
+	testing.expect_value(t, back.memory_percent, s.memory_percent)
+	testing.expect_value(t, back.ipc_rate, s.ipc_rate)
+	testing.expect_value(t, back.gpu_presents, s.gpu_presents)
+	testing.expect_value(t, back.process_count, s.process_count)
+	testing.expect_value(t, back.timestamp_ms, s.timestamp_ms)
+}
+
+// Process_Table sorts by CPU, Memory, and Name (case-insensitive) in both
+// directions with deterministic tie-breaking.
+@(private = "file")
+process_table_sorts_by_cpu_memory_and_name :: proc(t: ^testing.T) {
+	make_row :: proc(slot: u64, name: string, pages: u64, cpu: u64) -> Process_Row {
+		row := Process_Row{slot = slot, resident_pages = pages, cpu_share = cpu}
+		row.name_len = copy(row.name[:], name)
+		return row
+	}
+	tbl: Process_Table
+	process_table_add(&tbl, make_row(1, "terminal", 400, 12))
+	process_table_add(&tbl, make_row(2, "compositor", 1200, 45))
+	process_table_add(&tbl, make_row(3, "Alpha", 200, 45))
+	process_table_add(&tbl, make_row(4, "network", 800, 5))
+
+	// Default sort: CPU Descending (tie between slot 2 and 3 broken by memory desc).
+	process_table_sort(&tbl)
+	testing.expect_value(t, tbl.rows[0].slot, u64(2))
+	testing.expect_value(t, tbl.rows[1].slot, u64(3))
+	testing.expect_value(t, tbl.rows[2].slot, u64(1))
+	testing.expect_value(t, tbl.rows[3].slot, u64(4))
+
+	// Toggle CPU again -> Ascending.
+	process_table_toggle_sort(&tbl, .Cpu)
+	testing.expect_value(t, tbl.sort_direction, Sort_Direction.Ascending)
+	process_table_sort(&tbl)
+	testing.expect_value(t, tbl.rows[0].slot, u64(4))
+	testing.expect_value(t, tbl.rows[1].slot, u64(1))
+
+	// Switch to Memory -> defaults to Descending.
+	process_table_toggle_sort(&tbl, .Memory)
+	testing.expect_value(t, tbl.sort_column, Process_Sort_Column.Memory)
+	testing.expect_value(t, tbl.sort_direction, Sort_Direction.Descending)
+	process_table_sort(&tbl)
+	testing.expect_value(t, tbl.rows[0].slot, u64(2)) // 1200
+	testing.expect_value(t, tbl.rows[1].slot, u64(4)) // 800
+	testing.expect_value(t, tbl.rows[2].slot, u64(1)) // 400
+	testing.expect_value(t, tbl.rows[3].slot, u64(3)) // 200
+
+	// Switch to Name -> defaults to Ascending (case-insensitive ASCII).
+	process_table_toggle_sort(&tbl, .Name)
+	testing.expect_value(t, tbl.sort_column, Process_Sort_Column.Name)
+	testing.expect_value(t, tbl.sort_direction, Sort_Direction.Ascending)
+	process_table_sort(&tbl)
+	testing.expect_value(t, tbl.rows[0].slot, u64(3)) // Alpha
+	testing.expect_value(t, tbl.rows[1].slot, u64(2)) // compositor
+	testing.expect_value(t, tbl.rows[2].slot, u64(4)) // network
+	testing.expect_value(t, tbl.rows[3].slot, u64(1)) // terminal
+
+	// Toggle Name -> Descending.
+	process_table_toggle_sort(&tbl, .Name)
+	process_table_sort(&tbl)
+	testing.expect_value(t, tbl.rows[0].slot, u64(1)) // terminal
+	testing.expect_value(t, tbl.rows[3].slot, u64(3)) // Alpha
+}
+
+// Header hit-testing maps clicks on Name, Resident, and Processor/Share headers.
+@(private = "file")
+process_header_column_at_hit_tests_each_column :: proc(t: ^testing.T) {
+	tokens, _ := layout.tokens_for(.Dark, .Standard)
+	p, ok := monitor_layout(WIDTH, HEIGHT, tokens)
+	testing.expect(t, ok)
+	mid_y := p.table_header.y + p.table_header.height / 2
+
+	col, hit := process_header_column_at(&p, int(p.columns[.Name].x) + 4, mid_y)
+	testing.expect(t, hit && col == .Name)
+
+	col, hit = process_header_column_at(&p, int(p.columns[.Resident].x) + 4, mid_y)
+	testing.expect(t, hit && col == .Memory)
+
+	col, hit = process_header_column_at(&p, int(p.columns[.Share].x) + 4, mid_y)
+	testing.expect(t, hit && col == .Cpu)
+
+	// Outside header band vertically -> no hit.
+	_, hit = process_header_column_at(&p, int(p.columns[.Name].x) + 4, p.table_header.y - 5)
+	testing.expect(t, !hit)
+}
+
 run_monitor_tests :: proc() -> int {
 	t: testing.T
 	monitor_layout_refuses_each_size_out_of_bounds(&t)
 	monitor_layout_at_the_start_size(&t)
+	live_ring_stores_60_samples_wraps_and_tracks_peaks(&t)
+	live_ring_sparkline_points_projects_area_and_stroke(&t)
+	live_sample_from_kernel_computes_live_metrics(&t)
+	process_table_sorts_by_cpu_memory_and_name(&t)
+	process_header_column_at_hit_tests_each_column(&t)
 	return t.failed
 }

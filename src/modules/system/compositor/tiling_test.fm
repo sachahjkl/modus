@@ -3,9 +3,12 @@
 
 _ft :: #import "std:testing"
 #import "modus:contract/draw_record"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
 #import "modus:display"
 #import "modus:graphics"
 #import "modus:interface"
+#import "modus:system"
 #import "std:testing"
 
 @(test)
@@ -421,13 +424,18 @@ tiling_mod_r_resize_mode_and_mod_right_drag :: proc(t: ^testing.T) {
 
 	// Mod+r enters resize mode, Escape exits it cleanly.
 	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	saved_mod, saved_vm := tiling_modifier_setting, tiling_in_vm
 	defer {
 		tiling_shell_ready = saved_ready
 		desktop_features_ready = saved_feat
+		tiling_modifier_setting = saved_mod
+		tiling_in_vm = saved_vm
 		tiling_resize_mode = false
 		tiling_super_held = false
+		tiling_alt_held = false
 	}
 	tiling_shell_init()
+	tiling_modifier_set(.Super)
 	desktop_features_ready = true
 	tiling_resize_mode = false
 	testing.expect(t, tiling_shortcut_key(display.KEY_SUPER, 0, true, 0))
@@ -705,6 +713,178 @@ tiling_csd_floating_clamping_and_hints :: proc(t: ^testing.T) {
 	testing.expect_value(t, mod_right_drag.mode, Mod_Drag_Mode.None)
 }
 
+@(test)
+tiling_vm_alt_modifier_azerty_workspaces_and_palette :: proc(t: ^testing.T) {
+	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	saved_mod, saved_vm := tiling_modifier_setting, tiling_in_vm
+	saved_ws := desktop_workspace_index
+	defer {
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_feat
+		tiling_modifier_setting = saved_mod
+		tiling_in_vm = saved_vm
+		desktop_workspace_index = saved_ws
+		tiling_shell_reset()
+	}
+
+	tiling_shell_reset()
+	tiling_shell_init()
+	desktop_features_ready = true
+
+	// 1. VM-aware .Auto resolution: Alt in VM, Super on bare metal.
+	tiling_in_vm = true
+	tiling_modifier_set(.Auto)
+	testing.expect_value(t, tiling_active_modifier(), settings.Tiling_Modifier.Alt)
+	tiling_in_vm = false
+	testing.expect_value(t, tiling_active_modifier(), settings.Tiling_Modifier.Super)
+	tiling_modifier_set(.Alt)
+	testing.expect_value(t, tiling_active_modifier(), settings.Tiling_Modifier.Alt)
+
+	// 2. Track Alt held state for Mod+Drag / Mod+Right-Drag.
+	tiling_mod_track_key(TILING_KEY_LEFT_ALT, true, display.MODIFIER_ALT)
+	testing.expect(t, tiling_mod_held())
+	tiling_mod_track_key(TILING_KEY_LEFT_ALT, false, 0)
+	testing.expect(t, !tiling_mod_held())
+
+	// 3. AZERTY-safe physical scancodes 0x02..0x0A map to workspaces 0..8
+	//    even when unshifted French AZERTY characters (& é " ' ( - è _ ç) are sent.
+	//    In particular, physical key 1 (0x02, '&') maps to workspace 0 (NOT 6),
+	//    and physical key 5 (0x06, '(') maps to workspace 4 (NOT 8).
+	azerty_chars := [9]rune{'&', 'é', '"', '\'', '(', '-', 'è', '_', 'ç'}
+	for i in 0 ..< 9 {
+		code := u32(0x02 + i)
+		ws, ok := tiling_workspace_of_key(code, azerty_chars[i])
+		testing.expect(t, ok)
+		testing.expect_value(t, ws, i)
+		// Shifted AZERTY produces ASCII digits '1'..'9' on the same physical scancodes.
+		ws_shift, ok_shift := tiling_workspace_of_key(code, rune('1' + i))
+		testing.expect(t, ok_shift)
+		testing.expect_value(t, ws_shift, i)
+	}
+	// Non-digit physical scancode never triggers workspace switch even with '&' or '('.
+	_, bad_ws := tiling_workspace_of_key(0x1E, '&')
+	testing.expect(t, !bad_ws)
+
+	// 4. Mod+P matches the global Command Palette shortcut under Alt (and Super when selected).
+	testing.expect(t, tiling_is_palette_shortcut(0x19, 'p', display.MODIFIER_ALT))
+	testing.expect(t, !tiling_is_palette_shortcut(0x19, 'p', 0))
+	testing.expect(t, !tiling_is_palette_shortcut(0x19, 'p', display.MODIFIER_ALT | display.MODIFIER_CONTROL))
+	tiling_modifier_set(.Super)
+	testing.expect(t, !tiling_is_palette_shortcut(0x19, 'p', display.MODIFIER_ALT))
+	tiling_super_held = true
+	testing.expect(t, tiling_is_palette_shortcut(0x19, 'p', 0))
+	tiling_super_held = false
+	tiling_modifier_set(.Alt)
+
+	// 5. Mod+r works under Alt too.
+	testing.expect(t, tiling_shortcut_key(0x13, 'r', true, display.MODIFIER_ALT))
+	testing.expect(t, tiling_resize_mode)
+	testing.expect(t, tiling_shortcut_key(0x13, 'r', true, display.MODIFIER_ALT))
+	testing.expect(t, !tiling_resize_mode)
+}
+
+@(test)
+tiling_context_menu_capabilities_and_open_console :: proc(t: ^testing.T) {
+	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	saved_i3 := tiling_session_i3
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_clients := clients
+	saved_order := order
+	saved_order_count := order_count
+	saved_control := control
+	saved_menu := desktop_context_menu
+	defer {
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_feat
+		tiling_session_i3 = saved_i3
+		desktop_width, desktop_height = saved_w, saved_h
+		clients = saved_clients
+		order = saved_order
+		order_count = saved_order_count
+		control = saved_control
+		desktop_context_menu = saved_menu
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 800
+	clients = {}
+	order = {}
+	order_count = 0
+	tiling_shell_reset()
+	tiling_shell_init()
+	desktop_features_ready = true
+	tiling_session_i3 = true
+
+	// Create one tiled window on workspace 0.
+	clients[0] = {created = true, resizable = true, width = 600, height = 400, workspace_index = 0}
+	copy(clients[0].title[:], transmute([]u8)string("demo"))
+	order[0] = 0
+	order_count = 1
+	testing.expect(t, tiling_insert(&tiling_controller_state.manager, 0, 0))
+
+	// 1. Desktop right-click menu in tiling mode has NO Minimize/Maximize,
+	//    and HAS Open console, Command palette, Toggle floating, Fullscreen, Close.
+	desktop_context_menu_open(200, 200)
+	testing.expect(t, desktop_context_menu.open)
+	has_console, has_palette, has_float, has_fs, has_close: bool
+	has_min_or_max: bool
+	for i in 0 ..< desktop_context_menu.item_count {
+		id := Desktop_Context_Action(desktop_context_menu.items[i].id)
+		switch id {
+		case .New_Console:
+			has_console = true
+		case .Open_Palette:
+			has_palette = true
+		case .Window_Toggle_Floating:
+			has_float = true
+		case .Window_Toggle_Fullscreen:
+			has_fs = true
+		case .Window_Close:
+			has_close = true
+		case .Maximize, .Window_Maximize, .Window_Minimize, .Restore_All:
+			has_min_or_max = true
+		case .None, .Open_Monitor, .Open_Clock, .Open_Settings, .Toggle_Mag, .Bar_Top, .Bar_Bottom, .Bar_Left, .Bar_Right, .Snap_Left, .Snap_Right, .Window_Front, .Window_Snap_Left, .Window_Snap_Right, .Window_To_Workspace_One, .Window_To_Workspace_Two, .Window_To_Workspace_Three, .Window_To_Workspace_Four:
+		}
+	}
+	testing.expect(t, has_console && has_palette && has_float && has_fs && has_close)
+	testing.expect(t, !has_min_or_max)
+
+	// 2. Window titlebar right-click menu in tiling mode also omits Minimize/Maximize.
+	desktop_window_menu_open(0, 200, 200)
+	testing.expect(t, desktop_context_menu.open)
+	win_float, win_fs, win_close, win_min_or_max: bool
+	for i in 0 ..< desktop_context_menu.item_count {
+		id := Desktop_Context_Action(desktop_context_menu.items[i].id)
+		switch id {
+		case .Window_Toggle_Floating:
+			win_float = true
+		case .Window_Toggle_Fullscreen:
+			win_fs = true
+		case .Window_Close:
+			win_close = true
+		case .Maximize, .Window_Maximize, .Window_Minimize:
+			win_min_or_max = true
+		case .None, .New_Console, .Open_Monitor, .Open_Clock, .Open_Settings, .Open_Palette, .Toggle_Mag, .Restore_All, .Bar_Top, .Bar_Bottom, .Bar_Left, .Bar_Right, .Snap_Left, .Snap_Right, .Window_Front, .Window_Snap_Left, .Window_Snap_Right, .Window_To_Workspace_One, .Window_To_Workspace_Two, .Window_To_Workspace_Three, .Window_To_Workspace_Four:
+		}
+	}
+	testing.expect(t, win_float && win_fs && win_close)
+	testing.expect(t, !win_min_or_max)
+
+	// 3. Triggering "Open console" clears initial-console suppression and sends Control.Start("console").
+	ring_buf: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	opened, ring_ok := ring.open(&ring_buf[0], ring.PAGE_COUNT)
+	testing.expect(t, ring_ok)
+	control = opened
+	tiling_suppress_initial_console = true
+	desktop_context_action(u32(Desktop_Context_Action.New_Console))
+	testing.expect(t, !tiling_suppress_initial_console)
+	rec, popped := ring.pop(&control.completions)
+	testing.expect(t, popped)
+	testing.expect_value(t, rec.kind, u32(display.Control.Start))
+	unpacked := system.name_unpack({rec.values[0], rec.values[1], rec.values[2], rec.values[3]})
+	testing.expect_value(t, system.name_of(unpacked[:]), "console")
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -720,5 +900,7 @@ run_tiling_test :: proc() -> int {
 	tiling_strict_clipping_and_content_box(&state)
 	tiling_empty_i3_session_on_initial_unlock(&state)
 	tiling_csd_floating_clamping_and_hints(&state)
+	tiling_vm_alt_modifier_azerty_workspaces_and_palette(&state)
+	tiling_context_menu_capabilities_and_open_console(&state)
 	return state.failed
 }

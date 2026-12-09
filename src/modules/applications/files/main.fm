@@ -59,8 +59,6 @@ sidebar_versions_first: int
 list_first_row: int
 inspector_first_row: int
 
-bar: interface.Action_Bar_State
-
 // Closed set of actions in the files right-click menu and Ctrl+K palette.
 Files_Menu_Action :: enum u32 {
 	None          = 0,
@@ -234,7 +232,6 @@ action_preview_version :: proc "contextless" (index: int) {
 @(private = "file")
 action_close_versions :: proc "contextless" () {
 	session.mode = .Browse
-	bar = {}
 	inspector_first_row = 0
 	ui_request = {kind = .Preview_Version, generation = 0}
 	dispatch_request(&ui_request)
@@ -282,51 +279,14 @@ apply_worker_result :: proc "contextless" (res: ^core.Worker_Result) {
 	case .Versions_Listed:
 		if res.problem == .None && snap.version_count > 0 {
 			session.mode = .Versions
-			bar = {}
 			sidebar_versions_first = 0
 		}
 	case .Version_Previewed:
 	case .Version_Restored:
 		if res.problem == .None {
 			session.mode = .Browse
-			bar = {}
 		}
 	}
-}
-
-@(private = "file")
-bar_items :: proc "contextless" (items: ^[8]interface.Action_Bar_Item) -> int {
-	if session.prompt == .Confirm_Remove {
-		items[0] = interface.action_bar_item("Delete", 4, "Enter")
-		items[1] = interface.action_bar_item("Keep", 3, "Esc")
-		return 2
-	}
-	if session.prompt != .None {
-		items[0] = interface.action_bar_item("Apply", 4, "Enter")
-		items[1] = interface.action_bar_item("Cancel", 3, "Esc")
-		return 2
-	}
-	switch session.mode {
-	case .Browse:
-		items^ = {
-			interface.action_bar_item("Edit", 7, "Ctrl", "E"),
-			interface.action_bar_item("Versions", 6, "Ctrl", "H"),
-			interface.action_bar_item("Filter", 5, "Ctrl", "F"),
-			interface.action_bar_item("New object", 4, "Ctrl", "N"),
-			interface.action_bar_item("New tree", 3, "Ctrl", "T"),
-			interface.action_bar_item("Delete", 2, "Ctrl", "D"),
-			interface.action_bar_item("Hex/Text", 1, "Ctrl", "X"),
-			interface.action_bar_item("Refresh", 0, "Ctrl", "R"),
-		}
-		return 8
-	case .Versions:
-		items[0] = interface.action_bar_item("Older", 3, "Down")
-		items[1] = interface.action_bar_item("Newer", 2, "Up")
-		items[2] = interface.action_bar_item("Restore", 4, "Enter")
-		items[3] = interface.action_bar_item("Back", 1, "Esc")
-		return 4
-	}
-	return 0
 }
 
 @(private = "file")
@@ -337,7 +297,6 @@ prompt_submit :: proc "contextless" () {
 	submitted_len := copy(submitted_buf[:], core.session_prompt_text(&session))
 	submitted := string(submitted_buf[:submitted_len])
 	core.session_prompt_close(&session)
-	bar = {}
 
 	switch mode {
 	case .None:
@@ -370,7 +329,6 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		case display.KEY_ESCAPE:
 			was_filter := session.prompt == .Filter
 			core.session_prompt_close(&session)
-			bar = {}
 			if was_filter {
 				ui_request = {kind = .Apply_Filter, text_len = 0}
 				dispatch_request(&ui_request)
@@ -412,18 +370,15 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			action_open_versions()
 		case 'f', 'F':
 			core.session_prompt_open(&session, .Filter, string(snap.filter_text[:snap.filter_len]))
-			bar = {}
 		case 'n', 'N':
 			if !session.read_only {
 				core.session_prompt_open(&session, .New_Object)
-				bar = {}
 			} else {
 				core.session_set_problem(&session, .Read_Only)
 			}
 		case 't', 'T':
 			if !session.read_only {
 				core.session_prompt_open(&session, .New_Tree)
-				bar = {}
 			} else {
 				core.session_set_problem(&session, .Read_Only)
 			}
@@ -433,7 +388,6 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 					core.session_set_problem(&session, .Read_Only)
 				} else {
 					core.session_prompt_open(&session, .Confirm_Remove, string(entry.name[:entry.name_len]))
-					bar = {}
 				}
 			}
 		case 'x', 'X':
@@ -473,9 +427,6 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	left := event.buttons & display.BUTTON_LEFT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
 	pointer_buttons_before = event.buttons
-	if pressed && interface.action_bar_takes_pointer(&bar, event.x, event.y) {
-		return
-	}
 	if !has_last_layout {
 		return
 	}
@@ -893,9 +844,8 @@ draw_inspector :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Window
 }
 
 @(private = "file")
-draw_frame :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Result {
+draw_frame :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
-	interface.action_bar_input_take(&frame, &bar)
 	table := frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
 
@@ -903,10 +853,11 @@ draw_frame :: proc "contextless" (window: ^display.Window) -> interface.Action_B
 	right_buf: [128]u8
 	right_text := core.format_usage_summary(snap.usage, session.read_only, right_buf[:])
 	right_width := i32(interface.text_measured_width(table, {}, right_text))
-	lay, solved := core.compute_layout(&box_tree, i32(window.width), i32(window.height), ratios, right_width, tokens.gap)
+	// Reclaim the removed bottom action bar row so content and status fill the window.
+	lay, solved := core.compute_layout(&box_tree, i32(window.width), i32(window.height) + i32(core.ACTION_BAR_HEIGHT), ratios, right_width, tokens.gap)
 	if !solved {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
-		return {}
+		return
 	}
 	last_layout = lay
 	has_last_layout = true
@@ -953,9 +904,6 @@ draw_frame :: proc "contextless" (window: ^display.Window) -> interface.Action_B
 		interface.draw_text(table, int(lay.status_right.x), int(lay.status_right.y), right_text, tokens.text_dim)
 	}
 
-	items: [8]interface.Action_Bar_Item
-	count := bar_items(&items)
-	bar_result := interface.action_bar(&frame, to_area(lay.action_bar), items[:count], &bar, {})
 	if files_ctx_menu.open {
 		interface.context_menu_draw(table, &files_ctx_menu)
 	}
@@ -963,7 +911,6 @@ draw_frame :: proc "contextless" (window: ^display.Window) -> interface.Action_B
 		interface.command_palette_draw(table, &files_palette, window.width, window.height)
 	}
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
-	return bar_result
 }
 
 @(export, link_name = "entry")
@@ -994,14 +941,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			apply_worker_result(&ui_result)
 		}
 
-		bar_result := draw_frame(&window)
+		draw_frame(&window)
 		if first_picture {
 			first_picture = false
 			system.log_fact(.Info, First_Picture_Presented{})
-		}
-		if bar_result.ran {
-			key_run(bar_result.run)
-			continue
 		}
 
 		wait: system.Wait
@@ -1078,13 +1021,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					}
 				}
 				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
-				outcome := interface.action_bar_key(&bar, press)
-				if outcome.ran {
-					key_run(outcome.run)
-				}
-				if !outcome.taken {
-					key_run(press)
-				}
+				key_run(press)
 			case .Resized:
 				if display.surface_resize(&window, event.width, event.height) == .Succeeded {
 					interface.draw_whole_window_next(&window_memory.drawing)

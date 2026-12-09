@@ -1,0 +1,459 @@
+// Pure freestanding `wm.lex` configuration model and parser for modus.wm.v1
+// (src/md/features/desktop_architecture.md).
+//
+// Zero heap allocation, imports only contract packages, and defaults the WM
+// modifier to Alt inside VMs (avoiding host-WM Super collisions) and Super on
+// bare metal.
+#module wm_protocol
+
+#import "modus:contract/text_encoding"
+
+WM_MIN_WORKSPACES :: u8(1)
+WM_MAX_WORKSPACES :: u8(9)
+WM_MAX_GAPS_PX :: u16(64)
+WM_MAX_BORDER_PX :: u16(16)
+WM_MAX_APP_RULES :: 16
+WM_APP_NAME_CAPACITY :: 32
+
+Wm_Config_Error :: enum u8 {
+	None           = 0,
+	Invalid_Syntax = 1,
+	Invalid_Value  = 2,
+	Out_Of_Range   = 3,
+	Too_Many_Rules = 4,
+}
+
+// Per-application placement and decoration override parsed from `rules = [...]`.
+Wm_App_Rule :: struct {
+	app_name:       [WM_APP_NAME_CAPACITY]u8,
+	app_name_len:   u8,
+	floating:       bool,
+	has_decoration: bool,
+	decoration:     Decoration_Mode,
+	width:          u32,
+	height:         u32,
+}
+
+// Data-driven WM policy loaded from `wm.lex` and hot-reloaded on change.
+Wm_Config :: struct {
+	modifier:            Wm_Modifier,
+	workspaces:          u8,
+	gaps_inner:          u16,
+	gaps_outer:          u16,
+	border_px:           u16,
+	focus_follows_mouse: bool,
+	default_decoration:  Decoration_Mode,
+	rule_count:          u8,
+	rules:               [WM_MAX_APP_RULES]Wm_App_Rule,
+}
+
+// wm_config_default returns the baseline WM policy. Inside a VM, the modifier
+// defaults to Alt so host-WM Super shortcuts do not collide with guest hotkeys.
+wm_config_default :: proc "contextless" (in_vm: bool) -> Wm_Config {
+	return Wm_Config {
+		modifier            = in_vm ? .Alt : .Super,
+		workspaces          = 9,
+		gaps_inner          = 6,
+		gaps_outer          = 6,
+		border_px           = 2,
+		focus_follows_mouse = true,
+		default_decoration  = .Server,
+	}
+}
+
+wm_app_rule_name :: proc "contextless" (rule: ^Wm_App_Rule) -> string {
+	if rule == nil {
+		return ""
+	}
+	n := int(rule.app_name_len)
+	if n > WM_APP_NAME_CAPACITY {
+		n = WM_APP_NAME_CAPACITY
+	}
+	return string(rule.app_name[:n])
+}
+
+wm_config_find_rule :: proc "contextless" (cfg: ^Wm_Config, app_name: string) -> (rule: Wm_App_Rule, found: bool) {
+	if cfg == nil || len(app_name) == 0 {
+		return {}, false
+	}
+	count := min(int(cfg.rule_count), WM_MAX_APP_RULES)
+	for i in 0 ..< count {
+		if wm_app_rule_name(&cfg.rules[i]) == app_name {
+			return cfg.rules[i], true
+		}
+	}
+	return {}, false
+}
+
+// Internal freestanding scanner for `wm.lex` declarations.
+
+@(private = "file")
+Lex_Scanner :: struct {
+	src: []u8,
+	pos: int,
+}
+
+@(private = "file")
+skip_ws_and_comments :: proc "contextless" (s: ^Lex_Scanner) {
+	for s.pos < len(s.src) {
+		c := s.src[s.pos]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			s.pos += 1
+			continue
+		}
+		if c == '/' && s.pos + 1 < len(s.src) && s.src[s.pos + 1] == '/' {
+			s.pos += 2
+			for s.pos < len(s.src) && s.src[s.pos] != '\n' {
+				s.pos += 1
+			}
+			continue
+		}
+		break
+	}
+}
+
+@(private = "file")
+is_ident_char :: proc "contextless" (c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+@(private = "file")
+scan_ident :: proc "contextless" (s: ^Lex_Scanner) -> (ident: string, ok: bool) {
+	skip_ws_and_comments(s)
+	start := s.pos
+	for s.pos < len(s.src) && is_ident_char(s.src[s.pos]) {
+		s.pos += 1
+	}
+	if s.pos == start {
+		return "", false
+	}
+	return string(s.src[start:s.pos]), true
+}
+
+@(private = "file")
+scan_string :: proc "contextless" (s: ^Lex_Scanner) -> (text: string, ok: bool) {
+	skip_ws_and_comments(s)
+	if s.pos >= len(s.src) || s.src[s.pos] != '"' {
+		return "", false
+	}
+	s.pos += 1
+	start := s.pos
+	for s.pos < len(s.src) && s.src[s.pos] != '"' {
+		if s.src[s.pos] == '\n' || s.src[s.pos] == '\r' {
+			return "", false
+		}
+		s.pos += 1
+	}
+	if s.pos >= len(s.src) {
+		return "", false
+	}
+	end := s.pos
+	s.pos += 1
+	raw := s.src[start:end]
+	if len(raw) > 0 && !text_encoding.text_valid(raw) {
+		return "", false
+	}
+	return string(raw), true
+}
+
+@(private = "file")
+scan_u32 :: proc "contextless" (s: ^Lex_Scanner) -> (value: u32, ok: bool) {
+	skip_ws_and_comments(s)
+	start := s.pos
+	acc: u64 = 0
+	for s.pos < len(s.src) && s.src[s.pos] >= '0' && s.src[s.pos] <= '9' {
+		acc = acc * 10 + u64(s.src[s.pos] - '0')
+		if acc > u64(max(u32)) {
+			return 0, false
+		}
+		s.pos += 1
+	}
+	if s.pos == start {
+		return 0, false
+	}
+	return u32(acc), true
+}
+
+@(private = "file")
+scan_bool :: proc "contextless" (s: ^Lex_Scanner) -> (value: bool, ok: bool) {
+	ident, id_ok := scan_ident(s)
+	if !id_ok {
+		return false, false
+	}
+	if ident == "true" {
+		return true, true
+	}
+	if ident == "false" {
+		return false, true
+	}
+	return false, false
+}
+
+@(private = "file")
+consume_char :: proc "contextless" (s: ^Lex_Scanner, expected: u8) -> bool {
+	skip_ws_and_comments(s)
+	if s.pos < len(s.src) && s.src[s.pos] == expected {
+		s.pos += 1
+		return true
+	}
+	return false
+}
+
+// skip_balanced skips a [...] or {...} value block (such as `bindings = [...]`).
+@(private = "file")
+skip_balanced :: proc "contextless" (s: ^Lex_Scanner, open_ch: u8, close_ch: u8) -> bool {
+	if !consume_char(s, open_ch) {
+		return false
+	}
+	depth := 1
+	for s.pos < len(s.src) && depth > 0 {
+		skip_ws_and_comments(s)
+		if s.pos >= len(s.src) {
+			return false
+		}
+		c := s.src[s.pos]
+		if c == '"' {
+			if _, ok := scan_string(s); !ok {
+				return false
+			}
+			continue
+		}
+		if c == open_ch {
+			depth += 1
+		} else if c == close_ch {
+			depth -= 1
+		}
+		s.pos += 1
+	}
+	return depth == 0
+}
+
+@(private = "file")
+parse_decoration_name :: proc "contextless" (name: string) -> (mode: Decoration_Mode, ok: bool) {
+	switch name {
+	case "server":
+		return .Server, true
+	case "client":
+		return .Client, true
+	case "none":
+		return .None, true
+	}
+	return .Server, false
+}
+
+@(private = "file")
+parse_rule_object :: proc "contextless" (s: ^Lex_Scanner) -> (rule: Wm_App_Rule, err: Wm_Config_Error) {
+	if !consume_char(s, '{') {
+		return {}, .Invalid_Syntax
+	}
+	for {
+		skip_ws_and_comments(s)
+		if s.pos >= len(s.src) {
+			return {}, .Invalid_Syntax
+		}
+		if s.src[s.pos] == '}' {
+			s.pos += 1
+			break
+		}
+		key, k_ok := scan_ident(s)
+		if !k_ok || !consume_char(s, '=') {
+			return {}, .Invalid_Syntax
+		}
+		switch key {
+		case "app", "class":
+			name, n_ok := scan_string(s)
+			if !n_ok || len(name) == 0 || len(name) > WM_APP_NAME_CAPACITY {
+				return {}, .Invalid_Value
+			}
+			raw := transmute([]u8)name
+			for i in 0 ..< len(raw) {
+				rule.app_name[i] = raw[i]
+			}
+			rule.app_name_len = u8(len(raw))
+		case "floating":
+			v, v_ok := scan_bool(s)
+			if !v_ok {
+				return {}, .Invalid_Value
+			}
+			rule.floating = v
+		case "decoration":
+			dname, d_ok := scan_string(s)
+			if !d_ok {
+				return {}, .Invalid_Value
+			}
+			mode, m_ok := parse_decoration_name(dname)
+			if !m_ok {
+				return {}, .Invalid_Value
+			}
+			rule.has_decoration = true
+			rule.decoration = mode
+		case "width":
+			w, w_ok := scan_u32(s)
+			if !w_ok {
+				return {}, .Invalid_Value
+			}
+			rule.width = w
+		case "height":
+			h, h_ok := scan_u32(s)
+			if !h_ok {
+				return {}, .Invalid_Value
+			}
+			rule.height = h
+		case:
+			return {}, .Invalid_Value
+		}
+		_ = consume_char(s, ',')
+	}
+	if rule.app_name_len == 0 {
+		return {}, .Invalid_Value
+	}
+	return rule, .None
+}
+
+// wm_config_from_lex parses a `wm.lex` configuration block (or flat key-value
+// pairs) onto wm_config_default(in_vm). Refuses malformed syntax, unknown keys,
+// and out-of-range parameters fail-closed.
+wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm_Config, err: Wm_Config_Error) {
+	cfg = wm_config_default(in_vm)
+	s := Lex_Scanner{src = source, pos = 0}
+	skip_ws_and_comments(&s)
+	if s.pos >= len(s.src) {
+		return cfg, .None
+	}
+
+	wrapped := false
+	saved_pos := s.pos
+	first_ident, has_first := scan_ident(&s)
+	if has_first && first_ident == "wm" && consume_char(&s, '{') {
+		wrapped = true
+	} else {
+		s.pos = saved_pos
+	}
+
+	for {
+		skip_ws_and_comments(&s)
+		if s.pos >= len(s.src) {
+			if wrapped {
+				return {}, .Invalid_Syntax
+			}
+			break
+		}
+		if wrapped && s.src[s.pos] == '}' {
+			s.pos += 1
+			skip_ws_and_comments(&s)
+			if s.pos < len(s.src) {
+				return {}, .Invalid_Syntax
+			}
+			break
+		}
+
+		key, k_ok := scan_ident(&s)
+		if !k_ok || !consume_char(&s, '=') {
+			return {}, .Invalid_Syntax
+		}
+
+		switch key {
+		case "modifier":
+			val, v_ok := scan_string(&s)
+			if !v_ok {
+				return {}, .Invalid_Value
+			}
+			switch val {
+			case "auto":
+				cfg.modifier = .Auto
+			case "super":
+				cfg.modifier = .Super
+			case "alt":
+				cfg.modifier = .Alt
+			case:
+				return {}, .Invalid_Value
+			}
+		case "workspaces":
+			n, n_ok := scan_u32(&s)
+			if !n_ok {
+				return {}, .Invalid_Value
+			}
+			if n < u32(WM_MIN_WORKSPACES) || n > u32(WM_MAX_WORKSPACES) {
+				return {}, .Out_Of_Range
+			}
+			cfg.workspaces = u8(n)
+		case "gaps_inner":
+			n, n_ok := scan_u32(&s)
+			if !n_ok {
+				return {}, .Invalid_Value
+			}
+			if n > u32(WM_MAX_GAPS_PX) {
+				return {}, .Out_Of_Range
+			}
+			cfg.gaps_inner = u16(n)
+		case "gaps_outer":
+			n, n_ok := scan_u32(&s)
+			if !n_ok {
+				return {}, .Invalid_Value
+			}
+			if n > u32(WM_MAX_GAPS_PX) {
+				return {}, .Out_Of_Range
+			}
+			cfg.gaps_outer = u16(n)
+		case "border_px":
+			n, n_ok := scan_u32(&s)
+			if !n_ok {
+				return {}, .Invalid_Value
+			}
+			if n > u32(WM_MAX_BORDER_PX) {
+				return {}, .Out_Of_Range
+			}
+			cfg.border_px = u16(n)
+		case "focus_follows_mouse":
+			v, v_ok := scan_bool(&s)
+			if !v_ok {
+				return {}, .Invalid_Value
+			}
+			cfg.focus_follows_mouse = v
+		case "default_decoration", "decoration":
+			dname, d_ok := scan_string(&s)
+			if !d_ok {
+				return {}, .Invalid_Value
+			}
+			mode, m_ok := parse_decoration_name(dname)
+			if !m_ok {
+				return {}, .Invalid_Value
+			}
+			cfg.default_decoration = mode
+		case "rules":
+			if !consume_char(&s, '[') {
+				return {}, .Invalid_Syntax
+			}
+			for {
+				skip_ws_and_comments(&s)
+				if s.pos >= len(s.src) {
+					return {}, .Invalid_Syntax
+				}
+				if s.src[s.pos] == ']' {
+					s.pos += 1
+					break
+				}
+				rule, r_err := parse_rule_object(&s)
+				if r_err != .None {
+					return {}, r_err
+				}
+				if int(cfg.rule_count) >= WM_MAX_APP_RULES {
+					return {}, .Too_Many_Rules
+				}
+				cfg.rules[cfg.rule_count] = rule
+				cfg.rule_count += 1
+				_ = consume_char(&s, ',')
+			}
+		case "bindings":
+			if !skip_balanced(&s, '[', ']') {
+				return {}, .Invalid_Syntax
+			}
+		case:
+			return {}, .Invalid_Value
+		}
+
+		_ = consume_char(&s, ',')
+	}
+
+	return cfg, .None
+}

@@ -3,10 +3,13 @@
 #import "std:memory"
 #import "std:testing"
 #import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/frame"
 #import "modus:contract/ghostty_vt"
 gb :: #import "modus:contract/guest_builder"
 #import "modus:contract/guest_os"
 op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
 vgpu :: #import "modus:contract/virtio_gpu"
 #import "modus:display"
 #import "modus:graphics"
@@ -1955,6 +1958,254 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	testing.expect(t, scratch_untouched, "Venus BGRX8888 direct copy must not touch row_scratch")
 }
 
+@(private = "file")
+test_vt_ring_mem: [ring.PAGE_SIZE * 5]u8 // 1 head page + 4 record pages = 256 records per queue.
+@(private = "file")
+test_vt_text_mem: [4096]u8
+@(private = "file")
+test_vt_atomic_bridge: Linux_Vt_Bridge
+
+// Verifies that interactive keystroke repaints publish Clear + Edit + every
+// visible row to the terminal ring in ONE atomic write-counter advance with
+// zero intermediate blank frames and proper circular text-buffer wrapping.
+@(private = "file")
+vt_bridge_atomic_batch_commit_zero_blank_keystroke_frames :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_vt_ring_mem[:])
+	memory.bytes_zero(test_vt_text_mem[:])
+	test_vt_atomic_bridge = {}
+	bridge := &test_vt_atomic_bridge
+	testing.expect_value(t, vt_bridge_init(bridge, 80, 24), ghostty_vt.Vt_Refusal.None)
+
+	term_ring, ring_ok := ring.open(&test_vt_ring_mem[0], 5)
+	testing.expect(t, ring_ok, "ring.open for VT terminal test failed")
+	term := terminal.Terminal{
+		ring = term_ring,
+		text = test_vt_text_mem[:],
+	}
+
+	reader_pos := u64(0)
+	blank_frames := 0
+	verify_frame :: proc(t: ^testing.T, term: ^terminal.Terminal, reader_pos: ^u64, blank_frames: ^int, expected_row0: string) {
+		queued := ring.count(&term.ring.commands)
+		testing.expect(t, queued >= 3 && queued <= LINUX_VT_BATCH_MAX_RECORDS, "atomic VT commit must publish Clear + Edit + all rows together")
+
+		lines_seen := 0
+		row0_buf: [128]u8
+		row0_len := 0
+		saw_clear := false
+		saw_edit := false
+		for idx in u32(0) ..< queued {
+			rec, ok := ring.pop(&term.ring.commands)
+			testing.expect(t, ok)
+			if idx == 0 {
+				saw_clear = rec.kind == u32(terminal.Kind.Clear)
+				lines_seen = 0
+				row0_len = 0
+			} else if idx == 1 {
+				saw_edit = rec.kind == u32(terminal.Kind.Edit) && rec.values[1] == terminal.NO_CURSOR
+			} else {
+				testing.expect_value(t, rec.kind, u32(terminal.Kind.Text))
+				n := int(rec.tag)
+				for b in 0 ..< n {
+					ch := term.text[int(reader_pos^ % u64(len(term.text)))]
+					reader_pos^ += 1
+					if lines_seen == 0 && row0_len < len(row0_buf) {
+						row0_buf[row0_len] = ch
+						row0_len += 1
+					}
+				}
+				style := transmute(terminal.Style)rec.values[0]
+				if .End_Line in style.flags {
+					lines_seen += 1
+				}
+			}
+		}
+		testing.expect(t, saw_clear && saw_edit, "atomic batch must begin with Clear + Edit")
+		testing.expect(t, ring.empty(&term.ring.commands), "all records of atomic batch must be drained in one pass")
+		if lines_seen == 0 {
+			blank_frames^ += 1
+		}
+		// Trim cursor space at end of row0 if present and verify prompt + typed text.
+		got := string(row0_buf[:row0_len])
+		testing.expect(t, len(got) >= len(expected_row0) && got[:len(expected_row0)] == expected_row0, "reconstructed row 0 mismatch")
+	}
+
+	vt_bridge_feed(bridge, transmute([]u8)string("root@modus:~# "))
+	testing.expect(t, vt_bridge_render_to_terminal(bridge, &term, false))
+	verify_frame(t, &term, &reader_pos, &blank_frames, "root@modus:~# ")
+
+	// Simulate rapid keystroke-by-keystroke echo (including enough frames to wrap test_vt_text_mem).
+	typed := "echo hello_world_from_modus_linux"
+	expected_buf: [64]u8
+	prefix := "root@modus:~# "
+	copy(expected_buf[:len(prefix)], prefix)
+	expected_len := len(prefix)
+	for i in 0 ..< len(typed) {
+		ch := [1]u8{typed[i]}
+		vt_bridge_feed(bridge, ch[:])
+		testing.expect(t, vt_bridge_render_to_terminal(bridge, &term, false))
+		expected_buf[expected_len] = typed[i]
+		expected_len += 1
+		verify_frame(t, &term, &reader_pos, &blank_frames, string(expected_buf[:expected_len]))
+	}
+	testing.expect_value(t, blank_frames, 0)
+	// No-op render when nothing changed emits zero records.
+	testing.expect(t, !vt_bridge_render_to_terminal(bridge, &term, false))
+	testing.expect(t, ring.empty(&term.ring.commands))
+}
+
+@(private = "file")
+test_net_ring_mem: [ring.PAGE_SIZE * 5]u8
+@(private = "file")
+test_net_dma_mem: [GUEST_NET_REGION_BYTES]u8
+@(private = "file")
+test_guest_net: Linux_Guest_Net
+@(private = "file")
+test_net_machine: guest_os.Linux_Machine
+
+// Verifies end-to-end bidirectional virtio-net <-> Modus frame-ring pumping:
+// guest TX -> frame.Command.Send -> completion recycle, and Modus frame RX
+// completion -> linux_net_rx_push -> guest RX queue 0 + IRQ 12 assertion +
+// automatic RX slot re-posting.
+@(private = "file")
+guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	memory.bytes_zero(test_net_ring_mem[:])
+	memory.bytes_zero(test_net_dma_mem[:])
+	test_workstation_bus = {}
+	test_guest_net = {}
+	test_net_machine = {}
+
+	bus := &test_workstation_bus
+	net := &test_guest_net
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+	guest_os.linux_machine_start(&test_net_machine, mem, nil, nil)
+	workstation_bus_configure_pic_lines(&test_net_machine)
+
+	frames_ring, ring_ok := ring.open(&test_net_ring_mem[0], 5)
+	testing.expect(t, ring_ok, "ring.open for frame test failed")
+
+	hw_mac := [6]u8{0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE}
+	testing.expect(t, guest_net_init_ring(net, frames_ring, test_net_dma_mem[:], hw_mac, true, 8, 8, false))
+	virtio_net_init(&bus.net, net.mac, net.link_up)
+
+	// Verify 8 initial Receive commands were posted to the frame service.
+	rx_posted_cmds := 0
+	for {
+		rec, ok := ring.pop(&net.frames_ring.commands)
+		if !ok {
+			break
+		}
+		testing.expect_value(t, rec.kind, u32(frame.Command.Receive))
+		testing.expect_value(t, rec.values[0], u64(rec.tag) * frame.PLACE_SIZE)
+		testing.expect_value(t, rec.values[1], u64(frame.PLACE_SIZE))
+		rx_posted_cmds += 1
+	}
+	testing.expect_value(t, rx_posted_cmds, 8)
+
+	// Set up virtio-net RX queue 0 and TX queue 1 in guest RAM.
+	RX_DESC :: u64(0x1000)
+	RX_AVAIL :: u64(0x2000)
+	RX_USED :: u64(0x3000)
+	TX_DESC :: u64(0x4000)
+	TX_AVAIL :: u64(0x5000)
+	TX_USED :: u64(0x6000)
+	TX_BUF :: u64(0x7000)
+	RX_BUF :: u64(0x8000)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_NET_BASE, VIRTIO_NET_QUEUE_RX, 16, RX_DESC, RX_AVAIL, RX_USED)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_NET_BASE, VIRTIO_NET_QUEUE_TX, 16, TX_DESC, TX_AVAIL, TX_USED)
+
+	// 1. Guest TX: send a 60-byte Ethernet ARP request through virtio-net TX queue 1.
+	tx_eth: [60]u8
+	for i in 0 ..< 6 {
+		tx_eth[i] = 0xFF
+		tx_eth[6 + i] = hw_mac[i]
+	}
+	tx_eth[12] = 0x08
+	tx_eth[13] = 0x06
+	tx_eth[14] = 0xDE
+	tx_eth[59] = 0xAD
+	copy(ram[TX_BUF + VIRTIO_NET_HDR_BYTES:], tx_eth[:])
+	test_vq_set_desc(ram, TX_DESC, 0, TX_BUF, u32(VIRTIO_NET_HDR_BYTES + len(tx_eth)), 0, 0)
+	test_vq_push_avail(ram, TX_AVAIL, 16, 0)
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_NET_BASE + u64(guest_os.Virtio_Register.Queue_Notify), VIRTIO_NET_QUEUE_TX)
+
+	tx_sent, rx_deliv := guest_net_pump(net, &bus.net, mem, false)
+	testing.expect_value(t, tx_sent, 1)
+	testing.expect_value(t, rx_deliv, 0)
+	testing.expect_value(t, net.tx_pumped, u64(1))
+	testing.expect_value(t, net.free_tx_count, 7)
+
+	// Inspect the frame.Command.Send emitted to Modus's frame service.
+	send_rec, got_send := ring.pop(&net.frames_ring.commands)
+	testing.expect(t, got_send, "expected frame.Command.Send in frame ring")
+	testing.expect_value(t, send_rec.kind, u32(frame.Command.Send))
+	testing.expect_value(t, send_rec.values[1], u64(len(tx_eth)))
+	send_off := int(send_rec.values[0])
+	testing.expect_value(t, string(test_net_dma_mem[send_off:send_off + len(tx_eth)]), string(tx_eth[:]))
+
+	// Simulate frame service completing the Send -> TX slot recycled.
+	testing.expect(t, ring.push(&net.frames_ring.completions, {
+		kind = u32(call_outcome.Call_Outcome.Succeeded),
+		tag  = send_rec.tag,
+	}))
+	_, _ = guest_net_pump(net, &bus.net, mem, false)
+	testing.expect_value(t, net.tx_completions, u64(1))
+	testing.expect_value(t, net.free_tx_count, 8)
+
+	// 2. Modus frame RX -> Guest RX queue 0 + IRQ 12 assertion + RX slot re-post.
+	// Acknowledge prior TX interrupt so IRQ 12 starts low.
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_NET_BASE + u64(guest_os.Virtio_Register.Interrupt_Acknowledge), 1)
+	workstation_bus_sync_irqs(bus, &test_net_machine)
+	testing.expect(t, !mmio_transport_irq_pending(&bus.net.transport))
+
+	// Guest posts an RX buffer on queue 0.
+	test_vq_set_desc(ram, RX_DESC, 0, RX_BUF, 256, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, RX_AVAIL, 16, 0)
+
+	// Frame service writes a 60-byte Ethernet reply into RX slot 0 and pushes completion.
+	rx_eth: [60]u8
+	for i in 0 ..< 6 {
+		rx_eth[i] = hw_mac[i]
+		rx_eth[6 + i] = u8(0x10 + i)
+	}
+	rx_eth[12] = 0x08
+	rx_eth[13] = 0x00
+	rx_eth[14] = 0x45
+	rx_eth[59] = 0x5A
+	copy(test_net_dma_mem[0:len(rx_eth)], rx_eth[:])
+	testing.expect(t, ring.push(&net.frames_ring.completions, {
+		kind   = u32(call_outcome.Call_Outcome.Succeeded),
+		tag    = 0,
+		values = {0 = u64(len(rx_eth))},
+	}))
+
+	tx_sent, rx_deliv = guest_net_pump(net, &bus.net, mem, false)
+	workstation_bus_sync_irqs(bus, &test_net_machine)
+	testing.expect_value(t, tx_sent, 0)
+	testing.expect_value(t, rx_deliv, 1)
+	testing.expect_value(t, net.rx_pumped, u64(1))
+
+	// Guest RX queue 0 received 12-byte zeroed virtio_net_hdr_v1 + 60-byte Ethernet frame.
+	used_len := byte_order.read_u32_little_endian(ram, int(RX_USED) + 8)
+	testing.expect_value(t, used_len, u32(VIRTIO_NET_HDR_BYTES + len(rx_eth)))
+	testing.expect_value(t, string(ram[RX_BUF + VIRTIO_NET_HDR_BYTES:RX_BUF + VIRTIO_NET_HDR_BYTES + u64(len(rx_eth))]), string(rx_eth[:]))
+
+	// VirtIO-Net IRQ 12 (secondary PIC line 4) must be asserted on the guest PIC.
+	testing.expect(t, mmio_transport_irq_pending(&bus.net.transport))
+	irq12_bit := u8(1) << (WORKSTATION_NET_IRQ - 8)
+	testing.expect(t, (test_net_machine.interrupts.secondary.request & irq12_bit) != 0, "IRQ 12 must be asserted on secondary PIC")
+
+	// RX slot 0 must have been re-posted to the frame service immediately.
+	repost_rec, got_repost := ring.pop(&net.frames_ring.commands)
+	testing.expect(t, got_repost, "RX slot 0 must be re-posted after delivery")
+	testing.expect_value(t, repost_rec.kind, u32(frame.Command.Receive))
+	testing.expect_value(t, repost_rec.tag, u32(0))
+	testing.expect_value(t, repost_rec.values[0], u64(0))
+	testing.expect_value(t, repost_rec.values[1], u64(frame.PLACE_SIZE))
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -1978,5 +2229,7 @@ run_linux_tests :: proc() -> int {
 	wsl_background_mode_and_on_demand_app_launch(&t)
 	linux_boot_log_streaming_vt_clamping_and_gui_window_tile_bounds(&t)
 	vt_bridge_render_throttle_and_immediate_flush(&t)
+	vt_bridge_atomic_batch_commit_zero_blank_keystroke_frames(&t)
+	guest_net_virtio_net_bidirectional_pump_and_irq12(&t)
 	return t.failed
 }

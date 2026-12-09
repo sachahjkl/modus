@@ -1,0 +1,412 @@
+// Live reactive monitor state: 60-sample ring buffer for CPU, Memory, IPC rate,
+// and GPU presents, sparkline point projection, and a sortable process table.
+#module monitor
+
+#import "modus:contract/draw_record"
+process_page :: #import "modus:contract/disk_process_page"
+bus :: #import "modus:contract/session_bus"
+#import "internal:monitor/sample_history"
+
+// Capacity of the live reactive metrics ring buffer (60 samples = 30 s at 500 ms).
+LIVE_HISTORY_CAPACITY :: 60
+LIVE_STROKE_CAPACITY :: LIVE_HISTORY_CAPACITY
+LIVE_AREA_CAPACITY :: LIVE_HISTORY_CAPACITY + 3
+#assert(LIVE_AREA_CAPACITY <= draw_record.PATH_POINT_LIMIT)
+
+// Bounded capacity for the live sortable process table.
+PROCESS_TABLE_CAPACITY :: 128
+
+// Metric series tracked by Live_Ring.
+Live_Series :: enum u8 {
+	Cpu          = 0,
+	Memory       = 1,
+	Ipc_Rate     = 2,
+	Gpu_Presents = 3,
+}
+
+// One live metrics sample captured at a periodic tick or from sys.metrics.v1.
+Live_Metric_Sample :: struct {
+	cpu_percent:        u64, // 0..100
+	memory_percent:     u64, // 0..100
+	memory_used_pages:  u64,
+	memory_total_pages: u64,
+	ipc_rate:           u64, // Kernel entries / IPC ops per second
+	gpu_presents:       u64, // GPU presents counter or rate
+	process_count:      u64,
+	timestamp_ms:       u64,
+}
+
+// 60-sample ring buffer storing live system metrics and cached peaks.
+Live_Ring :: struct {
+	samples:      [LIVE_HISTORY_CAPACITY]Live_Metric_Sample,
+	head:         int, // Index of the oldest sample
+	count:        int, // Number of stored samples (0..LIVE_HISTORY_CAPACITY)
+	total_pushed: u64,
+	cpu_peak:     u64,
+	memory_peak:  u64,
+	ipc_peak:     u64,
+	gpu_peak:     u64,
+}
+
+// live_ring_push appends one sample, overwriting the oldest when full, and
+// refreshes the cached peaks in one pass over the kept samples.
+live_ring_push :: proc "contextless" (ring: ^Live_Ring, sample: Live_Metric_Sample) {
+	if ring.count < LIVE_HISTORY_CAPACITY {
+		ring.samples[(ring.head + ring.count) % LIVE_HISTORY_CAPACITY] = sample
+		ring.count += 1
+	} else {
+		ring.samples[ring.head] = sample
+		ring.head = (ring.head + 1) % LIVE_HISTORY_CAPACITY
+	}
+	ring.total_pushed += 1
+	cpu_p, mem_p, ipc_p, gpu_p: u64
+	for i in 0 ..< ring.count {
+		s := ring.samples[(ring.head + i) % LIVE_HISTORY_CAPACITY]
+		cpu_p = max(cpu_p, s.cpu_percent)
+		mem_p = max(mem_p, s.memory_percent)
+		ipc_p = max(ipc_p, s.ipc_rate)
+		gpu_p = max(gpu_p, s.gpu_presents)
+	}
+	ring.cpu_peak = cpu_p
+	ring.memory_peak = mem_p
+	ring.ipc_peak = ipc_p
+	ring.gpu_peak = gpu_p
+}
+
+// live_ring_at returns the sample at age_index (0 = oldest, count-1 = newest).
+live_ring_at :: proc "contextless" (ring: ^Live_Ring, age_index: int) -> (sample: Live_Metric_Sample, ok: bool) {
+	if age_index < 0 || age_index >= ring.count {
+		return {}, false
+	}
+	return ring.samples[(ring.head + age_index) % LIVE_HISTORY_CAPACITY], true
+}
+
+// live_ring_latest returns the most recently pushed sample.
+live_ring_latest :: proc "contextless" (ring: ^Live_Ring) -> (sample: Live_Metric_Sample, ok: bool) {
+	if ring.count <= 0 {
+		return {}, false
+	}
+	return live_ring_at(ring, ring.count - 1)
+}
+
+// live_series_value extracts one series value from a Live_Metric_Sample.
+live_series_value :: proc "contextless" (sample: Live_Metric_Sample, series: Live_Series) -> u64 {
+	switch series {
+	case .Cpu:
+		return sample.cpu_percent
+	case .Memory:
+		return sample.memory_percent
+	case .Ipc_Rate:
+		return sample.ipc_rate
+	case .Gpu_Presents:
+		return sample.gpu_presents
+	}
+	return 0
+}
+
+// live_sample_from_kernel builds a Live_Metric_Sample from kernel report deltas.
+live_sample_from_kernel :: proc "contextless" (
+	used_pages: u64,
+	total_pages: u64,
+	run_time_delta: u64,
+	elapsed_ms: u64,
+	processors: u64,
+	entries_delta: u64,
+	gpu_presents: u64,
+	process_count: u64,
+	timestamp_ms: u64,
+) -> Live_Metric_Sample {
+	cpu_pct: u64
+	if pct, ok := sample_history.processor_time_percent(run_time_delta, elapsed_ms, processors); ok {
+		cpu_pct = pct
+	}
+	mem_pct: u64
+	if total_pages > 0 {
+		mem_pct = min(used_pages * 100 / total_pages, 100)
+	}
+	ipc: u64
+	if rate, ok := sample_history.rate_per_second(entries_delta, elapsed_ms); ok {
+		ipc = rate
+	}
+	return Live_Metric_Sample {
+		cpu_percent        = cpu_pct,
+		memory_percent     = mem_pct,
+		memory_used_pages  = used_pages,
+		memory_total_pages = total_pages,
+		ipc_rate           = ipc,
+		gpu_presents       = gpu_presents,
+		process_count      = process_count,
+		timestamp_ms       = timestamp_ms,
+	}
+}
+
+// live_sample_from_bus converts a sys.metrics.v1 Metrics_Snapshot into a Live_Metric_Sample.
+live_sample_from_bus :: proc "contextless" (snap: bus.Metrics_Snapshot) -> Live_Metric_Sample {
+	mem_pct: u64
+	if snap.mem_total_pages > 0 {
+		mem_pct = min(snap.mem_used_pages * 100 / snap.mem_total_pages, 100)
+	}
+	return Live_Metric_Sample {
+		cpu_percent        = min(u64(snap.cpu_permille) / 10, 100),
+		memory_percent     = mem_pct,
+		memory_used_pages  = snap.mem_used_pages,
+		memory_total_pages = snap.mem_total_pages,
+		ipc_rate           = snap.ipc_ops_per_sec,
+		gpu_presents       = snap.gpu_presents,
+		process_count      = u64(snap.process_count),
+		timestamp_ms       = snap.timestamp_ns / 1_000_000,
+	}
+}
+
+// live_sample_to_bus encodes a Live_Metric_Sample into a sys.metrics.v1 Metrics_Snapshot.
+live_sample_to_bus :: proc "contextless" (sample: Live_Metric_Sample) -> bus.Metrics_Snapshot {
+	return bus.Metrics_Snapshot {
+		timestamp_ns    = sample.timestamp_ms * 1_000_000,
+		mem_used_pages  = sample.memory_used_pages,
+		mem_total_pages = sample.memory_total_pages,
+		gpu_presents    = sample.gpu_presents,
+		ipc_ops_per_sec = sample.ipc_rate,
+		cpu_permille    = u32(min(sample.cpu_percent, 100) * 10),
+		process_count   = u32(sample.process_count),
+	}
+}
+
+// live_ring_sparkline_points projects one series of the 60-sample ring buffer
+// into stroke and filled-area path points inside box. Returns 0 counts when
+// fewer than 2 samples exist or the box is invalid.
+live_ring_sparkline_points :: proc "contextless" (
+	ring: ^Live_Ring,
+	series: Live_Series,
+	box: sample_history.Graph_Box,
+	stroke_out: []draw_record.Path_Point,
+	area_out: []draw_record.Path_Point,
+) -> (stroke_count: int, area_count: int, top: u64) {
+	if ring.count < 2 || !sample_history.box_valid(box) {
+		return 0, 0, 1
+	}
+	if len(stroke_out) < ring.count || len(area_out) < ring.count + 3 {
+		return 0, 0, 1
+	}
+	switch series {
+	case .Cpu, .Memory:
+		top = 100
+	case .Ipc_Rate:
+		top = sample_history.rounded_top(ring.ipc_peak)
+	case .Gpu_Presents:
+		top = sample_history.rounded_top(ring.gpu_peak)
+	}
+	if top == 0 {
+		top = 1
+	}
+	units := i64(draw_record.UNITS_PER_PIXEL)
+	left := i64(box.left + 1) * units
+	right := i64(box.left + box.width - 1) * units
+	top_y := i64(box.top + 1) * units
+	base_y := i64(box.top + box.height - 1) * units
+	span := right - left
+	height := u64(base_y - top_y)
+	for i in 0 ..< ring.count {
+		sample, _ := live_ring_at(ring, i)
+		val := min(live_series_value(sample, series), top)
+		age := i64(ring.count - 1 - i)
+		x := right - age * span / (LIVE_HISTORY_CAPACITY - 1)
+		y_offset: u64
+		if val <= max(u64) / max(height, 1) {
+			y_offset = val * height / top
+		} else {
+			y_offset = val / max(top / max(height, 1), 1)
+		}
+		y := base_y - i64(min(y_offset, height))
+		cmd := draw_record.Path_Command.Line
+		if i == 0 {
+			cmd = .Move
+		}
+		stroke_out[i] = {command = cmd, x = i32(x), y = i32(y)}
+		area_out[i + 1] = {command = .Line, x = i32(x), y = i32(y)}
+	}
+	area_out[0] = {command = .Move, x = stroke_out[0].x, y = i32(base_y)}
+	area_out[ring.count + 1] = {command = .Line, x = stroke_out[ring.count - 1].x, y = i32(base_y)}
+	area_out[ring.count + 2] = {command = .Close}
+	return ring.count, ring.count + 3, top
+}
+
+// Column keys supported for sorting the live process table.
+Process_Sort_Column :: enum u8 {
+	Cpu    = 0,
+	Memory = 1,
+	Name   = 2,
+}
+
+Sort_Direction :: enum u8 {
+	Descending = 0,
+	Ascending  = 1,
+}
+
+// One live process row collected during a sample tick.
+Process_Row :: struct {
+	slot:             u64,
+	process_serial:   u64,
+	name:             [32]u8,
+	name_len:         int,
+	resident_pages:   u64,
+	mapped_pages:     u64,
+	cpu_share:        u64, // 0..100
+	threads:          u64,
+	from_disk:        bool,
+	disk_hash_prefix: [process_page.HASH_PREFIX_DIGITS]u8,
+}
+
+// Bounded live process table with active sort state.
+Process_Table :: struct {
+	rows:           [PROCESS_TABLE_CAPACITY]Process_Row,
+	count:          int,
+	sort_column:    Process_Sort_Column,
+	sort_direction: Sort_Direction,
+}
+
+process_row_name :: proc "contextless" (row: ^Process_Row) -> string {
+	n := clamp(row.name_len, 0, len(row.name))
+	return string(row.name[:n])
+}
+
+process_table_reset :: proc "contextless" (table: ^Process_Table) {
+	table.count = 0
+}
+
+process_table_add :: proc "contextless" (table: ^Process_Table, row: Process_Row) -> bool {
+	if table.count >= PROCESS_TABLE_CAPACITY {
+		return false
+	}
+	table.rows[table.count] = row
+	table.count += 1
+	return true
+}
+
+// process_table_toggle_sort switches to column (defaulting Name to Ascending,
+// Cpu and Memory to Descending) or flips direction when already active.
+process_table_toggle_sort :: proc "contextless" (table: ^Process_Table, column: Process_Sort_Column) {
+	if table.sort_column == column {
+		if table.sort_direction == .Descending {
+			table.sort_direction = .Ascending
+		} else {
+			table.sort_direction = .Descending
+		}
+		return
+	}
+	table.sort_column = column
+	if column == .Name {
+		table.sort_direction = .Ascending
+	} else {
+		table.sort_direction = .Descending
+	}
+}
+
+@(private = "file")
+ascii_lower_byte :: proc "contextless" (b: u8) -> u8 {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+// compare_names_ascii compares two process names case-insensitively by ASCII.
+@(private = "file")
+compare_names_ascii :: proc "contextless" (a, b: ^Process_Row) -> int {
+	a_len := clamp(a.name_len, 0, len(a.name))
+	b_len := clamp(b.name_len, 0, len(b.name))
+	limit := min(a_len, b_len)
+	for i in 0 ..< limit {
+		ca := ascii_lower_byte(a.name[i])
+		cb := ascii_lower_byte(b.name[i])
+		if ca < cb {
+			return -1
+		}
+		if ca > cb {
+			return 1
+		}
+	}
+	if a_len < b_len {
+		return -1
+	}
+	if a_len > b_len {
+		return 1
+	}
+	return 0
+}
+
+// process_row_comes_before returns true when a sorts strictly before b under
+// (column, direction), with deterministic tie-breaking by secondary metric and slot.
+process_row_comes_before :: proc "contextless" (a, b: ^Process_Row, column: Process_Sort_Column, direction: Sort_Direction) -> bool {
+	cmp := 0
+	switch column {
+	case .Cpu:
+		if a.cpu_share < b.cpu_share {
+			cmp = -1
+		} else if a.cpu_share > b.cpu_share {
+			cmp = 1
+		}
+	case .Memory:
+		if a.resident_pages < b.resident_pages {
+			cmp = -1
+		} else if a.resident_pages > b.resident_pages {
+			cmp = 1
+		}
+	case .Name:
+		cmp = compare_names_ascii(a, b)
+	}
+	if cmp != 0 {
+		if direction == .Descending {
+			return cmp > 0
+		}
+		return cmp < 0
+	}
+	// Secondary tie-breaker for stability across ticks.
+	switch column {
+	case .Cpu:
+		if a.resident_pages != b.resident_pages {
+			return a.resident_pages > b.resident_pages
+		}
+	case .Memory:
+		if a.cpu_share != b.cpu_share {
+			return a.cpu_share > b.cpu_share
+		}
+	case .Name:
+	}
+	return a.slot < b.slot
+}
+
+// process_table_sort sorts rows[:count] in place using insertion sort.
+process_table_sort :: proc "contextless" (table: ^Process_Table) {
+	for i in 1 ..< table.count {
+		key := table.rows[i]
+		j := i - 1
+		for j >= 0 && process_row_comes_before(&key, &table.rows[j], table.sort_column, table.sort_direction) {
+			table.rows[j + 1] = table.rows[j]
+			j -= 1
+		}
+		table.rows[j + 1] = key
+	}
+}
+
+// process_header_column_at hit-tests a pointer coordinate against the table
+// header columns and returns the corresponding Process_Sort_Column.
+process_header_column_at :: proc "contextless" (p: ^Monitor_Places, x, y: int) -> (column: Process_Sort_Column, hit: bool) {
+	header := p.table_header
+	if y < header.y || y >= header.y + header.height {
+		return .Cpu, false
+	}
+	name_col := p.columns[.Name]
+	if x >= int(name_col.x) && x < int(name_col.x + name_col.width) {
+		return .Name, true
+	}
+	res_col := p.columns[.Resident]
+	if x >= int(res_col.x) && x < int(res_col.x + res_col.width) {
+		return .Memory, true
+	}
+	bar_col := p.columns[.Processor_Bar]
+	share_col := p.columns[.Share]
+	if x >= int(bar_col.x) && x < int(share_col.x + share_col.width) {
+		return .Cpu, true
+	}
+	return .Cpu, false
+}

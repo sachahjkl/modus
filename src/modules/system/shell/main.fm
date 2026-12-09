@@ -1,0 +1,1204 @@
+// The standalone desktop shell (`modus.layer.v1` + `modus.bus.v1`,
+// src/md/features/desktop_architecture.md): manages Layer-Shell surfaces for
+// the top bar, global Command Palette (`Mod+P`), data-driven context menu
+// popups, and desktop notifications.
+//
+// Zero-allocation bounded tables keep the shell deterministic and free of
+// hardcoded chrome: context menus only display actions advertised by the WM
+// (`wm_protocol.Wm_Action_Flags`) and the focused surface (`Action_Descriptor`).
+#module shell_service
+
+#import "modus:contract/byte_order"
+notif :: #import "modus:contract/notifications"
+bus :: #import "modus:contract/session_bus"
+#import "modus:contract/text_encoding"
+wm :: #import "modus:contract/wm_protocol"
+#import "modus:system"
+
+WORKSPACE_COUNT :: 9
+TOP_BAR_HEIGHT :: u32(28)
+PALETTE_WIDTH :: u32(560)
+PALETTE_HEIGHT :: u32(380)
+PALETTE_MARGIN_TOP :: i16(64)
+CONTEXT_MENU_WIDTH :: u32(240)
+CONTEXT_MENU_ROW_HEIGHT :: u32(28)
+NOTIFICATIONS_WIDTH :: u32(340)
+NOTIFICATIONS_HEIGHT :: u32(280)
+
+// Physical AT/PS2 keycode for 'P' used by the global Mod+P Command Palette hotkey.
+KEY_PHYS_P :: u16(0x19)
+
+MAX_LAUNCHER_ENTRIES :: 16
+MAX_PALETTE_ENTRIES :: 64
+MAX_CONTEXT_MENU_ITEMS :: 32
+MAX_DISPATCH_QUEUE :: 16
+MAX_QUERY_LEN :: 48
+MAX_APP_ID_LEN :: 32
+MAX_ARGS_LEN :: 64
+NET_LABEL_CAPACITY :: 24
+
+NET_STATUS_SIZE :: 36
+AUDIO_STATUS_SIZE :: 4
+NOTIFY_TOPIC_HEADER_SIZE :: 12
+
+// Compact typed network status payload carried on Sys_Net.
+Net_Status :: struct {
+	connected: bool,
+	link_up:   bool,
+	label_len: u8,
+	reserved:  u8,
+	rx_kib_s:  u32,
+	tx_kib_s:  u32,
+	label:     [NET_LABEL_CAPACITY]u8,
+}
+
+#assert(size_of(Net_Status) == NET_STATUS_SIZE)
+
+// Compact typed audio status payload carried on Sys_Audio.
+Audio_Status :: struct {
+	volume_percent: u8,
+	muted:          bool,
+	reserved:       [2]u8,
+}
+
+#assert(size_of(Audio_Status) == AUDIO_STATUS_SIZE)
+
+// Clock state displayed on the top bar.
+Clock_State :: struct {
+	unix_seconds: u64,
+	hour:         u8,
+	minute:       u8,
+	second:       u8,
+}
+
+// One workspace indicator pill rendered in the top bar.
+Workspace_Pill :: struct {
+	number:   u8,
+	active:   bool,
+	occupied: bool,
+}
+
+// Snapshot of the top bar's live data derived from session_bus topics.
+Bar_View :: struct {
+	workspaces:           [WORKSPACE_COUNT]Workspace_Pill,
+	active_workspace:     u8,
+	layout_mode:          bus.Wm_Layout_Mode,
+	modifier_is_alt:      bool,
+	focused_title_len:    u8,
+	focused_title:        [bus.FOCUSED_TITLE_CAPACITY]u8,
+	cpu_permille:         u32,
+	mem_used_pages:       u64,
+	mem_total_pages:      u64,
+	mem_percent:          u8,
+	net:                  Net_Status,
+	audio:                Audio_Status,
+	clock:                Clock_State,
+	active_notifications: u32,
+}
+
+// One application entry in the shell's launcher catalog.
+Launcher_Entry :: struct {
+	active:     bool,
+	pinned:     bool,
+	app_id:     [MAX_APP_ID_LEN]u8,
+	app_id_len: u8,
+	label:      [bus.ACTION_LABEL_CAPACITY]u8,
+	label_len:  u8,
+	args:       [MAX_ARGS_LEN]u8,
+	args_len:   u8,
+}
+
+// Kind of entry shown in the global Command Palette.
+Palette_Entry_Kind :: enum u8 {
+	None           = 0,
+	Surface_Action = 1,
+	Launcher_App   = 2,
+}
+
+// One merged entry inside the Command Palette (focused surface action or launcher app).
+Palette_Entry :: struct {
+	kind:          Palette_Entry_Kind,
+	surface_id:    u64,
+	action_id:     u32,
+	action_flags:  bus.Action_Flags,
+	shortcut_phys: u16,
+	shortcut_mods: u16,
+	label:         [bus.ACTION_LABEL_CAPACITY]u8,
+	label_len:     u8,
+	app_id:        [MAX_APP_ID_LEN]u8,
+	app_id_len:    u8,
+	args:          [MAX_ARGS_LEN]u8,
+	args_len:      u8,
+}
+
+// State machine for the global Command Palette overlay.
+Palette_State :: struct {
+	open:               bool,
+	focused_surface_id: u64,
+	query:              [MAX_QUERY_LEN]u8,
+	query_len:          u8,
+	entries:            [MAX_PALETTE_ENTRIES]Palette_Entry,
+	entry_count:        u32,
+	filtered:           [MAX_PALETTE_ENTRIES]u32,
+	filtered_count:     u32,
+	selected:           u32,
+}
+
+// Target of the data-driven context menu popup.
+Context_Menu_Target :: enum u8 {
+	None    = 0,
+	Surface = 1,
+	Desktop = 2,
+}
+
+// Kind of item inside a context menu popup.
+Context_Item_Kind :: enum u8 {
+	None           = 0,
+	Wm_Action      = 1,
+	Surface_Action = 2,
+	Launcher_App   = 3,
+}
+
+// One data-driven item in a context menu popup.
+Context_Menu_Item :: struct {
+	kind:        Context_Item_Kind,
+	wm_action:   wm.Wm_Action,
+	surface_id:  u64,
+	action_id:   u32,
+	destructive: bool,
+	label:       [bus.ACTION_LABEL_CAPACITY]u8,
+	label_len:   u8,
+	app_id:      [MAX_APP_ID_LEN]u8,
+	app_id_len:  u8,
+	args:        [MAX_ARGS_LEN]u8,
+	args_len:    u8,
+}
+
+// State machine for the context menu popup.
+Context_Menu_State :: struct {
+	open:       bool,
+	target:     Context_Menu_Target,
+	surface_id: u64,
+	anchor_x:   i32,
+	anchor_y:   i32,
+	items:      [MAX_CONTEXT_MENU_ITEMS]Context_Menu_Item,
+	item_count: u32,
+	selected:   u32,
+}
+
+// Kind of outbound command emitted when the user activates a palette or menu item.
+Dispatch_Kind :: enum u8 {
+	None               = 0,
+	Bus_Invoke_Action  = 1,
+	Bus_Launcher_Spawn = 2,
+	Wm_Action          = 3,
+}
+
+// Outbound command queued for session_bus or WM dispatch.
+Shell_Dispatch :: struct {
+	kind:        Dispatch_Kind,
+	bus_command: bus.Bus_Command,
+	surface_id:  u64,
+	action_id:   u32,
+	wm_action:   wm.Wm_Action,
+	app_id:      [MAX_APP_ID_LEN]u8,
+	app_id_len:  u8,
+	args:        [MAX_ARGS_LEN]u8,
+	args_len:    u8,
+}
+
+// Summary counters exported by stats().
+Shell_Stats :: struct {
+	topic_updates:        i64,
+	palette_opens:        i64,
+	menu_opens:           i64,
+	dispatches:           i64,
+	notifications_active: i64,
+	active_workspace:     i64,
+}
+
+// Complete bounded state for the standalone shell process.
+Shell_State :: struct {
+	bar_layer:      wm.Layer_Config,
+	palette_layer:  wm.Layer_Config,
+	popup_layer:    wm.Layer_Config,
+	notify_layer:   wm.Layer_Config,
+	wm_state:       bus.Wm_State_Snapshot,
+	has_wm_state:   bool,
+	metrics:        bus.Metrics_Snapshot,
+	has_metrics:    bool,
+	net:            Net_Status,
+	audio:          Audio_Status,
+	clock:          Clock_State,
+	notifications:  notif.Notification_Queue,
+	launcher:       [MAX_LAUNCHER_ENTRIES]Launcher_Entry,
+	launcher_count: u32,
+	palette:        Palette_State,
+	context_menu:   Context_Menu_State,
+	dispatch_queue: [MAX_DISPATCH_QUEUE]Shell_Dispatch,
+	dispatch_head:  u32,
+	dispatch_count: u32,
+	topic_updates:  u64,
+	palette_opens:  u64,
+	menu_opens:     u64,
+	dispatches:     u64,
+}
+
+shell_state: Shell_State
+service: system.Service
+
+// ============================================================================
+// Layer-Shell surface configurations (modus.layer.v1)
+// ============================================================================
+
+// Top bar pinned across the top edge, reserving exclusive_zone = 28 px.
+bar_layer_config :: proc "contextless" () -> wm.Layer_Config {
+	return wm.Layer_Config {
+		anchor           = {.Top, .Left, .Right},
+		level            = .Top,
+		kb_interactivity = .None,
+		exclusive_zone   = i32(TOP_BAR_HEIGHT),
+		width            = 0,
+		height           = TOP_BAR_HEIGHT,
+	}
+}
+
+// Global Command Palette overlay triggered by Mod+P with exclusive keyboard grab.
+palette_layer_config :: proc "contextless" () -> wm.Layer_Config {
+	return wm.Layer_Config {
+		anchor           = {.Top},
+		level            = .Overlay,
+		kb_interactivity = .Exclusive,
+		exclusive_zone   = 0,
+		width            = PALETTE_WIDTH,
+		height           = PALETTE_HEIGHT,
+		margin_top       = PALETTE_MARGIN_TOP,
+	}
+}
+
+// Data-driven Context Menu popup anchored at pointer coordinates (x, y).
+context_menu_layer_config :: proc "contextless" (x: i32, y: i32, item_count: u32) -> wm.Layer_Config {
+	rows := item_count
+	if rows == 0 {
+		rows = 1
+	}
+	mx := clamp_i16(x)
+	my := clamp_i16(y)
+	return wm.Layer_Config {
+		anchor           = {.Top, .Left},
+		level            = .Overlay,
+		kb_interactivity = .Exclusive,
+		exclusive_zone   = 0,
+		width            = CONTEXT_MENU_WIDTH,
+		height           = rows * CONTEXT_MENU_ROW_HEIGHT,
+		margin_top       = my,
+		margin_left      = mx,
+	}
+}
+
+// Notifications overlay anchored to the top-right corner beneath the bar.
+notifications_layer_config :: proc "contextless" () -> wm.Layer_Config {
+	return wm.Layer_Config {
+		anchor           = {.Top, .Right},
+		level            = .Overlay,
+		kb_interactivity = .None,
+		exclusive_zone   = 0,
+		width            = NOTIFICATIONS_WIDTH,
+		height           = NOTIFICATIONS_HEIGHT,
+		margin_top       = i16(TOP_BAR_HEIGHT) + 8,
+		margin_right     = 12,
+	}
+}
+
+// ============================================================================
+// Internal helpers
+// ============================================================================
+
+@(private = "file")
+clamp_i16 :: proc "contextless" (v: i32) -> i16 {
+	if v < 0 {
+		return 0
+	}
+	if v > 32767 {
+		return 32767
+	}
+	return i16(v)
+}
+
+@(private = "file")
+ascii_lower :: proc "contextless" (b: u8) -> u8 {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+// Case-insensitive ASCII substring search for Command Palette filtering.
+@(private = "file")
+ascii_contains_fold :: proc "contextless" (haystack: []u8, needle: []u8) -> bool {
+	if len(needle) == 0 {
+		return true
+	}
+	if len(needle) > len(haystack) {
+		return false
+	}
+	limit := len(haystack) - len(needle)
+	for start in 0 ..= limit {
+		matched := true
+		for j in 0 ..< len(needle) {
+			if ascii_lower(haystack[start + j]) != ascii_lower(needle[j]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+copy_text :: proc "contextless" (dst: []u8, src: string) -> u8 {
+	raw := transmute([]u8)src
+	limit := min(len(raw), len(dst))
+	cut := text_encoding.complete_characters(raw[:limit])
+	for i in 0 ..< len(dst) {
+		dst[i] = 0
+	}
+	for i in 0 ..< cut {
+		dst[i] = raw[i]
+	}
+	return u8(cut)
+}
+
+@(private = "file")
+enqueue_dispatch :: proc "contextless" (s: ^Shell_State, d: Shell_Dispatch) {
+	if s == nil {
+		return
+	}
+	if s.dispatch_count >= MAX_DISPATCH_QUEUE {
+		// Drop oldest dispatch so the shell never blocks.
+		s.dispatch_head = (s.dispatch_head + 1) % MAX_DISPATCH_QUEUE
+		s.dispatch_count -= 1
+	}
+	tail := (s.dispatch_head + s.dispatch_count) % MAX_DISPATCH_QUEUE
+	s.dispatch_queue[tail] = d
+	s.dispatch_count += 1
+	s.dispatches += 1
+}
+
+// ============================================================================
+// Sys_Net and Sys_Audio topic codecs
+// ============================================================================
+
+net_status_encode :: proc "contextless" (st: ^Net_Status, out: []u8) -> (written: int, status: bus.Bus_Status) {
+	if st == nil || st.reserved != 0 {
+		return 0, .Invalid_Field
+	}
+	if int(st.label_len) > NET_LABEL_CAPACITY {
+		return 0, .Invalid_Text
+	}
+	if st.label_len > 0 && !text_encoding.text_valid(st.label[:st.label_len]) {
+		return 0, .Invalid_Text
+	}
+	if len(out) < NET_STATUS_SIZE {
+		return 0, .Buffer_Too_Small
+	}
+	out[0] = st.connected ? 1 : 0
+	out[1] = st.link_up ? 1 : 0
+	out[2] = st.label_len
+	out[3] = 0
+	byte_order.write_u32_little_endian(out, 4, st.rx_kib_s)
+	byte_order.write_u32_little_endian(out, 8, st.tx_kib_s)
+	for i in 0 ..< NET_LABEL_CAPACITY {
+		out[12 + i] = i < int(st.label_len) ? st.label[i] : 0
+	}
+	return NET_STATUS_SIZE, .Ok
+}
+
+net_status_decode :: proc "contextless" (data: []u8) -> (st: Net_Status, status: bus.Bus_Status) {
+	if len(data) < NET_STATUS_SIZE {
+		return {}, .Truncated
+	}
+	if len(data) > NET_STATUS_SIZE {
+		return {}, .Trailing_Bytes
+	}
+	if data[0] > 1 || data[1] > 1 || data[3] != 0 {
+		return {}, .Invalid_Field
+	}
+	label_len := data[2]
+	if int(label_len) > NET_LABEL_CAPACITY {
+		return {}, .Invalid_Text
+	}
+	if label_len > 0 && !text_encoding.text_valid(data[12 : 12 + int(label_len)]) {
+		return {}, .Invalid_Text
+	}
+	st = Net_Status {
+		connected = data[0] == 1,
+		link_up   = data[1] == 1,
+		label_len = label_len,
+		rx_kib_s  = byte_order.read_u32_little_endian(data, 4),
+		tx_kib_s  = byte_order.read_u32_little_endian(data, 8),
+	}
+	for i in 0 ..< int(label_len) {
+		st.label[i] = data[12 + i]
+	}
+	return st, .Ok
+}
+
+net_status_set_label :: proc "contextless" (st: ^Net_Status, label: string) -> bus.Bus_Status {
+	if st == nil {
+		return .Invalid_Field
+	}
+	raw := transmute([]u8)label
+	if len(raw) > 0 && !text_encoding.text_valid(raw) {
+		return .Invalid_Text
+	}
+	st.label_len = copy_text(st.label[:], label)
+	return .Ok
+}
+
+net_status_label :: proc "contextless" (st: ^Net_Status) -> string {
+	if st == nil {
+		return ""
+	}
+	n := min(int(st.label_len), NET_LABEL_CAPACITY)
+	return string(st.label[:n])
+}
+
+audio_status_encode :: proc "contextless" (st: ^Audio_Status, out: []u8) -> (written: int, status: bus.Bus_Status) {
+	if st == nil || st.volume_percent > 100 || st.reserved[0] != 0 || st.reserved[1] != 0 {
+		return 0, .Invalid_Field
+	}
+	if len(out) < AUDIO_STATUS_SIZE {
+		return 0, .Buffer_Too_Small
+	}
+	out[0] = st.volume_percent
+	out[1] = st.muted ? 1 : 0
+	out[2] = 0
+	out[3] = 0
+	return AUDIO_STATUS_SIZE, .Ok
+}
+
+audio_status_decode :: proc "contextless" (data: []u8) -> (st: Audio_Status, status: bus.Bus_Status) {
+	if len(data) < AUDIO_STATUS_SIZE {
+		return {}, .Truncated
+	}
+	if len(data) > AUDIO_STATUS_SIZE {
+		return {}, .Trailing_Bytes
+	}
+	if data[0] > 100 || data[1] > 1 || data[2] != 0 || data[3] != 0 {
+		return {}, .Invalid_Field
+	}
+	return Audio_Status {
+		volume_percent = data[0],
+		muted          = data[1] == 1,
+	}, .Ok
+}
+
+// ============================================================================
+// Shell initialization & launcher catalog
+// ============================================================================
+
+// shell_init resets shell state, configures all Layer-Shell surfaces, and
+// registers the default desktop launcher catalog.
+shell_init :: proc "contextless" (s: ^Shell_State) {
+	if s == nil {
+		return
+	}
+	s^ = {}
+	s.bar_layer = bar_layer_config()
+	s.palette_layer = palette_layer_config()
+	s.popup_layer = context_menu_layer_config(0, 0, 1)
+	s.notify_layer = notifications_layer_config()
+	s.wm_state.active_workspace = 1
+	s.wm_state.mode = .Tiling
+	s.wm_state.occupied_mask = 1
+	s.audio.volume_percent = 50
+	notif.queue_init(&s.notifications)
+
+	// Default pinned desktop applications (no dead branches).
+	shell_register_launcher_entry(s, "console", "Open console", "", true)
+	shell_register_launcher_entry(s, "monitor", "Open monitor", "", true)
+	shell_register_launcher_entry(s, "settings", "Open settings", "", true)
+	shell_register_launcher_entry(s, "terminal", "Open terminal", "", true)
+	shell_register_launcher_entry(s, "files", "Open files", "", false)
+}
+
+// shell_register_launcher_entry upserts an application in the launcher catalog.
+shell_register_launcher_entry :: proc "contextless" (
+	s: ^Shell_State,
+	app_id: string,
+	label: string,
+	args: string,
+	pinned: bool,
+) -> bus.Bus_Status {
+	if s == nil {
+		return .Invalid_Field
+	}
+	id_raw := transmute([]u8)app_id
+	lbl_raw := transmute([]u8)label
+	args_raw := transmute([]u8)args
+	if len(id_raw) == 0 || len(id_raw) > MAX_APP_ID_LEN || !text_encoding.text_valid(id_raw) {
+		return .Invalid_Text
+	}
+	if len(lbl_raw) == 0 || len(lbl_raw) > bus.ACTION_LABEL_CAPACITY || !text_encoding.text_valid(lbl_raw) {
+		return .Invalid_Text
+	}
+	if len(args_raw) > MAX_ARGS_LEN || (len(args_raw) > 0 && !text_encoding.text_valid(args_raw)) {
+		return .Invalid_Text
+	}
+	free_idx := -1
+	for i in 0 ..< MAX_LAUNCHER_ENTRIES {
+		if s.launcher[i].active {
+			if string(s.launcher[i].app_id[:s.launcher[i].app_id_len]) == app_id {
+				s.launcher[i].pinned = pinned
+				s.launcher[i].label_len = copy_text(s.launcher[i].label[:], label)
+				s.launcher[i].args_len = copy_text(s.launcher[i].args[:], args)
+				return .Ok
+			}
+		} else if free_idx < 0 {
+			free_idx = i
+		}
+	}
+	if free_idx < 0 {
+		return .Registry_Full
+	}
+	slot := &s.launcher[free_idx]
+	slot^ = {
+		active = true,
+		pinned = pinned,
+	}
+	slot.app_id_len = copy_text(slot.app_id[:], app_id)
+	slot.label_len = copy_text(slot.label[:], label)
+	slot.args_len = copy_text(slot.args[:], args)
+	s.launcher_count += 1
+	return .Ok
+}
+
+// ============================================================================
+// Top bar state, clock, and session_bus topic ingestion
+// ============================================================================
+
+// shell_set_clock_seconds updates the top bar clock from a UTC Unix timestamp.
+shell_set_clock_seconds :: proc "contextless" (s: ^Shell_State, unix_seconds: u64) {
+	if s == nil {
+		return
+	}
+	day_secs := unix_seconds % 86400
+	s.clock = Clock_State {
+		unix_seconds = unix_seconds,
+		hour         = u8(day_secs / 3600),
+		minute       = u8((day_secs % 3600) / 60),
+		second       = u8(day_secs % 60),
+	}
+}
+
+// shell_handle_topic_message decodes a typed session_bus topic payload and
+// updates the corresponding live shell state. Fail-closed on invalid frames.
+shell_handle_topic_message :: proc "contextless" (
+	s: ^Shell_State,
+	topic: bus.Topic_Id,
+	payload: []u8,
+) -> bus.Bus_Status {
+	if s == nil {
+		return .Invalid_Field
+	}
+	switch topic {
+	case .Wm_State:
+		snap, st := bus.wm_state_snapshot_decode(payload)
+		if st != .Ok {
+			return st
+		}
+		s.wm_state = snap
+		s.has_wm_state = true
+		s.topic_updates += 1
+		return .Ok
+	case .Sys_Metrics:
+		snap, st := bus.metrics_snapshot_decode(payload)
+		if st != .Ok {
+			return st
+		}
+		s.metrics = snap
+		s.has_metrics = true
+		s.topic_updates += 1
+		return .Ok
+	case .Sys_Net:
+		net_st, st := net_status_decode(payload)
+		if st != .Ok {
+			return st
+		}
+		s.net = net_st
+		s.topic_updates += 1
+		return .Ok
+	case .Sys_Audio:
+		aud_st, st := audio_status_decode(payload)
+		if st != .Ok {
+			return st
+		}
+		s.audio = aud_st
+		s.topic_updates += 1
+		return .Ok
+	case .Sys_Notify:
+		if len(payload) < NOTIFY_TOPIC_HEADER_SIZE {
+			return .Truncated
+		}
+		urgency, u_ok := notif.urgency_of_word(u64(payload[0]))
+		if !u_ok {
+			return .Invalid_Field
+		}
+		title_len := int(payload[1])
+		body_len := int(payload[2])
+		if payload[3] != 0 {
+			return .Invalid_Field
+		}
+		now_ms := byte_order.read_u64_little_endian(payload, 4)
+		expected := NOTIFY_TOPIC_HEADER_SIZE + title_len + body_len
+		if len(payload) < expected {
+			return .Truncated
+		}
+		if len(payload) > expected {
+			return .Trailing_Bytes
+		}
+		title := payload[NOTIFY_TOPIC_HEADER_SIZE : NOTIFY_TOPIC_HEADER_SIZE + title_len]
+		body := payload[NOTIFY_TOPIC_HEADER_SIZE + title_len : expected]
+		if !text_encoding.text_valid(title) || !text_encoding.text_valid(body) {
+			return .Invalid_Text
+		}
+		_, ref := notif.queue_post(
+			&s.notifications,
+			notif.PRINCIPAL_SOURCE,
+			urgency,
+			now_ms,
+			notif.SHOW_MILLISECONDS_DEFAULT,
+			title,
+			body,
+		)
+		if ref != .None {
+			return .Invalid_Field
+		}
+		s.topic_updates += 1
+		return .Ok
+	case .Sys_Settings:
+		// Settings updates are accepted and counted; theme/keymap hook attaches here.
+		s.topic_updates += 1
+		return .Ok
+	case .None:
+		return .Unknown_Topic
+	}
+	return .Unknown_Topic
+}
+
+// shell_active_notification_count returns the number of currently active cards.
+shell_active_notification_count :: proc "contextless" (s: ^Shell_State) -> u32 {
+	if s == nil {
+		return 0
+	}
+	count: u32 = 0
+	for i in 0 ..< notif.MAX_NOTIFICATIONS {
+		if s.notifications.items[i].active {
+			count += 1
+		}
+	}
+	return count
+}
+
+// shell_bar_view builds a snapshot of all top-bar widgets from live bus state.
+shell_bar_view :: proc "contextless" (s: ^Shell_State) -> Bar_View {
+	if s == nil {
+		return {}
+	}
+	view := Bar_View {
+		active_workspace     = s.wm_state.active_workspace,
+		layout_mode          = s.wm_state.mode,
+		modifier_is_alt      = s.wm_state.modifier_is_alt,
+		focused_title_len    = s.wm_state.focused_title_len,
+		focused_title        = s.wm_state.focused_title,
+		cpu_permille         = s.metrics.cpu_permille,
+		mem_used_pages       = s.metrics.mem_used_pages,
+		mem_total_pages      = s.metrics.mem_total_pages,
+		net                  = s.net,
+		audio                = s.audio,
+		clock                = s.clock,
+		active_notifications = shell_active_notification_count(s),
+	}
+	if s.metrics.mem_total_pages > 0 {
+		pct := (s.metrics.mem_used_pages * 100) / s.metrics.mem_total_pages
+		if pct > 100 {
+			pct = 100
+		}
+		view.mem_percent = u8(pct)
+	}
+	for i in 0 ..< WORKSPACE_COUNT {
+		ws_num := u8(i + 1)
+		bit := u16(1) << u16(i)
+		view.workspaces[i] = Workspace_Pill {
+			number   = ws_num,
+			active   = s.wm_state.active_workspace == ws_num,
+			occupied = (s.wm_state.occupied_mask & bit) != 0,
+		}
+	}
+	return view
+}
+
+bar_view_focused_title :: proc "contextless" (view: ^Bar_View) -> string {
+	if view == nil {
+		return ""
+	}
+	n := min(int(view.focused_title_len), bus.FOCUSED_TITLE_CAPACITY)
+	return string(view.focused_title[:n])
+}
+
+// ============================================================================
+// Global Command Palette overlay (Mod+P)
+// ============================================================================
+
+@(private = "file")
+palette_refilter :: proc "contextless" (p: ^Palette_State) {
+	p.filtered_count = 0
+	q := p.query[:p.query_len]
+	for i in 0 ..< p.entry_count {
+		e := &p.entries[i]
+		lbl := e.label[:e.label_len]
+		app := e.app_id[:e.app_id_len]
+		if ascii_contains_fold(lbl, q) || (e.kind == .Launcher_App && ascii_contains_fold(app, q)) {
+			p.filtered[p.filtered_count] = i
+			p.filtered_count += 1
+		}
+	}
+	if p.filtered_count == 0 {
+		p.selected = 0
+	} else if p.selected >= p.filtered_count {
+		p.selected = p.filtered_count - 1
+	}
+}
+
+// shell_palette_open opens the global Command Palette overlay, merging enabled
+// focused-surface Action_Descriptors (and global actions) with the launcher catalog.
+shell_palette_open :: proc "contextless" (
+	s: ^Shell_State,
+	focused_surface_id: u64,
+	surface_actions: []bus.Action_Descriptor,
+) {
+	if s == nil {
+		return
+	}
+	// Overlay grabs are mutually exclusive: opening the palette closes any popup menu.
+	s.context_menu.open = false
+	s.palette = {
+		open               = true,
+		focused_surface_id = focused_surface_id,
+	}
+	s.palette_layer = palette_layer_config()
+
+	// 1. Add enabled focused-surface and global actions from List_Actions.
+	for i in 0 ..< len(surface_actions) {
+		if s.palette.entry_count >= MAX_PALETTE_ENTRIES {
+			break
+		}
+		desc := surface_actions[i]
+		if bus.action_descriptor_validate(&desc) != .Ok {
+			continue
+		}
+		if !(.Enabled in desc.flags) {
+			continue
+		}
+		is_match := (focused_surface_id != 0 && desc.surface_id == focused_surface_id) || (.Global in desc.flags)
+		if !is_match {
+			continue
+		}
+		entry := Palette_Entry {
+			kind          = .Surface_Action,
+			surface_id    = desc.surface_id,
+			action_id     = desc.id,
+			action_flags  = desc.flags,
+			shortcut_phys = desc.shortcut_phys,
+			shortcut_mods = desc.shortcut_mods,
+			label         = desc.label,
+			label_len     = desc.label_len,
+		}
+		s.palette.entries[s.palette.entry_count] = entry
+		s.palette.entry_count += 1
+	}
+
+	// 2. Append all active launcher catalog applications.
+	for i in 0 ..< MAX_LAUNCHER_ENTRIES {
+		if s.palette.entry_count >= MAX_PALETTE_ENTRIES {
+			break
+		}
+		if !s.launcher[i].active {
+			continue
+		}
+		l := &s.launcher[i]
+		entry := Palette_Entry {
+			kind       = .Launcher_App,
+			label      = l.label,
+			label_len  = l.label_len,
+			app_id     = l.app_id,
+			app_id_len = l.app_id_len,
+			args       = l.args,
+			args_len   = l.args_len,
+		}
+		s.palette.entries[s.palette.entry_count] = entry
+		s.palette.entry_count += 1
+	}
+
+	palette_refilter(&s.palette)
+	s.palette_opens += 1
+}
+
+// shell_palette_close dismisses the Command Palette overlay.
+shell_palette_close :: proc "contextless" (s: ^Shell_State) {
+	if s == nil {
+		return
+	}
+	s.palette.open = false
+}
+
+// shell_handle_hotkey toggles the Command Palette on Mod+P (physical keycode).
+shell_handle_hotkey :: proc "contextless" (
+	s: ^Shell_State,
+	mod_pressed: bool,
+	phys_code: u16,
+	focused_surface_id: u64,
+	surface_actions: []bus.Action_Descriptor,
+) -> bool {
+	if s == nil || !mod_pressed || phys_code != KEY_PHYS_P {
+		return false
+	}
+	if s.palette.open {
+		shell_palette_close(s)
+	} else {
+		shell_palette_open(s, focused_surface_id, surface_actions)
+	}
+	return true
+}
+
+// shell_palette_set_query updates the filter text and recomputes matching entries.
+shell_palette_set_query :: proc "contextless" (s: ^Shell_State, query: string) -> bool {
+	if s == nil || !s.palette.open {
+		return false
+	}
+	raw := transmute([]u8)query
+	if len(raw) > MAX_QUERY_LEN || (len(raw) > 0 && !text_encoding.text_valid(raw)) {
+		return false
+	}
+	s.palette.query_len = copy_text(s.palette.query[:], query)
+	s.palette.selected = 0
+	palette_refilter(&s.palette)
+	return true
+}
+
+// shell_palette_move_selection moves the palette highlight by delta within filtered results.
+shell_palette_move_selection :: proc "contextless" (s: ^Shell_State, delta: i32) {
+	if s == nil || !s.palette.open || s.palette.filtered_count == 0 {
+		return
+	}
+	n := i32(s.palette.filtered_count)
+	next := (i32(s.palette.selected) + delta) % n
+	if next < 0 {
+		next += n
+	}
+	s.palette.selected = u32(next)
+}
+
+// shell_palette_filtered_entry returns the filtered entry at visible index idx.
+shell_palette_filtered_entry :: proc "contextless" (s: ^Shell_State, idx: u32) -> (entry: Palette_Entry, ok: bool) {
+	if s == nil || idx >= s.palette.filtered_count {
+		return {}, false
+	}
+	return s.palette.entries[s.palette.filtered[idx]], true
+}
+
+palette_entry_label :: proc "contextless" (e: ^Palette_Entry) -> string {
+	if e == nil {
+		return ""
+	}
+	n := min(int(e.label_len), bus.ACTION_LABEL_CAPACITY)
+	return string(e.label[:n])
+}
+
+// shell_palette_activate_selected dispatches Invoke_Action (for surface/global
+// actions) or Launcher_Spawn (for launcher apps) and closes the palette.
+shell_palette_activate_selected :: proc "contextless" (s: ^Shell_State) -> (dispatched: Shell_Dispatch, ok: bool) {
+	if s == nil || !s.palette.open || s.palette.filtered_count == 0 {
+		return {}, false
+	}
+	entry := s.palette.entries[s.palette.filtered[s.palette.selected]]
+	switch entry.kind {
+	case .Surface_Action:
+		dispatched = Shell_Dispatch {
+			kind        = .Bus_Invoke_Action,
+			bus_command = .Invoke_Action,
+			surface_id  = entry.surface_id,
+			action_id   = entry.action_id,
+		}
+	case .Launcher_App:
+		dispatched = Shell_Dispatch {
+			kind        = .Bus_Launcher_Spawn,
+			bus_command = .Launcher_Spawn,
+			app_id      = entry.app_id,
+			app_id_len  = entry.app_id_len,
+			args        = entry.args,
+			args_len    = entry.args_len,
+		}
+	case .None:
+		return {}, false
+	}
+	s.palette.open = false
+	enqueue_dispatch(s, dispatched)
+	return dispatched, true
+}
+
+// ============================================================================
+// Data-Driven Context Menu Popup
+// ============================================================================
+
+@(private = "file")
+append_wm_menu_item :: proc "contextless" (
+	m: ^Context_Menu_State,
+	surface_id: u64,
+	act: wm.Wm_Action,
+	label: string,
+	destructive: bool,
+) {
+	if m.item_count >= MAX_CONTEXT_MENU_ITEMS {
+		return
+	}
+	item := Context_Menu_Item {
+		kind        = .Wm_Action,
+		wm_action   = act,
+		surface_id  = surface_id,
+		destructive = destructive,
+	}
+	item.label_len = copy_text(item.label[:], label)
+	m.items[m.item_count] = item
+	m.item_count += 1
+}
+
+// shell_context_menu_open_surface builds a data-driven popup menu for a window
+// surface by merging ONLY the WM actions advertised in wm_flags (never Minimize
+// or Maximize) with enabled Action_Descriptors belonging to surface_id.
+shell_context_menu_open_surface :: proc "contextless" (
+	s: ^Shell_State,
+	surface_id: u64,
+	x: i32,
+	y: i32,
+	wm_flags: wm.Wm_Action_Flags,
+	surface_actions: []bus.Action_Descriptor,
+) {
+	if s == nil || surface_id == 0 {
+		return
+	}
+	// Overlay grabs are mutually exclusive.
+	s.palette.open = false
+	s.context_menu = {
+		open       = true,
+		target     = .Surface,
+		surface_id = surface_id,
+		anchor_x   = x,
+		anchor_y   = y,
+	}
+
+	// 1. Add ONLY WM actions explicitly advertised by wm_flags.
+	if .Toggle_Float in wm_flags {
+		append_wm_menu_item(&s.context_menu, surface_id, .Toggle_Float, "Toggle Floating", false)
+	}
+	if .Toggle_Fullscreen in wm_flags {
+		append_wm_menu_item(&s.context_menu, surface_id, .Toggle_Fullscreen, "Fullscreen", false)
+	}
+	if .Move_Workspace in wm_flags {
+		append_wm_menu_item(&s.context_menu, surface_id, .Move_Workspace, "Move to Workspace", false)
+	}
+	if .Split_H in wm_flags {
+		append_wm_menu_item(&s.context_menu, surface_id, .Split_H, "Split Horizontal", false)
+	}
+	if .Split_V in wm_flags {
+		append_wm_menu_item(&s.context_menu, surface_id, .Split_V, "Split Vertical", false)
+	}
+
+	// 2. Append enabled surface-specific actions advertised on session_bus.
+	for i in 0 ..< len(surface_actions) {
+		if s.context_menu.item_count >= MAX_CONTEXT_MENU_ITEMS {
+			break
+		}
+		desc := surface_actions[i]
+		if bus.action_descriptor_validate(&desc) != .Ok {
+			continue
+		}
+		if desc.surface_id != surface_id || !(.Enabled in desc.flags) {
+			continue
+		}
+		item := Context_Menu_Item {
+			kind        = .Surface_Action,
+			surface_id  = desc.surface_id,
+			action_id   = desc.id,
+			destructive = .Destructive in desc.flags,
+			label       = desc.label,
+			label_len   = desc.label_len,
+		}
+		s.context_menu.items[s.context_menu.item_count] = item
+		s.context_menu.item_count += 1
+	}
+
+	// 3. Place Close last when advertised so destructive action is separated.
+	if .Close in wm_flags {
+		append_wm_menu_item(&s.context_menu, surface_id, .Close, "Close", true)
+	}
+
+	s.popup_layer = context_menu_layer_config(x, y, s.context_menu.item_count)
+	s.menu_opens += 1
+}
+
+// shell_context_menu_open_desktop builds the right-click menu for empty desktop
+// space from pinned launcher catalog items (Open console, Open monitor, Open settings, ...).
+shell_context_menu_open_desktop :: proc "contextless" (s: ^Shell_State, x: i32, y: i32) {
+	if s == nil {
+		return
+	}
+	s.palette.open = false
+	s.context_menu = {
+		open     = true,
+		target   = .Desktop,
+		anchor_x = x,
+		anchor_y = y,
+	}
+	for i in 0 ..< MAX_LAUNCHER_ENTRIES {
+		if s.context_menu.item_count >= MAX_CONTEXT_MENU_ITEMS {
+			break
+		}
+		if !s.launcher[i].active || !s.launcher[i].pinned {
+			continue
+		}
+		l := &s.launcher[i]
+		item := Context_Menu_Item {
+			kind       = .Launcher_App,
+			label      = l.label,
+			label_len  = l.label_len,
+			app_id     = l.app_id,
+			app_id_len = l.app_id_len,
+			args       = l.args,
+			args_len   = l.args_len,
+		}
+		s.context_menu.items[s.context_menu.item_count] = item
+		s.context_menu.item_count += 1
+	}
+	s.popup_layer = context_menu_layer_config(x, y, s.context_menu.item_count)
+	s.menu_opens += 1
+}
+
+// shell_context_menu_close dismisses the open context menu popup.
+shell_context_menu_close :: proc "contextless" (s: ^Shell_State) {
+	if s == nil {
+		return
+	}
+	s.context_menu.open = false
+}
+
+context_menu_item_label :: proc "contextless" (item: ^Context_Menu_Item) -> string {
+	if item == nil {
+		return ""
+	}
+	n := min(int(item.label_len), bus.ACTION_LABEL_CAPACITY)
+	return string(item.label[:n])
+}
+
+// shell_context_menu_activate invokes the chosen menu item, queues the
+// corresponding dispatch command, and closes the popup.
+shell_context_menu_activate :: proc "contextless" (s: ^Shell_State, index: u32) -> (dispatched: Shell_Dispatch, ok: bool) {
+	if s == nil || !s.context_menu.open || index >= s.context_menu.item_count {
+		return {}, false
+	}
+	item := s.context_menu.items[index]
+	switch item.kind {
+	case .Wm_Action:
+		dispatched = Shell_Dispatch {
+			kind       = .Wm_Action,
+			surface_id = item.surface_id,
+			wm_action  = item.wm_action,
+		}
+	case .Surface_Action:
+		dispatched = Shell_Dispatch {
+			kind        = .Bus_Invoke_Action,
+			bus_command = .Invoke_Action,
+			surface_id  = item.surface_id,
+			action_id   = item.action_id,
+		}
+	case .Launcher_App:
+		dispatched = Shell_Dispatch {
+			kind        = .Bus_Launcher_Spawn,
+			bus_command = .Launcher_Spawn,
+			app_id      = item.app_id,
+			app_id_len  = item.app_id_len,
+			args        = item.args,
+			args_len    = item.args_len,
+		}
+	case .None:
+		return {}, false
+	}
+	s.context_menu.open = false
+	enqueue_dispatch(s, dispatched)
+	return dispatched, true
+}
+
+// ============================================================================
+// Outbound dispatch queue accessors
+// ============================================================================
+
+shell_pop_dispatch :: proc "contextless" (s: ^Shell_State) -> (d: Shell_Dispatch, ok: bool) {
+	if s == nil || s.dispatch_count == 0 {
+		return {}, false
+	}
+	d = s.dispatch_queue[s.dispatch_head]
+	s.dispatch_queue[s.dispatch_head] = {}
+	s.dispatch_head = (s.dispatch_head + 1) % MAX_DISPATCH_QUEUE
+	s.dispatch_count -= 1
+	return d, true
+}
+
+dispatch_app_id :: proc "contextless" (d: ^Shell_Dispatch) -> string {
+	if d == nil {
+		return ""
+	}
+	n := min(int(d.app_id_len), MAX_APP_ID_LEN)
+	return string(d.app_id[:n])
+}
+
+dispatch_args :: proc "contextless" (d: ^Shell_Dispatch) -> string {
+	if d == nil {
+		return ""
+	}
+	n := min(int(d.args_len), MAX_ARGS_LEN)
+	return string(d.args[:n])
+}
+
+// ============================================================================
+// Exported service entry points
+// ============================================================================
+
+// stats reports live shell counters: topic updates, overlay opens, dispatches,
+// active notifications, and active workspace.
+@(export, link_name = "stats")
+stats :: proc "c" (result: ^Shell_Stats) {
+	result^ = {
+		topic_updates        = i64(shell_state.topic_updates),
+		palette_opens        = i64(shell_state.palette_opens),
+		menu_opens           = i64(shell_state.menu_opens),
+		dispatches           = i64(shell_state.dispatches),
+		notifications_active = i64(shell_active_notification_count(&shell_state)),
+		active_workspace     = i64(shell_state.wm_state.active_workspace),
+	}
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	shell_init(&shell_state)
+	service, _ = system.service_open(ctx)
+	for {
+		wait: system.Wait
+		system.service_wait(&wait, &service)
+		system.wait_end(&wait, max(u64))
+		system.service_run(&service)
+	}
+}

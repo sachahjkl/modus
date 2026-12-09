@@ -155,6 +155,7 @@ Setting :: enum u32 {
 	Keyboard_Layout = 4, // Which character each key of the keyboard gives: `Keyboard_Layout`.
 	Appearance      = 5, // Which appearance the desktop has, or the rule of the day: `Appearance`.
 	Scale           = 6, // The scale factor of the desktop, in eighths: `scale_factor.Scale`.
+	Tiling_Modifier = 7, // Which modifier key drives tiling shortcuts and window drag: `Tiling_Modifier`.
 }
 
 // The values of each setting. 0 is the default.
@@ -205,6 +206,41 @@ Appearance_In_Force :: enum u32 {
 	Light = 1,
 }
 
+// The modifier key for tiling shortcuts and window drag/resize.
+// Auto resolves to Alt inside a virtual machine (preventing host-WM Super
+// collisions) and Super on bare metal.
+Tiling_Modifier :: enum u8 {
+	Auto  = 0,
+	Super = 1,
+	Alt   = 2,
+}
+
+// in_virtual_machine reports whether the CPU advertises a hypervisor via
+// CPUID leaf 1 ECX bit 31 (hypervisor present bit).
+in_virtual_machine :: proc "contextless" () -> bool {
+	highest, _, _, _ := intrinsics.x86_cpuid(0, 0)
+	if highest < 1 {
+		return false
+	}
+	_, _, ecx, _ := intrinsics.x86_cpuid(1, 0)
+	return (ecx >> 31) & 1 == 1
+}
+
+// tiling_modifier_resolve turns a Tiling_Modifier setting into the concrete
+// modifier (.Super or .Alt), resolving .Auto to .Alt in a virtual machine and
+// .Super on bare metal.
+tiling_modifier_resolve :: proc "contextless" (mod: Tiling_Modifier, in_vm: bool) -> Tiling_Modifier {
+	switch mod {
+	case .Auto:
+		return in_vm ? .Alt : .Super
+	case .Super:
+		return .Super
+	case .Alt:
+		return .Alt
+	}
+	return in_vm ? .Alt : .Super
+}
+
 SETTING_CAPACITY :: 8 // The page and the kept record have room for 8 values.
 VALUE_NAME_CAPACITY :: 9 // The most values of one setting: the scale has 9, from 1 to 2 by eighths.
 
@@ -231,6 +267,7 @@ descriptions := [Setting]Description {
 	.Keyboard_Layout = {"keyboard_layout", "keyboard layout", {"us", "french", "", "", "", "", "", "", ""}, len(Keyboard_Layout), 0},
 	.Appearance      = {"appearance", "appearance", {"auto", "dark", "light", "", "", "", "", "", ""}, len(Appearance), 0},
 	.Scale           = {"scale", "scale", {"1", "1.125", "1.25", "1.375", "1.5", "1.625", "1.75", "1.875", "2"}, len(scale_factor.Scale), u32(min(scale_factor.Scale))},
+	.Tiling_Modifier = {"tiling_modifier", "tiling modifier", {"auto", "super", "alt", "", "", "", "", "", ""}, len(Tiling_Modifier), 0},
 }
 #assert(len(scale_factor.Scale) <= VALUE_NAME_CAPACITY)
 
@@ -267,7 +304,7 @@ value_name_of :: proc "contextless" (setting: Setting, word: u32) -> string {
 @(private)
 first_word_of :: proc "contextless" (setting: Setting) -> u32 {
 	switch setting {
-	case .Font, .Subpixel_Order, .Pointer_Theme, .Grid_Fit, .Keyboard_Layout, .Appearance:
+	case .Font, .Subpixel_Order, .Pointer_Theme, .Grid_Fit, .Keyboard_Layout, .Appearance, .Tiling_Modifier:
 		return 0
 	case .Scale:
 		return u32(min(scale_factor.Scale))
@@ -292,6 +329,8 @@ value_counts :: proc "contextless" (setting: Setting) -> u32 {
 		return len(Appearance)
 	case .Scale:
 		return len(scale_factor.Scale)
+	case .Tiling_Modifier:
+		return len(Tiling_Modifier)
 	}
 	return 0
 }
@@ -536,6 +575,7 @@ Choice :: struct {
 	keyboard_layout:     Keyboard_Layout,
 	appearance:          Appearance, // The setting of the appearance: Auto, Dark or Light.
 	scale:               scale_factor.Scale, // The scale factor of the desktop, from 1 to 2.
+	tiling_modifier:     Tiling_Modifier, // The modifier key for tiling shortcuts: Auto, Super, or Alt.
 	appearance_in_force: Appearance_In_Force, // The appearance that each process draws now.
 	zone_offset_minutes: i32, // The time zone that the principal chose, kept valid.
 	change_count:        u32, // The change count of the page at the copy.
@@ -582,6 +622,9 @@ value_valid :: proc "contextless" (setting: Setting, word: u32) -> bool {
 	case .Scale:
 		_, problem := scale_factor.scale_of_word(u64(word))
 		return problem == .None
+	case .Tiling_Modifier:
+		_, ok := enum_word.member_of_word(Tiling_Modifier, u64(word))
+		return ok
 	}
 	return false
 }
@@ -600,7 +643,7 @@ value_valid :: proc "contextless" (setting: Setting, word: u32) -> bool {
 // module that only reads a choice (the drawing module) must have no such
 // data (docs/MODULE_CONTRACT.md, "A library as a module").
 choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice, refused: Setting, ok: bool) {
-	font_ok, order_ok, theme_ok, grid_ok, layout_ok, appearance_ok: bool
+	font_ok, order_ok, theme_ok, grid_ok, layout_ok, appearance_ok, mod_ok: bool
 	choice.font, font_ok = enum_word.member_of_word(Font, u64(values[.Font]))
 	choice.subpixel_order, order_ok = enum_word.member_of_word(Subpixel_Order, u64(values[.Subpixel_Order]))
 	choice.pointer_theme, theme_ok = enum_word.member_of_word(Pointer_Theme, u64(values[.Pointer_Theme]))
@@ -609,6 +652,7 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 	choice.appearance, appearance_ok = enum_word.member_of_word(Appearance, u64(values[.Appearance]))
 	scale_problem: scale_factor.Scale_Problem
 	choice.scale, scale_problem = scale_factor.scale_of_word(u64(values[.Scale]))
+	choice.tiling_modifier, mod_ok = enum_word.member_of_word(Tiling_Modifier, u64(values[.Tiling_Modifier]))
 	member_ok := [Setting]bool {
 		.Font            = font_ok,
 		.Subpixel_Order  = order_ok,
@@ -617,6 +661,7 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 		.Keyboard_Layout = layout_ok,
 		.Appearance      = appearance_ok,
 		.Scale           = scale_problem == .None,
+		.Tiling_Modifier = mod_ok,
 	}
 	for setting in Setting {
 		if !member_ok[setting] {
@@ -714,6 +759,7 @@ values_of :: proc "contextless" (choice: Choice) -> (values: [Setting]u32) {
 	values[.Keyboard_Layout] = u32(choice.keyboard_layout)
 	values[.Appearance] = u32(choice.appearance)
 	values[.Scale] = u32(choice.scale)
+	values[.Tiling_Modifier] = u32(choice.tiling_modifier)
 	return values
 }
 
@@ -968,6 +1014,7 @@ setting_borders := [Setting]proc "contextless" (word: u64) -> bool {
 	.Keyboard_Layout = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Keyboard_Layout, word)},
 	.Appearance      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Appearance, word)},
 	.Scale           = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Scale, word)},
+	.Tiling_Modifier = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Tiling_Modifier, word)},
 }
 
 @(private = "file")

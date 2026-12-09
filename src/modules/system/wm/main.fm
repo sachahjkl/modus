@@ -1,0 +1,974 @@
+// Standalone Lex-driven tiling window manager (`modus.wm.v1`,
+// src/md/features/desktop_architecture.md).
+//
+// Evaluates `wm.lex` policy (defaulting modifier to Alt inside VMs and Super
+// on bare metal), maintains a bounded zero-allocation 9-workspace surface and
+// focus table, applies per-app rules (e.g. `chromium` -> floating + Client
+// CSD), processes `Surface_Event`s into atomic `Layout_Tx_Command` batches,
+// and publishes `Wm_State_Snapshot` updates for `session_bus` (`wm.state.v1`).
+#module wm
+
+bus :: #import "modus:contract/session_bus"
+#import "modus:contract/settings"
+#import "modus:contract/text_encoding"
+wmp :: #import "modus:contract/wm_protocol"
+#import "modus:system"
+
+MAX_SURFACES :: 64
+MAX_WORKSPACES :: int(wmp.WM_MAX_WORKSPACES)
+MAX_TX_BATCH :: 256
+DEFAULT_OUTPUT_WIDTH :: u32(1280)
+DEFAULT_OUTPUT_HEIGHT :: u32(720)
+DEFAULT_FLOAT_WIDTH :: u32(640)
+DEFAULT_FLOAT_HEIGHT :: u32(480)
+MIN_FLOAT_DIM :: u32(120)
+
+// Closed set of hotkey binding IDs handled on `Surface_Event_Kind.Hotkey`.
+Wm_Hotkey_Id :: enum u32 {
+	None              = 0,
+	Close_Focused     = 1,
+	Toggle_Float      = 2,
+	Toggle_Fullscreen = 3,
+	Split_H           = 4,
+	Split_V           = 5,
+	Cycle_Mode        = 6,
+	Focus_Next        = 7,
+	Focus_Prev        = 8,
+	Switch_Workspace  = 9,
+	Move_Workspace    = 10,
+}
+
+// Closed set of client requests handled on `Surface_Event_Kind.Client_Request`.
+Wm_Client_Request :: enum u32 {
+	None              = 0,
+	Close             = 1,
+	Toggle_Float      = 2,
+	Toggle_Fullscreen = 3,
+	Focus             = 4,
+	Move_Workspace    = 5,
+}
+
+// Pointer modifier action encoded in `Surface_Event.arg2` for `Pointer_Mod_Action`.
+Wm_Pointer_Action :: enum u32 {
+	Move   = 0,
+	Resize = 1,
+}
+
+// One managed client surface in the bounded WM table.
+Managed_Surface :: struct {
+	active:       bool,
+	surface_id:   u64,
+	workspace:    u8,
+	floating:     bool,
+	fullscreen:   bool,
+	decoration:   wmp.Decoration_Mode,
+	x:            i32,
+	y:            i32,
+	width:        u32,
+	height:       u32,
+	float_x:      i32,
+	float_y:      i32,
+	float_w:      u32,
+	float_h:      u32,
+	app_name:     [wmp.WM_APP_NAME_CAPACITY]u8,
+	app_name_len: u8,
+	title:        [bus.FOCUSED_TITLE_CAPACITY]u8,
+	title_len:    u8,
+}
+
+// Per-workspace layout mode, split orientation, and MRU focus stack.
+Workspace_State :: struct {
+	mode:            bus.Wm_Layout_Mode,
+	split_vertical:  bool,
+	focused_surface: u64,
+	focus_stack:     [MAX_SURFACES]u64,
+	focus_stack_len: u32,
+}
+
+// Summary counters exported by stats().
+Wm_Stats :: struct {
+	surfaces:         i64,
+	workspaces:       i64,
+	active_workspace: i64,
+	transactions:     i64,
+	snapshots:        i64,
+	events:           i64,
+}
+
+// Complete bounded window manager state (zero heap allocation).
+Wm_State :: struct {
+	in_vm:               bool,
+	config:              wmp.Wm_Config,
+	output_x:            i32,
+	output_y:            i32,
+	output_w:            u32,
+	output_h:            u32,
+	active_workspace:    u8,
+	workspaces:          [MAX_WORKSPACES]Workspace_State,
+	surfaces:            [MAX_SURFACES]Managed_Surface,
+	surface_count:       u32,
+	tx_seq:              u32,
+	tx_commands:         [MAX_TX_BATCH]wmp.Layout_Tx_Command,
+	tx_count:            u32,
+	last_snapshot:       bus.Wm_State_Snapshot,
+	last_snapshot_bytes: [bus.WM_STATE_SNAPSHOT_SIZE]u8,
+	has_snapshot:        bool,
+	snapshots_published: u64,
+	events_processed:    u64,
+	close_requested_id:  u64,
+}
+
+// Global WM instance served by the process.
+wm_state: Wm_State
+service: system.Service
+
+// wm_init initializes a Wm_State with default policy for the current runtime
+// (Alt modifier in VMs, Super on bare metal) and 9 tiling workspaces.
+wm_init :: proc "contextless" (w: ^Wm_State, in_vm: bool) {
+	if w == nil {
+		return
+	}
+	w^ = {}
+	w.in_vm = in_vm
+	w.config = wmp.wm_config_default(in_vm)
+	w.output_w = DEFAULT_OUTPUT_WIDTH
+	w.output_h = DEFAULT_OUTPUT_HEIGHT
+	w.active_workspace = 0
+	for i in 0 ..< MAX_WORKSPACES {
+		w.workspaces[i].mode = .Tiling
+	}
+	wm_publish_snapshot(w)
+}
+
+// wm_load_config evaluates a `wm.lex` document onto wm_config_default(w.in_vm)
+// and re-emits layout and snapshot state if valid.
+wm_load_config :: proc "contextless" (w: ^Wm_State, source: []u8) -> wmp.Wm_Config_Error {
+	if w == nil {
+		return .Invalid_Value
+	}
+	cfg, err := wmp.wm_config_from_lex(source, w.in_vm)
+	if err != .None {
+		return err
+	}
+	w.config = cfg
+	if w.active_workspace >= w.config.workspaces {
+		w.active_workspace = w.config.workspaces - 1
+	}
+	// Re-apply per-app rules for already mapped surfaces on hot-reload.
+	for i in 0 ..< MAX_SURFACES {
+		if !w.surfaces[i].active {
+			continue
+		}
+		apply_app_rule(w, &w.surfaces[i])
+	}
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return .None
+}
+
+// wm_resolved_modifier returns the concrete modifier (.Alt or .Super) after
+// resolving .Auto against w.in_vm.
+wm_resolved_modifier :: proc "contextless" (w: ^Wm_State) -> wmp.Wm_Modifier {
+	if w == nil {
+		return .Super
+	}
+	return wmp.wm_modifier_resolve(w.config.modifier, w.in_vm)
+}
+
+// wm_set_output_rect updates the usable output geometry and re-tiles.
+wm_set_output_rect :: proc "contextless" (w: ^Wm_State, x: i32, y: i32, width: u32, height: u32) {
+	if w == nil || width == 0 || height == 0 {
+		return
+	}
+	w.output_x = x
+	w.output_y = y
+	w.output_w = width
+	w.output_h = height
+	wm_recompute_and_emit(w, 0)
+}
+
+// wm_actions_for_surface returns the valid tiling WM action set for surface_id.
+// Minimize and Maximize are never advertised.
+wm_actions_for_surface :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> wmp.Wm_Action_Flags {
+	if find_surface_slot(w, surface_id) < 0 {
+		return {}
+	}
+	return wmp.WM_TILING_DEFAULT_ACTIONS
+}
+
+// wm_surface_app_name returns the stored app class/name of a managed surface.
+wm_surface_app_name :: proc "contextless" (s: ^Managed_Surface) -> string {
+	if s == nil {
+		return ""
+	}
+	n := min(int(s.app_name_len), wmp.WM_APP_NAME_CAPACITY)
+	return string(s.app_name[:n])
+}
+
+// wm_surface_title returns the stored title of a managed surface.
+wm_surface_title :: proc "contextless" (s: ^Managed_Surface) -> string {
+	if s == nil {
+		return ""
+	}
+	n := min(int(s.title_len), bus.FOCUSED_TITLE_CAPACITY)
+	return string(s.title[:n])
+}
+
+// wm_find_surface returns a pointer to the managed surface for surface_id.
+wm_find_surface :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> ^Managed_Surface {
+	idx := find_surface_slot(w, surface_id)
+	if idx < 0 {
+		return nil
+	}
+	return &w.surfaces[idx]
+}
+
+// wm_tx_commands returns the slice of Layout_Tx_Commands emitted by the last
+// atomic layout transaction.
+wm_tx_commands :: proc "contextless" (w: ^Wm_State) -> []wmp.Layout_Tx_Command {
+	if w == nil {
+		return nil
+	}
+	n := min(int(w.tx_count), MAX_TX_BATCH)
+	return w.tx_commands[:n]
+}
+
+// wm_occupied_workspace_mask returns a 9-bit mask of workspaces holding at
+// least one mapped surface.
+wm_occupied_workspace_mask :: proc "contextless" (w: ^Wm_State) -> u16 {
+	if w == nil {
+		return 0
+	}
+	mask: u16 = 0
+	for i in 0 ..< MAX_SURFACES {
+		if w.surfaces[i].active && int(w.surfaces[i].workspace) < MAX_WORKSPACES {
+			mask |= u16(1) << w.surfaces[i].workspace
+		}
+	}
+	return mask
+}
+
+// wm_map_surface maps a new surface with app_name and title metadata, applies
+// matching `wm.lex` per-app rules, focuses it, emits an atomic layout batch,
+// and publishes `Wm_State_Snapshot`.
+wm_map_surface :: proc "contextless" (
+	w: ^Wm_State,
+	surface_id: u64,
+	app_name: string = "",
+	title: string = "",
+	requested_w: u32 = 0,
+	requested_h: u32 = 0,
+) -> bool {
+	if w == nil || surface_id == 0 {
+		return false
+	}
+	if existing := find_surface_slot(w, surface_id); existing >= 0 {
+		// Re-mapping an existing surface updates its metadata and focuses it.
+		copy_app_name(&w.surfaces[existing], app_name)
+		copy_title(&w.surfaces[existing], title)
+		apply_app_rule(w, &w.surfaces[existing])
+		ws := w.surfaces[existing].workspace
+		focus_stack_push(&w.workspaces[ws], surface_id)
+		wm_recompute_and_emit(w, 0)
+		wm_publish_snapshot(w)
+		return true
+	}
+
+	slot_idx := -1
+	for i in 0 ..< MAX_SURFACES {
+		if !w.surfaces[i].active {
+			slot_idx = i
+			break
+		}
+	}
+	if slot_idx < 0 {
+		return false
+	}
+
+	ws := w.active_workspace
+	surf := &w.surfaces[slot_idx]
+	surf^ = {
+		active     = true,
+		surface_id = surface_id,
+		workspace  = ws,
+		floating   = w.workspaces[ws].mode == .Floating,
+		decoration = w.config.default_decoration,
+		float_w    = requested_w > 0 ? requested_w : DEFAULT_FLOAT_WIDTH,
+		float_h    = requested_h > 0 ? requested_h : DEFAULT_FLOAT_HEIGHT,
+	}
+	copy_app_name(surf, app_name)
+	copy_title(surf, title)
+	apply_app_rule(w, surf)
+	center_float_rect(w, surf)
+
+	w.surface_count += 1
+	focus_stack_push(&w.workspaces[ws], surface_id)
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_unmap_surface removes a surface from its workspace and focus stack,
+// restores focus to the previous MRU surface on that workspace, emits an
+// atomic layout transaction, and publishes `Wm_State_Snapshot`.
+wm_unmap_surface :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> bool {
+	idx := find_surface_slot(w, surface_id)
+	if idx < 0 {
+		return false
+	}
+	ws := w.surfaces[idx].workspace
+	w.surfaces[idx] = {}
+	w.surface_count -= 1
+	focus_stack_remove(&w.workspaces[ws], surface_id)
+	wm_recompute_and_emit(w, surface_id)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_switch_workspace activates workspace `0..w.config.workspaces-1`, emits
+// visibility/geometry/focus updates, and publishes `Wm_State_Snapshot`.
+wm_switch_workspace :: proc "contextless" (w: ^Wm_State, workspace: u8) -> bool {
+	if w == nil || workspace >= w.config.workspaces || int(workspace) >= MAX_WORKSPACES {
+		return false
+	}
+	if w.active_workspace == workspace {
+		return true
+	}
+	w.active_workspace = workspace
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_move_surface_to_workspace moves surface_id to target_ws (`0..workspaces-1`),
+// updates both workspaces' focus stacks, emits an atomic transaction, and
+// publishes `Wm_State_Snapshot`.
+wm_move_surface_to_workspace :: proc "contextless" (w: ^Wm_State, surface_id: u64, target_ws: u8) -> bool {
+	if w == nil || target_ws >= w.config.workspaces || int(target_ws) >= MAX_WORKSPACES {
+		return false
+	}
+	idx := find_surface_slot(w, surface_id)
+	if idx < 0 {
+		return false
+	}
+	old_ws := w.surfaces[idx].workspace
+	if old_ws == target_ws {
+		return true
+	}
+	focus_stack_remove(&w.workspaces[old_ws], surface_id)
+	w.surfaces[idx].workspace = target_ws
+	focus_stack_push(&w.workspaces[target_ws], surface_id)
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_toggle_float toggles tiled <-> floating state for surface_id.
+wm_toggle_float :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> bool {
+	idx := find_surface_slot(w, surface_id)
+	if idx < 0 {
+		return false
+	}
+	surf := &w.surfaces[idx]
+	surf.floating = !surf.floating
+	if surf.floating {
+		surf.fullscreen = false
+		if surf.float_w < MIN_FLOAT_DIM {
+			surf.float_w = DEFAULT_FLOAT_WIDTH
+		}
+		if surf.float_h < MIN_FLOAT_DIM {
+			surf.float_h = DEFAULT_FLOAT_HEIGHT
+		}
+		center_float_rect(w, surf)
+	}
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_toggle_fullscreen toggles fullscreen state for surface_id.
+wm_toggle_fullscreen :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> bool {
+	idx := find_surface_slot(w, surface_id)
+	if idx < 0 {
+		return false
+	}
+	w.surfaces[idx].fullscreen = !w.surfaces[idx].fullscreen
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_set_split_vertical switches the active workspace tiling split direction.
+wm_set_split_vertical :: proc "contextless" (w: ^Wm_State, vertical: bool) -> bool {
+	if w == nil {
+		return false
+	}
+	ws := &w.workspaces[w.active_workspace]
+	ws.mode = .Tiling
+	ws.split_vertical = vertical
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_set_workspace_mode sets the layout mode on the active workspace and
+// publishes a new `Wm_State_Snapshot`.
+wm_set_workspace_mode :: proc "contextless" (w: ^Wm_State, mode: bus.Wm_Layout_Mode) -> bool {
+	if w == nil || mode == .None {
+		return false
+	}
+	w.workspaces[w.active_workspace].mode = mode
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+// wm_handle_event processes one `modus.wm.v1` `Surface_Event` from the
+// compositor, updating state, emitting an atomic `Layout_Tx_Command` batch,
+// and publishing `Wm_State_Snapshot` on state transitions.
+wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> bool {
+	if w == nil || ev.kind == .None {
+		return false
+	}
+	w.events_processed += 1
+
+	switch ev.kind {
+	case .None:
+		return false
+
+	case .Surface_Mapped:
+		req_w := ev.arg0 > 0 ? u32(ev.arg0) : 0
+		req_h := ev.arg1 > 0 ? u32(ev.arg1) : 0
+		return wm_map_surface(w, ev.surface_id, "", "", req_w, req_h)
+
+	case .Surface_Unmapped:
+		return wm_unmap_surface(w, ev.surface_id)
+
+	case .Client_Request:
+		target := ev.surface_id
+		if target == 0 {
+			target = w.workspaces[w.active_workspace].focused_surface
+		}
+		switch Wm_Client_Request(ev.binding_id) {
+		case .None:
+			return false
+		case .Close:
+			if find_surface_slot(w, target) < 0 {
+				return false
+			}
+			w.close_requested_id = target
+			return wm_unmap_surface(w, target)
+		case .Toggle_Float:
+			return wm_toggle_float(w, target)
+		case .Toggle_Fullscreen:
+			return wm_toggle_fullscreen(w, target)
+		case .Focus:
+			idx := find_surface_slot(w, target)
+			if idx < 0 {
+				return false
+			}
+			ws := w.surfaces[idx].workspace
+			focus_stack_push(&w.workspaces[ws], target)
+			wm_recompute_and_emit(w, 0)
+			wm_publish_snapshot(w)
+			return true
+		case .Move_Workspace:
+			if ev.arg0 < 0 || ev.arg0 >= i32(w.config.workspaces) {
+				return false
+			}
+			return wm_move_surface_to_workspace(w, target, u8(ev.arg0))
+		}
+		return false
+
+	case .Hotkey:
+		focused := w.workspaces[w.active_workspace].focused_surface
+		switch Wm_Hotkey_Id(ev.binding_id) {
+		case .None:
+			return false
+		case .Close_Focused:
+			if focused == 0 {
+				return false
+			}
+			w.close_requested_id = focused
+			return wm_unmap_surface(w, focused)
+		case .Toggle_Float:
+			return wm_toggle_float(w, focused)
+		case .Toggle_Fullscreen:
+			return wm_toggle_fullscreen(w, focused)
+		case .Split_H:
+			return wm_set_split_vertical(w, false)
+		case .Split_V:
+			return wm_set_split_vertical(w, true)
+		case .Cycle_Mode:
+			ws := &w.workspaces[w.active_workspace]
+			next: bus.Wm_Layout_Mode = .Tiling
+			switch ws.mode {
+			case .None, .Stacked:
+				next = .Tiling
+			case .Tiling:
+				next = .Floating
+			case .Floating:
+				next = .Tabbed
+			case .Tabbed:
+				next = .Stacked
+			}
+			return wm_set_workspace_mode(w, next)
+		case .Focus_Next:
+			return cycle_focus(w, 1)
+		case .Focus_Prev:
+			return cycle_focus(w, -1)
+		case .Switch_Workspace:
+			if ev.arg0 < 0 || ev.arg0 >= i32(w.config.workspaces) {
+				return false
+			}
+			return wm_switch_workspace(w, u8(ev.arg0))
+		case .Move_Workspace:
+			if focused == 0 || ev.arg0 < 0 || ev.arg0 >= i32(w.config.workspaces) {
+				return false
+			}
+			return wm_move_surface_to_workspace(w, focused, u8(ev.arg0))
+		}
+		return false
+
+	case .Pointer_Mod_Action:
+		target := ev.surface_id
+		if target == 0 {
+			target = w.workspaces[w.active_workspace].focused_surface
+		}
+		idx := find_surface_slot(w, target)
+		if idx < 0 {
+			return false
+		}
+		surf := &w.surfaces[idx]
+		if !surf.floating {
+			surf.floating = true
+			surf.float_x = surf.x
+			surf.float_y = surf.y
+			surf.float_w = max(surf.width, MIN_FLOAT_DIM)
+			surf.float_h = max(surf.height, MIN_FLOAT_DIM)
+		}
+		switch Wm_Pointer_Action(ev.arg2) {
+		case .Move:
+			surf.float_x += ev.arg0
+			surf.float_y += ev.arg1
+		case .Resize:
+			nw := i32(surf.float_w) + ev.arg0
+			nh := i32(surf.float_h) + ev.arg1
+			surf.float_w = nw > i32(MIN_FLOAT_DIM) ? u32(nw) : MIN_FLOAT_DIM
+			surf.float_h = nh > i32(MIN_FLOAT_DIM) ? u32(nh) : MIN_FLOAT_DIM
+		}
+		wm_recompute_and_emit(w, 0)
+		return true
+	}
+
+	return false
+}
+
+// ============================================================================
+// Internal helpers (bounded, zero-allocation)
+// ============================================================================
+
+@(private = "file")
+find_surface_slot :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> int {
+	if w == nil || surface_id == 0 {
+		return -1
+	}
+	for i in 0 ..< MAX_SURFACES {
+		if w.surfaces[i].active && w.surfaces[i].surface_id == surface_id {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+copy_app_name :: proc "contextless" (surf: ^Managed_Surface, app_name: string) {
+	for i in 0 ..< wmp.WM_APP_NAME_CAPACITY {
+		surf.app_name[i] = 0
+	}
+	surf.app_name_len = 0
+	raw := transmute([]u8)app_name
+	if len(raw) == 0 || !text_encoding.text_valid(raw) {
+		return
+	}
+	limit := min(len(raw), wmp.WM_APP_NAME_CAPACITY)
+	cut := text_encoding.complete_characters(raw[:limit])
+	for i in 0 ..< cut {
+		surf.app_name[i] = raw[i]
+	}
+	surf.app_name_len = u8(cut)
+}
+
+@(private = "file")
+copy_title :: proc "contextless" (surf: ^Managed_Surface, title: string) {
+	for i in 0 ..< bus.FOCUSED_TITLE_CAPACITY {
+		surf.title[i] = 0
+	}
+	surf.title_len = 0
+	raw := transmute([]u8)title
+	if len(raw) == 0 || !text_encoding.text_valid(raw) {
+		return
+	}
+	limit := min(len(raw), bus.FOCUSED_TITLE_CAPACITY)
+	cut := text_encoding.complete_characters(raw[:limit])
+	for i in 0 ..< cut {
+		surf.title[i] = raw[i]
+	}
+	surf.title_len = u8(cut)
+}
+
+@(private = "file")
+apply_app_rule :: proc "contextless" (w: ^Wm_State, surf: ^Managed_Surface) {
+	name := wm_surface_app_name(surf)
+	if len(name) == 0 {
+		return
+	}
+	rule, found := wmp.wm_config_find_rule(&w.config, name)
+	if !found {
+		return
+	}
+	if rule.floating {
+		surf.floating = true
+	}
+	if rule.has_decoration {
+		surf.decoration = rule.decoration
+	}
+	if rule.width > 0 {
+		surf.float_w = max(rule.width, MIN_FLOAT_DIM)
+	}
+	if rule.height > 0 {
+		surf.float_h = max(rule.height, MIN_FLOAT_DIM)
+	}
+}
+
+@(private = "file")
+center_float_rect :: proc "contextless" (w: ^Wm_State, surf: ^Managed_Surface) {
+	fw := min(surf.float_w, w.output_w)
+	fh := min(surf.float_h, w.output_h)
+	surf.float_w = max(fw, MIN_FLOAT_DIM)
+	surf.float_h = max(fh, MIN_FLOAT_DIM)
+	dx := w.output_w > surf.float_w ? i32((w.output_w - surf.float_w) / 2) : 0
+	dy := w.output_h > surf.float_h ? i32((w.output_h - surf.float_h) / 2) : 0
+	surf.float_x = w.output_x + dx
+	surf.float_y = w.output_y + dy
+}
+
+@(private = "file")
+focus_stack_push :: proc "contextless" (ws: ^Workspace_State, surface_id: u64) {
+	if ws == nil || surface_id == 0 {
+		return
+	}
+	focus_stack_remove(ws, surface_id)
+	if int(ws.focus_stack_len) >= MAX_SURFACES {
+		return
+	}
+	ws.focus_stack[ws.focus_stack_len] = surface_id
+	ws.focus_stack_len += 1
+	ws.focused_surface = surface_id
+}
+
+@(private = "file")
+focus_stack_remove :: proc "contextless" (ws: ^Workspace_State, surface_id: u64) {
+	if ws == nil || surface_id == 0 {
+		return
+	}
+	n := int(ws.focus_stack_len)
+	for i in 0 ..< n {
+		if ws.focus_stack[i] == surface_id {
+			for j := i; j + 1 < n; j += 1 {
+				ws.focus_stack[j] = ws.focus_stack[j + 1]
+			}
+			ws.focus_stack[n - 1] = 0
+			ws.focus_stack_len -= 1
+			break
+		}
+	}
+	if ws.focus_stack_len > 0 {
+		ws.focused_surface = ws.focus_stack[ws.focus_stack_len - 1]
+	} else {
+		ws.focused_surface = 0
+	}
+}
+
+@(private = "file")
+cycle_focus :: proc "contextless" (w: ^Wm_State, delta: int) -> bool {
+	ids: [MAX_SURFACES]u64
+	count := 0
+	for i in 0 ..< MAX_SURFACES {
+		if w.surfaces[i].active && w.surfaces[i].workspace == w.active_workspace {
+			ids[count] = w.surfaces[i].surface_id
+			count += 1
+		}
+	}
+	if count == 0 {
+		return false
+	}
+	ws := &w.workspaces[w.active_workspace]
+	cur := 0
+	for i in 0 ..< count {
+		if ids[i] == ws.focused_surface {
+			cur = i
+			break
+		}
+	}
+	next := (cur + delta + count) % count
+	focus_stack_push(ws, ids[next])
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
+}
+
+@(private = "file")
+tx_push :: proc "contextless" (w: ^Wm_State, cmd: wmp.Layout_Tx_Command) {
+	if int(w.tx_count) >= MAX_TX_BATCH {
+		return
+	}
+	w.tx_commands[w.tx_count] = cmd
+	w.tx_count += 1
+}
+
+// wm_recompute_and_emit computes tiling/floating geometry for the active
+// workspace and emits a complete atomic Layout_Tx_Command batch wrapped in
+// Begin_Tx .. Commit_Tx.
+@(private = "file")
+wm_recompute_and_emit :: proc "contextless" (w: ^Wm_State, unmapped_id: u64) {
+	ws_idx := w.active_workspace
+	ws := &w.workspaces[ws_idx]
+
+	// Collect tiled surfaces on the active workspace in deterministic slot order.
+	tiled_slots: [MAX_SURFACES]int
+	tiled_count := 0
+	for i in 0 ..< MAX_SURFACES {
+		s := &w.surfaces[i]
+		if !s.active || s.workspace != ws_idx {
+			continue
+		}
+		if s.fullscreen {
+			s.x = w.output_x
+			s.y = w.output_y
+			s.width = w.output_w
+			s.height = w.output_h
+			continue
+		}
+		if s.floating || ws.mode == .Floating {
+			s.x = s.float_x
+			s.y = s.float_y
+			s.width = s.float_w
+			s.height = s.float_h
+			continue
+		}
+		tiled_slots[tiled_count] = i
+		tiled_count += 1
+	}
+
+	if tiled_count > 0 {
+		og := i32(w.config.gaps_outer)
+		ig := i32(w.config.gaps_inner)
+		ux := w.output_x + og
+		uy := w.output_y + og
+		uw_i := i32(w.output_w) - 2 * og
+		uh_i := i32(w.output_h) - 2 * og
+		if uw_i < 1 {
+			uw_i = 1
+		}
+		if uh_i < 1 {
+			uh_i = 1
+		}
+
+		if ws.mode == .Tabbed || ws.mode == .Stacked || tiled_count == 1 {
+			for k in 0 ..< tiled_count {
+				s := &w.surfaces[tiled_slots[k]]
+				s.x = ux
+				s.y = uy
+				s.width = u32(uw_i)
+				s.height = u32(uh_i)
+			}
+		} else if !ws.split_vertical {
+			total_gap := ig * i32(tiled_count - 1)
+			avail_w := uw_i - total_gap
+			if avail_w < i32(tiled_count) {
+				avail_w = i32(tiled_count)
+			}
+			base_w := avail_w / i32(tiled_count)
+			rem := avail_w % i32(tiled_count)
+			cursor_x := ux
+			for k in 0 ..< tiled_count {
+				s := &w.surfaces[tiled_slots[k]]
+				w_k := base_w + (k == tiled_count - 1 ? rem : 0)
+				s.x = cursor_x
+				s.y = uy
+				s.width = u32(w_k)
+				s.height = u32(uh_i)
+				cursor_x += w_k + ig
+			}
+		} else {
+			total_gap := ig * i32(tiled_count - 1)
+			avail_h := uh_i - total_gap
+			if avail_h < i32(tiled_count) {
+				avail_h = i32(tiled_count)
+			}
+			base_h := avail_h / i32(tiled_count)
+			rem := avail_h % i32(tiled_count)
+			cursor_y := uy
+			for k in 0 ..< tiled_count {
+				s := &w.surfaces[tiled_slots[k]]
+				h_k := base_h + (k == tiled_count - 1 ? rem : 0)
+				s.x = ux
+				s.y = cursor_y
+				s.width = u32(uw_i)
+				s.height = u32(h_k)
+				cursor_y += h_k + ig
+			}
+		}
+	}
+
+	// Emit atomic Layout_Tx_Command batch.
+	w.tx_seq += 1
+	tx := w.tx_seq
+	w.tx_count = 0
+
+	tx_push(w, wmp.Layout_Tx_Command{
+		op        = .Begin_Tx,
+		tx_id     = tx,
+		workspace = ws_idx,
+		flags     = wmp.WM_TILING_DEFAULT_ACTIONS,
+	})
+
+	if unmapped_id != 0 {
+		tx_push(w, wmp.Layout_Tx_Command{
+			op         = .Set_Visibility,
+			tx_id      = tx,
+			surface_id = unmapped_id,
+			visible    = false,
+			workspace  = ws_idx,
+			flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+		})
+	}
+
+	for i in 0 ..< MAX_SURFACES {
+		s := &w.surfaces[i]
+		if !s.active {
+			continue
+		}
+		if s.workspace == ws_idx {
+			tx_push(w, wmp.Layout_Tx_Command{
+				op         = .Set_Decoration,
+				tx_id      = tx,
+				surface_id = s.surface_id,
+				visible    = true,
+				decoration = s.decoration,
+				workspace  = s.workspace,
+				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+			})
+			tx_push(w, wmp.Layout_Tx_Command{
+				op         = .Set_Geometry,
+				tx_id      = tx,
+				surface_id = s.surface_id,
+				x          = s.x,
+				y          = s.y,
+				width      = s.width,
+				height     = s.height,
+				visible    = true,
+				decoration = s.decoration,
+				workspace  = s.workspace,
+				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+			})
+			tx_push(w, wmp.Layout_Tx_Command{
+				op         = .Set_Visibility,
+				tx_id      = tx,
+				surface_id = s.surface_id,
+				visible    = true,
+				decoration = s.decoration,
+				workspace  = s.workspace,
+				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+			})
+		} else {
+			tx_push(w, wmp.Layout_Tx_Command{
+				op         = .Set_Visibility,
+				tx_id      = tx,
+				surface_id = s.surface_id,
+				visible    = false,
+				decoration = s.decoration,
+				workspace  = s.workspace,
+				flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+			})
+		}
+	}
+
+	tx_push(w, wmp.Layout_Tx_Command{
+		op         = .Set_Focus,
+		tx_id      = tx,
+		surface_id = ws.focused_surface,
+		visible    = ws.focused_surface != 0,
+		workspace  = ws_idx,
+		flags      = wmp.WM_TILING_DEFAULT_ACTIONS,
+	})
+
+	tx_push(w, wmp.Layout_Tx_Command{
+		op        = .Commit_Tx,
+		tx_id     = tx,
+		workspace = ws_idx,
+		flags     = wmp.WM_TILING_DEFAULT_ACTIONS,
+	})
+}
+
+// wm_publish_snapshot builds and encodes a canonical `Wm_State_Snapshot` for
+// `session_bus` topic `wm.state.v1`.
+wm_publish_snapshot :: proc "contextless" (w: ^Wm_State) -> bus.Bus_Status {
+	if w == nil {
+		return .Invalid_Field
+	}
+	ws := &w.workspaces[w.active_workspace]
+	mode := ws.mode
+	if mode == .None {
+		mode = .Tiling
+	}
+	snap := bus.Wm_State_Snapshot {
+		active_workspace = w.active_workspace + 1,
+		mode             = mode,
+		occupied_mask    = wm_occupied_workspace_mask(w),
+		modifier_is_alt  = wm_resolved_modifier(w) == .Alt,
+	}
+	if focused := wm_find_surface(w, ws.focused_surface); focused != nil {
+		title := wm_surface_title(focused)
+		if len(title) == 0 {
+			title = wm_surface_app_name(focused)
+		}
+		_ = bus.wm_state_snapshot_set_title(&snap, title)
+	}
+	_, st := bus.wm_state_snapshot_encode(&snap, w.last_snapshot_bytes[:])
+	if st != .Ok {
+		return st
+	}
+	w.last_snapshot = snap
+	w.has_snapshot = true
+	w.snapshots_published += 1
+	return .Ok
+}
+
+// stats gives live WM counters: mapped surfaces, configured workspaces, active
+// workspace (1-based), emitted layout transactions, published snapshots, and
+// processed compositor events.
+@(export, link_name = "stats")
+stats :: proc "c" (result: ^Wm_Stats) {
+	result^ = {
+		surfaces         = i64(wm_state.surface_count),
+		workspaces       = i64(wm_state.config.workspaces),
+		active_workspace = i64(wm_state.active_workspace) + 1,
+		transactions     = i64(wm_state.tx_seq),
+		snapshots        = i64(wm_state.snapshots_published),
+		events           = i64(wm_state.events_processed),
+	}
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	wm_init(&wm_state, settings.in_virtual_machine())
+	service, _ = system.service_open(ctx)
+	for {
+		wait: system.Wait
+		system.service_wait(&wait, &service)
+		system.wait_end(&wait, max(u64))
+		system.service_run(&service)
+	}
+}

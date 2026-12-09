@@ -1521,8 +1521,8 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 		}
 	}
 
-	// The text: only the rows of the window, as one text grid.
-	interface.draw_text_grid(table, TEXT_X, text_y, view_grid())
+	// The text: only the rows of the window, as one text grid with selection highlight.
+	interface.draw_text_grid_selected(table, TEXT_X, text_y, view_grid(), &term_selection, graphics.colors.chosen, graphics.COLOR_WHITE)
 
 	// The status band spans edge to edge across the bottom of the window.
 	// With measure rates enabled, the process status sits on its own row above
@@ -1723,6 +1723,48 @@ palette_pill_area: interface.Area
 follow_pill_area: interface.Area
 status_pill_hovered: Status_Pill_Hover
 term_left_held: bool
+term_selection: interface.Text_Selection
+copy_bytes: [terminal.RING_CAPACITY * text_encoding.CHARACTER_BYTES_LIMIT]u8
+term_clipboard_bytes: [terminal.RING_CAPACITY * text_encoding.CHARACTER_BYTES_LIMIT]u8
+term_clipboard_len: int
+
+terminal_cell_rune :: proc "contextless" (_: rawptr, col, row: int) -> rune {
+	if col < 0 || col >= columns || row < 0 || row >= rows || col >= COLUMNS_LIMIT || row >= ROWS_LIMIT {
+		return 0
+	}
+	return view.cells[row][col].character
+}
+
+terminal_pixel_to_cell :: proc "contextless" (x, y: int) -> (cell: interface.Text_Cell, inside: bool) {
+	inside = interface.area_contains(text_view_area, x, y)
+	if columns <= 0 || rows <= 0 {
+		return {0, 0}, inside
+	}
+	col := clamp((x - TEXT_X) / CELL_WIDTH, 0, columns - 1)
+	row := clamp((y - text_y) / CELL_HEIGHT, 0, rows - 1)
+	return {col, row}, inside
+}
+
+terminal_copy_selection :: proc "contextless" (window: ^display.Window, from_copy_asked: bool) -> bool {
+	if !interface.text_selection_has_range(&term_selection) {
+		if from_copy_asked {
+			display.copy_decline(window)
+		}
+		return false
+	}
+	n := interface.extract_selected_utf8(&term_selection, columns, rows, terminal_cell_rune, nil, copy_bytes[:])
+	if n <= 0 {
+		if from_copy_asked {
+			display.copy_decline(window)
+		}
+		return false
+	}
+	term_clipboard_len = copy(term_clipboard_bytes[:], copy_bytes[:n])
+	if from_copy_asked || window.copy_asked {
+		_, _ = display.copy_send(window, copy_bytes[:n])
+	}
+	return true
+}
 
 terminal_clear_scroll_drag :: proc "contextless" () {
 	drawing.state.pressed = 0
@@ -2054,6 +2096,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if event.kind == .Pointer {
 				left_held := event.buttons & display.BUTTON_LEFT != 0
 				left_pressed := left_held && !term_left_held
+				left_released := !left_held && term_left_held
 				term_left_held = left_held
 				// Right-click inside the terminal surface opens its context menu.
 				if drawing.input.right_pressed {
@@ -2128,6 +2171,24 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					status_pill_hovered = hovered_pill
 					dirty = true
 				}
+				// Mouse text selection over the terminal grid (left drag, double-click word, triple-click line).
+				on_scroll_bar := interface.area_contains(scroll_area, event.x, event.y) || interface.area_contains(list_scroll_area, event.x, event.y) || interface.area_contains(list_view_area, event.x, event.y) || drawing.state.scroll_bar_part != .None
+				if left_pressed && !on_scroll_bar && event.x != interface.WINDOW_POINTER_AWAY {
+					if cell, inside := terminal_pixel_to_cell(event.x, event.y); inside {
+						interface.text_selection_press(&term_selection, cell, system.time(), columns, rows, terminal_cell_rune, nil)
+						dirty = true
+					} else if interface.text_selection_has_range(&term_selection) {
+						interface.text_selection_clear(&term_selection)
+						dirty = true
+					}
+				} else if left_held && term_selection.state == .Selecting && event.x != interface.WINDOW_POINTER_AWAY {
+					cell, _ := terminal_pixel_to_cell(event.x, event.y)
+					interface.text_selection_drag(&term_selection, cell, columns, rows, terminal_cell_rune, nil)
+					dirty = true
+				} else if left_released && term_selection.state == .Selecting {
+					_ = interface.text_selection_release(&term_selection)
+					dirty = true
+				}
 				if interface.window_scroll_frame_take(&drawing) || interface.scroll_bar_wants_frame(&drawing.state, &drawing.input, scroll_area, scroll_identity, text_view_area) || interface.scroll_bar_wants_frame(&drawing.state, &drawing.input, list_scroll_area, list_scroll_identity, list_view_area) {
 					dirty = true
 				} else {
@@ -2138,15 +2199,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				pointer_shape_follow(&window)
 				continue
 			}
-			// The clipboard (src/md/features/clipboard.md): the terminal has
-			// no selection, so it declines a copy; a paste goes to the
-			// process as typed characters.
+			// The clipboard (src/md/features/clipboard.md): copy sends the
+			// active text selection; paste goes to the process as typed
+			// characters.
 			if event.kind == .Copy_Asked {
-				display.copy_decline(&window)
+				_ = terminal_copy_selection(&window, true)
 				continue
 			}
 			if event.kind == .Pasted {
 				paste_type(&window, event)
+				interface.text_selection_clear(&term_selection)
 				dirty = true
 				continue
 			}
@@ -2154,6 +2216,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				continue
 			}
 			dirty = true
+			// Ctrl+Shift+C copies the active selection; Ctrl+Shift+V pastes
+			// into terminal input without forwarding the chord to the shell.
+			ctrl_shift := event.modifiers & display.MODIFIER_CONTROL != 0 && event.modifiers & display.MODIFIER_SHIFT != 0
+			if ctrl_shift && (event.character == 'c' || event.character == 'C') {
+				_ = terminal_copy_selection(&window, false)
+				continue
+			}
+			if ctrl_shift && (event.character == 'v' || event.character == 'V') {
+				if term_clipboard_len > 0 {
+					paste_bytes_type(term_clipboard_bytes[:term_clipboard_len])
+					interface.text_selection_clear(&term_selection)
+				}
+				continue
+			}
 			// Ctrl+Shift+P toggles the terminal command palette (bare Ctrl+K stays
 			// free for shell line editing).
 			if interface.is_command_palette_shift_shortcut(event.code, event.character, event.modifiers) {
@@ -2187,6 +2263,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			switch event.code {
 			case display.KEY_PAGE_UP, display.KEY_PAGE_DOWN:
 			case:
+				interface.text_selection_clear(&term_selection)
 				// The key goes to the process. The terminal never waits for
 				// the process: this thread also draws the window and moves
 				// the view, and a process that reads no key must not stop
@@ -2255,6 +2332,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// the same frame and the hosted process receives terminal.Input.Resized.
 		if window.width > 0 && window.height > 0 && (window.width != width || window.height != height) {
 			interface.context_menu_close(&term_ctx_menu)
+			interface.text_selection_clear(&term_selection)
 			if terminal_apply_surface_size(window.width, window.height) && process != 0 {
 				_ = system.send(&source.completions, ring.Record{kind = u32(terminal.Input.Resized), values = {0 = u64(columns), 1 = u64(rows)}})
 			}
@@ -2518,12 +2596,8 @@ paste_bytes: [terminal.RING_CAPACITY * text_encoding.CHARACTER_BYTES_LIMIT]u8
 // The terminal never waits for the process: the paste goes whole when the
 // queue of the process has room for each of its characters, else nothing
 // is typed, and the log says it.
-paste_type :: proc "contextless" (window: ^display.Window, event: display.Event) {
-	count, problem := display.paste_read(window, event, paste_bytes[:])
-	if problem != .None {
-		return
-	}
-	text := paste_bytes[:count]
+paste_bytes_type :: proc "contextless" (text: []u8) {
+	count := len(text)
 	characters := text_encoding.character_count(text)
 	if process == 0 {
 		system.log_fact(.Info, Paste_Without_Process{characters = u64(characters)})
@@ -2543,4 +2617,13 @@ paste_type :: proc "contextless" (window: ^display.Window, event: display.Event)
 		system.send(&source.completions, ring.Record{kind = u32(terminal.Input.Key), tag = 0, values = {0 = u64(character), 1 = 0}})
 	}
 	system.log_fact(.Info, Paste_Sent{characters = u64(characters), shown_process = shown_process_field()})
+}
+
+paste_type :: proc "contextless" (window: ^display.Window, event: display.Event) {
+	count, problem := display.paste_read(window, event, paste_bytes[:])
+	if problem != .None {
+		return
+	}
+	term_clipboard_len = copy(term_clipboard_bytes[:], paste_bytes[:count])
+	paste_bytes_type(paste_bytes[:count])
 }

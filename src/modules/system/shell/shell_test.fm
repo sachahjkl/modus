@@ -1,0 +1,346 @@
+#module shell_service
+
+#import "std:testing"
+#import "modus:contract/byte_order"
+notif :: #import "modus:contract/notifications"
+bus :: #import "modus:contract/session_bus"
+wm :: #import "modus:contract/wm_protocol"
+
+// Layer-Shell surface configs match modus.layer.v1 requirements for top bar,
+// Mod+P command palette, context menu popup, and notifications, and round-trip
+// cleanly through the binary codec.
+@(private = "file")
+layer_shell_surface_configs :: proc(t: ^testing.T) {
+	s: Shell_State
+	shell_init(&s)
+
+	// Top bar: Top|Left|Right, exclusive_zone = 28, Level = .Top, Keyboard = .None.
+	bar := s.bar_layer
+	testing.expect_value(t, bar.anchor, wm.Layer_Anchor{.Top, .Left, .Right})
+	testing.expect_value(t, bar.exclusive_zone, i32(28))
+	testing.expect_value(t, bar.level, wm.Layer_Level.Top)
+	testing.expect_value(t, bar.kb_interactivity, wm.Layer_Keyboard_Interactivity.None)
+	testing.expect_value(t, bar.height, u32(28))
+
+	// Command palette: Level = .Overlay, Keyboard = .Exclusive, exclusive_zone = 0.
+	pal := s.palette_layer
+	testing.expect_value(t, pal.level, wm.Layer_Level.Overlay)
+	testing.expect_value(t, pal.kb_interactivity, wm.Layer_Keyboard_Interactivity.Exclusive)
+	testing.expect_value(t, pal.exclusive_zone, i32(0))
+	testing.expect(t, pal.width > 0 && pal.height > 0)
+
+	// Context menu popup: Top|Left anchored at pointer coordinates, Overlay, Exclusive.
+	popup := context_menu_layer_config(140, 88, 4)
+	testing.expect_value(t, popup.anchor, wm.Layer_Anchor{.Top, .Left})
+	testing.expect_value(t, popup.level, wm.Layer_Level.Overlay)
+	testing.expect_value(t, popup.kb_interactivity, wm.Layer_Keyboard_Interactivity.Exclusive)
+	testing.expect_value(t, popup.margin_left, i16(140))
+	testing.expect_value(t, popup.margin_top, i16(88))
+	testing.expect_value(t, popup.height, u32(4) * CONTEXT_MENU_ROW_HEIGHT)
+
+	// All layer configs encode and decode losslessly through wm_protocol.
+	buf: [wm.LAYER_CONFIG_SIZE]u8
+	configs := [4]wm.Layer_Config{bar, pal, popup, s.notify_layer}
+	for i in 0 ..< len(configs) {
+		cfg := configs[i]
+		written, enc_st := wm.layer_config_encode(&cfg, buf[:])
+		testing.expect(t, enc_st == .Ok && written == wm.LAYER_CONFIG_SIZE)
+		dec, dec_st := wm.layer_config_decode(buf[:])
+		testing.expect(t, dec_st == .Ok && dec == cfg)
+	}
+}
+
+// Data-driven context menu never displays Minimize or Maximize for tiling WM
+// flags, shows only advertised Wm_Action_Flags plus enabled surface actions,
+// and shows pinned launcher items on empty desktop clicks.
+@(private = "file")
+context_menu_data_driven_filtering :: proc(t: ^testing.T) {
+	s: Shell_State
+	shell_init(&s)
+
+	act_copy, _ := bus.action_descriptor_make(1, 42, 0x2E, 0x03, "Copy selection", {.Enabled})
+	act_clear, _ := bus.action_descriptor_make(2, 42, 0x26, 0x01, "Clear scrollback", {.Enabled, .Destructive})
+	act_disabled, _ := bus.action_descriptor_make(3, 42, 0, 0, "Disabled item", {})
+	act_other, _ := bus.action_descriptor_make(4, 99, 0, 0, "Other surface action", {.Enabled})
+	actions := [4]bus.Action_Descriptor{act_copy, act_clear, act_disabled, act_other}
+
+	shell_context_menu_open_surface(&s, 42, 200, 120, wm.WM_TILING_DEFAULT_ACTIONS, actions[:])
+	testing.expect(t, s.context_menu.open)
+	testing.expect_value(t, s.context_menu.target, Context_Menu_Target.Surface)
+
+	has_minimize := false
+	has_maximize := false
+	has_toggle_float := false
+	has_fullscreen := false
+	has_close := false
+	has_copy := false
+	has_clear := false
+	has_disabled := false
+	has_other := false
+	close_idx: u32 = 0
+	copy_idx: u32 = 0
+
+	for i in 0 ..< s.context_menu.item_count {
+		lbl := context_menu_item_label(&s.context_menu.items[i])
+		if lbl == "Minimize" {
+			has_minimize = true
+		}
+		if lbl == "Maximize" {
+			has_maximize = true
+		}
+		if lbl == "Toggle Floating" {
+			has_toggle_float = true
+		}
+		if lbl == "Fullscreen" {
+			has_fullscreen = true
+		}
+		if lbl == "Close" {
+			has_close = true
+			close_idx = i
+		}
+		if lbl == "Copy selection" {
+			has_copy = true
+			copy_idx = i
+		}
+		if lbl == "Clear scrollback" {
+			has_clear = true
+		}
+		if lbl == "Disabled item" {
+			has_disabled = true
+		}
+		if lbl == "Other surface action" {
+			has_other = true
+		}
+	}
+
+	testing.expect(t, !has_minimize)
+	testing.expect(t, !has_maximize)
+	testing.expect(t, has_toggle_float)
+	testing.expect(t, has_fullscreen)
+	testing.expect(t, has_close)
+	testing.expect(t, has_copy)
+	testing.expect(t, has_clear)
+	testing.expect(t, !has_disabled)
+	testing.expect(t, !has_other)
+	// Close is placed last as a destructive WM action.
+	testing.expect_value(t, close_idx, s.context_menu.item_count - 1)
+	testing.expect(t, s.context_menu.items[close_idx].destructive)
+
+	// Activating a surface action emits Bus_Invoke_Action and closes the menu.
+	disp, ok := shell_context_menu_activate(&s, copy_idx)
+	testing.expect(t, ok && !s.context_menu.open)
+	testing.expect_value(t, disp.kind, Dispatch_Kind.Bus_Invoke_Action)
+	testing.expect_value(t, disp.bus_command, bus.Bus_Command.Invoke_Action)
+	testing.expect_value(t, disp.surface_id, u64(42))
+	testing.expect_value(t, disp.action_id, u32(1))
+
+	// Strict subset of Wm_Action_Flags (only Close): no Toggle Floating or Fullscreen.
+	shell_context_menu_open_surface(&s, 42, 50, 60, {.Close}, nil)
+	testing.expect_value(t, s.context_menu.item_count, u32(1))
+	testing.expect(t, context_menu_item_label(&s.context_menu.items[0]) == "Close")
+	wm_disp, wm_ok := shell_context_menu_activate(&s, 0)
+	testing.expect(t, wm_ok)
+	testing.expect_value(t, wm_disp.kind, Dispatch_Kind.Wm_Action)
+	testing.expect_value(t, wm_disp.wm_action, wm.Wm_Action.Close)
+
+	// Desktop right-click menu advertises pinned launcher items and spawns on click.
+	shell_context_menu_open_desktop(&s, 300, 240)
+	testing.expect(t, s.context_menu.open)
+	testing.expect_value(t, s.context_menu.target, Context_Menu_Target.Desktop)
+	has_console := false
+	has_monitor := false
+	has_settings := false
+	console_idx: u32 = 0
+	for i in 0 ..< s.context_menu.item_count {
+		lbl := context_menu_item_label(&s.context_menu.items[i])
+		if lbl == "Open console" {
+			has_console = true
+			console_idx = i
+		}
+		if lbl == "Open monitor" {
+			has_monitor = true
+		}
+		if lbl == "Open settings" {
+			has_settings = true
+		}
+	}
+	testing.expect(t, has_console && has_monitor && has_settings)
+
+	launch_disp, launch_ok := shell_context_menu_activate(&s, console_idx)
+	testing.expect(t, launch_ok && !s.context_menu.open)
+	testing.expect_value(t, launch_disp.kind, Dispatch_Kind.Bus_Launcher_Spawn)
+	testing.expect_value(t, launch_disp.bus_command, bus.Bus_Command.Launcher_Spawn)
+	testing.expect(t, dispatch_app_id(&launch_disp) == "console")
+}
+
+// Command Palette (Mod+P) merges focused surface actions and launcher catalog,
+// filters case-insensitively, and dispatches Invoke_Action vs Launcher_Spawn.
+@(private = "file")
+command_palette_filter_and_dispatch :: proc(t: ^testing.T) {
+	s: Shell_State
+	shell_init(&s)
+
+	act_copy, _ := bus.action_descriptor_make(10, 77, 0x2E, 0x03, "Copy selection", {.Enabled})
+	act_find, _ := bus.action_descriptor_make(11, 77, 0x21, 0x01, "Find in scrollback", {.Enabled})
+	act_global, _ := bus.action_descriptor_make(200, 0, 0, 0, "Reload WM config", {.Enabled, .Global})
+	act_other, _ := bus.action_descriptor_make(12, 88, 0, 0, "Unrelated window action", {.Enabled})
+	actions := [4]bus.Action_Descriptor{act_copy, act_find, act_global, act_other}
+
+	// Open a context menu first to verify Mod+P closes it (mutual exclusion).
+	shell_context_menu_open_desktop(&s, 10, 10)
+	testing.expect(t, s.context_menu.open)
+
+	// Mod+P toggles the palette open and merges 3 matching actions + 5 launcher apps = 8.
+	handled := shell_handle_hotkey(&s, true, KEY_PHYS_P, 77, actions[:])
+	testing.expect(t, handled)
+	testing.expect(t, s.palette.open)
+	testing.expect(t, !s.context_menu.open)
+	testing.expect_value(t, s.palette.entry_count, u32(8))
+	testing.expect_value(t, s.palette.filtered_count, u32(8))
+
+	// Filter for "scroll" (case-insensitive) -> matches only "Find in scrollback".
+	testing.expect(t, shell_palette_set_query(&s, "SCROLL"))
+	testing.expect_value(t, s.palette.filtered_count, u32(1))
+	entry, ok := shell_palette_filtered_entry(&s, 0)
+	testing.expect(t, ok && palette_entry_label(&entry) == "Find in scrollback")
+
+	// Activating dispatches Invoke_Action for surface 77, action 11.
+	d_act, ok_act := shell_palette_activate_selected(&s)
+	testing.expect(t, ok_act && !s.palette.open)
+	testing.expect_value(t, d_act.kind, Dispatch_Kind.Bus_Invoke_Action)
+	testing.expect_value(t, d_act.bus_command, bus.Bus_Command.Invoke_Action)
+	testing.expect_value(t, d_act.surface_id, u64(77))
+	testing.expect_value(t, d_act.action_id, u32(11))
+
+	// Re-open via Mod+P and filter for "mon" -> matches "Open monitor".
+	testing.expect(t, shell_handle_hotkey(&s, true, KEY_PHYS_P, 77, actions[:]))
+	testing.expect(t, shell_palette_set_query(&s, "mon"))
+	testing.expect_value(t, s.palette.filtered_count, u32(1))
+
+	d_launch, ok_launch := shell_palette_activate_selected(&s)
+	testing.expect(t, ok_launch && !s.palette.open)
+	testing.expect_value(t, d_launch.kind, Dispatch_Kind.Bus_Launcher_Spawn)
+	testing.expect_value(t, d_launch.bus_command, bus.Bus_Command.Launcher_Spawn)
+	testing.expect(t, dispatch_app_id(&d_launch) == "monitor")
+
+	// Pop both queued dispatches in FIFO order.
+	q1, q1_ok := shell_pop_dispatch(&s)
+	q2, q2_ok := shell_pop_dispatch(&s)
+	testing.expect(t, q1_ok && q2_ok)
+	testing.expect_value(t, q1.bus_command, bus.Bus_Command.Invoke_Action)
+	testing.expect_value(t, q2.bus_command, bus.Bus_Command.Launcher_Spawn)
+}
+
+// Live session_bus topics (Wm_State, Sys_Metrics, Sys_Net, Sys_Audio, Sys_Notify)
+// and clock updates populate the top bar view and reject malformed payloads.
+@(private = "file")
+live_bus_topics_and_bar_view :: proc(t: ^testing.T) {
+	s: Shell_State
+	shell_init(&s)
+
+	// 1. Wm_State topic.
+	wm_snap := bus.Wm_State_Snapshot {
+		active_workspace = 3,
+		mode             = .Tiling,
+		occupied_mask    = 0b0000_0101, // workspaces 1 and 3 occupied
+		modifier_is_alt  = true,
+	}
+	testing.expect_value(t, bus.wm_state_snapshot_set_title(&wm_snap, "terminal - /home"), bus.Bus_Status.Ok)
+	wm_buf: [bus.WM_STATE_SNAPSHOT_SIZE]u8
+	_, wm_enc := bus.wm_state_snapshot_encode(&wm_snap, wm_buf[:])
+	testing.expect_value(t, wm_enc, bus.Bus_Status.Ok)
+	testing.expect_value(t, shell_handle_topic_message(&s, .Wm_State, wm_buf[:]), bus.Bus_Status.Ok)
+
+	// 2. Sys_Metrics topic.
+	metrics := bus.Metrics_Snapshot {
+		timestamp_ns    = 10_000_000_000,
+		mem_used_pages  = 2048,
+		mem_total_pages = 8192,
+		gpu_presents    = 120,
+		ipc_ops_per_sec = 4800,
+		cpu_permille    = 425,
+		process_count   = 24,
+	}
+	m_buf: [bus.METRICS_SNAPSHOT_SIZE]u8
+	_, m_enc := bus.metrics_snapshot_encode(&metrics, m_buf[:])
+	testing.expect_value(t, m_enc, bus.Bus_Status.Ok)
+	testing.expect_value(t, shell_handle_topic_message(&s, .Sys_Metrics, m_buf[:]), bus.Bus_Status.Ok)
+
+	// Invalid Sys_Metrics (cpu_permille = 1500) is refused without clobbering state.
+	bad_m := m_buf
+	byte_order.write_u32_little_endian(bad_m[:], 40, 1500)
+	testing.expect_value(t, shell_handle_topic_message(&s, .Sys_Metrics, bad_m[:]), bus.Bus_Status.Invalid_Field)
+
+	// 3. Sys_Net topic.
+	net_st := Net_Status {
+		connected = true,
+		link_up   = true,
+		rx_kib_s  = 512,
+		tx_kib_s  = 128,
+	}
+	testing.expect_value(t, net_status_set_label(&net_st, "eth0"), bus.Bus_Status.Ok)
+	net_buf: [NET_STATUS_SIZE]u8
+	_, net_enc := net_status_encode(&net_st, net_buf[:])
+	testing.expect_value(t, net_enc, bus.Bus_Status.Ok)
+	testing.expect_value(t, shell_handle_topic_message(&s, .Sys_Net, net_buf[:]), bus.Bus_Status.Ok)
+
+	// 4. Sys_Audio topic.
+	aud_st := Audio_Status {
+		volume_percent = 75,
+		muted          = false,
+	}
+	aud_buf: [AUDIO_STATUS_SIZE]u8
+	_, aud_enc := audio_status_encode(&aud_st, aud_buf[:])
+	testing.expect_value(t, aud_enc, bus.Bus_Status.Ok)
+	testing.expect_value(t, shell_handle_topic_message(&s, .Sys_Audio, aud_buf[:]), bus.Bus_Status.Ok)
+
+	// 5. Sys_Notify topic.
+	title := "Build finished"
+	body := "All checks passed"
+	n_buf: [64]u8
+	n_buf[0] = u8(notif.Urgency.Normal)
+	n_buf[1] = u8(len(title))
+	n_buf[2] = u8(len(body))
+	n_buf[3] = 0
+	byte_order.write_u64_little_endian(n_buf[:], 4, 1_000)
+	for i in 0 ..< len(title) {
+		n_buf[NOTIFY_TOPIC_HEADER_SIZE + i] = title[i]
+	}
+	for i in 0 ..< len(body) {
+		n_buf[NOTIFY_TOPIC_HEADER_SIZE + len(title) + i] = body[i]
+	}
+	n_len := NOTIFY_TOPIC_HEADER_SIZE + len(title) + len(body)
+	testing.expect_value(t, shell_handle_topic_message(&s, .Sys_Notify, n_buf[:n_len]), bus.Bus_Status.Ok)
+
+	// 6. Clock update (14:35:09 UTC).
+	shell_set_clock_seconds(&s, 14 * 3600 + 35 * 60 + 9)
+
+	// Verify consolidated bar view.
+	view := shell_bar_view(&s)
+	testing.expect_value(t, view.active_workspace, u8(3))
+	testing.expect_value(t, view.layout_mode, bus.Wm_Layout_Mode.Tiling)
+	testing.expect(t, view.modifier_is_alt)
+	testing.expect(t, bar_view_focused_title(&view) == "terminal - /home")
+	testing.expect(t, view.workspaces[0].occupied && !view.workspaces[0].active)
+	testing.expect(t, !view.workspaces[1].occupied && !view.workspaces[1].active)
+	testing.expect(t, view.workspaces[2].occupied && view.workspaces[2].active)
+	testing.expect_value(t, view.cpu_permille, u32(425))
+	testing.expect_value(t, view.mem_percent, u8(25))
+	testing.expect(t, view.net.connected && net_status_label(&view.net) == "eth0")
+	testing.expect_value(t, view.audio.volume_percent, u8(75))
+	testing.expect(t, !view.audio.muted)
+	testing.expect_value(t, view.clock.hour, u8(14))
+	testing.expect_value(t, view.clock.minute, u8(35))
+	testing.expect_value(t, view.clock.second, u8(9))
+	testing.expect_value(t, view.active_notifications, u32(1))
+	testing.expect_value(t, s.topic_updates, u64(5))
+}
+
+run_shell_service_tests :: proc() -> int {
+	t: testing.T
+	layer_shell_surface_configs(&t)
+	context_menu_data_driven_filtering(&t)
+	command_palette_filter_and_dispatch(&t)
+	live_bus_topics_and_bar_view(&t)
+	return t.failed
+}

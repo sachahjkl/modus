@@ -1,0 +1,360 @@
+#module interface
+
+#import "modus:contract/text_encoding"
+#import "modus:graphics"
+
+// Shared freestanding text selection controller for grid and text surfaces
+// (src/md/features/desktop_architecture.md, "Unified Selection & Clipboard").
+//
+// Explicit state machine:
+//   Idle      -> Selecting : left press (single, double, or triple click)
+//   Selecting -> Selected  : left release with a non-empty range
+//   Selecting -> Idle      : left release on single click without drag
+//   Selected  -> Idle      : text_selection_clear (key press or click)
+
+Text_Cell :: struct {
+	col: int,
+	row: int,
+}
+
+Text_Selection_State :: enum u8 {
+	Idle,
+	Selecting,
+	Selected,
+}
+
+Text_Selection_Unit :: enum u8 {
+	Character,
+	Word,
+	Line,
+}
+
+// Callback returning the rune at grid cell (col, row), or 0 / ' ' when empty.
+Text_Cell_Rune_Proc :: #type proc "contextless" (user_data: rawptr, col, row: int) -> rune
+
+Text_Selection :: struct {
+	state:             Text_Selection_State,
+	unit:              Text_Selection_Unit,
+	anchor:            Text_Cell,
+	active:            Text_Cell,
+	word_anchor_start: Text_Cell,
+	word_anchor_end:   Text_Cell,
+	line_anchor_row:   int,
+	moved:             bool,
+	click_count:       int,
+	last_press_ms:     u64,
+	last_press_cell:   Text_Cell,
+}
+
+@(private = "file")
+Text_Rune_Class :: enum u8 {
+	Space,
+	Word,
+	Punctuation,
+}
+
+@(private = "file")
+text_rune_class :: proc "contextless" (r: rune) -> Text_Rune_Class {
+	if r == 0 || r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+		return .Space
+	}
+	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r > 0x7F {
+		return .Word
+	}
+	return .Punctuation
+}
+
+@(private = "file")
+text_cell_clamp :: proc "contextless" (cell: Text_Cell, cols, rows: int) -> Text_Cell {
+	if cols <= 0 || rows <= 0 {
+		return {0, 0}
+	}
+	return {clamp(cell.col, 0, cols - 1), clamp(cell.row, 0, rows - 1)}
+}
+
+// text_cell_compare orders cells lexicographically by (row, col).
+text_cell_compare :: proc "contextless" (a, b: Text_Cell) -> int {
+	if a.row != b.row {
+		return a.row < b.row ? -1 : 1
+	}
+	if a.col != b.col {
+		return a.col < b.col ? -1 : 1
+	}
+	return 0
+}
+
+@(private = "file")
+text_word_bounds :: proc "contextless" (
+	cell: Text_Cell,
+	cols: int,
+	cell_rune: Text_Cell_Rune_Proc,
+	user_data: rawptr,
+) -> (start, end: Text_Cell) {
+	if cols <= 0 {
+		return {0, cell.row}, {0, cell.row}
+	}
+	col := clamp(cell.col, 0, cols - 1)
+	if cell_rune == nil {
+		return {col, cell.row}, {col, cell.row}
+	}
+	target := text_rune_class(cell_rune(user_data, col, cell.row))
+	left := col
+	for left > 0 && text_rune_class(cell_rune(user_data, left - 1, cell.row)) == target {
+		left -= 1
+	}
+	right := col
+	for right + 1 < cols && text_rune_class(cell_rune(user_data, right + 1, cell.row)) == target {
+		right += 1
+	}
+	return {left, cell.row}, {right, cell.row}
+}
+
+// text_selection_clear resets the selection to Idle (for example on typing).
+text_selection_clear :: proc "contextless" (sel: ^Text_Selection) {
+	if sel == nil {
+		return
+	}
+	sel.state = .Idle
+	sel.unit = .Character
+	sel.anchor = {}
+	sel.active = {}
+	sel.word_anchor_start = {}
+	sel.word_anchor_end = {}
+	sel.line_anchor_row = 0
+	sel.moved = false
+	sel.click_count = 0
+}
+
+// text_selection_has_range reports whether a visible selection range exists.
+text_selection_has_range :: proc "contextless" (sel: ^Text_Selection) -> bool {
+	if sel == nil {
+		return false
+	}
+	return sel.state == .Selected || (sel.state == .Selecting && sel.moved)
+}
+
+// text_selection_normalized returns the inclusive ordered (start, end) range.
+text_selection_normalized :: proc "contextless" (sel: ^Text_Selection) -> (start, end: Text_Cell, ok: bool) {
+	if !text_selection_has_range(sel) {
+		return {}, {}, false
+	}
+	if text_cell_compare(sel.anchor, sel.active) <= 0 {
+		return sel.anchor, sel.active, true
+	}
+	return sel.active, sel.anchor, true
+}
+
+// text_selection_contains reports whether cell (col, row) is inside the active selection.
+text_selection_contains :: proc "contextless" (sel: ^Text_Selection, col, row: int) -> bool {
+	start, end, ok := text_selection_normalized(sel)
+	if !ok {
+		return false
+	}
+	cell := Text_Cell{col, row}
+	return text_cell_compare(cell, start) >= 0 && text_cell_compare(cell, end) <= 0
+}
+
+// text_selection_press begins a selection on left button down.
+// Rapid presses on the same cell within DOUBLE_CLICK_MILLISECONDS cycle
+// between single-click (character), double-click (word), and triple-click (line).
+text_selection_press :: proc "contextless" (
+	sel: ^Text_Selection,
+	cell: Text_Cell,
+	now_ms: u64,
+	cols, rows: int,
+	cell_rune: Text_Cell_Rune_Proc = nil,
+	user_data: rawptr = nil,
+) {
+	if sel == nil || cols <= 0 || rows <= 0 {
+		return
+	}
+	clamped := text_cell_clamp(cell, cols, rows)
+	within_time := sel.click_count > 0 && now_ms >= sel.last_press_ms && now_ms - sel.last_press_ms <= DOUBLE_CLICK_MILLISECONDS
+	if within_time && clamped == sel.last_press_cell {
+		sel.click_count = (sel.click_count % 3) + 1
+	} else {
+		sel.click_count = 1
+	}
+	sel.last_press_ms = now_ms
+	sel.last_press_cell = clamped
+	sel.state = .Selecting
+
+	switch sel.click_count {
+	case 2:
+		sel.unit = .Word
+		w_start, w_end := text_word_bounds(clamped, cols, cell_rune, user_data)
+		sel.anchor = w_start
+		sel.active = w_end
+		sel.word_anchor_start = w_start
+		sel.word_anchor_end = w_end
+		sel.moved = true
+	case 3:
+		sel.unit = .Line
+		sel.line_anchor_row = clamped.row
+		sel.anchor = {0, clamped.row}
+		sel.active = {cols - 1, clamped.row}
+		sel.moved = true
+	case:
+		sel.unit = .Character
+		sel.anchor = clamped
+		sel.active = clamped
+		sel.moved = false
+	}
+}
+
+// text_selection_drag extends the active selection while the left button is held.
+text_selection_drag :: proc "contextless" (
+	sel: ^Text_Selection,
+	cell: Text_Cell,
+	cols, rows: int,
+	cell_rune: Text_Cell_Rune_Proc = nil,
+	user_data: rawptr = nil,
+) {
+	if sel == nil || sel.state != .Selecting || cols <= 0 || rows <= 0 {
+		return
+	}
+	clamped := text_cell_clamp(cell, cols, rows)
+	switch sel.unit {
+	case .Character:
+		if clamped != sel.anchor {
+			sel.moved = true
+		}
+		sel.active = clamped
+	case .Word:
+		w_start, w_end := text_word_bounds(clamped, cols, cell_rune, user_data)
+		if text_cell_compare(clamped, sel.word_anchor_start) < 0 {
+			sel.anchor = sel.word_anchor_end
+			sel.active = w_start
+		} else if text_cell_compare(clamped, sel.word_anchor_end) > 0 {
+			sel.anchor = sel.word_anchor_start
+			sel.active = w_end
+		} else {
+			sel.anchor = sel.word_anchor_start
+			sel.active = sel.word_anchor_end
+		}
+		sel.moved = true
+	case .Line:
+		if clamped.row < sel.line_anchor_row {
+			sel.anchor = {cols - 1, sel.line_anchor_row}
+			sel.active = {0, clamped.row}
+		} else {
+			sel.anchor = {0, sel.line_anchor_row}
+			sel.active = {cols - 1, clamped.row}
+		}
+		sel.moved = true
+	}
+}
+
+// text_selection_release finishes a drag. Returns true when a selection remains active.
+text_selection_release :: proc "contextless" (sel: ^Text_Selection) -> bool {
+	if sel == nil || sel.state != .Selecting {
+		return false
+	}
+	if sel.moved {
+		sel.state = .Selected
+		return true
+	}
+	sel.state = .Idle
+	return false
+}
+
+// extract_selected_utf8 writes the selected cells as UTF-8 into out, trimming
+// trailing spaces on each line and joining multiple lines with '\n'.
+// Returns the number of bytes written. Never writes a partial UTF-8 sequence.
+extract_selected_utf8 :: proc "contextless" (
+	sel: ^Text_Selection,
+	cols, rows: int,
+	cell_rune: Text_Cell_Rune_Proc,
+	user_data: rawptr,
+	out: []u8,
+) -> int {
+	if sel == nil || cell_rune == nil || cols <= 0 || rows <= 0 || len(out) == 0 {
+		return 0
+	}
+	start, end, ok := text_selection_normalized(sel)
+	if !ok {
+		return 0
+	}
+	row_start := clamp(start.row, 0, rows - 1)
+	row_end := clamp(end.row, 0, rows - 1)
+	written := 0
+
+	for row in row_start ..= row_end {
+		c_start := row == row_start ? clamp(start.col, 0, cols - 1) : 0
+		c_end := row == row_end ? clamp(end.col, 0, cols - 1) : cols - 1
+		if c_start > c_end {
+			continue
+		}
+
+		// Trim trailing empty/space cells on this row.
+		trimmed_end := c_end
+		for trimmed_end >= c_start {
+			r := cell_rune(user_data, trimmed_end, row)
+			if r != 0 && r != ' ' {
+				break
+			}
+			trimmed_end -= 1
+		}
+
+		for col in c_start ..= trimmed_end {
+			r := cell_rune(user_data, col, row)
+			if r == 0 {
+				r = ' '
+			}
+			encoded := text_encoding.character_encode(r, out[written:])
+			if encoded == 0 {
+				return written
+			}
+			written += encoded
+		}
+
+		if row < row_end {
+			if written >= len(out) {
+				return written
+			}
+			out[written] = '\n'
+			written += 1
+		}
+	}
+	return written
+}
+
+// draw_text_grid_selected appends a Text_Grid to table and applies the
+// selection highlight directly to the copied cells in the draw table.
+// Zero extra memory, exact cell-level diffing, and single-pass painting.
+draw_text_grid_selected :: proc "contextless" (
+	table: ^Draw_Table,
+	x, y: int,
+	grid: Text_Grid,
+	sel: ^Text_Selection,
+	highlight_bg: graphics.Color,
+	highlight_fg: graphics.Color,
+	element: u32 = 0,
+) {
+	before := table.record_count
+	draw_text_grid(table, x, y, grid, element)
+	if sel == nil || table.record_count <= before {
+		return
+	}
+	start, end, ok := text_selection_normalized(sel)
+	if !ok {
+		return
+	}
+	drawn, grid_ok := grid_of(table, table.records[table.record_count - 1])
+	if !grid_ok || drawn.columns <= 0 || drawn.rows <= 0 {
+		return
+	}
+	row_start := clamp(start.row, 0, drawn.rows - 1)
+	row_end := clamp(end.row, 0, drawn.rows - 1)
+	for row in row_start ..= row_end {
+		c_start := row == row_start ? clamp(start.col, 0, drawn.columns - 1) : 0
+		c_end := row == row_end ? clamp(end.col, 0, drawn.columns - 1) : drawn.columns - 1
+		for col in c_start ..= c_end {
+			cell := &drawn.cells[row * drawn.stride + col]
+			cell.filled = true
+			cell.reverse = false
+			cell.background = highlight_bg
+			cell.color = highlight_fg
+		}
+	}
+}

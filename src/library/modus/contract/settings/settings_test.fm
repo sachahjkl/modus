@@ -232,7 +232,7 @@ values_differ_compares_the_values_only :: proc(t: ^testing.T) {
 	second.change_count = 1_000_002
 	testing.expect(t, !values_differ(first, second))
 	testing.expect(t, !values_differ(first, first))
-	other := Choice{font = .Vector, subpixel_order = .Red_Green_Blue, pointer_theme = .Of_The_System, grid_fit = .On, keyboard_layout = .United_States, appearance = .Dark, scale = .Eleven_Eighths}
+	other := Choice{font = .Vector, subpixel_order = .Red_Green_Blue, pointer_theme = .Of_The_System, grid_fit = .On, keyboard_layout = .United_States, appearance = .Dark, scale = .Eleven_Eighths, tiling_modifier = .Alt}
 	other_values := values_of(other)
 	for setting in Setting {
 		values := values_of(first)
@@ -882,6 +882,34 @@ a_change_that_meets_a_lock_is_refused_at_every_door :: proc(t: ^testing.T) {
 	testing.expect(t, !none_locked)
 }
 
+// Tiling_Modifier resolves .Auto to .Alt in a VM and .Super on bare metal,
+// while explicit .Super and .Alt override VM detection. It persists through
+// the settings page and kept records.
+@(test)
+tiling_modifier_resolves_and_persists :: proc(t: ^testing.T) {
+	testing.expect_value(t, choice_default().tiling_modifier, Tiling_Modifier.Auto)
+	testing.expect_value(t, tiling_modifier_resolve(.Auto, true), Tiling_Modifier.Alt)
+	testing.expect_value(t, tiling_modifier_resolve(.Auto, false), Tiling_Modifier.Super)
+	testing.expect_value(t, tiling_modifier_resolve(.Super, true), Tiling_Modifier.Super)
+	testing.expect_value(t, tiling_modifier_resolve(.Super, false), Tiling_Modifier.Super)
+	testing.expect_value(t, tiling_modifier_resolve(.Alt, true), Tiling_Modifier.Alt)
+	testing.expect_value(t, tiling_modifier_resolve(.Alt, false), Tiling_Modifier.Alt)
+	// in_virtual_machine executes cleanly without faulting on host CPU.
+	_ = in_virtual_machine()
+
+	page: Page
+	written := choice_default()
+	written.tiling_modifier = .Alt
+	write(&page, written, 0, .Dark)
+	got, ok := read(&page)
+	testing.expect(t, ok)
+	testing.expect_value(t, got.tiling_modifier, Tiling_Modifier.Alt)
+	testing.expect_value(t, value_name_of(.Tiling_Modifier, u32(Tiling_Modifier.Auto)), "auto")
+	testing.expect_value(t, value_name_of(.Tiling_Modifier, u32(Tiling_Modifier.Super)), "super")
+	testing.expect_value(t, value_name_of(.Tiling_Modifier, u32(Tiling_Modifier.Alt)), "alt")
+	testing.expect(t, !value_valid(.Tiling_Modifier, 3))
+}
+
 run_settings_test :: proc() -> int {
 	state: testing.T
 	a_page_left_in_a_change(&state)
@@ -907,5 +935,6 @@ run_settings_test :: proc() -> int {
 	a_lock_hides_a_choice_and_a_plan_default_holds_under_none(&state)
 	a_call_that_gives_a_locked_setting_is_named(&state)
 	a_change_that_meets_a_lock_is_refused_at_every_door(&state)
+	tiling_modifier_resolves_and_persists(&state)
 	return state.failed
 }

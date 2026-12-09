@@ -45,7 +45,6 @@ confirm_state: grants_model.Confirm_State
 status_text: [STATUS_TEXT_CAPACITY]u8
 status_length: int
 status_is_warning: bool
-action_bar_state: interface.Action_Bar_State
 
 // Refresh timer for active wide-grant remaining time display (10 s; no per-frame
 // wake while idle without an active wide grant).
@@ -55,15 +54,6 @@ FONT_SECTION_TITLE :: interface.Font{kind = .Interface, size = graphics.TEXT_CAP
 FONT_PROCESS_NAME :: interface.Font{size = graphics.TEXT_BODY * interface.TEXT_SIZE_UNITS, weight = .Bold}
 FONT_MONO :: interface.Font{size = graphics.TEXT_BODY * interface.TEXT_SIZE_UNITS}
 FONT_MONO_CAPTION :: interface.Font{size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS}
-
-bar_items :: proc "contextless" () -> [4]interface.Action_Bar_Item {
-	return {
-		interface.action_bar_item("Next", 2, "Tab"),
-		interface.action_bar_item("Activate", 3, "Enter"),
-		interface.action_bar_item("Refresh", 3, "R"),
-		interface.action_bar_item("Cancel", 1, "Escape"),
-	}
-}
 
 @(private = "file")
 row_height_of :: proc "contextless" (kind: grants_model.Display_Row_Kind) -> int {
@@ -223,20 +213,20 @@ draw_action_controls :: proc "contextless" (
 // draw renders one frame using modus:layout and draws only visible rows inside
 // the clipped viewport. redraw is true when an activation changed UI state so
 // the caller draws the updated controls immediately.
-draw :: proc "contextless" (window: ^display.Window) -> (bar_result: interface.Action_Bar_Result, redraw: bool) {
+draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 	frame := interface.window_frame_start(&window_memory, window)
 	table := frame.table
 	tokens, tokens_ok := box_layout.tokens_for(graphics.appearance, .Standard)
 	if !tokens_ok {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
-		return {}, false
+		return false
 	}
 	interface.draw_rectangle(table, 0, 0, window.width, window.height, tokens.surface_background)
 
 	boxes, layout_ok := grants_layout(&box_tree, window.width, window.height, tokens)
 	if !layout_ok {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
-		return {}, false
+		return false
 	}
 
 	busy := interface.background_work_busy(&worker_bg)
@@ -441,10 +431,8 @@ draw :: proc "contextless" (window: ^display.Window) -> (bar_result: interface.A
 	}
 	interface.draw_clip_pop(table)
 
-	items := bar_items()
-	bar_result = interface.action_bar(&frame, boxes.action_bar, items[:], &action_bar_state, {})
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
-	return bar_result, redraw
+	return redraw
 }
 
 @(private = "file")
@@ -474,14 +462,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	rebuild_display_list()
 	_ = worker_ask_refresh()
-	_, _ = draw(&window)
+	_ = draw(&window)
 	system.log_fact(.Info, Running{})
 
 	wide_grant_next_tick: u64
 	for {
 		if take_worker_result() {
 			wide_grant_next_tick = active_snapshot.wide_grant.active ? system.time() + WIDE_GRANT_TICK_MILLISECONDS : 0
-			_, _ = draw(&window)
+			_ = draw(&window)
 		}
 		wait: system.Wait
 		display.wait_events(&wait, &window)
@@ -514,18 +502,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 		}
 		if changed {
-			bar_result, redraw := draw(&window)
-			if bar_result.ran {
-				switch {
-				case bar_result.run.character == 'r' || bar_result.run.character == 'R':
-					_ = worker_ask_refresh()
-				case bar_result.run.code == display.KEY_ESCAPE:
-					grants_model.confirm_cancel(&confirm_state)
-				}
-				redraw = true
-			}
+			redraw := draw(&window)
 			if redraw {
-				_, _ = draw(&window)
+				_ = draw(&window)
 			}
 		}
 	}

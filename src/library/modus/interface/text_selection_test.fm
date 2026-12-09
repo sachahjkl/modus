@@ -1,0 +1,199 @@
+#+build !freestanding
+#+build !modus
+#module interface
+
+_ft :: #import "std:testing"
+#import "modus:graphics"
+
+#import "std:testing"
+#import "modus:graphics"
+
+@(private = "file")
+Test_Grid :: struct {
+	cols:  int,
+	rows:  int,
+	cells: [4][16]rune,
+}
+
+@(private = "file")
+test_grid_make :: proc(lines: []string) -> (grid: Test_Grid) {
+	grid.cols = 16
+	grid.rows = len(lines)
+	for row in 0 ..< min(len(lines), 4) {
+		line := lines[row]
+		col := 0
+		for r in line {
+			if col >= grid.cols {
+				break
+			}
+			grid.cells[row][col] = r
+			col += 1
+		}
+	}
+	return
+}
+
+@(private = "file")
+test_grid_rune :: proc "contextless" (user_data: rawptr, col, row: int) -> rune {
+	grid := (^Test_Grid)(user_data)
+	if grid == nil || col < 0 || col >= grid.cols || row < 0 || row >= grid.rows {
+		return 0
+	}
+	return grid.cells[row][col]
+}
+
+@(test)
+text_selection_drag_forward_and_backward_normalizes_range :: proc(t: ^testing.T) {
+	grid := test_grid_make({"hello world", "second line", "third line"})
+	sel: Text_Selection
+
+	// Idle initially.
+	testing.expect_value(t, sel.state, Text_Selection_State.Idle)
+	testing.expect(t, !text_selection_has_range(&sel))
+	testing.expect(t, !text_selection_contains(&sel, 0, 0))
+
+	// Single click without drag clears to Idle on release.
+	text_selection_press(&sel, {2, 0}, 100, grid.cols, grid.rows, test_grid_rune, &grid)
+	testing.expect_value(t, sel.state, Text_Selection_State.Selecting)
+	testing.expect(t, !text_selection_has_range(&sel))
+	testing.expect(t, !text_selection_release(&sel))
+	testing.expect_value(t, sel.state, Text_Selection_State.Idle)
+
+	// Forward drag across two rows.
+	text_selection_press(&sel, {6, 0}, 1000, grid.cols, grid.rows, test_grid_rune, &grid)
+	text_selection_drag(&sel, {5, 1}, grid.cols, grid.rows, test_grid_rune, &grid)
+	testing.expect(t, text_selection_has_range(&sel))
+	testing.expect(t, text_selection_release(&sel))
+	testing.expect_value(t, sel.state, Text_Selection_State.Selected)
+
+	start, end, ok := text_selection_normalized(&sel)
+	testing.expect(t, ok)
+	testing.expect_value(t, start, Text_Cell{6, 0})
+	testing.expect_value(t, end, Text_Cell{5, 1})
+	testing.expect(t, !text_selection_contains(&sel, 5, 0))
+	testing.expect(t, text_selection_contains(&sel, 6, 0))
+	testing.expect(t, text_selection_contains(&sel, 0, 1))
+	testing.expect(t, text_selection_contains(&sel, 5, 1))
+	testing.expect(t, !text_selection_contains(&sel, 6, 1))
+
+	buf: [64]u8
+	n := extract_selected_utf8(&sel, grid.cols, grid.rows, test_grid_rune, &grid, buf[:])
+	testing.expect_value(t, string(buf[:n]), "world\nsecond")
+
+	// Backward drag normalizes start <= end.
+	text_selection_press(&sel, {4, 0}, 2000, grid.cols, grid.rows, test_grid_rune, &grid)
+	text_selection_drag(&sel, {0, 0}, grid.cols, grid.rows, test_grid_rune, &grid)
+	testing.expect(t, text_selection_release(&sel))
+	start, end, ok = text_selection_normalized(&sel)
+	testing.expect(t, ok)
+	testing.expect_value(t, start, Text_Cell{0, 0})
+	testing.expect_value(t, end, Text_Cell{4, 0})
+
+	n = extract_selected_utf8(&sel, grid.cols, grid.rows, test_grid_rune, &grid, buf[:])
+	testing.expect_value(t, string(buf[:n]), "hello")
+
+	// Clear on typing returns to Idle.
+	text_selection_clear(&sel)
+	testing.expect_value(t, sel.state, Text_Selection_State.Idle)
+	testing.expect(t, !text_selection_has_range(&sel))
+}
+
+@(test)
+text_selection_double_click_word_and_triple_click_line :: proc(t: ^testing.T) {
+	grid := test_grid_make({"alpha beta_42!", "second row", "third row"})
+	sel: Text_Selection
+	buf: [64]u8
+
+	// First click on 'b' of "beta_42" at col 6.
+	text_selection_press(&sel, {6, 0}, 500, grid.cols, grid.rows, test_grid_rune, &grid)
+	_ = text_selection_release(&sel)
+
+	// Double-click within DOUBLE_CLICK_MILLISECONDS selects "beta_42" (cols 6..=12).
+	text_selection_press(&sel, {6, 0}, 700, grid.cols, grid.rows, test_grid_rune, &grid)
+	testing.expect_value(t, sel.unit, Text_Selection_Unit.Word)
+	testing.expect(t, text_selection_release(&sel))
+	n := extract_selected_utf8(&sel, grid.cols, grid.rows, test_grid_rune, &grid, buf[:])
+	testing.expect_value(t, string(buf[:n]), "beta_42")
+
+	// Triple-click within DOUBLE_CLICK_MILLISECONDS selects the entire row 0.
+	text_selection_press(&sel, {6, 0}, 900, grid.cols, grid.rows, test_grid_rune, &grid)
+	testing.expect_value(t, sel.unit, Text_Selection_Unit.Line)
+	testing.expect(t, text_selection_release(&sel))
+	n = extract_selected_utf8(&sel, grid.cols, grid.rows, test_grid_rune, &grid, buf[:])
+	testing.expect_value(t, string(buf[:n]), "alpha beta_42!")
+
+	// Dragging in Line mode extends to full rows.
+	text_selection_press(&sel, {6, 0}, 2000, grid.cols, grid.rows, test_grid_rune, &grid)
+	_ = text_selection_release(&sel)
+	text_selection_press(&sel, {6, 0}, 2100, grid.cols, grid.rows, test_grid_rune, &grid)
+	_ = text_selection_release(&sel)
+	text_selection_press(&sel, {6, 0}, 2200, grid.cols, grid.rows, test_grid_rune, &grid)
+	text_selection_drag(&sel, {2, 1}, grid.cols, grid.rows, test_grid_rune, &grid)
+	testing.expect(t, text_selection_release(&sel))
+	n = extract_selected_utf8(&sel, grid.cols, grid.rows, test_grid_rune, &grid, buf[:])
+	testing.expect_value(t, string(buf[:n]), "alpha beta_42!\nsecond row")
+}
+
+@(test)
+text_selection_extract_handles_utf8_and_small_buffers :: proc(t: ^testing.T) {
+	grid := test_grid_make({"café €"})
+	sel: Text_Selection
+	text_selection_press(&sel, {0, 0}, 100, grid.cols, grid.rows, test_grid_rune, &grid)
+	text_selection_drag(&sel, {5, 0}, grid.cols, grid.rows, test_grid_rune, &grid)
+	_ = text_selection_release(&sel)
+
+	full: [32]u8
+	n := extract_selected_utf8(&sel, grid.cols, grid.rows, test_grid_rune, &grid, full[:])
+	testing.expect_value(t, string(full[:n]), "café €")
+
+	// Tiny buffer must not emit a partial UTF-8 sequence ("caf" is 3 bytes, "é" needs 2).
+	small: [4]u8
+	sn := extract_selected_utf8(&sel, grid.cols, grid.rows, test_grid_rune, &grid, small[:])
+	testing.expect_value(t, sn, 3)
+	testing.expect_value(t, string(small[:sn]), "caf")
+}
+
+@(test)
+draw_text_grid_selected_highlights_only_selected_cells :: proc(t: ^testing.T) {
+	cells: [2 * 4]Text_Grid_Cell
+	for i in 0 ..< len(cells) {
+		cells[i] = {character = rune('a' + i), color = graphics.COLOR_WHITE}
+	}
+	grid := Text_Grid{cells = cells[:], columns = 4, rows = 2, stride = 4}
+	sel: Text_Selection
+	text_selection_press(&sel, {2, 0}, 100, 4, 2)
+	text_selection_drag(&sel, {1, 1}, 4, 2)
+	_ = text_selection_release(&sel)
+
+	records: [8]Draw_Record
+	text_words: [64]u32
+	table := Draw_Table{records = records[:], text = ([^]u8)(&text_words[0])[:len(text_words) * 4]}
+	bg := graphics.Color(0xFF224488)
+	fg := graphics.Color(graphics.COLOR_WHITE)
+	draw_text_grid_selected(&table, 0, 0, grid, &sel, bg, fg)
+	testing.expect_value(t, table.record_count, 1)
+
+	drawn, ok := grid_of(&table, table.records[0])
+	testing.expect(t, ok)
+	// Row 0: cols 0,1 unselected; cols 2,3 selected.
+	testing.expect(t, !drawn.cells[0].filled)
+	testing.expect(t, !drawn.cells[1].filled)
+	testing.expect(t, drawn.cells[2].filled && drawn.cells[2].background == bg)
+	testing.expect(t, drawn.cells[3].filled && drawn.cells[3].background == bg)
+	// Row 1: cols 0,1 selected; cols 2,3 unselected.
+	testing.expect(t, drawn.cells[4].filled && drawn.cells[4].background == bg)
+	testing.expect(t, drawn.cells[5].filled && drawn.cells[5].background == bg)
+	testing.expect(t, !drawn.cells[6].filled)
+	testing.expect(t, !drawn.cells[7].filled)
+	// Source cells must remain untouched.
+	testing.expect(t, !cells[2].filled)
+}
+
+run_text_selection_test :: proc() -> int {
+	state: _ft.T
+	text_selection_drag_forward_and_backward_normalizes_range(&state)
+	text_selection_double_click_word_and_triple_click_line(&state)
+	text_selection_extract_handles_utf8_and_small_buffers(&state)
+	draw_text_grid_selected_highlights_only_selected_cells(&state)
+	return state.failed
+}

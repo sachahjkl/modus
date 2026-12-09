@@ -53,6 +53,7 @@ Start_Work :: struct {
 	runs_once:      bool, // The module states One_On_The_Machine: the place keeps it for the rescue.
 	slot:           ^Started, // The place of the process in the table. nil until start_place_take.
 	driver:         ^Started, // The device service that this start started for the process. nil: none.
+	net_driver:     ^Started, // The network frame device service started for guest_net. nil: none.
 	view:           ^Started, // The place of the terminal of a process with the grant Terminal. nil: none.
 	// The handles and the values of the context. A write that one of them
 	// refused stops the start before the process runs (start_process_load).
@@ -63,6 +64,7 @@ Start_Work :: struct {
 	mappings_full:  bool, // A mapping that the process cannot start without did not fit (mapping_needed_log).
 	machine_rights: system.Rights,
 	device_ring:    system.Handle,
+	net_device_ring: system.Handle, // Frame ring handle for guest_net.
 	store_ring:     system.Handle,
 	store_region:   system.Handle,
 	endpoint_ring:  system.Handle,
@@ -329,6 +331,15 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 			}
 		}
 	}
+	if status == .Succeeded && work.start_grant_set.guest_net && .Network_Device in machine_parts {
+		net_status: call_outcome.Call_Outcome
+		work.net_driver, work.net_device_ring, net_status = driver_start(network_device_place(), DRIVER_FRAME)
+		if net_status != .Succeeded {
+			// Optional workstation guest networking unavailable on this machine: run without guest_net.
+			work.net_driver = nil
+			work.net_device_ring = 0
+		}
+	}
 	switch status {
 	case .Succeeded:
 		return .Succeeded
@@ -409,12 +420,15 @@ start_abandon :: proc "contextless" (work: ^Start_Work) {
 	if work.driver != nil {
 		started_process_stop(work.driver)
 	}
+	if work.net_driver != nil {
+		started_process_stop(work.net_driver)
+	}
 }
 
 // start_handles_close closes the handles of this service that the start
 // made for the process and does not keep.
 start_handles_close :: proc "contextless" (work: ^Start_Work) {
-	handles := [?]system.Handle{work.device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
+	handles := [?]system.Handle{work.device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
 	for handle in handles {
 		if handle != 0 {
 			system.close(handle)
@@ -468,6 +482,12 @@ start_context_build :: proc "contextless" (work: ^Start_Work) -> call_outcome.Ca
 		} else {
 			start_grant_put(work, .Device_Service, {work.driver.process, {.Read}})
 		}
+	}
+	if work.net_device_ring != 0 {
+		system.grant_put(&work.grants, system.GRANT_NETWORK_CONTROL, {work.net_device_ring, {.Read, .Write}})
+	}
+	if work.net_driver != nil && work.net_driver.process != 0 {
+		system.grant_put(&work.grants, system.GRANT_DATAGRAM_REGION, {work.net_driver.process, {.Read}})
 	}
 	start_values_of_the_name(work)
 	if .Tpm in work.start_grant_set.grants {
@@ -961,6 +981,9 @@ start_finish :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outc
 	slot := work.slot
 	grants := work.start_grant_set.grants
 	slot.driver = work.driver
+	if slot.driver == nil && work.net_driver != nil {
+		slot.driver = work.net_driver
+	}
 	slot.hash = work.entry.hash
 	slot.granted += {.Log}
 	if work.machine_rights != {} {

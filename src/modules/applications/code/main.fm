@@ -62,7 +62,6 @@ C_PREVIEW_MAX_LINES :: 512
 window_memory: interface.Window_Memory(2048, 32768)
 box_tree: box_layout.Box_Tree
 tokens: box_layout.Element_Tokens
-bar: interface.Action_Bar_State
 
 // Closed set of status-band problem messages obeying docs/WRITING.md.
 Window_Problem :: enum u8 {
@@ -379,19 +378,6 @@ scroll_to_cursor :: proc "contextless" () {
 	top_line = clamp(top_line, 0, max(total - visible_lines, 0))
 }
 
-bar_items :: proc "contextless" (items: ^[6]interface.Action_Bar_Item) -> int {
-	preview_label := view_mode == .Emitted_C ? "Edit AST" : "Preview C"
-	items^ = {
-		interface.action_bar_item("New definition", 5, "Ctrl", "N"),
-		interface.action_bar_item("Rename", 4, "Ctrl", "R"),
-		interface.action_bar_item("Next hole", 3, "Tab"),
-		interface.action_bar_item(preview_label, 2, "Ctrl", "E"),
-		interface.action_bar_item("Undo", 1, "Ctrl", "Z"),
-		interface.action_bar_item("Redo", 0, "Ctrl", "Y"),
-	}
-	return 6
-}
-
 key_run :: proc "contextless" (press: interface.Key_Press) {
 	control := press.modifiers & display.MODIFIER_CONTROL != 0
 	shift := press.modifiers & display.MODIFIER_SHIFT != 0
@@ -533,9 +519,6 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	left := event.buttons & display.BUTTON_LEFT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
 	pointer_buttons_before = event.buttons
-	if pressed && interface.action_bar_takes_pointer(&bar, event.x, event.y) {
-		return
-	}
 	if !pressed {
 		return
 	}
@@ -602,7 +585,7 @@ handle_store_completion :: proc "contextless" () {
 // --- Box layout & rendering (strictly O(visible lines), zero AST walks) ---
 
 Window_Boxes :: struct {
-	sidebar, divider, right_col, header, code_area, scroll_bar, status, status_left, status_right, action_bar: box_layout.Box_Index,
+	sidebar, divider, right_col, header, code_area, scroll_bar, status, status_left, status_right: box_layout.Box_Index,
 }
 
 area_of :: proc "contextless" (index: box_layout.Box_Index) -> interface.Area {
@@ -638,7 +621,6 @@ layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.D
 	boxes.status_right, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(), .Y = box_layout.px(graphics.CELL_HEIGHT)}, text_width = right_width})
 	_ = box_layout.box_close(&box_tree)
 
-	boxes.action_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(interface.ACTION_BAR_ROW_HEIGHT)}})
 	_ = box_layout.solve(&box_tree)
 	return
 }
@@ -790,9 +772,8 @@ draw_c_preview_lines :: proc "contextless" (table: ^interface.Draw_Table, area: 
 	}
 }
 
-draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Result {
+draw :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
-	interface.action_bar_input_take(&frame, &bar)
 	table := frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
 
@@ -851,11 +832,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	status_right := area_of(boxes.status_right)
 	interface.draw_text(table, status_right.x, status_right.y, right_status, tokens.text_dim)
 
-	items: [6]interface.Action_Bar_Item
-	count := bar_items(&items)
-	bar_result := interface.action_bar(&frame, area_of(boxes.action_bar), items[:count], &bar, {})
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
-	return bar_result
 }
 
 @(export, link_name = "entry")
@@ -889,14 +866,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			handle_store_completion()
 		}
 
-		bar_result := draw(&window)
+		draw(&window)
 		if first_frame {
 			first_frame = false
 			system.log_fact(.Info, Window_Ready{definitions = u64(codebase.def_count)})
-		}
-		if bar_result.ran {
-			key_run(bar_result.run)
-			continue
 		}
 
 		wait: system.Wait
@@ -918,13 +891,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					continue
 				}
 				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
-				outcome := interface.action_bar_key(&bar, press)
-				if outcome.ran {
-					key_run(outcome.run)
-				}
-				if !outcome.taken {
-					key_run(press)
-				}
+				key_run(press)
 			case .Resized:
 				if display.surface_resize(&window, event.width, event.height) == .Succeeded {
 					interface.draw_whole_window_next(&window_memory.drawing)

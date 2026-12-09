@@ -1,0 +1,183 @@
+#module session_bus_service
+
+#import "std:testing"
+#import "modus:contract/byte_order"
+bus :: #import "modus:contract/session_bus"
+
+// Topic pub/sub fanout delivers validated Sys_Metrics and Wm_State snapshots
+// to all subscribers, retains the latest payload, and cleans up on unregister.
+@(private = "file")
+pubsub_fanout_and_retained_snapshot :: proc(t: ^testing.T) {
+	b: Bus_Broker
+	broker_init(&b)
+
+	c_monitor, st1 := broker_register_client(&b, "monitor", 10)
+	c_shell, st2 := broker_register_client(&b, "shell", 20)
+	c_wm, st3 := broker_register_client(&b, "wm", 0)
+	testing.expect(t, st1 == .Ok && st2 == .Ok && st3 == .Ok)
+	testing.expect_value(t, b.client_count, u32(3))
+
+	testing.expect_value(t, broker_subscribe(&b, c_monitor, .Sys_Metrics), bus.Bus_Status.Ok)
+	testing.expect_value(t, broker_subscribe(&b, c_shell, .Sys_Metrics), bus.Bus_Status.Ok)
+	testing.expect_value(t, broker_subscribe(&b, c_shell, .Wm_State), bus.Bus_Status.Ok)
+
+	// Publish valid Metrics_Snapshot on Sys_Metrics -> delivered to 2 subscribers.
+	metrics := bus.Metrics_Snapshot {
+		timestamp_ns    = 5_000_000_000,
+		mem_used_pages  = 1024,
+		mem_total_pages = 4096,
+		gpu_presents    = 60,
+		ipc_ops_per_sec = 2400,
+		cpu_permille    = 375,
+		process_count   = 18,
+	}
+	buf: [bus.METRICS_SNAPSHOT_SIZE]u8
+	written, enc_st := bus.metrics_snapshot_encode(&metrics, buf[:])
+	testing.expect(t, enc_st == .Ok && written == bus.METRICS_SNAPSHOT_SIZE)
+
+	delivered, pub_st := broker_publish(&b, c_wm, .Sys_Metrics, buf[:], 101)
+	testing.expect_value(t, pub_st, bus.Bus_Status.Ok)
+	testing.expect_value(t, delivered, 2)
+
+	// Both monitor and shell receive the exact binary payload.
+	env_m, ok_m := broker_client_pop(&b, c_monitor)
+	env_s, ok_s := broker_client_pop(&b, c_shell)
+	testing.expect(t, ok_m && ok_s)
+	testing.expect_value(t, env_m.topic, bus.Topic_Id.Sys_Metrics)
+	testing.expect_value(t, env_m.request_id, u64(101))
+	decoded, dec_st := bus.metrics_snapshot_decode(env_m.payload[:env_m.payload_len])
+	testing.expect(t, dec_st == .Ok && decoded == metrics)
+	testing.expect_value(t, env_s.payload_len, u32(bus.METRICS_SNAPSHOT_SIZE))
+
+	// Retained snapshot is available for late readers.
+	retained, has_ret := broker_latest_topic(&b, .Sys_Metrics)
+	testing.expect(t, has_ret && retained.payload_len == bus.METRICS_SNAPSHOT_SIZE)
+
+	// Invalid Metrics_Snapshot (cpu_permille > 1000) is rejected at the broker border.
+	bad_buf := buf
+	byte_order.write_u32_little_endian(bad_buf[:], 40, 1500)
+	bad_deliv, bad_st := broker_publish(&b, c_wm, .Sys_Metrics, bad_buf[:], 102)
+	testing.expect_value(t, bad_deliv, 0)
+	testing.expect_value(t, bad_st, bus.Bus_Status.Invalid_Field)
+
+	// Publish Wm_State_Snapshot -> delivered only to shell.
+	wm_snap := bus.Wm_State_Snapshot {
+		active_workspace = 2,
+		mode             = .Tiling,
+		occupied_mask    = 0b0000_0111,
+		modifier_is_alt  = true,
+	}
+	testing.expect_value(t, bus.wm_state_snapshot_set_title(&wm_snap, "terminal"), bus.Bus_Status.Ok)
+	wm_buf: [bus.WM_STATE_SNAPSHOT_SIZE]u8
+	_, wm_enc := bus.wm_state_snapshot_encode(&wm_snap, wm_buf[:])
+	testing.expect_value(t, wm_enc, bus.Bus_Status.Ok)
+
+	wm_deliv, wm_pub := broker_publish(&b, c_wm, .Wm_State, wm_buf[:], 202)
+	testing.expect_value(t, wm_pub, bus.Bus_Status.Ok)
+	testing.expect_value(t, wm_deliv, 1)
+	env_wm, ok_wm := broker_client_pop(&b, c_shell)
+	testing.expect(t, ok_wm && env_wm.topic == .Wm_State)
+	wm_dec, wm_dec_st := bus.wm_state_snapshot_decode(env_wm.payload[:env_wm.payload_len])
+	testing.expect(t, wm_dec_st == .Ok && bus.wm_state_snapshot_title(&wm_dec) == "terminal")
+
+	// Unregistering monitor removes it from Sys_Metrics subscribers.
+	testing.expect_value(t, broker_unregister_client(&b, c_monitor), bus.Bus_Status.Ok)
+	deliv_after, pub_after := broker_publish(&b, c_wm, .Sys_Metrics, buf[:], 103)
+	testing.expect_value(t, pub_after, bus.Bus_Status.Ok)
+	testing.expect_value(t, deliv_after, 1)
+}
+
+// Action registry supports Register_Actions, List_Actions (surface + global),
+// Invoke_Action delivery to the owning client, and disabled-action refusal.
+@(private = "file")
+action_registration_listing_and_invocation :: proc(t: ^testing.T) {
+	b: Bus_Broker
+	broker_init(&b)
+
+	c_term, _ := broker_register_client(&b, "terminal", 42)
+	c_shell, _ := broker_register_client(&b, "shell", 0)
+
+	act_copy, _ := bus.action_descriptor_make(1, 42, 0x2E, 0x03, "Copy selection", {.Enabled})
+	act_clear, _ := bus.action_descriptor_make(2, 42, 0x26, 0x01, "Clear scrollback", {.Enabled, .Destructive})
+	act_disabled, _ := bus.action_descriptor_make(3, 42, 0, 0, "Disabled action", {})
+	act_global, _ := bus.action_descriptor_make(100, 0, 0x19, 0x04, "Open palette", {.Enabled, .Global})
+
+	term_actions := [3]bus.Action_Descriptor{act_copy, act_clear, act_disabled}
+	reg_count, reg_st := broker_register_actions(&b, c_term, term_actions[:])
+	testing.expect(t, reg_st == .Ok && reg_count == 3)
+
+	global_actions := [1]bus.Action_Descriptor{act_global}
+	g_count, g_st := broker_register_actions(&b, c_shell, global_actions[:])
+	testing.expect(t, g_st == .Ok && g_count == 1)
+
+	// Listing surface 42 without globals returns 3 actions; with globals returns 4.
+	listed: [8]bus.Action_Descriptor
+	n_local := broker_list_actions(&b, 42, false, listed[:])
+	testing.expect_value(t, n_local, 3)
+	n_all := broker_list_actions(&b, 42, true, listed[:])
+	testing.expect_value(t, n_all, 4)
+
+	// Invoking enabled surface action delivers Invoke_Action envelope to terminal.
+	inv_st := broker_invoke_action(&b, c_shell, 42, 1, 777)
+	testing.expect_value(t, inv_st, bus.Bus_Status.Ok)
+	env, ok := broker_client_pop(&b, c_term)
+	testing.expect(t, ok)
+	testing.expect_value(t, env.command, bus.Bus_Command.Invoke_Action)
+	testing.expect_value(t, env.sender_id, c_shell)
+	testing.expect_value(t, env.request_id, u64(777))
+	testing.expect_value(t, byte_order.read_u64_little_endian(env.payload[:], 0), u64(42))
+	testing.expect_value(t, byte_order.read_u32_little_endian(env.payload[:], 8), u32(1))
+
+	// Invoking disabled action is refused with Permission_Denied.
+	testing.expect_value(t, broker_invoke_action(&b, c_shell, 42, 3, 778), bus.Bus_Status.Permission_Denied)
+
+	// Invoking global action from surface 42 routes to shell.
+	testing.expect_value(t, broker_invoke_action(&b, c_term, 42, 100, 779), bus.Bus_Status.Ok)
+	env_g, ok_g := broker_client_pop(&b, c_shell)
+	testing.expect(t, ok_g && env_g.command == .Invoke_Action)
+	testing.expect_value(t, byte_order.read_u32_little_endian(env_g.payload[:], 8), u32(100))
+
+	// Unregistering terminal cleans up its 3 actions.
+	testing.expect_value(t, broker_unregister_client(&b, c_term), bus.Bus_Status.Ok)
+	testing.expect_value(t, broker_list_actions(&b, 42, false, listed[:]), 0)
+	testing.expect_value(t, b.actions.count, u32(1))
+}
+
+// Launcher_Spawn validates app_id, queues launch requests, and notifies a
+// registered launcher client.
+@(private = "file")
+launcher_spawn_dispatch_and_validation :: proc(t: ^testing.T) {
+	b: Bus_Broker
+	broker_init(&b)
+
+	c_launcher, _ := broker_register_client(&b, "root_launcher", 0)
+	c_shell, _ := broker_register_client(&b, "shell", 5)
+	testing.expect_value(t, broker_set_launcher(&b, c_launcher), bus.Bus_Status.Ok)
+
+	// Invalid app_ids (empty, whitespace/control chars) are refused.
+	testing.expect_value(t, broker_launcher_spawn(&b, c_shell, "", "", 1), bus.Bus_Status.Invalid_Text)
+	testing.expect_value(t, broker_launcher_spawn(&b, c_shell, "bad app", "", 2), bus.Bus_Status.Invalid_Text)
+
+	// Valid spawn queues Launch_Request and pushes envelope to launcher client.
+	testing.expect_value(t, broker_launcher_spawn(&b, c_shell, "terminal", "--cwd /home", 900), bus.Bus_Status.Ok)
+	testing.expect_value(t, b.launches_total, u64(1))
+
+	req, req_ok := broker_launcher_pop(&b)
+	testing.expect(t, req_ok)
+	testing.expect_value(t, req.caller_id, c_shell)
+	testing.expect_value(t, req.request_id, u64(900))
+	testing.expect(t, launch_request_app_id(&req) == "terminal")
+	testing.expect(t, launch_request_args(&req) == "--cwd /home")
+
+	env, env_ok := broker_client_pop(&b, c_launcher)
+	testing.expect(t, env_ok && env.command == .Launcher_Spawn)
+	testing.expect(t, string(env.payload[:env.payload_len]) == "terminal")
+}
+
+run_session_bus_service_tests :: proc() -> int {
+	t: testing.T
+	pubsub_fanout_and_retained_snapshot(&t)
+	action_registration_listing_and_invocation(&t)
+	launcher_spawn_dispatch_and_validation(&t)
+	return t.failed
+}

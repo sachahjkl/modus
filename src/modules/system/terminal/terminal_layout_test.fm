@@ -129,9 +129,45 @@ terminal_apply_surface_size_updates_grid_and_chrome :: proc() -> int {
 	return 0
 }
 
+@(private = "file")
+terminal_mouse_selection_maps_pixels_and_extracts_utf8 :: proc() -> int {
+	measure = false
+	columns = 40
+	rows = 10
+	cw, ch := chrome_size()
+	layout_for_size(cw + columns * CELL_WIDTH, ch + rows * CELL_HEIGHT)
+	view = {}
+	line0 := "modus terminal"
+	for r, idx in line0 {
+		view.cells[0][idx].character = r
+	}
+	line1 := "copy paste ok"
+	for r, idx in line1 {
+		view.cells[1][idx].character = r
+	}
+	term_selection = {}
+	c0, in0 := terminal_pixel_to_cell(TEXT_X + 6 * CELL_WIDTH + 2, text_y + 2)
+	if !in0 || c0.col != 6 || c0.row != 0 do return 60
+	c1, in1 := terminal_pixel_to_cell(TEXT_X + 3 * CELL_WIDTH + 2, text_y + CELL_HEIGHT + 2)
+	if !in1 || c1.col != 3 || c1.row != 1 do return 61
+
+	interface.text_selection_press(&term_selection, c0, 100, columns, rows, terminal_cell_rune, nil)
+	interface.text_selection_drag(&term_selection, c1, columns, rows, terminal_cell_rune, nil)
+	if !interface.text_selection_release(&term_selection) do return 62
+
+	buf: [64]u8
+	n := interface.extract_selected_utf8(&term_selection, columns, rows, terminal_cell_rune, nil, buf[:])
+	if string(buf[:n]) != "terminal\ncopy" do return 63
+
+	interface.text_selection_clear(&term_selection)
+	if interface.text_selection_has_range(&term_selection) do return 64
+	return 0
+}
+
 run_layout_tests :: proc() -> int {
 	if rc := terminal_layout_refuses_bad_sizes(); rc != 0 do return rc
 	if rc := terminal_layout_non_overlap_across_grid_bounds_modes_and_scales(); rc != 0 do return rc
 	if rc := terminal_apply_surface_size_updates_grid_and_chrome(); rc != 0 do return rc
+	if rc := terminal_mouse_selection_maps_pixels_and_extracts_utf8(); rc != 0 do return rc
 	return 0
 }

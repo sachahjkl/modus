@@ -965,6 +965,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		pointer_theme_choose(first_choice.pointer_theme)
 		pointer_form_choose(pointer_form_in_force(first_choice)) // pointer_picture.odin
 		desktop_locale_tray_sync(first_choice.keyboard_layout)
+		tiling_modifier_set(first_choice.tiling_modifier)
 		// The first presentation record of each window: a compositor that
 		// starts after the boot pass names the settings in force.
 		presentation_told = settings.presentation_words_of(first_choice)
@@ -1086,6 +1087,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// The border refused None above.
 			case .Key:
 				key_records += 1
+				tiling_mod_track_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3]))
 				character := display.key_character_of(record.values[1])
 				switch {
 				case powerbox_and_wide_grant_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3])):
@@ -1389,6 +1391,7 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 		pointer_update(0)
 	}
 	desktop_locale_tray_sync(choice.keyboard_layout)
+	tiling_modifier_set(choice.tiling_modifier)
 	bar_layout_update()
 	pointer_theme_choose(choice.pointer_theme) // pointer_picture.odin
 	pointer_form_choose(pointer_form_in_force(choice))
@@ -1413,10 +1416,10 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 	}
 	damage_whole_screen()
 	palette_refresh() // An open panel is measured again in the new font.
-	// The template names the seven settings in the order of settings.Setting.
-	#assert(len(settings.Setting) == 7, "the template of Settings_Changed names the seven settings")
+	// The template names the eight settings in the order of settings.Setting.
+	#assert(len(settings.Setting) == 8, "the template of Settings_Changed names the eight settings")
 	zone_buffer: [settings.ZONE_TEXT_SIZE]u8
-	system.log_fact(.Info, Settings_Changed{windows = u64(told), font = setting_value_field(choice, .Font), subpixel_order = setting_value_field(choice, .Subpixel_Order), pointer_theme = setting_value_field(choice, .Pointer_Theme), grid_fit = setting_value_field(choice, .Grid_Fit), keyboard_layout = setting_value_field(choice, .Keyboard_Layout), appearance = setting_value_field(choice, .Appearance), scale = setting_value_field(choice, .Scale), in_force = value_kinds.text_field(settings.appearance_in_force_names[choice.appearance_in_force], SETTING_VALUE_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], choice.zone_offset_minutes), ZONE_FIELD_BYTES)})
+	system.log_fact(.Info, Settings_Changed{windows = u64(told), font = setting_value_field(choice, .Font), subpixel_order = setting_value_field(choice, .Subpixel_Order), pointer_theme = setting_value_field(choice, .Pointer_Theme), grid_fit = setting_value_field(choice, .Grid_Fit), keyboard_layout = setting_value_field(choice, .Keyboard_Layout), appearance = setting_value_field(choice, .Appearance), scale = setting_value_field(choice, .Scale), tiling_modifier = setting_value_field(choice, .Tiling_Modifier), in_force = value_kinds.text_field(settings.appearance_in_force_names[choice.appearance_in_force], SETTING_VALUE_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], choice.zone_offset_minutes), ZONE_FIELD_BYTES)})
 }
 
 // The change count of the last choice that the windows were told: the
@@ -1933,7 +1936,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	}
 	if right_pressed {
 		// Mod+Right-drag anywhere inside a window: resize floating window or tiled split.
-		if tiling_super_held {
+		if tiling_mod_held() {
 			if position := window_position_at(pointer_x, pointer_y); position >= 0 {
 				client_index := order[position]
 				raise(position)
@@ -2018,7 +2021,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			return
 		}
 		// Mod+Left-drag anywhere inside a floating window moves it smoothly.
-		if tiling_super_held {
+		if tiling_mod_held() {
 			if position := window_position_at(pointer_x, pointer_y); position >= 0 {
 				client_index := order[position]
 				if !tiling_window_is_tiled(client_index) {
@@ -2026,7 +2029,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 					dragging = client_index
 					drag_x, drag_y = pointer_x - clients[client_index].x, pointer_y - clients[client_index].y
 					drag_press_x, drag_press_y = pointer_x, pointer_y
-					tiling_super_chord_used = true
+					if tiling_active_modifier() == .Super {
+						tiling_super_chord_used = true
+					}
 					return
 				}
 			}

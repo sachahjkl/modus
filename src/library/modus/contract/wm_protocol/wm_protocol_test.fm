@@ -1,0 +1,208 @@
+#+build !freestanding
+#+build !modus
+#module wm_protocol
+
+#import "std:testing"
+#import "modus:contract/byte_order"
+
+@(test)
+test_wm_protocol_enums_and_action_flags :: proc(t: ^testing.T) {
+	// Wm_Modifier border and Auto resolution.
+	for m in Wm_Modifier {
+		parsed, ok := wm_modifier_from_word(u8(m))
+		testing.expect(t, ok && parsed == m)
+	}
+	_, bad_mod := wm_modifier_from_word(3)
+	testing.expect(t, !bad_mod)
+	testing.expect_value(t, wm_modifier_resolve(.Auto, true), Wm_Modifier.Alt)
+	testing.expect_value(t, wm_modifier_resolve(.Auto, false), Wm_Modifier.Super)
+	testing.expect_value(t, wm_modifier_resolve(.Super, true), Wm_Modifier.Super)
+	testing.expect_value(t, wm_modifier_resolve(.Alt, false), Wm_Modifier.Alt)
+
+	// Decoration_Mode border.
+	for d in Decoration_Mode {
+		parsed, ok := decoration_mode_from_word(u8(d))
+		testing.expect(t, ok && parsed == d)
+	}
+	_, bad_dec := decoration_mode_from_word(3)
+	testing.expect(t, !bad_dec)
+
+	// Wm_Action_Flags round-trip and unknown-bit refusal.
+	word := wm_action_flags_to_word(WM_TILING_DEFAULT_ACTIONS)
+	decoded, f_ok := wm_action_flags_from_word(word)
+	testing.expect(t, f_ok && decoded == WM_TILING_DEFAULT_ACTIONS)
+	testing.expect_value(t, word, u32(0b0011_1111))
+	_, bad_flags := wm_action_flags_from_word(u32(1) << 6)
+	testing.expect(t, !bad_flags)
+}
+
+@(test)
+test_surface_event_and_layout_tx_codecs :: proc(t: ^testing.T) {
+	ev := Surface_Event {
+		kind         = .Hotkey,
+		binding_id   = 4,
+		surface_id   = 77,
+		arg0         = -12,
+		arg1         = 34,
+		arg2         = 0x05,
+		serial       = 99,
+		timestamp_ns = 123_456_789,
+	}
+	ebuf: [SURFACE_EVENT_SIZE + 2]u8
+	en, est := surface_event_encode(&ev, ebuf[:])
+	testing.expect_value(t, est, Wm_Protocol_Status.Ok)
+	testing.expect_value(t, en, SURFACE_EVENT_SIZE)
+	edec, edst := surface_event_decode(ebuf[:en])
+	testing.expect_value(t, edst, Wm_Protocol_Status.Ok)
+	testing.expect_value(t, edec, ev)
+
+	// Truncation, trailing bytes, unknown kind refused.
+	_, etr := surface_event_decode(ebuf[:SURFACE_EVENT_SIZE - 1])
+	testing.expect_value(t, etr, Wm_Protocol_Status.Truncated)
+	_, etb := surface_event_decode(ebuf[:SURFACE_EVENT_SIZE + 1])
+	testing.expect_value(t, etb, Wm_Protocol_Status.Trailing_Bytes)
+	bad_ev := ebuf
+	byte_order.write_u32_little_endian(bad_ev[:], 0, 0)
+	_, euk := surface_event_decode(bad_ev[:SURFACE_EVENT_SIZE])
+	testing.expect_value(t, euk, Wm_Protocol_Status.Unknown_Kind)
+
+	// Layout_Tx_Command round-trip + refusals.
+	cmd := Layout_Tx_Command {
+		op         = .Set_Geometry,
+		tx_id      = 12,
+		surface_id = 77,
+		x          = 6,
+		y          = 34,
+		width      = 950,
+		height     = 1040,
+		visible    = true,
+		decoration = .Client,
+		workspace  = 2,
+		flags      = WM_TILING_DEFAULT_ACTIONS,
+	}
+	cbuf: [LAYOUT_TX_COMMAND_SIZE + 2]u8
+	cn, cst := layout_tx_command_encode(&cmd, cbuf[:])
+	testing.expect_value(t, cst, Wm_Protocol_Status.Ok)
+	testing.expect_value(t, cn, LAYOUT_TX_COMMAND_SIZE)
+	cdec, cdst := layout_tx_command_decode(cbuf[:cn])
+	testing.expect_value(t, cdst, Wm_Protocol_Status.Ok)
+	testing.expect_value(t, cdec, cmd)
+
+	// Non-zero reserved byte or invalid bool refused.
+	bad_cmd := cbuf
+	bad_cmd[35] = 1
+	_, cres := layout_tx_command_decode(bad_cmd[:LAYOUT_TX_COMMAND_SIZE])
+	testing.expect_value(t, cres, Wm_Protocol_Status.Invalid_Field)
+
+	bad_cmd = cbuf
+	bad_cmd[32] = 2
+	_, cbool := layout_tx_command_decode(bad_cmd[:LAYOUT_TX_COMMAND_SIZE])
+	testing.expect_value(t, cbool, Wm_Protocol_Status.Invalid_Field)
+}
+
+@(test)
+test_layer_config_codec :: proc(t: ^testing.T) {
+	cfg := Layer_Config {
+		anchor           = {.Top, .Left, .Right},
+		level            = .Top,
+		kb_interactivity = .On_Demand,
+		exclusive_zone   = 28,
+		width            = 1920,
+		height           = 28,
+		margin_top       = 0,
+		margin_bottom    = 4,
+		margin_left      = 6,
+		margin_right     = 6,
+	}
+	buf: [LAYER_CONFIG_SIZE + 2]u8
+	n, st := layer_config_encode(&cfg, buf[:])
+	testing.expect_value(t, st, Wm_Protocol_Status.Ok)
+	testing.expect_value(t, n, LAYER_CONFIG_SIZE)
+	dec, dst := layer_config_decode(buf[:n])
+	testing.expect_value(t, dst, Wm_Protocol_Status.Ok)
+	testing.expect_value(t, dec, cfg)
+
+	// Unknown anchor bit, invalid level, non-zero reserved refused.
+	bad := buf
+	bad[0] = 0x10
+	_, ba := layer_config_decode(bad[:LAYER_CONFIG_SIZE])
+	testing.expect_value(t, ba, Wm_Protocol_Status.Invalid_Field)
+
+	bad = buf
+	bad[1] = 9
+	_, bl := layer_config_decode(bad[:LAYER_CONFIG_SIZE])
+	testing.expect_value(t, bl, Wm_Protocol_Status.Invalid_Field)
+
+	bad = buf
+	bad[3] = 1
+	_, br := layer_config_decode(bad[:LAYER_CONFIG_SIZE])
+	testing.expect_value(t, br, Wm_Protocol_Status.Invalid_Field)
+}
+
+@(test)
+test_wm_config_default_and_lex_parser :: proc(t: ^testing.T) {
+	// Default modifier: Alt in VM, Super on bare metal.
+	vm_def := wm_config_default(true)
+	testing.expect_value(t, vm_def.modifier, Wm_Modifier.Alt)
+	testing.expect_value(t, vm_def.workspaces, u8(9))
+	testing.expect_value(t, vm_def.gaps_inner, u16(6))
+	testing.expect_value(t, vm_def.border_px, u16(2))
+	testing.expect(t, vm_def.focus_follows_mouse)
+
+	hw_def := wm_config_default(false)
+	testing.expect_value(t, hw_def.modifier, Wm_Modifier.Super)
+
+	// Parse full wm.lex from desktop_architecture.md including bindings and rules.
+	sample := `// wm.lex — evaluated by wm at startup and hot-reloaded on change
+wm {
+  modifier = "super",
+  workspaces = 6,
+  gaps_inner = 8,
+  gaps_outer = 10,
+  border_px = 3,
+  focus_follows_mouse = false,
+  default_decoration = "none",
+
+  bindings = [
+    { keys = ["mod", "return"], action = "launcher.spawn", args = ["terminal"] },
+    { keys = ["mod", "1..9"],   action = "wm.workspace" },
+  ],
+
+  rules = [
+    { app = "chromium", floating = true, decoration = "client" },
+    { app = "settings", floating = true, width = 860, height = 640 },
+  ],
+}`
+	cfg, err := wm_config_from_lex(transmute([]u8)sample, true)
+	testing.expect_value(t, err, Wm_Config_Error.None)
+	testing.expect_value(t, cfg.modifier, Wm_Modifier.Super)
+	testing.expect_value(t, cfg.workspaces, u8(6))
+	testing.expect_value(t, cfg.gaps_inner, u16(8))
+	testing.expect_value(t, cfg.gaps_outer, u16(10))
+	testing.expect_value(t, cfg.border_px, u16(3))
+	testing.expect(t, !cfg.focus_follows_mouse)
+	testing.expect_value(t, cfg.default_decoration, Decoration_Mode.None)
+	testing.expect_value(t, cfg.rule_count, u8(2))
+
+	cr, cr_ok := wm_config_find_rule(&cfg, "chromium")
+	testing.expect(t, cr_ok && cr.floating && cr.has_decoration && cr.decoration == .Client)
+	sr, sr_ok := wm_config_find_rule(&cfg, "settings")
+	testing.expect(t, sr_ok && sr.floating && sr.width == 860 && sr.height == 640)
+
+	// Refusals: out-of-range workspaces, invalid modifier, malformed syntax.
+	_, bad_ws := wm_config_from_lex(transmute([]u8)string("wm { workspaces = 12 }"), true)
+	testing.expect_value(t, bad_ws, Wm_Config_Error.Out_Of_Range)
+	_, bad_mod := wm_config_from_lex(transmute([]u8)string(`wm { modifier = "ctrl" }`), true)
+	testing.expect_value(t, bad_mod, Wm_Config_Error.Invalid_Value)
+	_, bad_syn := wm_config_from_lex(transmute([]u8)string("wm { workspaces = 4"), true)
+	testing.expect_value(t, bad_syn, Wm_Config_Error.Invalid_Syntax)
+}
+
+run_wm_protocol_test :: proc() -> int {
+	state: testing.T
+	test_wm_protocol_enums_and_action_flags(&state)
+	test_surface_event_and_layout_tx_codecs(&state)
+	test_layer_config_codec(&state)
+	test_wm_config_default_and_lex_parser(&state)
+	return state.failed
+}

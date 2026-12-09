@@ -1,0 +1,314 @@
+// Modus L2 frame-ring DMA client bridging Linux's VirtIO-Net 1.0 device
+// (virtio_net.fm) to Modus's frame service (modus:contract/frame) at runtime
+// (src/md/features/linux_workstation_guest.md).
+//
+// Connects to the optional frame ring granted on slot 12 (GRANT_NETWORK_CONTROL,
+// with service on slot 13) when root starts `linux` with `guest_net = true`, or
+// on standard slot 6 (frame.GRANT_RING, service on slot 10) when started in
+// background mode with `.Network_Device`. Pumps guest TX Ethernet frames to
+// frame.Command.Send and delivers incoming frame.Command.Receive completions
+// into virtio-net RX queue 0 with IRQ 12 assertion.
+#module linux_shell
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/frame"
+#import "modus:contract/guest_os"
+#import "modus:contract/ring"
+#import "modus:system"
+
+// Plan value: bounded DMA frame-region layout (32 RX + 32 TX slots * 2 KiB = 128 KiB).
+GUEST_NET_RX_PLACES :: 32
+GUEST_NET_TX_PLACES :: 32
+GUEST_NET_TOTAL_PLACES :: GUEST_NET_RX_PLACES + GUEST_NET_TX_PLACES
+GUEST_NET_REGION_BYTES :: u64(GUEST_NET_TOTAL_PLACES) * frame.PLACE_SIZE
+GUEST_NET_REGION_PAGES :: GUEST_NET_REGION_BYTES / system.PAGE_SIZE
+
+// Format property: Ethernet II header minimum byte length required by frame.Command.Send.
+GUEST_NET_MIN_FRAME_BYTES :: 14
+
+// Control command tags outside [0, GUEST_NET_TOTAL_PLACES) so they never collide with slot tags.
+GUEST_NET_TAG_ATTACH :: u32(0xFFFF_0001)
+GUEST_NET_TAG_INFO :: u32(0xFFFF_0002)
+
+Linux_Guest_Net :: struct {
+	opened:             bool,
+	link_up:            bool,
+	mac:                [6]u8,
+	frames_ring:        ring.Ring,
+	service:            system.Handle,
+	dma_handle:         system.Handle,
+	dma_bytes:          []u8,
+	max_frame:          u64,
+	max_rx_in_flight:   int,
+	max_tx_in_flight:   int,
+	rx_posted:          [GUEST_NET_RX_PLACES]bool,
+	tx_in_flight:       [GUEST_NET_TX_PLACES]bool,
+	free_tx:            [GUEST_NET_TX_PLACES]int,
+	free_tx_count:      int,
+	tx_pumped:          u64,
+	tx_completions:     u64,
+	tx_dropped_invalid: u64,
+	rx_pumped:          u64,
+	rx_errors:          u64,
+}
+
+@(private = "file")
+guest_net_place_bytes :: proc "contextless" (net: ^Linux_Guest_Net, place: int) -> []u8 {
+	return net.dma_bytes[place * frame.PLACE_SIZE:][:frame.PLACE_SIZE]
+}
+
+@(private = "file")
+guest_net_call :: proc "contextless" (net: ^Linux_Guest_Net, command: frame.Command, tag: u32, values: [7]u64 = {}) -> (rec: ring.Record, ok: bool) {
+	if net == nil {
+		return {}, false
+	}
+	req := ring.Record{kind = u32(command), tag = tag, values = values}
+	for !system.send(&net.frames_ring.commands, req) {
+		wait := system.wait_begin()
+		system.wait_room(&wait, &net.frames_ring.commands)
+		system.wait_end(&wait)
+	}
+	deadline := system.time() + system.ANSWER_BOUND_MILLISECONDS
+	for system.time() < deadline {
+		if ans, got := system.receive(&net.frames_ring.completions); got {
+			if ans.tag == tag {
+				return ans, ans.kind == u32(call_outcome.Call_Outcome.Succeeded)
+			}
+			continue
+		}
+		wait := system.wait_begin()
+		system.wait_records(&wait, &net.frames_ring.completions)
+		if !system.wait_spin(&wait) {
+			system.wait_end(&wait, deadline)
+		}
+	}
+	return {}, false
+}
+
+// guest_net_init_ring initializes a Linux_Guest_Net over an already-opened
+// frame ring and DMA region, populates the free TX slot pool, and pre-posts
+// Receive commands for incoming Ethernet frames.
+guest_net_init_ring :: proc "contextless" (
+	net: ^Linux_Guest_Net,
+	frames_ring: ring.Ring,
+	dma_bytes: []u8,
+	mac: [6]u8,
+	link_up: bool,
+	max_rx := GUEST_NET_RX_PLACES,
+	max_tx := GUEST_NET_TX_PLACES,
+	wake := true,
+) -> bool {
+	if net == nil || frames_ring.commands.counters == nil || frames_ring.completions.counters == nil || u64(len(dma_bytes)) < GUEST_NET_REGION_BYTES {
+		return false
+	}
+	saved_service := net.service
+	saved_dma := net.dma_handle
+	net^ = {}
+	net.opened = true
+	net.link_up = link_up
+	net.mac = mac
+	net.frames_ring = frames_ring
+	net.service = saved_service
+	net.dma_handle = saved_dma
+	net.dma_bytes = dma_bytes[:GUEST_NET_REGION_BYTES]
+	net.max_frame = frame.FRAME_LIMIT
+	net.max_rx_in_flight = clamp(max_rx, 1, GUEST_NET_RX_PLACES)
+	net.max_tx_in_flight = clamp(max_tx, 1, GUEST_NET_TX_PLACES)
+
+	for i in 0 ..< net.max_tx_in_flight {
+		net.free_tx[i] = GUEST_NET_RX_PLACES + i
+	}
+	net.free_tx_count = net.max_tx_in_flight
+
+	posted := false
+	for place in 0 ..< net.max_rx_in_flight {
+		if ring.push(&net.frames_ring.commands, {
+			kind   = u32(frame.Command.Receive),
+			tag    = u32(place),
+			values = {0 = u64(place * frame.PLACE_SIZE), 1 = frame.PLACE_SIZE},
+		}) {
+			net.rx_posted[place] = true
+			posted = true
+		} else {
+			break
+		}
+	}
+	if posted && wake {
+		system.wake_reader(&net.frames_ring.commands)
+	}
+	return true
+}
+
+// guest_net_open attaches to Modus's frame service when a frame ring grant is
+// present (slot 12 alongside Terminal/guest_disk, or standard slot 6 when no
+// terminal or guest disk occupies it), queries hardware MAC and link state,
+// and pre-posts RX DMA slots.
+guest_net_open :: proc "contextless" (net: ^Linux_Guest_Net, ctx: ^system.Context, has_terminal: bool, has_guest_disk: bool) -> bool {
+	if net == nil || ctx == nil {
+		return false
+	}
+	net^ = {}
+	ring_handle := ctx.handles[system.GRANT_NETWORK_CONTROL]
+	service_handle := ctx.handles[system.GRANT_DATAGRAM_REGION]
+	if ring_handle == 0 && !has_terminal && !has_guest_disk {
+		ring_handle = ctx.handles[frame.GRANT_RING]
+		service_handle = ctx.handles[frame.GRANT_SERVICE]
+	}
+	if ring_handle == 0 {
+		return false
+	}
+	frames_ring, ring_status := system.ring_open(ring_handle)
+	if ring_status != .Succeeded {
+		return false
+	}
+	dma_handle, mem_status := system.memory_create(GUEST_NET_REGION_PAGES, 0, {.Contiguous})
+	if mem_status != .Succeeded {
+		return false
+	}
+	dma_addr, map_status := system.memory_map(dma_handle, {.Write})
+	if map_status != .Succeeded {
+		system.close(dma_handle)
+		return false
+	}
+	net.frames_ring = frames_ring
+	net.service = service_handle
+	net.dma_handle = dma_handle
+	net.dma_bytes = ([^]u8)(dma_addr)[:GUEST_NET_REGION_BYTES]
+
+	// Lend the contiguous frame region to the frame service through the ring.
+	attach_handle: system.Handle
+	give_status := call_outcome.Call_Outcome.Argument_Refused
+	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; give_status != .Succeeded && system.time() < deadline; {
+		if attach_handle, give_status = system.give(ring_handle, dma_handle, {.Read, .Write}); give_status != .Succeeded {
+			system.sleep(system.time() + 1)
+		}
+	}
+	if give_status != .Succeeded {
+		system.close(dma_handle)
+		net^ = {}
+		return false
+	}
+	if _, attach_ok := guest_net_call(net, .Attach, GUEST_NET_TAG_ATTACH, {0 = u64(attach_handle)}); !attach_ok {
+		system.close(dma_handle)
+		net^ = {}
+		return false
+	}
+	info, info_ok := guest_net_call(net, .Info, GUEST_NET_TAG_INFO)
+	if !info_ok {
+		system.close(dma_handle)
+		net^ = {}
+		return false
+	}
+	mac := frame.hardware(info.values[0])
+	link_up := info.values[1] != 0
+	max_rx := info.values[3] > 0 ? int(min(info.values[3], u64(GUEST_NET_RX_PLACES))) : GUEST_NET_RX_PLACES
+	max_tx := info.values[4] > 0 ? int(min(info.values[4], u64(GUEST_NET_TX_PLACES))) : GUEST_NET_TX_PLACES
+	return guest_net_init_ring(net, frames_ring, net.dma_bytes, mac, link_up, max_rx, max_tx, true)
+}
+
+// guest_net_pump bidirectionally pumps Ethernet frames between virtio-net and
+// Modus's frame ring:
+//   1. Drains frame completions: delivers received Ethernet frames to the guest
+//      via linux_net_rx_push and recycles completed TX DMA slots.
+//   2. Re-posts any consumed RX DMA slots so receive never starves.
+//   3. Drains guest TX frames via linux_net_tx_pop and submits frame.Command.Send.
+//   4. Flushes any queued guest RX frames into newly posted guest RX buffers.
+guest_net_pump :: proc "contextless" (
+	net: ^Linux_Guest_Net,
+	dev: ^Linux_Virtio_Net,
+	memory: guest_os.Guest_Memory,
+	wake := true,
+) -> (tx_sent: int, rx_delivered: int) {
+	if net == nil || !net.opened || dev == nil || !dev.enabled {
+		return 0, 0
+	}
+	commands_pushed := false
+
+	// 1. Drain completed RX and TX records from the frame service.
+	for {
+		rec, got := ring.pop(&net.frames_ring.completions)
+		if !got {
+			break
+		}
+		if rec.tag < u32(net.max_rx_in_flight) {
+			place := int(rec.tag)
+			net.rx_posted[place] = false
+			if rec.kind == u32(call_outcome.Call_Outcome.Succeeded) {
+				frame_len := int(rec.values[0])
+				if frame_len >= GUEST_NET_MIN_FRAME_BYTES && frame_len <= frame.PLACE_SIZE && frame_len <= NET_FRAME_MAX_BYTES {
+					src := guest_net_place_bytes(net, place)[:frame_len]
+					if linux_net_rx_push(dev, memory, src) {
+						net.rx_pumped += 1
+						rx_delivered += 1
+					}
+				} else {
+					net.rx_errors += 1
+				}
+			} else {
+				net.rx_errors += 1
+			}
+		} else if rec.tag >= u32(GUEST_NET_RX_PLACES) && rec.tag < u32(GUEST_NET_RX_PLACES + net.max_tx_in_flight) {
+			tx_idx := int(rec.tag) - GUEST_NET_RX_PLACES
+			if net.tx_in_flight[tx_idx] {
+				net.tx_in_flight[tx_idx] = false
+				net.free_tx[net.free_tx_count] = int(rec.tag)
+				net.free_tx_count += 1
+				net.tx_completions += 1
+			}
+		}
+	}
+
+	// 2. Re-post any unposted RX slots.
+	for place in 0 ..< net.max_rx_in_flight {
+		if net.rx_posted[place] {
+			continue
+		}
+		if ring.push(&net.frames_ring.commands, {
+			kind   = u32(frame.Command.Receive),
+			tag    = u32(place),
+			values = {0 = u64(place * frame.PLACE_SIZE), 1 = frame.PLACE_SIZE},
+		}) {
+			net.rx_posted[place] = true
+			commands_pushed = true
+		} else {
+			break
+		}
+	}
+
+	// 3. Drain guest TX frames into frame.Command.Send.
+	for net.free_tx_count > 0 && !ring.full(&net.frames_ring.commands) {
+		place := net.free_tx[net.free_tx_count - 1]
+		dst := guest_net_place_bytes(net, place)
+		frame_len, popped := linux_net_tx_pop(dev, dst[:NET_FRAME_MAX_BYTES])
+		if !popped {
+			break
+		}
+		if frame_len < GUEST_NET_MIN_FRAME_BYTES || frame_len > frame.FRAME_LIMIT {
+			net.tx_dropped_invalid += 1
+			continue
+		}
+		if ring.push(&net.frames_ring.commands, {
+			kind   = u32(frame.Command.Send),
+			tag    = u32(place),
+			values = {0 = u64(place * frame.PLACE_SIZE), 1 = u64(frame_len)},
+		}) {
+			net.free_tx_count -= 1
+			net.tx_in_flight[place - GUEST_NET_RX_PLACES] = true
+			net.tx_pumped += 1
+			tx_sent += 1
+			commands_pushed = true
+		} else {
+			break
+		}
+	}
+
+	// 4. Deliver any queued RX frames if guest RX buffers became available.
+	if dev.rx_ring.count > 0 {
+		_ = virtio_net_deliver_rx(dev, memory)
+	}
+
+	if commands_pushed && wake {
+		system.wake_reader(&net.frames_ring.commands)
+	}
+	return tx_sent, rx_delivered
+}

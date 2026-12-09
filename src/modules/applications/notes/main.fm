@@ -132,35 +132,6 @@ window_problem_texts := [Window_Problem]string {
 	.Version_Unreadable = "This version cannot be read: it cannot be restored.",
 }
 
-// The keys of each mode, in its action bar (docs/INTERFACE.md, "4.4 The
-// action bar"). The procedure makes them at each frame: an item is made by
-// a call, and a freestanding process runs no call before its entry.
-bar_items :: proc "contextless" (items: ^[5]interface.Action_Bar_Item) -> int {
-	switch session.mode {
-	case .Notes:
-		items^ = {
-			interface.action_bar_item("New note", 4, "Ctrl", "N"),
-			interface.action_bar_item("Delete", 2, "Ctrl", "D"),
-			interface.action_bar_item("Versions", 3, "Ctrl", "H"),
-			interface.action_bar_item("Previous", 1, "Ctrl", "Page Up"),
-			interface.action_bar_item("Next", 0, "Ctrl", "Page Down"),
-		}
-		return 5
-	case .Versions:
-		items[0] = interface.action_bar_item("Older", 3, "Down")
-		items[1] = interface.action_bar_item("Newer", 2, "Up")
-		items[2] = interface.action_bar_item("Restore", 4, "Enter")
-		items[3] = interface.action_bar_item("Back", 1, "Esc")
-		return 4
-	case .Delete:
-		items[0] = interface.action_bar_item("Delete", 1, "Enter")
-		items[1] = interface.action_bar_item("Keep", 0, "Esc")
-		return 2
-	}
-	return 0
-}
-bar: interface.Action_Bar_State
-
 // Closed set of actions in the notes right-click menu and Ctrl+K palette.
 Notes_Menu_Action :: enum u32 {
 	None          = 0,
@@ -604,7 +575,6 @@ note_new :: proc "contextless" () {
 // queue takes the removal and the load of the note shown after it.
 note_delete :: proc "contextless" () {
 	note_session.delete_closed(&session)
-	bar = {}
 	note := note_list.note_at(&notes, shown)
 	if note == nil {
 		return
@@ -686,7 +656,6 @@ versions_close :: proc "contextless" () {
 		if problem_shown == .Version_Unreadable {
 			problem_shown = shown_note_problem()
 		}
-		bar = {}
 		top_row = 0
 		layout_refresh()
 	}
@@ -799,7 +768,6 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 		}
 		copy(([^]u8)(&version_rows)[:count * size_of(storage.Version)], read_memory()[:count * size_of(storage.Version)])
 		version_count = count
-		bar = {}
 		version_choose(version_count - 1)
 	case .Version:
 		note_session.version_done(&session, result.status)
@@ -834,7 +802,6 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 			problem_shown = shown_note_problem()
 		}
 		system.log_fact(.Info, Version_Restored{generation = restore_generation, commit = result.generation, title = title_field(text_title(&preview))})
-		bar = {}
 		top_row = 0
 		change_wait.waiting = false
 		// The note is what the store made current: the window loads it,
@@ -890,7 +857,6 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			note_delete()
 		case display.KEY_ESCAPE:
 			note_session.delete_closed(&session)
-			bar = {}
 		}
 		return
 	case .Versions:
@@ -951,7 +917,6 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			}
 		case 'd', 'D':
 			if shown >= 0 && note_session.delete_asked(&session) {
-				bar = {}
 				system.log_fact(.Info, Delete_Asked{title = title_field(shown_title())})
 			}
 		case 'h', 'H':
@@ -1080,9 +1045,6 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	left := event.buttons & display.BUTTON_LEFT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
 	pointer_buttons_before = event.buttons
-	if pressed && interface.action_bar_takes_pointer(&bar, event.x, event.y) {
-		return
-	}
 	switch {
 	case pressed && inside(pane_rows_area, event.x, event.y):
 		row := pane_first_row + (event.y - pane_rows_area.y) / PANE_ROW_HEIGHT
@@ -1156,7 +1118,7 @@ row_draw :: proc "contextless" (table: ^interface.Draw_Table, source: ^text_mode
 
 // The boxes of the window whose rectangles a frame reads after the solve.
 Window_Boxes :: struct {
-	pane, divider, text_area, scroll_bar, status, status_left, status_right, action_bar: box_layout.Box_Index,
+	pane, divider, text_area, scroll_bar, status, status_left, status_right: box_layout.Box_Index,
 }
 
 area_of :: proc "contextless" (index: box_layout.Box_Index) -> interface.Area {
@@ -1184,7 +1146,6 @@ layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.D
 	boxes.status_left, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(graphics.CELL_HEIGHT)}})
 	boxes.status_right, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(), .Y = box_layout.px(graphics.CELL_HEIGHT)}, text_width = right_width})
 	_ = box_layout.box_close(&box_tree)
-	boxes.action_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(interface.ACTION_BAR_ROW_HEIGHT)}})
 	_ = box_layout.solve(&box_tree)
 	return
 }
@@ -1236,9 +1197,8 @@ pane_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.A
 	}
 }
 
-draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Result {
+draw :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
-	interface.action_bar_input_take(&frame, &bar)
 	table := frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
 	source := shown_text()
@@ -1321,9 +1281,6 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		interface.draw_text(table, status_right.x, status_right.y, right_words, tokens.text_dim)
 	}
 
-	items: [5]interface.Action_Bar_Item
-	count := bar_items(&items)
-	bar_result := interface.action_bar(&frame, area_of(boxes.action_bar), items[:count], &bar, {})
 	if notes_ctx_menu.open {
 		interface.context_menu_draw(table, &notes_ctx_menu)
 	}
@@ -1331,7 +1288,6 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		interface.command_palette_draw(table, &notes_palette, window.width, window.height)
 	}
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
-	return bar_result
 }
 
 // The entry of notes: it reads the list of the notes of its store and
@@ -1381,16 +1337,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if note_list.change_wait_due(&change_wait, system.time()) || closing && !write_gate.in_flight {
 			commit()
 		}
-		bar_result := draw(&window)
+		draw(&window)
 		if first_picture {
 			first_picture = false
 			system.log_fact(.Info, First_Picture_Presented{})
-		}
-		// A press on an item of the action bar runs its key, as the key
-		// does; the next turn draws what it changed.
-		if bar_result.ran {
-			key_run(bar_result.run)
-			continue
 		}
 		// After the events and the commit of this turn: a close is answered
 		// when no change waits and the store answered the last Write.
@@ -1471,15 +1421,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						continue
 					}
 				}
-				// The open list of the action bar takes its keys first.
 				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
-				outcome := interface.action_bar_key(&bar, press)
-				if outcome.ran {
-					key_run(outcome.run)
-				}
-				if !outcome.taken {
-					key_run(press)
-				}
+				key_run(press)
 			case .Copy_Asked:
 				copy_event(&window, event.copy_action)
 			case .Pasted:

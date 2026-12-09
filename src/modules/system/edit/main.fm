@@ -169,47 +169,6 @@ window_problem_texts := [Window_Problem]string {
 	.No_Such_Line       = "The caret did not move: the text has no line of that number.",
 }
 
-// The keys of the window, in its action bar (docs/INTERFACE.md, "4.4 The
-// action bar"). A procedure, not a global array: an item is made by a
-// call, and a freestanding process runs no call before its entry.
-bar_items :: proc "contextless" () -> (items: [8]interface.Action_Bar_Item, count: int) {
-	// A field of the top band shows the keys of that field: the keys of the
-	// text do not reach the text while the field has them.
-	switch field_focus {
-	case .Text:
-	case .Find:
-		items[0] = interface.action_bar_item("Next", 4, "Enter")
-		items[1] = interface.action_bar_item("Previous", 3, "Shift", "Enter")
-		items[2] = interface.action_bar_item("Match case", 2, "Alt", "C")
-		items[3] = interface.action_bar_item("Close", 1, "Esc")
-		return items, 4
-	case .Replace:
-		items[0] = interface.action_bar_item("Replace", 4, "Enter")
-		items[1] = interface.action_bar_item("Replace all", 3, "Ctrl", "Enter")
-		items[2] = interface.action_bar_item("Match case", 2, "Alt", "C")
-		items[3] = interface.action_bar_item("Close", 1, "Esc")
-		return items, 4
-	case .Line_Number:
-		items[0] = interface.action_bar_item("Go", 2, "Enter")
-		items[1] = interface.action_bar_item("Close", 1, "Esc")
-		return items, 2
-	}
-	items[0] = interface.action_bar_item("Find", 6, "Ctrl", "F")
-	items[1] = interface.action_bar_item("Replace", 5, "Ctrl", "R")
-	items[2] = interface.action_bar_item("Go to line", 4, "Ctrl", "G")
-	count = 3
-	if syntax_language == .Lex {
-		items[count] = interface.action_bar_item("Format", 3, "Ctrl", "Shift", "F")
-		count += 1
-	}
-	items[count] = interface.action_bar_item("Undo", 2, "Ctrl", "Z")
-	items[count + 1] = interface.action_bar_item("Redo", 1, "Ctrl", "Y")
-	items[count + 2] = interface.action_bar_item("Versions", 0, "Ctrl", "H")
-	count += 3
-	return
-}
-bar: interface.Action_Bar_State
-
 // Closed set of actions in the editor right-click menu and Ctrl+K palette.
 Edit_Menu_Action :: enum u32 {
 	None            = 0,
@@ -1552,9 +1511,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
 	pointer_buttons_before = event.buttons
 	switch {
-	// A press that the action bar takes (its list is open, or the press is
-	// on it) is not a press in the text.
-	case pressed && inside_text(event.x, event.y) && !interface.action_bar_takes_pointer(&bar, event.x, event.y):
+	case pressed && inside_text(event.x, event.y):
 		if field_focus != .Text {
 			bar_close()
 		}
@@ -1820,7 +1777,7 @@ search_bar_draw :: proc "contextless" (table: ^interface.Draw_Table, boxes: Wind
 
 // The boxes of the window whose rectangles a frame reads after the solve.
 Window_Boxes :: struct {
-	top_band, search_field, replace_field, line_field, state_label, editor, gutter, text_view, scroll_bar, divider, versions, status, status_problem, status_position, action_bar: box_layout.Box_Index,
+	top_band, search_field, replace_field, line_field, state_label, editor, gutter, text_view, scroll_bar, divider, versions, status, status_problem, status_position: box_layout.Box_Index,
 }
 
 // The identity of the divider: its state keeps the split ratio across
@@ -1918,7 +1875,6 @@ layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.D
 	boxes.status_problem, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(i32(problem_lines) * graphics.CELL_HEIGHT)}})
 	boxes.status_position, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(), .Y = box_layout.px(graphics.CELL_HEIGHT)}, text_width = position_width})
 	_ = box_layout.box_close(&box_tree)
-	boxes.action_bar, _ = box_layout.box_add(&box_tree, {size = band(interface.ACTION_BAR_ROW_HEIGHT)})
 	_ = box_layout.solve(&box_tree)
 	_ = box_layout.states_record(&box_states, &box_tree)
 	return
@@ -1990,9 +1946,8 @@ versions_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interfa
 // draw builds one frame: the layout tree at the size of the window, then
 // the rows in the pane of the text only, from the layout of the text that
 // the last change computed.
-draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Result {
+draw :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
-	interface.action_bar_input_take(&frame, &bar)
 	table := frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
 	input := frame.input
@@ -2088,8 +2043,6 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	position_area := area_of(boxes.status_position)
 	interface.draw_text(table, position_area.x, position_area.y, position, tokens.text_dim)
 
-	items, item_count := bar_items()
-	bar_result := interface.action_bar(&frame, area_of(boxes.action_bar), items[:item_count], &bar, {})
 	if edit_ctx_menu.open {
 		interface.context_menu_draw(table, &edit_ctx_menu)
 	}
@@ -2097,7 +2050,6 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		interface.command_palette_draw(table, &edit_palette, window.width, window.height)
 	}
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
-	return bar_result
 }
 
 // The entry of edit: it reads the text of its store, then edits it until
@@ -2133,16 +2085,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if versions_shown && versions_stale {
 			versions_refresh()
 		}
-		bar_result := draw(&window)
+		draw(&window)
 		if first_picture {
 			first_picture = false
 			system.log_fact(.Info, Window_Ready{})
-		}
-		// A press on an item of the action bar runs its key, as the key
-		// does; the next turn draws what it changed.
-		if bar_result.ran {
-			key_run(bar_result.run)
-			continue
 		}
 		// After the events of the last turn: a close is answered when no
 		// group of changes waits for its commit
@@ -2225,15 +2171,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						continue
 					}
 				}
-				// The open list of the action bar takes its keys first.
 				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
-				outcome := interface.action_bar_key(&bar, press)
-				if outcome.ran {
-					key_run(outcome.run)
-				}
-				if !outcome.taken {
-					key_run(press)
-				}
+				key_run(press)
 			case .Copy_Asked:
 				copy_event(&window, event.copy_action)
 			case .Pasted:

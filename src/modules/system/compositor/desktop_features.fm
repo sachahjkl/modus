@@ -52,6 +52,10 @@ Desktop_Context_Action :: enum u32 {
 	Window_To_Workspace_Four  = 20,
 	Bar_Left                  = 21,
 	Bar_Right                 = 22,
+	Open_Settings             = 23,
+	Open_Palette              = 24,
+	Window_Toggle_Floating    = 25,
+	Window_Toggle_Fullscreen  = 26,
 }
 
 // The entry of the menu of a title bar that moves its window to a workspace.
@@ -469,7 +473,19 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 	}
 }
 
+// desktop_launch_module requests root to start a named module from the desktop
+// (clearing one-shot initial console suppression when launching console).
+desktop_launch_module :: proc "contextless" (name: string) {
+	if name == "console" {
+		tiling_user_requested_console()
+	}
+	packed := system.name_pack(name)
+	system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+}
+
 // desktop_context_menu_open opens the filterable fuzzy right-click menu at (x, y).
+// In tiling mode, it omits floating-only actions (Minimize, Maximize, Snap,
+// Bar position) and offers valid tiling actions instead.
 desktop_context_menu_open :: proc "contextless" (x, y: int) {
 	window_switcher_cancel() // window_switcher.odin: a menu takes the keys.
 	taskbar_menu_window = -1
@@ -477,17 +493,39 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 		return
 	}
 	tray_widget_close() // tray_widgets.odin: one card at a time.
+	front_index, front_shown := front_window_shown()
+	if tiling_session_is_i3() {
+		use_alt := tiling_active_modifier() == .Alt
+		items: [10]interface.Context_Menu_Item
+		count := 0
+		items[count] = {id = u32(Desktop_Context_Action.New_Console), label = "Open console", shortcut = use_alt ? "Alt+Enter" : "Super+Enter"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Open_Palette), label = "Command palette", shortcut = use_alt ? "Alt+P" : "Super+P"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Open_Monitor), label = "Open monitor"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Open_Clock), label = "Open clock"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Open_Settings), label = "Open settings"}; count += 1
+		if front_shown {
+			m := &tiling_controller_state.manager
+			is_fs := tiling_valid_workspace(desktop_workspace_index) && m.workspaces[desktop_workspace_index].fullscreen_window == front_index
+			items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating", shortcut = use_alt ? "Alt+Shift+Space" : "Super+Shift+Space", separator_before = true}; count += 1
+			items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ? "Exit fullscreen" : "Fullscreen", shortcut = use_alt ? "Alt+F" : "Super+F"}; count += 1
+			items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", shortcut = use_alt ? "Alt+Shift+Q" : "Super+Shift+Q", danger = true}; count += 1
+		}
+		items[count] = {id = u32(Desktop_Context_Action.Toggle_Mag), label = "Toggle magnifier", shortcut = "Ctrl+Shift+M", separator_before = true}; count += 1
+		interface.context_menu_open(&desktop_context_menu, max(x, desktop_work_left()), y, desktop_work_right(), desktop_work_bottom(), items[:count], "Desktop")
+		damage_whole_screen()
+		return
+	}
 	// A shortcut is shown only for an act that desktop_shortcut_key does
 	// with the same keys. The edge that the bar holds now is disabled.
 	edge := bar_layout.edge
 	// The entry of the toggle names what it does to the window in front.
-	front_index, front_shown := front_window_shown()
 	front_maximized := front_shown && clients[front_index].maximized
 	front_can_maximize := front_shown && (clients[front_index].resizable || clients[front_index].maximized)
-	items := [12]interface.Context_Menu_Item{
-		{id = u32(Desktop_Context_Action.New_Console), label = "New console"},
+	items := [13]interface.Context_Menu_Item{
+		{id = u32(Desktop_Context_Action.New_Console), label = "Open console"},
 		{id = u32(Desktop_Context_Action.Open_Monitor), label = "Open monitor"},
 		{id = u32(Desktop_Context_Action.Open_Clock), label = "Open clock"},
+		{id = u32(Desktop_Context_Action.Open_Settings), label = "Open settings"},
 		{id = u32(Desktop_Context_Action.Snap_Left), label = "Snap window left", shortcut = "Ctrl+Shift+Left"},
 		{id = u32(Desktop_Context_Action.Snap_Right), label = "Snap window right", shortcut = "Ctrl+Shift+Right"},
 		{id = u32(Desktop_Context_Action.Maximize), label = front_maximized ? "Restore window" : "Maximize window", shortcut = "Ctrl+Shift+Up", disabled = !front_can_maximize},
@@ -550,15 +588,15 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 			// A key that filters or moves the choice: the menu damaged its card.
 			return
 		case .New_Console:
-			tiling_user_requested_console()
-			packed := system.name_pack("console")
-			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+			desktop_launch_module("console")
 		case .Open_Monitor:
-			packed := system.name_pack("monitor")
-			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+			desktop_launch_module("monitor")
 		case .Open_Clock:
-			packed := system.name_pack("clock")
-			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+			desktop_launch_module("clock")
+		case .Open_Settings:
+			desktop_launch_module("settings")
+		case .Open_Palette:
+			_ = palette_key(display.KEY_SUPER, 0, true, 0)
 		case .Toggle_Mag:
 			desktop_magnifier_toggle(i32(pointer_x), i32(pointer_y))
 		case .Restore_All:
@@ -606,6 +644,34 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 		case .Window_Close:
 			if index, window_there := taskbar_menu_window_take(); window_there {
 				window_close_ask(&clients[index]) // window_close.odin
+			} else if front, ok := front_window_shown(); ok {
+				window_close_ask(&clients[front])
+			}
+		case .Window_Toggle_Floating:
+			target := -1
+			if index, window_there := taskbar_menu_window_take(); window_there {
+				target = index
+			} else if front, ok := front_window_shown(); ok {
+				target = front
+			}
+			if target >= 0 {
+				cmds: Layout_Command_List
+				if tiling_controller_toggle_floating(&tiling_controller_state, target, &cmds) {
+					layout_commands_apply(&cmds)
+				}
+			}
+		case .Window_Toggle_Fullscreen:
+			target := -1
+			if index, window_there := taskbar_menu_window_take(); window_there {
+				target = index
+			} else if front, ok := front_window_shown(); ok {
+				target = front
+			}
+			if target >= 0 {
+				cmds: Layout_Command_List
+				if tiling_controller_toggle_fullscreen(&tiling_controller_state, target, &cmds) {
+					layout_commands_apply(&cmds)
+				}
 			}
 		case .Window_Maximize:
 			if index, window_there := taskbar_menu_window_take(); window_there {
@@ -918,11 +984,23 @@ desktop_taskbar_menu_open :: proc "contextless" (x, y: int) -> bool {
 	tray_widget_close()
 	taskbar_menu_window = order[last_used]
 	client := &clients[taskbar_menu_window]
-	items := [4]interface.Context_Menu_Item {
-		{id = u32(Desktop_Context_Action.Window_Front), label = client.minimized ? "Restore" : "Bring to front", disabled = window_in_front(taskbar_menu_window)},
-		{id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore size" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized},
-		{id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize", disabled = client.minimized},
-		{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
+	items: [4]interface.Context_Menu_Item
+	if tiling_window_is_tiled(taskbar_menu_window) {
+		m := &tiling_controller_state.manager
+		is_fs := tiling_valid_workspace(client.workspace_index) && m.workspaces[client.workspace_index].fullscreen_window == taskbar_menu_window
+		items = {
+			{id = u32(Desktop_Context_Action.Window_Front), label = "Bring to front", disabled = window_in_front(taskbar_menu_window)},
+			{id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating"},
+			{id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ? "Exit fullscreen" : "Fullscreen"},
+			{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
+		}
+	} else {
+		items = {
+			{id = u32(Desktop_Context_Action.Window_Front), label = client.minimized ? "Restore" : "Bring to front", disabled = window_in_front(taskbar_menu_window)},
+			{id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore size" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized},
+			{id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize", disabled = client.minimized},
+			{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
+		}
 	}
 	// The menu of a plate opens in the work area, at the pointer, titled with its window.
 	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:], system.name_of(client.title[:]))
@@ -941,18 +1019,26 @@ desktop_window_menu_open :: proc "contextless" (client_index, x, y: int) {
 	taskbar_menu_window = client_index
 	client := &clients[client_index]
 	items: [4 + len(bar.Workspace) - 1 + 1]interface.Context_Menu_Item
-	items[0] = {id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized}
-	items[1] = {id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize"}
-	items[2] = {id = u32(Desktop_Context_Action.Window_Snap_Left), label = "Snap left", shortcut = "Ctrl+Shift+Left", separator_before = true}
-	items[3] = {id = u32(Desktop_Context_Action.Window_Snap_Right), label = "Snap right", shortcut = "Ctrl+Shift+Right"}
-	// The other workspaces, in their order. The keys Ctrl+Alt+Shift with a
-	// digit do the same; their text does not fit the compact menu.
-	count := 4
+	count := 0
+	if tiling_session_is_i3() || tiling_window_is_tiled(client_index) {
+		use_alt := tiling_active_modifier() == .Alt
+		m := &tiling_controller_state.manager
+		is_fs := tiling_valid_workspace(client.workspace_index) && m.workspaces[client.workspace_index].fullscreen_window == client_index
+		items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Floating), label = "Toggle floating", shortcut = use_alt ? "Alt+Shift+Space" : "Super+Shift+Space"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Window_Toggle_Fullscreen), label = is_fs ? "Exit fullscreen" : "Fullscreen", shortcut = use_alt ? "Alt+F" : "Super+F"}; count += 1
+	} else {
+		items[count] = {id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize"}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Window_Snap_Left), label = "Snap left", shortcut = "Ctrl+Shift+Left", separator_before = true}; count += 1
+		items[count] = {id = u32(Desktop_Context_Action.Window_Snap_Right), label = "Snap right", shortcut = "Ctrl+Shift+Right"}; count += 1
+	}
+	// The other workspaces, in their order.
+	ws_start := count
 	for workspace in bar.Workspace {
 		if workspace == client.workspace {
 			continue
 		}
-		items[count] = {id = u32(workspace_move_actions[workspace]), label = workspace_move_labels[workspace], separator_before = count == 4}
+		items[count] = {id = u32(workspace_move_actions[workspace]), label = workspace_move_labels[workspace], separator_before = count == ws_start}
 		count += 1
 	}
 	items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true}
@@ -1735,14 +1821,24 @@ desktop_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed:
 	if (modifiers & ctrl_shift) != ctrl_shift {
 		return false
 	}
-	// Control+Shift with a digit shows a workspace; with Alt too, the
-	// window in front moves there (src/md/features/workspaces.md).
-	if workspace, is_digit := bar.workspace_of_key(character); is_digit {
+	// Control+Shift with a physical digit key 1..4 (scancodes 0x02..0x05,
+	// AZERTY-safe) shows a workspace; with Alt too, moves the front window.
+	if code >= 0x02 && code <= 0x05 {
+		workspace := bar.Workspace(code - 0x02)
 		if modifiers & display.MODIFIER_ALT == 0 {
 			return desktop_workspace_show(workspace)
 		}
 		index, shown := front_window_shown()
 		return shown && desktop_window_workspace_move(index, workspace)
+	}
+	if code == 0 {
+		if workspace, is_digit := bar.workspace_of_key(character); is_digit {
+			if modifiers & display.MODIFIER_ALT == 0 {
+				return desktop_workspace_show(workspace)
+			}
+			index, shown := front_window_shown()
+			return shown && desktop_window_workspace_move(index, workspace)
+		}
 	}
 	switch code {
 	case display.KEY_LEFT:

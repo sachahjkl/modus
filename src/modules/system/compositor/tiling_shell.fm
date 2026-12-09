@@ -10,6 +10,7 @@
 #import "modus:calendar"
 #import "modus:contract/date"
 #import "modus:contract/ring"
+#import "modus:contract/settings"
 #import "modus:display"
 #import "modus:graphics"
 #import "modus:interface"
@@ -66,11 +67,44 @@ I3_UNFOCUSED_BG     :: graphics.Color(0x222222) // #222222 unfocused fill
 I3_UNFOCUSED_BORDER :: graphics.Color(0x333333) // #333333 border
 I3_UNFOCUSED_TEXT   :: graphics.Color(0x888888) // #888888 muted text
 
-// Super key chord tracking: a bare tap opens the palette; holding Super with
-// another key runs a tiling shortcut and suppresses the palette on release.
+// Super/Alt key chord tracking: a bare Super tap opens the palette; holding
+// the active tiling modifier (Alt in a VM by default, Super on bare metal, or
+// user-chosen via settings.Tiling_Modifier) with another key runs a tiling
+// shortcut and suppresses the palette on release.
+TILING_KEY_LEFT_ALT :: u32(0x38) // PS/2 set-1 scan code of Left Alt (AltGr is KEY_EXTENDED | 0x38).
+
+tiling_modifier_setting: settings.Tiling_Modifier = .Auto
+tiling_in_vm: bool
 tiling_super_held: bool
 tiling_super_chord_used: bool
+tiling_alt_held: bool
 tiling_kept_key: u32
+
+tiling_active_modifier :: proc "contextless" () -> settings.Tiling_Modifier {
+	return settings.tiling_modifier_resolve(tiling_modifier_setting, tiling_in_vm)
+}
+
+tiling_modifier_set :: proc "contextless" (mod: settings.Tiling_Modifier) {
+	tiling_modifier_setting = mod
+}
+
+tiling_mod_held :: proc "contextless" () -> bool {
+	if tiling_active_modifier() == .Alt {
+		return tiling_alt_held
+	}
+	return tiling_super_held
+}
+
+// tiling_mod_track_key keeps tiling_alt_held synchronized on every key event
+// (even when window_switcher or a modal consumes the key) so Mod+Drag and
+// Mod+Right-Drag never see a stale Alt state.
+tiling_mod_track_key :: proc "contextless" (code: u32, pressed: bool, modifiers: u32) {
+	if code == TILING_KEY_LEFT_ALT {
+		tiling_alt_held = pressed
+	} else {
+		tiling_alt_held = modifiers & display.MODIFIER_ALT != 0
+	}
+}
 
 Tiling_Bar_Hover :: enum u8 {
 	None      = 0,
@@ -138,6 +172,7 @@ tiling_work_rect :: proc "contextless" () -> Tiling_Rect {
 
 tiling_shell_init :: proc "contextless" () {
 	layout_controller = tiling_controller_init(&tiling_controller_state)
+	tiling_in_vm = settings.in_virtual_machine()
 	tiling_shell_ready = true
 	tiling_notify_work_area_changed()
 }
@@ -145,6 +180,7 @@ tiling_shell_init :: proc "contextless" () {
 tiling_shell_reset :: proc "contextless" () {
 	tiling_super_held = false
 	tiling_super_chord_used = false
+	tiling_alt_held = false
 	tiling_kept_key = 0
 	tiling_resize_mode = false
 	tiling_initial_unlock_done = false
@@ -570,33 +606,16 @@ layout_commands_apply :: proc "contextless" (cmds: ^Layout_Command_List) {
 	}
 }
 
-// tiling_workspace_of_key maps digit keys 1..9 (both character and PS/2 scan code)
-// to workspace index 0..8 so Mod+1..9 and Mod+Shift+1..9 work across layouts.
-@(private = "file")
+// tiling_workspace_of_key maps physical top-row digit keys 1..9 (PS/2 set-1
+// scan codes 0x02..0x0A) to workspace index 0..8 so French AZERTY (& é " ' ( -
+// è _ ç) switches workspaces identically to QWERTY. When code is 0 (synthetic
+// key events with no scan code), falls back to ASCII digits '1'..'9'.
 tiling_workspace_of_key :: proc "contextless" (code: u32, character: rune) -> (ws: int, ok: bool) {
-	switch character {
-	case '1', '!':
-		return 0, true
-	case '2', '@':
-		return 1, true
-	case '3', '#':
-		return 2, true
-	case '4', '$':
-		return 3, true
-	case '5', '%':
-		return 4, true
-	case '6', '^':
-		return 5, true
-	case '7', '&':
-		return 6, true
-	case '8', '*':
-		return 7, true
-	case '9', '(':
-		return 8, true
-	}
-	// PS/2 set-1 scan codes for top-row digits 1..9 are 0x02..0x0A.
 	if code >= 0x02 && code <= 0x0A {
 		return int(code - 0x02), true
+	}
+	if code == 0 && character >= '1' && character <= '9' {
+		return int(character - '1'), true
 	}
 	return 0, false
 }
@@ -685,7 +704,9 @@ tiling_mod_right_drag_begin :: proc "contextless" (client_index: int, x, y: int)
 		last_x = x,
 		last_y = y,
 	}
-	tiling_super_chord_used = true
+	if tiling_active_modifier() == .Super {
+		tiling_super_chord_used = true
+	}
 }
 
 // tiling_mod_right_drag_move updates an active Mod+Right-drag resize.
@@ -737,17 +758,46 @@ tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool) -
 	return true
 }
 
-// tiling_shortcut_key handles Super (Mod) chord shortcuts, Mod+r resize mode,
-// and preserves bare Super tap to open the command palette.
+// tiling_is_palette_shortcut reports whether (code, character, modifiers)
+// matches the global Command Palette shortcut (Mod+P or Mod+D) for the active
+// tiling modifier (Alt or Super).
+tiling_is_palette_shortcut :: proc "contextless" (code: u32, character: rune, modifiers: u32) -> bool {
+	active_mod := tiling_active_modifier()
+	mod_active := active_mod == .Alt ? (tiling_alt_held || (modifiers & display.MODIFIER_ALT != 0)) : tiling_super_held
+	shift := modifiers & display.MODIFIER_SHIFT != 0
+	ctrl := modifiers & display.MODIFIER_CONTROL != 0
+	return mod_active && !ctrl && !shift && (code == 0x19 || character == 'p' || character == 'P' || character == 'd' || character == 'D')
+}
+
+// tiling_shortcut_key handles active-modifier (Alt or Super) chord shortcuts,
+// Mod+r resize mode, Mod+P command palette, and bare Super tap to open the
+// command palette.
 tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: bool, modifiers: u32) -> bool {
 	if !tiling_shell_ready || !desktop_features_ready {
 		return false
 	}
-	// While the palette is open, let palette_key handle Super (to close) and all typing.
+	active_mod := tiling_active_modifier()
+	if code == TILING_KEY_LEFT_ALT {
+		tiling_alt_held = pressed
+	}
+	mod_active := active_mod == .Alt ? (tiling_alt_held || (modifiers & display.MODIFIER_ALT != 0)) : tiling_super_held
+	shift := modifiers & display.MODIFIER_SHIFT != 0
+	ctrl := modifiers & display.MODIFIER_CONTROL != 0
+
+	// While the palette is open, let Mod+P toggle it closed and let palette_key
+	// handle Super (to close) and all typing.
 	if palette_is_open() {
 		if code == display.KEY_SUPER && !pressed {
 			tiling_super_held = false
 			tiling_super_chord_used = false
+		}
+		if pressed && tiling_is_palette_shortcut(code, character, modifiers) {
+			if active_mod == .Super {
+				tiling_super_chord_used = true
+			}
+			tiling_kept_key = code
+			_ = palette_key(display.KEY_SUPER, 0, true, 0)
+			return true
 		}
 		return false
 	}
@@ -766,6 +816,9 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 		}
 		return true
 	}
+	if code == TILING_KEY_LEFT_ALT {
+		return false
+	}
 	if !pressed {
 		if tiling_kept_key != 0 && code == tiling_kept_key {
 			tiling_kept_key = 0
@@ -776,10 +829,10 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 	// Classic i3 Mod+r resize mode: arrows / h,j,k,l resize focused split or
 	// floating window; Escape, Enter, or Mod+r exits resize mode.
 	if tiling_resize_mode {
-		if code == display.KEY_ESCAPE || code == display.KEY_ENTER || (tiling_super_held && (character == 'r' || character == 'R')) {
+		if code == display.KEY_ESCAPE || code == display.KEY_ENTER || (mod_active && (character == 'r' || character == 'R')) {
 			tiling_resize_mode = false
 			tiling_kept_key = code
-			if tiling_super_held {
+			if active_mod == .Super && tiling_super_held {
 				tiling_super_chord_used = true
 			}
 			damage_bar()
@@ -803,12 +856,10 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 		}
 		return true
 	}
-	if !tiling_super_held {
+	if !mod_active {
 		return false
 	}
 
-	shift := modifiers & display.MODIFIER_SHIFT != 0
-	ctrl := modifiers & display.MODIFIER_CONTROL != 0
 	cmds: Layout_Command_List
 	handled := false
 
@@ -844,6 +895,14 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			}
 		}
 		handled = true
+	} else if tiling_is_palette_shortcut(code, character, modifiers) {
+		// Mod+P (and classic i3 Mod+D): open the global Command Palette.
+		if active_mod == .Super {
+			tiling_super_chord_used = true
+		}
+		tiling_kept_key = code
+		_ = palette_key(display.KEY_SUPER, 0, true, 0)
+		return true
 	} else if !ctrl {
 		switch character {
 		case 'h', 'H':
@@ -904,18 +963,13 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 				}
 				handled = true
 			}
-		case 'd', 'D':
-			if !shift {
-				tiling_super_chord_used = true
-				tiling_kept_key = code
-				_ = palette_key(display.KEY_SUPER, 0, true, 0)
-				return true
-			}
 		}
 	}
 
 	if handled {
-		tiling_super_chord_used = true
+		if active_mod == .Super {
+			tiling_super_chord_used = true
+		}
 		tiling_kept_key = code
 		return true
 	}

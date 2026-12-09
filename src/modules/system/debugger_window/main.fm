@@ -420,42 +420,9 @@ Queued_Act :: struct {
 // action bar gave a key to the next frame. The acts of the elements go to
 // the queue as the frame draws them.
 Frame_Keys :: struct {
-	keys:          [interface.KEY_CAPACITY]interface.Key_Press,
-	key_count:     int,
-	// A press on an item of the action bar put its key in the input of the
-	// next frame: that frame runs it.
-	bar_key_given: bool,
+	keys:      [interface.KEY_CAPACITY]interface.Key_Press,
+	key_count: int,
 }
-
-// The keys of the window, in its action bar (docs/INTERFACE.md, "4.4 The
-// action bar"). The keys 0 to 3 remove a breakpoint by its number: a key
-// with an argument is no item, and a press on a row of the breakpoints
-// does the same. Detach has the lowest priority: it is the first item to
-// go into the list, and the rarest act.
-// Procedures, not global arrays: an item is made by a call, and a
-// freestanding process runs no call before its entry.
-attached_items :: proc "contextless" () -> [14]interface.Action_Bar_Item {
-	return {
-		interface.action_bar_item("Thread before", 6, "Up"),
-		interface.action_bar_item("Thread after", 6, "Down"),
-		interface.action_bar_item("Frame before", 5, "Page Up"),
-		interface.action_bar_item("Frame after", 5, "Page Down"),
-		interface.action_bar_item("Hold", 8, "h"),
-		interface.action_bar_item("Let run", 8, "r"),
-		interface.action_bar_item("Let each run", 4, "c"),
-		interface.action_bar_item("One instruction", 7, "s"),
-		interface.action_bar_item("One line", 7, "l"),
-		interface.action_bar_item("One line, over each call", 5, "o"),
-		interface.action_bar_item("Breakpoint at line", 3, "b"),
-		interface.action_bar_item("Registers or variables", 2, "g"),
-		interface.action_bar_item("Keys leave field", 1, "Esc"),
-		interface.action_bar_item("Detach", 0, "d"),
-	}
-}
-detached_items :: proc "contextless" () -> [3]interface.Action_Bar_Item {
-	return {interface.action_bar_item("Process before", 1, "Up"), interface.action_bar_item("Process after", 1, "Down"), interface.action_bar_item("Attach", 2, "Enter")}
-}
-bar: interface.Action_Bar_State
 
 // The state of the thread of the window. The job never reads it.
 shown: Debugger_View
@@ -711,7 +678,7 @@ state_color :: proc "contextless" (state: string) -> graphics.Color {
 
 // The boxes of the window whose rectangles a frame reads after the solve.
 Window_Boxes :: struct {
-	top_band, state_label, field, status, status_text, status_notice, status_help, action_bar: box_layout.Box_Index,
+	top_band, state_label, field, status, status_text, status_notice, status_help: box_layout.Box_Index,
 	buttons:                                                                               [3]box_layout.Box_Index,
 	threads, breakpoints, divider, source, memory, stack, variables:                       box_layout.Box_Index,
 }
@@ -846,7 +813,6 @@ layout_build :: proc "contextless" (window: ^display.Window, split_ratio: i32, s
 	boxes.status_notice, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(i32(notice_lines * LINE))}})
 	boxes.status_help, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(i32(help_lines * LINE))}})
 	_ = box_layout.box_close(&box_tree)
-	boxes.action_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(interface.ACTION_BAR_ROW_HEIGHT)}})
 	_ = box_layout.solve(&box_tree)
 	_ = box_layout.states_record(&box_states, &box_tree)
 	return
@@ -1209,9 +1175,6 @@ draw :: proc "contextless" (window: ^display.Window, now: u64) -> Frame_Keys {
 	frame_table = frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
 	interface.background(&frame, {0, 0, window.width, window.height})
-	// The keys of the open list of the action bar, and a press on it, go
-	// to the bar before any element of the window.
-	interface.action_bar_input_take(&frame, &bar)
 	input := frame.input
 	box_layout.states_frame_begin(&box_states, {pointer_x = i32(clamp(input.pointer_x, int(min(i32)), int(max(i32)))), pointer_y = i32(clamp(input.pointer_y, int(min(i32)), int(max(i32)))), pointer_present = input.pointer_known, primary_down = input.button_held, primary_pressed = input.pressed, primary_released = input.released, primary_press_count = input.pressed ? 1 : 0})
 	room := i32(clamp(window.width - 2 * int(tokens.gap) - DIVIDER_THICKNESS, 0, box_layout.LENGTH_LIMIT))
@@ -1231,9 +1194,6 @@ draw :: proc "contextless" (window: ^display.Window, now: u64) -> Frame_Keys {
 	draw_stack(&frame, area_of(boxes.stack))
 	draw_variables(&frame, area_of(boxes.variables))
 	draw_status(&boxes, notice)
-	// The bar comes last: its list opens over the cards.
-	when_attached, when_detached := attached_items(), detached_items()
-	bar_result := interface.action_bar(&frame, area_of(boxes.action_bar), shown.attached ? when_attached[:] : when_detached[:], &bar)
 	// The input is cleared at the end of the frame: the keys that no
 	// element took are kept first.
 	for press in frame.input.keys[:frame.input.key_count] {
@@ -1243,29 +1203,15 @@ draw :: proc "contextless" (window: ^display.Window, now: u64) -> Frame_Keys {
 		}
 	}
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
-	if bar_result.ran {
-		// A press on an item acts as its key, so the debug place field
-		// gives up the focus: else h would type in the field and not hold
-		// the thread.
-		window_memory.drawing.state.focus = 0
-		frame_keys.bar_key_given = interface.input_key_add(&window_memory.drawing.input, bar_result.run)
-	}
 	return frame_keys
 }
 
-// frame_build draws a frame and maps its keys to acts, and draws again
-// when the action bar gave a key to the next frame. The acts wait in the
+// frame_build draws a frame and maps its keys to acts. The acts wait in the
 // queue: no act runs here.
 frame_build :: proc "contextless" (window: ^display.Window, now: u64) {
 	keys := draw(window, now)
 	for press in keys.keys[:keys.key_count] {
 		key_act(press)
-	}
-	if keys.bar_key_given {
-		keys = draw(window, now)
-		for press in keys.keys[:keys.key_count] {
-			key_act(press)
-		}
 	}
 }
 

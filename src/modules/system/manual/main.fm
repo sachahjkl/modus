@@ -467,63 +467,18 @@ draw :: proc "contextless" (window: ^display.Window) {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return
 	}
-	// A press on the action bar, or while its list is open, is the bar's:
-	// the scroll bar under the list does not take it.
-	interface.action_bar_input_take(&frame, &bar)
 	draw_records(&frame, tokens)
 	// The scroll bar of the text: the pointer on it moves the text as Page
 	// Up and Page Down do, and the wheel over the text moves it too.
 	moved := interface.scroll_bar(&frame, scroll_area(), scroll_identity(), .Vertical, {total = rows(), visible = view_rows(), first = first_line}, {page = view_rows() - 2}, "", text_view_area())
-	// The action bar, last: its list opens over the text.
-	items := bar_items()
-	bar_result := interface.action_bar(&frame, bar_area(), items[:], &bar)
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 	if moved.changed {
 		first_line = moved.first
 		text_moved_by_scroll_bar = true
 	}
-	// A press on an item runs its key, in the procedure of the keys.
-	if bar_result.ran {
-		key_run(bar_result.run)
-		bar_acted = true
-	}
 }
 
-// The keys of the window, in its action bar (docs/INTERFACE.md, "4.4 The
-// action bar"). The keys that move the text have the lowest priority: the
-// scroll bar moves it too.
-// A procedure, not a global array: an item is made by a call, and a
-// freestanding process runs no call before its entry.
-bar_items :: proc "contextless" () -> [11]interface.Action_Bar_Item {
-	return {
-		interface.action_bar_item("Module before", 6, "Up"),
-		interface.action_bar_item("Module after", 6, "Down"),
-		interface.action_bar_item("Next link", 5, "Tab"),
-		interface.action_bar_item("Open link", 5, "Enter"),
-		interface.action_bar_item("Back", 4, "Backspace"),
-		interface.action_bar_item("All modules", 3, "Ctrl", "O"),
-		interface.action_bar_item("Empty filter", 3, "Esc"),
-		interface.action_bar_item("Link before", 2, "Shift", "Tab"),
-		interface.action_bar_item("Rows before", 1, "Page Up"),
-		interface.action_bar_item("Rows after", 1, "Page Down"),
-		interface.action_bar_item("Start of text", 0, "Home"),
-	}
-}
-bar: interface.Action_Bar_State
-bar_acted: bool // A press on an item of the action bar ran its key in the last frame: the next frame shows it.
-
-// The text at the right of the action bar, "rows 1 to 33 of 120", has this
-// room: the bar stops before it, so the bar keeps its place while the
-// numbers change.
-PLACE_COLUMNS :: 28
-
-// bar_area gives the place of the action bar from the last solved layout.
-bar_area :: proc "contextless" () -> interface.Area {
-	return last_boxes.action_bar
-}
-
-// key_run runs one key: a typed key, or the key of an item of the action
-// bar that a press ran.
+// key_run runs one typed key.
 key_run :: proc "contextless" (press: interface.Key_Press) {
 	switch press.code {
 	case display.KEY_UP, display.KEY_DOWN:
@@ -1004,9 +959,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	for {
 		if changed && display.canvas_free(&window) {
 			draw(&window)
-			changed = text_moved_by_scroll_bar || bar_acted
+			changed = text_moved_by_scroll_bar
 			text_moved_by_scroll_bar = false
-			bar_acted = false
 		}
 		// A picture that waits for the compositor: display.canvas_free said
 		// no, and the wait then ends when the compositor has read the ring
@@ -1044,22 +998,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					continue
 				}
 				changed = true
-				// The open list of the action bar takes its keys first.
 				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
-				outcome := interface.action_bar_key(&bar, press)
-				if outcome.ran {
-					key_run(outcome.run)
-				}
-				if !outcome.taken {
-					key_run(press)
-				}
+				key_run(press)
 			case .Pointer:
-				// The scroll bar of the text and the action bar take the
-				// pointer from the input of the next frame. The list and the
-				// links are in the coordinates of the layout, which the
-				// window scrolls when it does not fit the work area.
+				// The scroll bar of the text takes the pointer from the input
+				// of the next frame. The list and the links are in the
+				// coordinates of the layout, which the window scrolls when it
+				// does not fit the work area.
 				pointer := event
-				if interface.window_scroll_frame_take(&window_memory.drawing) || interface.scroll_bar_wants_frame(&window_memory.drawing.state, &window_memory.drawing.input, scroll_area(), scroll_identity(), text_view_area()) || interface.action_bar_wants_frame(&bar, &window_memory.drawing.input) {
+				if interface.window_scroll_frame_take(&window_memory.drawing) || interface.scroll_bar_wants_frame(&window_memory.drawing.state, &window_memory.drawing.input, scroll_area(), scroll_identity(), text_view_area()) {
 					changed = true
 				} else {
 					// A notch over no view moves nothing, and does not wait
@@ -1067,13 +1014,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					window_memory.drawing.input.wheel -= event.wheel
 				}
 				down := event.buttons & display.BUTTON_LEFT != 0
-				// A press on the action bar, or anywhere while its list is
-				// open, is the bar's: it does not choose a module or open
-				// a link under it.
-				if interface.action_bar_takes_pointer(&bar, pointer.x, pointer.y) {
-					pressed = down
-					continue
-				}
 				if down && !pressed && pointer.x >= last_boxes.list_pane.x && pointer.x < last_boxes.list_pane.x + last_boxes.list_pane.width {
 					if place := list_place_at(pointer.y); place >= 0 {
 						item := list_items[place]

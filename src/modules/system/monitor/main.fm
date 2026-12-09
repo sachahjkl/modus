@@ -549,7 +549,7 @@ graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, he
 
 // table_chrome_draw draws the title of the table card and the band of the
 // titles of its columns: a name at the left of its column, a number at its
-// right.
+// right. The active sort column is highlighted with its direction arrow.
 table_chrome_draw :: proc "contextless" (table: ^interface.Draw_Table, tokens: layout.Element_Tokens) {
 	title := places.table_title
 	text_choice_draw(table, {title.x, title.y + (TABLE_TITLE_HEIGHT - graphics.TEXT_CAPTION) / 2, title.width, graphics.TEXT_CAPTION}, {"PROCESSES"}, graphics.colors.process, FONT_CARD_TITLE)
@@ -559,10 +559,32 @@ table_chrome_draw :: proc "contextless" (table: ^interface.Draw_Table, tokens: l
 	columns := &places.columns
 	y := header.y + (LINE - graphics.TEXT_CAPTION) / 2
 	gap := int(tokens.gap)
-	interface.draw_text(table, int(columns[.Name].x), y, "process", tokens.text_dim, interface.FONT_CAPTION)
-	interface.draw_text_right(table, int(columns[.Resident].x + columns[.Resident].width) - gap, y, RESIDENT_TITLE, tokens.text_dim, interface.FONT_CAPTION)
-	interface.draw_text(table, int(columns[.Processor_Bar].x), y, "processor", tokens.text_dim, interface.FONT_CAPTION)
-	interface.draw_text_right(table, int(columns[.Share].x + columns[.Share].width), y, "share", tokens.text_dim, interface.FONT_CAPTION)
+	arrow := process_table.sort_direction == .Descending ? " v" : " ^"
+
+	name_color := process_table.sort_column == .Name ? tokens.text_strong : tokens.text_dim
+	name_hdr: interface.Text_Builder
+	interface.text_put(&name_hdr, "process")
+	if process_table.sort_column == .Name {
+		interface.text_put(&name_hdr, arrow)
+	}
+	interface.draw_text(table, int(columns[.Name].x), y, interface.text_of(&name_hdr), name_color, interface.FONT_CAPTION)
+
+	mem_color := process_table.sort_column == .Memory ? tokens.text_strong : tokens.text_dim
+	mem_hdr: interface.Text_Builder
+	interface.text_put(&mem_hdr, RESIDENT_TITLE)
+	if process_table.sort_column == .Memory {
+		interface.text_put(&mem_hdr, arrow)
+	}
+	interface.draw_text_right(table, int(columns[.Resident].x + columns[.Resident].width) - gap, y, interface.text_of(&mem_hdr), mem_color, interface.FONT_CAPTION)
+
+	cpu_color := process_table.sort_column == .Cpu ? tokens.text_strong : tokens.text_dim
+	interface.draw_text(table, int(columns[.Processor_Bar].x), y, "processor", cpu_color, interface.FONT_CAPTION)
+	cpu_hdr: interface.Text_Builder
+	interface.text_put(&cpu_hdr, "share")
+	if process_table.sort_column == .Cpu {
+		interface.text_put(&cpu_hdr, arrow)
+	}
+	interface.draw_text_right(table, int(columns[.Share].x + columns[.Share].width), y, interface.text_of(&cpu_hdr), cpu_color, interface.FONT_CAPTION)
 }
 
 // The run time of each process slot at the picture before. One entry for
@@ -617,31 +639,283 @@ disk_process_log :: proc "contextless" (slot: u64, process_serial: u64, nickname
 // The processor time of the last sample, in percent of every processor:
 // the number of the processor card.
 processor_percent: u64
+// Live 60-sample ring buffer and sortable process table updated on each sample.
+live_ring: Live_Ring
+process_table: Process_Table
+// Cached system report from the last sample tick so interactive redraws
+// (header clicks, sort keys, scroll) do zero kernel .Inspect calls.
+last_report: op.System_Report
+last_inspect_ok: bool
+last_process_count: u64
+previous_time: u64
+lost_inspect: bool
+pointer_left_down: bool
 
-// The entry of the monitor: it opens its window and its service, then draws
-// a picture of the machine every 500 ms and runs the calls between two
-// pictures.
-//
-// With no window it stops with `Failed`. Each turn of the loop:
-//
-// 1. asks the kernel for the system report, then the report of each
-//    process slot that is in use;
-// 2. draws the surfaces of the cards and one row for each process, adds
-//    the values of the sample to the sample history of each graph, then
-//    draws the metric cards and the graphs; the first picture writes
-//    "monitor: ok";
-// 3. waits until the next picture, and runs each call of a caller as it
-//    comes: a caller never waits for a picture.
-//
-// The monitor never stops by itself.
+// sample_collect queries the kernel once per sample interval, updates the
+// 60-sample live ring, the graph sample histories, and the sorted process table.
+sample_collect :: proc "contextless" () {
+	report: op.System_Report
+	_, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
+	last_inspect_ok = status == .Succeeded
+	if !last_inspect_ok {
+		if !lost_inspect {
+			system.log_fact(.Info, No_Inspect_Grant{})
+			lost_inspect = true
+		}
+		return
+	}
+	last_report = report
+	elapsed := max(report.time - previous_time, 1)
+	previous_time = report.time
+	used := report.page_count - report.free_pages
+
+	process_table_reset(&process_table)
+	process_count: u64
+	run_time_total: u64
+	for slot in 1 ..< min(report.process_slots, u64(len(previous_run_time))) {
+		process: op.Process_Report
+		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
+		if process.state == .None {
+			previous_run_time[slot] = 0
+			continue
+		}
+		process_count += 1
+		run_time := process.run_time - min(previous_run_time[slot], process.run_time)
+		run_time_total += run_time
+		share := min(run_time * 100 / elapsed, 100)
+		previous_run_time[slot] = process.run_time
+
+		row_entry := Process_Row {
+			slot           = slot,
+			process_serial = process.process_serial,
+			resident_pages = process.present_pages,
+			mapped_pages   = process.mapped_pages,
+			cpu_share      = share,
+			threads        = process.thread_count,
+		}
+		name := system.name_of(process.name[:])
+		if disk_row, from_disk := process_page.row_find(disk_processes, slot, process.process_serial); from_disk {
+			nickname := process_page.nickname_of(disk_row.nickname)
+			name = process_page.nickname_text(&nickname)
+			disk_process_log(slot, process.process_serial, name, disk_row)
+			row_entry.from_disk = true
+			process_page.hash_prefix_write(&row_entry.disk_hash_prefix, disk_row.hash[0])
+		}
+		row_entry.name_len = copy(row_entry.name[:], name)
+		process_table_add(&process_table, row_entry)
+	}
+	process_table_sort(&process_table)
+	last_process_count = process_count
+
+	entries := report.entries - min(previous_entries, report.entries)
+	previous_entries = report.entries
+	sample := live_sample_from_kernel(
+		used,
+		report.page_count,
+		run_time_total,
+		elapsed,
+		report.processors,
+		entries,
+		pictures,
+		process_count,
+		report.time,
+	)
+	live_ring_push(&live_ring, sample)
+
+	graph_push(.Memory, used, report.page_count)
+	if percent, percent_ok := sample_history.processor_time_percent(run_time_total, elapsed, report.processors); percent_ok {
+		processor_percent = percent
+		graph_push(.Processor_Time, percent, 100)
+	}
+	if rate, rate_ok := sample_history.rate_per_second(entries, elapsed); rate_ok {
+		graph_push(.Kernel_Entries, rate, 0)
+	}
+}
+
+// monitor_draw renders one frame purely from cached live_ring, graphs,
+// last_report, and sorted process_table.
+monitor_draw :: proc "contextless" (window: ^display.Window) {
+	frame := interface.window_frame_start(&window_memory, window)
+	table := frame.table
+	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
+	if laid_out, laid_out_ok := monitor_layout(window.width, window.height, tokens); laid_out_ok {
+		places = laid_out
+	}
+	for graph in Graph {
+		if !graphs[graph].started {
+			sample_history.sample_history_start(&graphs[graph], graph_scale(graph), places.graph_boxes[graph])
+		}
+		sample_history.sample_history_box_set(&graphs[graph], places.graph_boxes[graph])
+	}
+	// The surfaces first: each text, gauge and row lies over its card.
+	for metric in Metric {
+		card_draw(table, places.metric_cards[metric], metric_color(metric))
+	}
+	for graph in Graph {
+		card_draw(table, places.graph_cards[graph], graph_color(graph))
+	}
+	card_draw(table, places.table_card, graphics.colors.process)
+	table_chrome_draw(table, tokens)
+	if !last_inspect_ok {
+		rows := places.table_rows
+		interface.draw_text(table, rows.x, rows.y + 2, "no grant to inspect the machine", tokens.text)
+	} else {
+		report := &last_report
+		used := report.page_count - report.free_pages
+
+		columns := &places.columns
+		name_room := max(int(columns[.Name].width) - int(tokens.gap), 1)
+		bar_width := max(int(columns[.Processor_Bar].width) - int(tokens.gap), 0)
+		card := places.table_card
+		band_x := card.x + CARD_RAIL
+		band_width := card.width - CARD_RAIL - 1
+		rows := places.table_rows
+		y := rows.y
+
+		text_line := interface.line_height({})
+		hidden: u64
+		shown: int
+		for idx in 0 ..< process_table.count {
+			row := &process_table.rows[idx]
+			name := process_row_name(row)
+			lines := max(interface.text_wrapped_line_count(table, {}, name, name_room), 1)
+			row_height := LINE + (lines - 1) * text_line + (row.from_disk ? interface.line_height(interface.FONT_CAPTION_CELLS) : 0)
+			if y + row_height > rows.y + rows.height - LINE {
+				hidden += 1
+				continue
+			}
+			if shown % 2 == 1 {
+				interface.draw_rectangle_with_alpha(table, band_x, y, band_width, row_height, draw_record.with_alpha(tokens.surface_recess, ZEBRA_ALPHA))
+			}
+			shown += 1
+			text_y := y + (LINE - graphics.LINE_HEIGHT) / 2
+			name_x := int(columns[.Name].x)
+			name_lines := interface.draw_text_wrapped(table, name_x, text_y, name_room, name, tokens.text)
+			if row.from_disk {
+				interface.draw_text(table, name_x, text_y + name_lines * text_line, string(row.disk_hash_prefix[:]), tokens.text_dim, interface.FONT_CAPTION_CELLS)
+			}
+			pages: interface.Text_Builder
+			interface.draw_text_right(table, int(columns[.Resident].x + columns[.Resident].width) - int(tokens.gap), text_y, interface.number_text(&pages, row.resident_pages), tokens.text)
+			gauge_draw(table, {int(columns[.Processor_Bar].x), y + (LINE - ROW_BAR_HEIGHT) / 2, bar_width, ROW_BAR_HEIGHT}, row.cpu_share, 100, graphics.colors.process, tokens, false)
+			share_text: interface.Text_Builder
+			interface.text_put_number(&share_text, row.cpu_share)
+			interface.text_put(&share_text, "%")
+			interface.draw_text_right(table, int(columns[.Share].x + columns[.Share].width), text_y, interface.text_of(&share_text), tokens.text)
+			y += row_height
+		}
+		if hidden > 0 {
+			x := interface.draw_unsigned(table, rows.x, y + 2, hidden, tokens.text)
+			interface.draw_text(table, x, y + 2, " more processes: monitor.processes() gives them", tokens.text_dim)
+		}
+
+		// The memory card: the share in use, the MiB in use of all the MiB,
+		// and the reserved memory.
+		memory_texts: Metric_Texts
+		interface.text_put_number(&memory_texts.value, used * 100 / max(report.page_count, 1))
+		interface.text_put(&memory_texts.value, "%")
+		interface.text_put_number(&memory_texts.detail, used * system.PAGE_SIZE >> 20)
+		interface.text_put(&memory_texts.detail, " / ")
+		interface.text_put_number(&memory_texts.detail, report.page_count * system.PAGE_SIZE >> 20)
+		interface.text_put(&memory_texts.detail, " MiB")
+		interface.text_put_number(&memory_texts.second_details[0], report.reserved_pages * system.PAGE_SIZE >> 20)
+		interface.text_put(&memory_texts.second_details[0], " MiB reserved")
+		metric_card_draw(table, .Memory, &memory_texts, used, report.page_count, tokens)
+		// The processor card: the processor time of the last sample, the
+		// processes, the processors.
+		processor_texts: Metric_Texts
+		interface.text_put_number(&processor_texts.value, processor_percent)
+		interface.text_put(&processor_texts.value, "%")
+		interface.text_put_number(&processor_texts.detail, last_process_count)
+		interface.text_put(&processor_texts.detail, " processes")
+		interface.text_put_number(&processor_texts.second_details[0], report.processors)
+		interface.text_put(&processor_texts.second_details[0], " processors")
+		metric_card_draw(table, .Processor, &processor_texts, processor_percent, 100, tokens)
+		// The kernel card: its entries and its interrupts since the start,
+		// and the waits of its locks of all kinds.
+		takes, waits, most: u64
+		most_kind: op.Lock_Kind
+		for kind in op.Lock_Kind {
+			count := report.locks[kind]
+			takes += count.takes
+			waits += count.waits
+			if count.waits > most {
+				most, most_kind = count.waits, kind
+			}
+		}
+		kernel_texts: Metric_Texts
+		compact: [sample_history.COMPACT_TEXT_SIZE]u8
+		interface.text_put(&kernel_texts.value, sample_history.compact_number_text(&compact, report.entries))
+		interface.text_put(&kernel_texts.detail, sample_history.compact_number_text(&compact, report.interrupts))
+		interface.text_put(&kernel_texts.detail, " interrupts")
+		for &form, index in kernel_texts.second_details {
+			if index == SECOND_DETAIL_FORMS - 1 {
+				interface.text_put_number(&form, waits)
+				interface.text_put(&form, " lock waits")
+				continue
+			}
+			interface.text_put(&form, "lock waits ")
+			interface.text_put_number(&form, waits)
+			interface.text_put(&form, " of ")
+			interface.text_put(&form, sample_history.compact_number_text(&compact, takes))
+			if index == 0 && most != 0 {
+				interface.text_put(&form, ", most: ")
+				interface.text_put(&form, op.LOCK_KIND_NAMES[most_kind])
+			}
+		}
+		metric_card_draw(table, .Kernel, &kernel_texts, waits, takes, tokens)
+		for graph in Graph {
+			graph_draw(table, graph, places.graph_headers[graph], tokens)
+		}
+	}
+	interface.window_frame_end(&window_memory.drawing, &frame, window)
+	pictures += 1
+}
+
+// monitor_handle_event handles column-header clicks and sort hotkeys (c/m/n),
+// returning true when the display must redraw immediately.
+monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
+	if event.kind == .Pointer {
+		left_now := event.buttons & display.BUTTON_LEFT != 0
+		pressed := left_now && !pointer_left_down
+		pointer_left_down = left_now
+		if pressed {
+			if col, hit := process_header_column_at(&places, event.x, event.y); hit {
+				process_table_toggle_sort(&process_table, col)
+				process_table_sort(&process_table)
+				return true
+			}
+		}
+		return false
+	}
+	if event.kind == .Key && event.pressed {
+		switch event.character {
+		case 'c', 'C':
+			process_table_toggle_sort(&process_table, .Cpu)
+			process_table_sort(&process_table)
+			return true
+		case 'm', 'M':
+			process_table_toggle_sort(&process_table, .Memory)
+			process_table_sort(&process_table)
+			return true
+		case 'n', 'N':
+			process_table_toggle_sort(&process_table, .Name)
+			process_table_sort(&process_table)
+			return true
+		}
+	}
+	return false
+}
+
+// The entry of the monitor: it opens its window and its service, then samples
+// the machine every 500 ms (or sample_interval_in_force), draws the live
+// reactive graphs and sortable process table, and runs service calls and UI
+// events between samples.
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "monitor")
 	if !ok {
 		system.stop(.Failed)
 	}
-	// A window of its own size always takes its tree: a refusal here
-	// leaves the places at zero, and the graphs start at the next frame.
 	start_tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
 	places, _ = monitor_layout(window.width, window.height, start_tokens)
 	for graph in Graph {
@@ -651,217 +925,23 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	tables_take()
 	disk_processes = process_page.page_of(ctx)
 	service, _ = system.service_open(ctx)
-	settings_open(ctx) // settings.odin: its read waits for the first picture.
-	previous_time: u64
+	settings_open(ctx) // settings.fm: its read waits for the first picture.
 	logged := false
-	lost := false
 	for {
-		report: op.System_Report
-		_, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
-		frame := interface.window_frame_start(&window_memory, &window)
-		table := frame.table
-		// graphics holds only members of the appearance: the tokens of the
-		// standard contrast are the colors that the window drew with before.
-		tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
-		// The size of the window now: a resize or a new scale moves each
-		// place. A box of a graph that is too small for a graph keeps the
-		// box before.
-		if laid_out, laid_out_ok := monitor_layout(window.width, window.height, tokens); laid_out_ok {
-			places = laid_out
-		}
-		for graph in Graph {
-			if !graphs[graph].started {
-				sample_history.sample_history_start(&graphs[graph], graph_scale(graph), places.graph_boxes[graph])
-			}
-			sample_history.sample_history_box_set(&graphs[graph], places.graph_boxes[graph])
-		}
-		// The surfaces first: each text, gauge and row lies over its card.
-		for metric in Metric {
-			card_draw(table, places.metric_cards[metric], metric_color(metric))
-		}
-		for graph in Graph {
-			card_draw(table, places.graph_cards[graph], graph_color(graph))
-		}
-		card_draw(table, places.table_card, graphics.colors.process)
-		table_chrome_draw(table, tokens)
-		if status != .Succeeded {
-			rows := places.table_rows
-			interface.draw_text(table, rows.x, rows.y + 2, "no grant to inspect the machine", tokens.text)
-			if !lost {
-				system.log_fact(.Info, No_Inspect_Grant{})
-				lost = true
-			}
-		} else {
-			elapsed := max(report.time - previous_time, 1)
-			previous_time = report.time
-			used := report.page_count - report.free_pages
-
-			columns := &places.columns
-			name_room := max(int(columns[.Name].width) - int(tokens.gap), 1)
-			bar_width := max(int(columns[.Processor_Bar].width) - int(tokens.gap), 0)
-			card := places.table_card
-			band_x := card.x + CARD_RAIL
-			band_width := card.width - CARD_RAIL - 1
-			rows := places.table_rows
-			y := rows.y
-
-			text_line := interface.line_height({})
-			hidden: u64 // The processes whose rows do not fit in the window.
-			shown: int // The rows drawn: every second one has a zebra band.
-			process_count: u64
-			// The processor time of all the processes since the sample
-			// before, for the graph: the processes whose rows do not fit too.
-			run_time_total: u64
-			for slot in 1 ..< min(report.process_slots, u64(len(previous_run_time))) {
-				process: op.Process_Report
-				system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
-				if process.state == .None {
-					previous_run_time[slot] = 0
-					continue
-				}
-				process_count += 1
-				run_time := process.run_time - min(previous_run_time[slot], process.run_time)
-				run_time_total += run_time
-				share := min(run_time * 100 / elapsed, 100)
-				previous_run_time[slot] = process.run_time
-				// A disk process: the nickname and the hash that the root
-				// service checked, from its page, by the slot and the serial
-				// that the kernel reports. Another process that took the
-				// name of a disk process has no row.
-				name := system.name_of(process.name[:])
-				row, from_disk := process_page.row_find(disk_processes, slot, process.process_serial)
-				nickname: process_page.Nickname
-				if from_disk {
-					nickname = process_page.nickname_of(row.nickname)
-					name = process_page.nickname_text(&nickname)
-					disk_process_log(slot, process.process_serial, name, row)
-				}
-				// One line of the grid of the rows for a row with one line of
-				// text; each more line of text adds its height, and the hash
-				// prefix of a disk process adds the line of a caption. A row
-				// that does not fit above the last line of the table is
-				// counted, not cut.
-				lines := max(interface.text_wrapped_line_count(table, {}, name, name_room), 1)
-				row_height := LINE + (lines - 1) * text_line + (from_disk ? interface.line_height(interface.FONT_CAPTION_CELLS) : 0)
-				if y + row_height > rows.y + rows.height - LINE {
-					hidden += 1
-					continue
-				}
-				if shown % 2 == 1 {
-					interface.draw_rectangle_with_alpha(table, band_x, y, band_width, row_height, draw_record.with_alpha(tokens.surface_recess, ZEBRA_ALPHA))
-				}
-				shown += 1
-				text_y := y + (LINE - graphics.LINE_HEIGHT) / 2
-				name_x := int(columns[.Name].x)
-				name_lines := interface.draw_text_wrapped(table, name_x, text_y, name_room, name, tokens.text)
-				if from_disk {
-					// A value under the name, faded: the caption size in the
-					// font of the cells.
-					prefix: [process_page.HASH_PREFIX_DIGITS]u8
-					process_page.hash_prefix_write(&prefix, row.hash[0])
-					interface.draw_text(table, name_x, text_y + name_lines * text_line, string(prefix[:]), tokens.text_dim, interface.FONT_CAPTION_CELLS)
-				}
-				pages: interface.Text_Builder
-				interface.draw_text_right(table, int(columns[.Resident].x + columns[.Resident].width) - int(tokens.gap), text_y, interface.number_text(&pages, process.present_pages), tokens.text)
-				// The share of the processor that a process took: a measure
-				// of a process, in the color of its intensity step.
-				gauge_draw(table, {int(columns[.Processor_Bar].x), y + (LINE - ROW_BAR_HEIGHT) / 2, bar_width, ROW_BAR_HEIGHT}, share, 100, graphics.colors.process, tokens, false)
-				share_text: interface.Text_Builder
-				interface.text_put_number(&share_text, share)
-				interface.text_put(&share_text, "%")
-				interface.draw_text_right(table, int(columns[.Share].x + columns[.Share].width), text_y, interface.text_of(&share_text), tokens.text)
-				y += row_height
-			}
-			if hidden > 0 {
-				x := interface.draw_unsigned(table, rows.x, y + 2, hidden, tokens.text)
-				interface.draw_text(table, x, y + 2, " more processes: monitor.processes() gives them", tokens.text_dim)
-			}
-
-			// The sample goes into the sample history of each graph, which
-			// computes the points of its curve now, once for each sample.
-			entries := report.entries - min(previous_entries, report.entries)
-			previous_entries = report.entries
-			graph_push(.Memory, used, report.page_count)
-			if percent, percent_ok := sample_history.processor_time_percent(run_time_total, elapsed, report.processors); percent_ok {
-				processor_percent = percent
-				graph_push(.Processor_Time, percent, 100)
-			}
-			if rate, rate_ok := sample_history.rate_per_second(entries, elapsed); rate_ok {
-				graph_push(.Kernel_Entries, rate, 0)
-			}
-
-			// The memory card: the share in use, the MiB in use of all the
-			// MiB, and the reserved memory.
-			memory_texts: Metric_Texts
-			interface.text_put_number(&memory_texts.value, used * 100 / max(report.page_count, 1))
-			interface.text_put(&memory_texts.value, "%")
-			interface.text_put_number(&memory_texts.detail, used * system.PAGE_SIZE >> 20)
-			interface.text_put(&memory_texts.detail, " / ")
-			interface.text_put_number(&memory_texts.detail, report.page_count * system.PAGE_SIZE >> 20)
-			interface.text_put(&memory_texts.detail, " MiB")
-			interface.text_put_number(&memory_texts.second_details[0], report.reserved_pages * system.PAGE_SIZE >> 20)
-			interface.text_put(&memory_texts.second_details[0], " MiB reserved")
-			metric_card_draw(table, .Memory, &memory_texts, used, report.page_count, tokens)
-			// The processor card: the processor time of the last sample,
-			// the processes, the processors.
-			processor_texts: Metric_Texts
-			interface.text_put_number(&processor_texts.value, processor_percent)
-			interface.text_put(&processor_texts.value, "%")
-			interface.text_put_number(&processor_texts.detail, process_count)
-			interface.text_put(&processor_texts.detail, " processes")
-			interface.text_put_number(&processor_texts.second_details[0], report.processors)
-			interface.text_put(&processor_texts.second_details[0], " processors")
-			metric_card_draw(table, .Processor, &processor_texts, processor_percent, 100, tokens)
-			// The kernel card: its entries and its interrupts since the
-			// start, and the waits of its locks of all kinds, with the kind
-			// that waited most. The gauge is the share of the takes that
-			// waited.
-			takes, waits, most: u64
-			most_kind: op.Lock_Kind
-			for kind in op.Lock_Kind {
-				count := report.locks[kind]
-				takes += count.takes
-				waits += count.waits
-				if count.waits > most {
-					most, most_kind = count.waits, kind
-				}
-			}
-			kernel_texts: Metric_Texts
-			compact: [sample_history.COMPACT_TEXT_SIZE]u8
-			interface.text_put(&kernel_texts.value, sample_history.compact_number_text(&compact, report.entries))
-			interface.text_put(&kernel_texts.detail, sample_history.compact_number_text(&compact, report.interrupts))
-			interface.text_put(&kernel_texts.detail, " interrupts")
-			// The longest form names the kind that waited most; the shortest
-			// keeps only the waits.
-			for &form, index in kernel_texts.second_details {
-				if index == SECOND_DETAIL_FORMS - 1 {
-					interface.text_put_number(&form, waits)
-					interface.text_put(&form, " lock waits")
-					continue
-				}
-				interface.text_put(&form, "lock waits ")
-				interface.text_put_number(&form, waits)
-				interface.text_put(&form, " of ")
-				interface.text_put(&form, sample_history.compact_number_text(&compact, takes))
-				if index == 0 && most != 0 {
-					interface.text_put(&form, ", most: ")
-					interface.text_put(&form, op.LOCK_KIND_NAMES[most_kind])
-				}
-			}
-			metric_card_draw(table, .Kernel, &kernel_texts, waits, takes, tokens)
-			for graph in Graph {
-				graph_draw(table, graph, places.graph_headers[graph], tokens)
-			}
-		}
-		interface.window_frame_end(&window_memory.drawing, &frame, &window)
-		pictures += 1
+		sample_collect()
+		monitor_draw(&window)
 		if !logged {
 			system.log_fact(.Info, Window_Ready{})
 			logged = true
 			kept_choices.kept_load(&monitor_kept)
 		}
-		for _ in interface.window_next_event(&window_memory.drawing, &window) {}
-		// The calls run while the monitor waits for its next picture.
+		for event in interface.window_next_event(&window_memory.drawing, &window) {
+			if monitor_handle_event(event) {
+				monitor_draw(&window)
+			}
+		}
+		// Service calls and interactive sort/scroll events run while waiting
+		// for the next 500 ms sample tick.
 		next := system.time() + sample_interval_in_force
 		for {
 			wait: system.Wait
@@ -871,10 +951,19 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			now := system.wait_end(&wait, ready ? system.time() : next)
 			system.service_run(&service)
 			settings_step()
-			for _ in interface.window_next_event(&window_memory.drawing, &window) {}
-			// The bars, the wheel and the page keys of a window that
-			// scrolls draw at once.
-			if now >= next || interface.window_scroll_frame_take(&window_memory.drawing) {
+			redraw := false
+			for event in interface.window_next_event(&window_memory.drawing, &window) {
+				if monitor_handle_event(event) {
+					redraw = true
+				}
+			}
+			if interface.window_scroll_frame_take(&window_memory.drawing) {
+				redraw = true
+			}
+			if redraw && now < next {
+				monitor_draw(&window)
+			}
+			if now >= next {
 				break
 			}
 		}

@@ -1190,7 +1190,7 @@ Window_Listed :: struct {
 
 // The settings changed: the values, the appearance in force, the time zone,
 // and the windows that draw again.
-@(log_fact = "compositor: the settings changed: font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}; the appearance in force {in_force}; the time zone {zone}; {windows} windows draw again")
+@(log_fact = "compositor: the settings changed: font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}, tiling modifier {tiling_modifier}; the appearance in force {in_force}; the time zone {zone}; {windows} windows draw again")
 Settings_Changed :: struct {
 	windows:         u64,
 	font:            [8]u8,
@@ -1200,6 +1200,7 @@ Settings_Changed :: struct {
 	keyboard_layout: [8]u8,
 	appearance:      [8]u8,
 	scale:           [8]u8,
+	tiling_modifier: [8]u8,
 	in_force:        [8]u8,
 	zone:            [8]u8,
 }

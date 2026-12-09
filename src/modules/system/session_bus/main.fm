@@ -1,0 +1,553 @@
+// The typed desktop session bus (`modus.bus.v1`,
+// src/md/features/desktop_architecture.md): manages client ring registration,
+// typed pub/sub topic fanout (`Wm_State`, `Sys_Metrics`, `Sys_Settings`,
+// `Sys_Net`, `Sys_Audio`, `Sys_Notify`), the `Action_Descriptor` registry
+// (`Register_Actions`, `List_Actions`, `Invoke_Action`), and `Launcher_Spawn`
+// dispatch.
+//
+// Zero-allocation bounded tables guarantee constant memory footprint and
+// deterministic O(subscribers) fanout without blocking on slow clients.
+#module session_bus_service
+
+#import "modus:contract/byte_order"
+bus :: #import "modus:contract/session_bus"
+#import "modus:contract/text_encoding"
+#import "modus:system"
+
+MAX_CLIENTS :: 32
+MAX_CLIENT_QUEUE :: 16
+MAX_EVENT_PAYLOAD :: 128
+MAX_LAUNCH_QUEUE :: 16
+MAX_APP_ID_LEN :: 32
+MAX_LAUNCH_ARGS_LEN :: 96
+
+// Envelope delivered to a registered client's inbound ring queue.
+Bus_Envelope :: struct {
+	topic:       bus.Topic_Id,
+	command:     bus.Bus_Command,
+	sender_id:   u64,
+	request_id:  u64,
+	payload_len: u32,
+	payload:     [MAX_EVENT_PAYLOAD]u8,
+}
+
+// One registered bus client with a bounded ring queue of inbound envelopes.
+Client_Slot :: struct {
+	active:      bool,
+	client_id:   u64,
+	surface_id:  u64,
+	name:        [32]u8,
+	name_len:    u8,
+	queue:       [MAX_CLIENT_QUEUE]Bus_Envelope,
+	queue_head:  u32,
+	queue_count: u32,
+	dropped:     u64,
+}
+
+// One pending launcher spawn request queued by Launcher_Spawn.
+Launch_Request :: struct {
+	caller_id:  u64,
+	request_id: u64,
+	app_id:     [MAX_APP_ID_LEN]u8,
+	app_id_len: u8,
+	args:       [MAX_LAUNCH_ARGS_LEN]u8,
+	args_len:   u8,
+}
+
+// Summary statistics exported by stats().
+Bus_Stats :: struct {
+	clients:     i64,
+	actions:     i64,
+	published:   i64,
+	delivered:   i64,
+	invocations: i64,
+	launches:    i64,
+}
+
+// Complete bounded broker state for modus.bus.v1.
+Bus_Broker :: struct {
+	next_client_id:    u64,
+	clients:           [MAX_CLIENTS]Client_Slot,
+	client_count:      u32,
+	router:            bus.Topic_Router,
+	actions:           bus.Action_Registry,
+	action_owners:     [bus.MAX_REGISTERED_ACTIONS]u64,
+	retained:          [bus.TOPIC_COUNT]Bus_Envelope,
+	has_retained:      [bus.TOPIC_COUNT]bool,
+	launcher_client:   u64,
+	launch_queue:      [MAX_LAUNCH_QUEUE]Launch_Request,
+	launch_head:       u32,
+	launch_count:      u32,
+	published_total:   u64,
+	delivered_total:   u64,
+	invocations_total: u64,
+	launches_total:    u64,
+}
+
+// Global broker instance served by the process.
+broker: Bus_Broker
+service: system.Service
+
+@(private = "file")
+find_client_slot :: proc "contextless" (b: ^Bus_Broker, client_id: u64) -> int {
+	if b == nil || client_id == 0 {
+		return -1
+	}
+	for i in 0 ..< MAX_CLIENTS {
+		if b.clients[i].active && b.clients[i].client_id == client_id {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+find_client_by_surface :: proc "contextless" (b: ^Bus_Broker, surface_id: u64) -> int {
+	if b == nil || surface_id == 0 {
+		return -1
+	}
+	for i in 0 ..< MAX_CLIENTS {
+		if b.clients[i].active && b.clients[i].surface_id == surface_id {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+client_enqueue :: proc "contextless" (slot: ^Client_Slot, env: Bus_Envelope) -> bool {
+	if slot == nil || !slot.active {
+		return false
+	}
+	if slot.queue_count >= MAX_CLIENT_QUEUE {
+		// Drop oldest envelope so slow consumers never stall the broker.
+		slot.queue_head = (slot.queue_head + 1) % MAX_CLIENT_QUEUE
+		slot.queue_count -= 1
+		slot.dropped += 1
+	}
+	tail := (slot.queue_head + slot.queue_count) % MAX_CLIENT_QUEUE
+	slot.queue[tail] = env
+	slot.queue_count += 1
+	return true
+}
+
+@(private = "file")
+topic_index :: proc "contextless" (topic: bus.Topic_Id) -> (idx: int, ok: bool) {
+	v := int(topic)
+	if v < 1 || v > bus.TOPIC_COUNT {
+		return 0, false
+	}
+	return v - 1, true
+}
+
+@(private = "file")
+valid_app_id :: proc "contextless" (raw: []u8) -> bool {
+	if len(raw) == 0 || len(raw) > MAX_APP_ID_LEN {
+		return false
+	}
+	if !text_encoding.text_valid(raw) {
+		return false
+	}
+	for b in raw {
+		if b < 0x21 || b == 0x7F {
+			return false
+		}
+	}
+	return true
+}
+
+// broker_init resets a Bus_Broker to a clean initial state.
+broker_init :: proc "contextless" (b: ^Bus_Broker) {
+	if b == nil {
+		return
+	}
+	b^ = {}
+	b.next_client_id = 1
+}
+
+// broker_register_client allocates a client slot and returns its unique client_id.
+broker_register_client :: proc "contextless" (b: ^Bus_Broker, name: string, surface_id: u64 = 0) -> (client_id: u64, status: bus.Bus_Status) {
+	if b == nil {
+		return 0, .Invalid_Field
+	}
+	raw := transmute([]u8)name
+	if len(raw) == 0 || len(raw) > 32 || !text_encoding.text_valid(raw) {
+		return 0, .Invalid_Text
+	}
+	free_idx := -1
+	for i in 0 ..< MAX_CLIENTS {
+		if !b.clients[i].active {
+			free_idx = i
+			break
+		}
+	}
+	if free_idx < 0 {
+		return 0, .Registry_Full
+	}
+	if b.next_client_id == 0 {
+		b.next_client_id = 1
+	}
+	id := b.next_client_id
+	b.next_client_id += 1
+	slot := &b.clients[free_idx]
+	slot^ = {
+		active     = true,
+		client_id  = id,
+		surface_id = surface_id,
+		name_len   = u8(len(raw)),
+	}
+	for i in 0 ..< len(raw) {
+		slot.name[i] = raw[i]
+	}
+	b.client_count += 1
+	return id, .Ok
+}
+
+// broker_unregister_client removes a client, drops its topic subscriptions, and
+// cleans up any actions owned by the client or its surface.
+broker_unregister_client :: proc "contextless" (b: ^Bus_Broker, client_id: u64) -> bus.Bus_Status {
+	idx := find_client_slot(b, client_id)
+	if idx < 0 {
+		return .Not_Found
+	}
+	surface_id := b.clients[idx].surface_id
+	bus.topic_router_unsubscribe_all(&b.router, client_id)
+	if surface_id != 0 {
+		bus.action_registry_unregister_surface(&b.actions, surface_id)
+	}
+	for i in 0 ..< bus.MAX_REGISTERED_ACTIONS {
+		if b.action_owners[i] == client_id {
+			if b.actions.occupied[i] {
+				b.actions.occupied[i] = false
+				b.actions.entries[i] = {}
+				b.actions.count -= 1
+			}
+			b.action_owners[i] = 0
+		}
+	}
+	if b.launcher_client == client_id {
+		b.launcher_client = 0
+	}
+	b.clients[idx] = {}
+	b.client_count -= 1
+	return .Ok
+}
+
+// broker_client_pop dequeues the oldest envelope for client_id.
+broker_client_pop :: proc "contextless" (b: ^Bus_Broker, client_id: u64) -> (env: Bus_Envelope, ok: bool) {
+	idx := find_client_slot(b, client_id)
+	if idx < 0 {
+		return {}, false
+	}
+	slot := &b.clients[idx]
+	if slot.queue_count == 0 {
+		return {}, false
+	}
+	env = slot.queue[slot.queue_head]
+	slot.queue[slot.queue_head] = {}
+	slot.queue_head = (slot.queue_head + 1) % MAX_CLIENT_QUEUE
+	slot.queue_count -= 1
+	return env, true
+}
+
+// broker_subscribe subscribes a registered client to a typed topic.
+broker_subscribe :: proc "contextless" (b: ^Bus_Broker, client_id: u64, topic: bus.Topic_Id) -> bus.Bus_Status {
+	if find_client_slot(b, client_id) < 0 {
+		return .Not_Found
+	}
+	return bus.topic_router_subscribe(&b.router, topic, client_id)
+}
+
+// broker_unsubscribe removes a client from a topic.
+broker_unsubscribe :: proc "contextless" (b: ^Bus_Broker, client_id: u64, topic: bus.Topic_Id) -> bus.Bus_Status {
+	if find_client_slot(b, client_id) < 0 {
+		return .Not_Found
+	}
+	return bus.topic_router_unsubscribe(&b.router, topic, client_id)
+}
+
+// broker_publish validates a topic payload, retains the latest snapshot, and
+// fans out the envelope to every subscribed client ring.
+broker_publish :: proc "contextless" (
+	b: ^Bus_Broker,
+	sender_id: u64,
+	topic: bus.Topic_Id,
+	payload: []u8,
+	request_id: u64 = 0,
+) -> (delivered: int, status: bus.Bus_Status) {
+	if b == nil {
+		return 0, .Invalid_Field
+	}
+	t_idx, t_ok := topic_index(topic)
+	if !t_ok {
+		return 0, .Unknown_Topic
+	}
+	if len(payload) > MAX_EVENT_PAYLOAD {
+		return 0, .Payload_Too_Large
+	}
+	// Fail-closed schema validation for typed binary topics.
+	#partial switch topic {
+	case .Sys_Metrics:
+		if _, dec_status := bus.metrics_snapshot_decode(payload); dec_status != .Ok {
+			return 0, dec_status
+		}
+	case .Wm_State:
+		if _, dec_status := bus.wm_state_snapshot_decode(payload); dec_status != .Ok {
+			return 0, dec_status
+		}
+	}
+	env := Bus_Envelope {
+		topic       = topic,
+		command     = .Publish,
+		sender_id   = sender_id,
+		request_id  = request_id,
+		payload_len = u32(len(payload)),
+	}
+	for i in 0 ..< len(payload) {
+		env.payload[i] = payload[i]
+	}
+	b.retained[t_idx] = env
+	b.has_retained[t_idx] = true
+	b.published_total += 1
+
+	subs: [bus.MAX_SUBSCRIBERS_PER_TOPIC]u64
+	sub_count := bus.topic_router_subscribers(&b.router, topic, subs[:])
+	for i in 0 ..< sub_count {
+		c_idx := find_client_slot(b, subs[i])
+		if c_idx >= 0 && client_enqueue(&b.clients[c_idx], env) {
+			delivered += 1
+		}
+	}
+	b.delivered_total += u64(delivered)
+	return delivered, .Ok
+}
+
+// broker_latest_topic returns the last retained envelope published on topic.
+broker_latest_topic :: proc "contextless" (b: ^Bus_Broker, topic: bus.Topic_Id) -> (env: Bus_Envelope, ok: bool) {
+	if b == nil {
+		return {}, false
+	}
+	t_idx, t_ok := topic_index(topic)
+	if !t_ok || !b.has_retained[t_idx] {
+		return {}, false
+	}
+	return b.retained[t_idx], true
+}
+
+// broker_register_actions registers one or more Action_Descriptors owned by client_id.
+broker_register_actions :: proc "contextless" (
+	b: ^Bus_Broker,
+	client_id: u64,
+	descs: []bus.Action_Descriptor,
+) -> (registered: int, status: bus.Bus_Status) {
+	if b == nil || find_client_slot(b, client_id) < 0 {
+		return 0, .Not_Found
+	}
+	for desc in descs {
+		st := bus.action_registry_register(&b.actions, desc)
+		if st != .Ok {
+			return registered, st
+		}
+		// Record owning client for the registered slot so Invoke_Action routes cleanly.
+		for i in 0 ..< bus.MAX_REGISTERED_ACTIONS {
+			if b.actions.occupied[i] && b.actions.entries[i].surface_id == desc.surface_id && b.actions.entries[i].id == desc.id {
+				b.action_owners[i] = client_id
+				break
+			}
+		}
+		registered += 1
+	}
+	return registered, .Ok
+}
+
+// broker_list_actions returns registered actions for surface_id (plus optional globals).
+broker_list_actions :: proc "contextless" (
+	b: ^Bus_Broker,
+	surface_id: u64,
+	include_global: bool,
+	out: []bus.Action_Descriptor,
+) -> int {
+	if b == nil {
+		return 0
+	}
+	return bus.action_registry_list_for_surface(&b.actions, surface_id, include_global, out)
+}
+
+// broker_invoke_action looks up (surface_id, action_id), checks Enabled, and
+// enqueues an Invoke_Action envelope to the owning client's ring.
+// Payload format: [0..8] surface_id (u64 LE), [8..12] action_id (u32 LE).
+broker_invoke_action :: proc "contextless" (
+	b: ^Bus_Broker,
+	caller_id: u64,
+	surface_id: u64,
+	action_id: u32,
+	request_id: u64 = 0,
+) -> bus.Bus_Status {
+	if b == nil || action_id == 0 {
+		return .Invalid_Field
+	}
+	// Match exact surface first, then fall back to global action (surface_id == 0).
+	slot_idx := -1
+	for i in 0 ..< bus.MAX_REGISTERED_ACTIONS {
+		if b.actions.occupied[i] && b.actions.entries[i].surface_id == surface_id && b.actions.entries[i].id == action_id {
+			slot_idx = i
+			break
+		}
+	}
+	if slot_idx < 0 && surface_id != 0 {
+		for i in 0 ..< bus.MAX_REGISTERED_ACTIONS {
+			if b.actions.occupied[i] && b.actions.entries[i].surface_id == 0 && b.actions.entries[i].id == action_id && (.Global in b.actions.entries[i].flags) {
+				slot_idx = i
+				break
+			}
+		}
+	}
+	if slot_idx < 0 {
+		return .Not_Found
+	}
+	desc := b.actions.entries[slot_idx]
+	if !(.Enabled in desc.flags) {
+		return .Permission_Denied
+	}
+	owner_id := b.action_owners[slot_idx]
+	target_client := find_client_slot(b, owner_id)
+	if target_client < 0 && desc.surface_id != 0 {
+		target_client = find_client_by_surface(b, desc.surface_id)
+	}
+	if target_client < 0 {
+		return .Not_Found
+	}
+	env := Bus_Envelope {
+		topic       = .None,
+		command     = .Invoke_Action,
+		sender_id   = caller_id,
+		request_id  = request_id,
+		payload_len = 12,
+	}
+	byte_order.write_u64_little_endian(env.payload[:], 0, desc.surface_id)
+	byte_order.write_u32_little_endian(env.payload[:], 8, desc.id)
+	client_enqueue(&b.clients[target_client], env)
+	b.invocations_total += 1
+	return .Ok
+}
+
+// broker_set_launcher designates a registered client to receive Launcher_Spawn envelopes.
+broker_set_launcher :: proc "contextless" (b: ^Bus_Broker, client_id: u64) -> bus.Bus_Status {
+	if b == nil || find_client_slot(b, client_id) < 0 {
+		return .Not_Found
+	}
+	b.launcher_client = client_id
+	return .Ok
+}
+
+// broker_launcher_spawn validates and dispatches an application launch request.
+broker_launcher_spawn :: proc "contextless" (
+	b: ^Bus_Broker,
+	caller_id: u64,
+	app_id: string,
+	args: string = "",
+	request_id: u64 = 0,
+) -> bus.Bus_Status {
+	if b == nil {
+		return .Invalid_Field
+	}
+	app_raw := transmute([]u8)app_id
+	if !valid_app_id(app_raw) {
+		return .Invalid_Text
+	}
+	args_raw := transmute([]u8)args
+	if len(args_raw) > MAX_LAUNCH_ARGS_LEN || (len(args_raw) > 0 && !text_encoding.text_valid(args_raw)) {
+		return .Invalid_Text
+	}
+	if b.launch_count >= MAX_LAUNCH_QUEUE {
+		return .Registry_Full
+	}
+	req := Launch_Request {
+		caller_id  = caller_id,
+		request_id = request_id,
+		app_id_len = u8(len(app_raw)),
+		args_len   = u8(len(args_raw)),
+	}
+	for i in 0 ..< len(app_raw) {
+		req.app_id[i] = app_raw[i]
+	}
+	for i in 0 ..< len(args_raw) {
+		req.args[i] = args_raw[i]
+	}
+	tail := (b.launch_head + b.launch_count) % MAX_LAUNCH_QUEUE
+	b.launch_queue[tail] = req
+	b.launch_count += 1
+	b.launches_total += 1
+
+	// Also deliver to registered launcher client if present.
+	if b.launcher_client != 0 {
+		if l_idx := find_client_slot(b, b.launcher_client); l_idx >= 0 {
+			env := Bus_Envelope {
+				topic       = .None,
+				command     = .Launcher_Spawn,
+				sender_id   = caller_id,
+				request_id  = request_id,
+				payload_len = u32(len(app_raw)),
+			}
+			for i in 0 ..< len(app_raw) {
+				env.payload[i] = app_raw[i]
+			}
+			client_enqueue(&b.clients[l_idx], env)
+		}
+	}
+	return .Ok
+}
+
+// broker_launcher_pop dequeues the oldest pending Launch_Request.
+broker_launcher_pop :: proc "contextless" (b: ^Bus_Broker) -> (req: Launch_Request, ok: bool) {
+	if b == nil || b.launch_count == 0 {
+		return {}, false
+	}
+	req = b.launch_queue[b.launch_head]
+	b.launch_queue[b.launch_head] = {}
+	b.launch_head = (b.launch_head + 1) % MAX_LAUNCH_QUEUE
+	b.launch_count -= 1
+	return req, true
+}
+
+launch_request_app_id :: proc "contextless" (req: ^Launch_Request) -> string {
+	if req == nil {
+		return ""
+	}
+	n := min(int(req.app_id_len), MAX_APP_ID_LEN)
+	return string(req.app_id[:n])
+}
+
+launch_request_args :: proc "contextless" (req: ^Launch_Request) -> string {
+	if req == nil {
+		return ""
+	}
+	n := min(int(req.args_len), MAX_LAUNCH_ARGS_LEN)
+	return string(req.args[:n])
+}
+
+// stats gives live broker counters: connected clients, registered actions,
+// published messages, fanout deliveries, action invocations, and launches.
+@(export, link_name = "stats")
+stats :: proc "c" (result: ^Bus_Stats) {
+	result^ = {
+		clients     = i64(broker.client_count),
+		actions     = i64(broker.actions.count),
+		published   = i64(broker.published_total),
+		delivered   = i64(broker.delivered_total),
+		invocations = i64(broker.invocations_total),
+		launches    = i64(broker.launches_total),
+	}
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	broker_init(&broker)
+	service, _ = system.service_open(ctx)
+	for {
+		wait: system.Wait
+		system.service_wait(&wait, &service)
+		system.wait_end(&wait, max(u64))
+		system.service_run(&service)
+	}
+}

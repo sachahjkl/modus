@@ -1,0 +1,287 @@
+#+build !freestanding
+#+build !modus
+#module session_bus
+
+#import "std:testing"
+#import "modus:contract/byte_order"
+
+@(test)
+test_session_bus_enum_borders :: proc(t: ^testing.T) {
+	// Topic_Id refuses 0 and out-of-range words.
+	_, ok0 := topic_id_from_word(0)
+	testing.expect(t, !ok0)
+	_, ok_oob := topic_id_from_word(u32(max(Topic_Id)) + 1)
+	testing.expect(t, !ok_oob)
+	for topic in Topic_Id {
+		if topic == .None {
+			continue
+		}
+		parsed, ok := topic_id_from_word(u32(topic))
+		testing.expect(t, ok && parsed == topic)
+		testing.expect(t, len(topic_id_name(topic)) > 0)
+	}
+
+	// Bus_Command refuses 0 and out-of-range words.
+	_, cmd0 := bus_command_from_word(0)
+	testing.expect(t, !cmd0)
+	_, cmd_oob := bus_command_from_word(u32(max(Bus_Command)) + 1)
+	testing.expect(t, !cmd_oob)
+	for cmd in Bus_Command {
+		if cmd == .None {
+			continue
+		}
+		parsed, ok := bus_command_from_word(u32(cmd))
+		testing.expect(t, ok && parsed == cmd)
+	}
+
+	// Bus_Status accepts every defined status and refuses out-of-range.
+	for st in Bus_Status {
+		parsed, ok := bus_status_from_word(u32(st))
+		testing.expect(t, ok && parsed == st)
+	}
+	_, st_oob := bus_status_from_word(u32(max(Bus_Status)) + 1)
+	testing.expect(t, !st_oob)
+
+	// Wm_Layout_Mode refuses 0 and out-of-range.
+	_, m0 := wm_layout_mode_from_word(0)
+	testing.expect(t, !m0)
+	_, m_oob := wm_layout_mode_from_word(u8(max(Wm_Layout_Mode)) + 1)
+	testing.expect(t, !m_oob)
+
+	// Action_Flags refuses unknown bits.
+	all := Action_Flags{.Enabled, .Destructive, .Global, .Checkable, .Checked}
+	decoded, f_ok := action_flags_from_word(action_flags_to_word(all))
+	testing.expect(t, f_ok && decoded == all)
+	_, bad_bits := action_flags_from_word(u32(1) << 10)
+	testing.expect(t, !bad_bits)
+}
+
+@(test)
+test_bus_header_encode_decode_roundtrip_and_refusals :: proc(t: ^testing.T) {
+	hdr := Bus_Message_Header {
+		version     = PROTOCOL_VERSION,
+		command     = .Publish,
+		topic       = .Sys_Metrics,
+		status      = .Ok,
+		request_id  = 0x1122_3344_5566_7788,
+		payload_len = METRICS_SNAPSHOT_SIZE,
+	}
+	buf: [BUS_HEADER_SIZE + 4]u8
+	n, st := bus_header_encode(&hdr, buf[:])
+	testing.expect_value(t, st, Bus_Status.Ok)
+	testing.expect_value(t, n, BUS_HEADER_SIZE)
+
+	dec, dst := bus_header_decode(buf[:n])
+	testing.expect_value(t, dst, Bus_Status.Ok)
+	testing.expect_value(t, dec, hdr)
+
+	// Truncated and trailing bytes refused.
+	_, tr := bus_header_decode(buf[:BUS_HEADER_SIZE - 1])
+	testing.expect_value(t, tr, Bus_Status.Truncated)
+	_, tb := bus_header_decode(buf[:BUS_HEADER_SIZE + 1])
+	testing.expect_value(t, tb, Bus_Status.Trailing_Bytes)
+
+	// Bad version refused.
+	bad_ver := buf
+	byte_order.write_u32_little_endian(bad_ver[:], 0, PROTOCOL_VERSION + 1)
+	_, bv := bus_header_decode(bad_ver[:BUS_HEADER_SIZE])
+	testing.expect_value(t, bv, Bus_Status.Bad_Version)
+
+	// Publish without topic refused.
+	no_topic := hdr
+	no_topic.topic = .None
+	_, nt := bus_header_encode(&no_topic, buf[:])
+	testing.expect_value(t, nt, Bus_Status.Unknown_Topic)
+
+	// Non-zero reserved refused.
+	bad_res := buf
+	byte_order.write_u32_little_endian(bad_res[:], 28, 1)
+	_, br := bus_header_decode(bad_res[:BUS_HEADER_SIZE])
+	testing.expect_value(t, br, Bus_Status.Invalid_Field)
+
+	// Oversized payload refused.
+	too_big := hdr
+	too_big.payload_len = MAX_BUS_PAYLOAD_BYTES + 1
+	_, ov := bus_header_encode(&too_big, buf[:])
+	testing.expect_value(t, ov, Bus_Status.Payload_Too_Large)
+}
+
+@(test)
+test_action_descriptor_encode_decode :: proc(t: ^testing.T) {
+	desc, st := action_descriptor_make(7, 42, 0x1C, 0x04, "Open terminal", {.Enabled, .Global})
+	testing.expect_value(t, st, Bus_Status.Ok)
+	testing.expect_value(t, action_descriptor_label(&desc), "Open terminal")
+
+	buf: [ACTION_DESCRIPTOR_SIZE + 2]u8
+	n, enc_st := action_descriptor_encode(&desc, buf[:])
+	testing.expect_value(t, enc_st, Bus_Status.Ok)
+	testing.expect_value(t, n, ACTION_DESCRIPTOR_SIZE)
+
+	dec, dec_st := action_descriptor_decode(buf[:n])
+	testing.expect_value(t, dec_st, Bus_Status.Ok)
+	testing.expect_value(t, dec, desc)
+	testing.expect_value(t, action_descriptor_label(&dec), "Open terminal")
+
+	// Control characters and non-zero tail bytes refused.
+	_, bad_ctrl := action_descriptor_make(1, 0, 0, 0, "bad\nlabel", {.Enabled})
+	testing.expect_value(t, bad_ctrl, Bus_Status.Invalid_Text)
+
+	corrupted := buf
+	corrupted[ACTION_DESCRIPTOR_SIZE - 1] = 'X'
+	_, tail_st := action_descriptor_decode(corrupted[:ACTION_DESCRIPTOR_SIZE])
+	testing.expect_value(t, tail_st, Bus_Status.Invalid_Text)
+}
+
+@(test)
+test_metrics_and_wm_state_snapshots_roundtrip :: proc(t: ^testing.T) {
+	m := Metrics_Snapshot {
+		timestamp_ns    = 987_654_321,
+		mem_used_pages  = 4096,
+		mem_total_pages = 65536,
+		gpu_presents    = 1200,
+		ipc_ops_per_sec = 85000,
+		cpu_permille    = 245,
+		process_count   = 18,
+	}
+	mbuf: [METRICS_SNAPSHOT_SIZE + 1]u8
+	mn, mst := metrics_snapshot_encode(&m, mbuf[:])
+	testing.expect_value(t, mst, Bus_Status.Ok)
+	testing.expect_value(t, mn, METRICS_SNAPSHOT_SIZE)
+	mdec, mdst := metrics_snapshot_decode(mbuf[:mn])
+	testing.expect_value(t, mdst, Bus_Status.Ok)
+	testing.expect_value(t, mdec, m)
+
+	// Invalid cpu_permille (> 1000) and used > total refused.
+	bad_m := m
+	bad_m.cpu_permille = 1001
+	_, bc := metrics_snapshot_encode(&bad_m, mbuf[:])
+	testing.expect_value(t, bc, Bus_Status.Invalid_Field)
+	bad_m = m
+	bad_m.mem_used_pages = bad_m.mem_total_pages + 1
+	_, bm := metrics_snapshot_encode(&bad_m, mbuf[:])
+	testing.expect_value(t, bm, Bus_Status.Invalid_Field)
+
+	// Wm_State_Snapshot round-trip.
+	w := Wm_State_Snapshot {
+		active_workspace = 3,
+		mode             = .Tiling,
+		occupied_mask    = 0b0000_0101_0011,
+		modifier_is_alt  = true,
+	}
+	testing.expect_value(t, wm_state_snapshot_set_title(&w, "terminal — modus"), Bus_Status.Ok)
+	testing.expect_value(t, wm_state_snapshot_title(&w), "terminal — modus")
+
+	wbuf: [WM_STATE_SNAPSHOT_SIZE + 1]u8
+	wn, wst := wm_state_snapshot_encode(&w, wbuf[:])
+	testing.expect_value(t, wst, Bus_Status.Ok)
+	testing.expect_value(t, wn, WM_STATE_SNAPSHOT_SIZE)
+	wdec, wdst := wm_state_snapshot_decode(wbuf[:wn])
+	testing.expect_value(t, wdst, Bus_Status.Ok)
+	testing.expect_value(t, wdec, w)
+	testing.expect_value(t, wm_state_snapshot_title(&wdec), "terminal — modus")
+
+	// Invalid workspace (0 or 10) refused.
+	bad_w := w
+	bad_w.active_workspace = 0
+	_, bw0 := wm_state_snapshot_encode(&bad_w, wbuf[:])
+	testing.expect_value(t, bw0, Bus_Status.Invalid_Field)
+	bad_w.active_workspace = 10
+	_, bw10 := wm_state_snapshot_encode(&bad_w, wbuf[:])
+	testing.expect_value(t, bw10, Bus_Status.Invalid_Field)
+}
+
+@(test)
+test_action_registry_upsert_list_and_bounds :: proc(t: ^testing.T) {
+	reg: Action_Registry
+	a1, _ := action_descriptor_make(1, 100, 0, 0, "Split H", {.Enabled})
+	a2, _ := action_descriptor_make(2, 100, 0, 0, "Split V", {.Enabled})
+	g1, _ := action_descriptor_make(10, 0, 0, 0, "Command Palette", {.Enabled, .Global})
+	other, _ := action_descriptor_make(1, 200, 0, 0, "Close Tab", {.Enabled})
+
+	testing.expect_value(t, action_registry_register(&reg, a1), Bus_Status.Ok)
+	testing.expect_value(t, action_registry_register(&reg, a2), Bus_Status.Ok)
+	testing.expect_value(t, action_registry_register(&reg, g1), Bus_Status.Ok)
+	testing.expect_value(t, action_registry_register(&reg, other), Bus_Status.Ok)
+	testing.expect_value(t, reg.count, u32(4))
+
+	// Upsert same (surface_id, id) replaces in place without growing count.
+	a1_updated, _ := action_descriptor_make(1, 100, 0x23, 0x01, "Split Horizontal", {.Enabled})
+	testing.expect_value(t, action_registry_register(&reg, a1_updated), Bus_Status.Ok)
+	testing.expect_value(t, reg.count, u32(4))
+	found, f_ok := action_registry_find(&reg, 100, 1)
+	testing.expect(t, f_ok && action_descriptor_label(&found) == "Split Horizontal")
+
+	// List for surface 100 with and without globals.
+	out: [8]Action_Descriptor
+	n_local := action_registry_list_for_surface(&reg, 100, false, out[:])
+	testing.expect_value(t, n_local, 2)
+	n_with_global := action_registry_list_for_surface(&reg, 100, true, out[:])
+	testing.expect_value(t, n_with_global, 3)
+
+	// Unregister surface removes only its actions.
+	removed := action_registry_unregister_surface(&reg, 100)
+	testing.expect_value(t, removed, u32(2))
+	testing.expect_value(t, reg.count, u32(2))
+	_, gone := action_registry_find(&reg, 100, 1)
+	testing.expect(t, !gone)
+
+	// Capacity bound check.
+	full_reg: Action_Registry
+	for i in 1 ..= MAX_REGISTERED_ACTIONS {
+		d, _ := action_descriptor_make(u32(i), 500, 0, 0, "Act", {.Enabled})
+		testing.expect_value(t, action_registry_register(&full_reg, d), Bus_Status.Ok)
+	}
+	overflow, _ := action_descriptor_make(MAX_REGISTERED_ACTIONS + 1, 500, 0, 0, "Overflow", {.Enabled})
+	testing.expect_value(t, action_registry_register(&full_reg, overflow), Bus_Status.Registry_Full)
+}
+
+@(test)
+test_topic_router_subscribe_unsubscribe_and_bounds :: proc(t: ^testing.T) {
+	router: Topic_Router
+
+	// Invalid topic / client_id refused.
+	testing.expect_value(t, topic_router_subscribe(&router, .None, 1), Bus_Status.Unknown_Topic)
+	testing.expect_value(t, topic_router_subscribe(&router, .Sys_Metrics, 0), Bus_Status.Invalid_Field)
+
+	// Subscribe, duplicate refused, query, unsubscribe.
+	testing.expect_value(t, topic_router_subscribe(&router, .Sys_Metrics, 10), Bus_Status.Ok)
+	testing.expect_value(t, topic_router_subscribe(&router, .Sys_Metrics, 10), Bus_Status.Already_Exists)
+	testing.expect_value(t, topic_router_subscribe(&router, .Sys_Metrics, 20), Bus_Status.Ok)
+	testing.expect_value(t, topic_router_subscribe(&router, .Wm_State, 10), Bus_Status.Ok)
+
+	testing.expect(t, topic_router_is_subscribed(&router, .Sys_Metrics, 10))
+	testing.expect(t, topic_router_is_subscribed(&router, .Wm_State, 10))
+	testing.expect(t, !topic_router_is_subscribed(&router, .Sys_Audio, 10))
+
+	subs: [8]u64
+	n := topic_router_subscribers(&router, .Sys_Metrics, subs[:])
+	testing.expect_value(t, n, 2)
+
+	// Unsubscribe all removes client 10 across every topic.
+	removed := topic_router_unsubscribe_all(&router, 10)
+	testing.expect_value(t, removed, u32(2))
+	testing.expect(t, !topic_router_is_subscribed(&router, .Sys_Metrics, 10))
+	testing.expect(t, !topic_router_is_subscribed(&router, .Wm_State, 10))
+	testing.expect(t, topic_router_is_subscribed(&router, .Sys_Metrics, 20))
+
+	// Unsubscribe missing returns Not_Found.
+	testing.expect_value(t, topic_router_unsubscribe(&router, .Sys_Metrics, 999), Bus_Status.Not_Found)
+
+	// Capacity bound check.
+	full: Topic_Router
+	for i in 1 ..= MAX_SUBSCRIBERS_PER_TOPIC {
+		testing.expect_value(t, topic_router_subscribe(&full, .Sys_Notify, u64(i)), Bus_Status.Ok)
+	}
+	testing.expect_value(t, topic_router_subscribe(&full, .Sys_Notify, MAX_SUBSCRIBERS_PER_TOPIC + 1), Bus_Status.Registry_Full)
+}
+
+run_session_bus_test :: proc() -> int {
+	state: testing.T
+	test_session_bus_enum_borders(&state)
+	test_bus_header_encode_decode_roundtrip_and_refusals(&state)
+	test_action_descriptor_encode_decode(&state)
+	test_metrics_and_wm_state_snapshots_roundtrip(&state)
+	test_action_registry_upsert_list_and_bounds(&state)
+	test_topic_router_subscribe_unsubscribe_and_bounds(&state)
+	return state.failed
+}

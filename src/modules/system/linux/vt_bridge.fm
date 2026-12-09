@@ -3,8 +3,12 @@
 // (src/md/features/linux_workstation_guest.md; src/md/features/ghostty_vt.md).
 #module linux_shell
 
+#import "base:intrinsics"
 #import "modus:contract/ghostty_vt"
 #import "modus:contract/guest_os"
+#import "modus:contract/ring"
+#import "modus:contract/text_encoding"
+#import "modus:system"
 terminal :: #import "modus:terminal"
 
 // Plan value: fixed arena backing primary + alt grids + scrollback + resize
@@ -19,6 +23,12 @@ LINUX_VT_PASTE_STAGING_BYTES :: PENDING_INPUT_BYTES
 // rendering ghostty_vt cells into Modus's composited terminal window.
 LINUX_VT_ROW_MAX_RUNS :: 64
 LINUX_VT_ROW_TEXT_BYTES :: 512
+// Plan value: maximum terminal ring records emitted per atomic VT frame commit
+// (matches terminal service's BATCH = 1024 so the reader always drains Clear +
+// Edit + every row in one single pass without ever presenting a blank frame).
+LINUX_VT_BATCH_MAX_RECORDS :: 1024
+// Plan value: staging text buffer for one atomic VT frame commit (32 KiB).
+LINUX_VT_BATCH_TEXT_BYTES :: 32 * 1024
 // Plan value: cap VT screen repaints during heavy boot output to ~30 Hz (33 ms)
 // so per-byte COM1 VM exits never flood terminal's IPC ring; idle wakes and
 // interactive hvc0 shell echo flush immediately.
@@ -42,9 +52,17 @@ Vt_Row_Frame :: struct {
 	run_count: int,
 }
 
+Vt_Terminal_Batch :: struct {
+	records:      [LINUX_VT_BATCH_MAX_RECORDS]ring.Record,
+	record_count: int,
+	text:         [LINUX_VT_BATCH_TEXT_BYTES]u8,
+	text_len:     int,
+}
+
 Linux_Vt_Bridge :: struct {
 	emu:               ghostty_vt.Vt_Emulator,
 	backing:           [LINUX_VT_ARENA_BYTES]u8,
+	batch:             Vt_Terminal_Batch,
 	last_rendered_gen: u64,
 	viewport_cols:     u16,
 	viewport_rows:     u16,
@@ -376,37 +394,159 @@ vt_bridge_render_with :: proc "contextless" (
 }
 
 @(private = "file")
-vt_terminal_on_clear :: proc "contextless" (ctx: rawptr) {
-	term := (^terminal.Terminal)(ctx)
-	terminal.clear(term)
-	terminal.edit(term, "")
+vt_batch_push_text :: proc "contextless" (batch: ^Vt_Terminal_Batch, text: []u8, style: terminal.Style) -> bool {
+	if batch.record_count >= LINUX_VT_BATCH_MAX_RECORDS {
+		return false
+	}
+	if len(text) > terminal.RUN_LIMIT || batch.text_len + len(text) > LINUX_VT_BATCH_TEXT_BYTES {
+		return false
+	}
+	if len(text) > 0 {
+		copy(batch.text[batch.text_len:batch.text_len + len(text)], text)
+		batch.text_len += len(text)
+	}
+	batch.records[batch.record_count] = {
+		kind   = u32(terminal.Kind.Text),
+		tag    = u32(len(text)),
+		values = {0 = transmute(u64)style},
+	}
+	batch.record_count += 1
+	return true
 }
 
-@(private = "file")
-vt_terminal_on_row :: proc "contextless" (ctx: rawptr, _: u16, frame: ^Vt_Row_Frame) {
-	term := (^terminal.Terminal)(ctx)
-	if frame.run_count == 0 {
-		terminal.line(term)
-		return
+// vt_bridge_build_terminal_batch stages a complete VT screen frame (Clear +
+// Edit + all visible rows) into batch so it can be published to the terminal
+// command ring in one atomic write without any intermediate blank frame.
+vt_bridge_build_terminal_batch :: proc "contextless" (bridge: ^Linux_Vt_Bridge, batch: ^Vt_Terminal_Batch) -> (row_count: u16, ok: bool) {
+	if !vt_bridge_needs_render(bridge) || batch == nil {
+		return 0, false
 	}
-	runs: [LINUX_VT_ROW_MAX_RUNS]terminal.Run
-	for i in 0 ..< frame.run_count {
-		r := frame.runs[i]
-		runs[i] = {
-			text  = string(frame.text[int(r.offset):int(r.offset) + int(r.length)]),
-			style = r.style,
+	batch.record_count = 0
+	batch.text_len = 0
+
+	batch.records[0] = {kind = u32(terminal.Kind.Clear)}
+	batch.records[1] = {kind = u32(terminal.Kind.Edit), values = {1 = terminal.NO_CURSOR}}
+	batch.record_count = 2
+
+	row_count = vt_bridge_visible_row_count(bridge)
+	row_frame: Vt_Row_Frame
+	for r in u16(0) ..< row_count {
+		remaining_rows := int(row_count) - 1 - int(r)
+		row_limit := LINUX_VT_BATCH_MAX_RECORDS - remaining_rows
+		row_start_rec := batch.record_count
+
+		if !vt_bridge_extract_row(bridge, r, true, &row_frame) || row_frame.run_count == 0 {
+			_ = vt_batch_push_text(batch, nil, {flags = {.End_Line}})
+			continue
+		}
+
+		for i in 0 ..< row_frame.run_count {
+			if batch.record_count >= row_limit {
+				break
+			}
+			run := row_frame.runs[i]
+			run_bytes := row_frame.text[int(run.offset):int(run.offset) + int(run.length)]
+			style := run.style
+			style.flags -= {.End_Line}
+
+			rest := run_bytes
+			for {
+				if batch.record_count >= row_limit {
+					break
+				}
+				room := min(terminal.RUN_LIMIT, LINUX_VT_BATCH_TEXT_BYTES - batch.text_len)
+				part_len := len(rest)
+				if part_len > room {
+					part_len = text_encoding.complete_characters(rest[:room])
+				}
+				if !vt_batch_push_text(batch, rest[:part_len], style) {
+					break
+				}
+				rest = rest[part_len:]
+				if len(rest) == 0 || part_len == 0 {
+					break
+				}
+			}
+		}
+
+		if batch.record_count == row_start_rec {
+			_ = vt_batch_push_text(batch, nil, {flags = {.End_Line}})
+		} else {
+			last_idx := batch.record_count - 1
+			last_style := transmute(terminal.Style)batch.records[last_idx].values[0]
+			last_style.flags += {.End_Line}
+			batch.records[last_idx].values[0] = transmute(u64)last_style
 		}
 	}
-	terminal.line(term, ..runs[:frame.run_count])
+	return row_count, true
+}
+
+// vt_terminal_commit_batch publishes all staged records of one VT frame into
+// term's command ring with a single atomic write-counter advance and a single
+// wake_reader, preventing terminal from ever rendering a blank frame between
+// Clear and the frame's text rows.
+vt_terminal_commit_batch :: proc "contextless" (term: ^terminal.Terminal, batch: ^Vt_Terminal_Batch, wake := true) -> bool {
+	if term == nil || batch == nil || batch.record_count <= 0 || term.ring.commands.counters == nil || len(term.text) == 0 {
+		return false
+	}
+	queue := &term.ring.commands
+	cap := ring.capacity(queue)
+	n := u32(batch.record_count)
+	if n > cap || batch.text_len > len(term.text) {
+		return false
+	}
+	for {
+		write := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
+		read := intrinsics.atomic_load_explicit(&queue.counters.read, .Acquire)
+		if cap - (write - read) >= n {
+			break
+		}
+		if !wake {
+			return false
+		}
+		wait: system.Wait
+		system.wait_room(&wait, queue)
+		if !system.wait_spin(&wait) {
+			system.wait_end(&wait)
+		}
+	}
+	if batch.text_len > 0 {
+		text_size := u64(len(term.text))
+		place := int(term.written % text_size)
+		first := min(batch.text_len, len(term.text) - place)
+		copy(term.text[place:], batch.text[:first])
+		if first < batch.text_len {
+			copy(term.text, batch.text[first:batch.text_len])
+		}
+		term.written += u64(batch.text_len)
+	}
+	write := intrinsics.atomic_load_explicit(&queue.counters.write, .Relaxed)
+	for i in u32(0) ..< n {
+		queue.records[(write + i) & queue.mask] = batch.records[i]
+	}
+	// Publish Clear + Edit + every row of the frame in one atomic release.
+	intrinsics.atomic_store_explicit(&queue.counters.write, write + n, .Release)
+	if wake {
+		system.wake_reader(queue)
+	}
+	return true
 }
 
 // vt_bridge_render_to_terminal renders the ghostty_vt grid (colors, attributes,
-// alt-screen, and cursor) into Modus's composited terminal window.
-vt_bridge_render_to_terminal :: proc "contextless" (bridge: ^Linux_Vt_Bridge, term: ^terminal.Terminal) -> bool {
-	if term == nil {
+// alt-screen, and cursor) into Modus's composited terminal window in a single
+// atomic ring batch so keystrokes never flash a blank intermediate frame.
+vt_bridge_render_to_terminal :: proc "contextless" (bridge: ^Linux_Vt_Bridge, term: ^terminal.Terminal, wake := true) -> bool {
+	if bridge == nil || term == nil {
 		return false
 	}
-	return vt_bridge_render_with(bridge, term, vt_terminal_on_clear, vt_terminal_on_row)
+	if _, ok := vt_bridge_build_terminal_batch(bridge, &bridge.batch); !ok {
+		return false
+	}
+	if !vt_terminal_commit_batch(term, &bridge.batch, wake) {
+		return false
+	}
+	bridge.last_rendered_gen = bridge.emu.dirty_generation
+	return true
 }
 
 // vt_bridge_resize updates the VT emulator grid, viewport bounds, and the

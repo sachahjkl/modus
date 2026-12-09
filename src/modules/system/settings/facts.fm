@@ -170,7 +170,7 @@ Boot_Pass_No_Store :: struct {
 // templates name the seven settings in the order of settings.Setting: a new
 // setting fails the assert below until each template names it.
 
-#assert(len(settings.Setting) == 7, "each template of a line of the values names the seven settings")
+#assert(len(settings.Setting) == 8, "each template of a line of the values names the eight settings")
 
 // The bytes of the Text field of the name of a value: the longest name,
 // "french" or "system", and a zero byte.
@@ -190,7 +190,7 @@ STORE_REFUSED_WORDS :: "NOT kept: the store refused"
 #assert(len(STORE_REFUSED_WORDS) < STORE_WORDS_FIELD_BYTES && len(STORE_KEPT_WORDS) < STORE_WORDS_FIELD_BYTES && len(STORE_SESSION_WORDS) < STORE_WORDS_FIELD_BYTES)
 
 // A change of the values of a setting, and what the store did with it.
-@(log_fact = "settings: font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}; {store}")
+@(log_fact = "settings: font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}, tiling modifier {tiling_modifier}; {store}")
 Values_Changed :: struct {
 	font:            [8]u8,
 	subpixel_order:  [8]u8,
@@ -199,6 +199,7 @@ Values_Changed :: struct {
 	keyboard_layout: [8]u8,
 	appearance:      [8]u8,
 	scale:           [8]u8,
+	tiling_modifier: [8]u8,
 	store:           [32]u8,
 }
 
@@ -238,7 +239,7 @@ View_Follows_Focus :: struct {
 }
 
 // The window drew a new choice: its values.
-@(log_fact = "settings: drawn with font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}")
+@(log_fact = "settings: drawn with font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}, tiling modifier {tiling_modifier}")
 Values_Drawn :: struct {
 	font:            [8]u8,
 	subpixel_order:  [8]u8,
@@ -247,6 +248,7 @@ Values_Drawn :: struct {
 	keyboard_layout: [8]u8,
 	appearance:      [8]u8,
 	scale:           [8]u8,
+	tiling_modifier: [8]u8,
 }
 
 // The context names no private store that this process can open: the
@@ -283,7 +285,7 @@ No_Settings_Page :: struct {
 }
 
 // The window is open: the values of the page.
-@(log_fact = "settings: ok, font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}")
+@(log_fact = "settings: ok, font {font}, subpixel order {subpixel_order}, pointer theme {pointer_theme}, grid fit {grid_fit}, keyboard layout {keyboard_layout}, appearance {appearance}, scale {scale}, tiling modifier {tiling_modifier}")
 Window_Ready :: struct {
 	font:            [8]u8,
 	subpixel_order:  [8]u8,
@@ -292,6 +294,7 @@ Window_Ready :: struct {
 	keyboard_layout: [8]u8,
 	appearance:      [8]u8,
 	scale:           [8]u8,
+	tiling_modifier: [8]u8,
 }
 
 // The context names a pass that is no member of settings.Pass: the process

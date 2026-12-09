@@ -1,0 +1,847 @@
+// Pure freestanding contract for the Modus Session Bus (`modus.bus.v1`,
+// src/md/features/desktop_architecture.md).
+//
+// Defines fixed-layout, compile-time-verified binary records for typed
+// pub/sub topics, action registration/invocation, live system metrics, and
+// window manager state snapshots, plus bounded zero-allocation Action_Registry
+// and Topic_Router structures.
+//
+// Import layer rule: this contract imports only contract packages, calls no
+// kernel operation, and allocates no memory.
+#module session_bus
+
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
+
+// Protocol version carried in every Bus_Message_Header.
+PROTOCOL_VERSION :: u32(1)
+
+// Exact binary record sizes verified at compile time.
+BUS_HEADER_SIZE :: 32
+ACTION_DESCRIPTOR_SIZE :: 72
+METRICS_SNAPSHOT_SIZE :: 48
+WM_STATE_SNAPSHOT_SIZE :: 72
+
+// Fixed capacities for strings, payloads, and bounded broker tables.
+ACTION_LABEL_CAPACITY :: 48
+FOCUSED_TITLE_CAPACITY :: 64
+MAX_BUS_PAYLOAD_BYTES :: 4096
+MAX_REGISTERED_ACTIONS :: 64
+MAX_SUBSCRIBERS_PER_TOPIC :: 16
+TOPIC_COUNT :: 6
+
+// Closed set of typed pub/sub topics on modus.bus.v1.
+// Zero means unset and is refused at the border.
+Topic_Id :: enum u32 {
+	None         = 0,
+	Wm_State     = 1,
+	Sys_Metrics  = 2,
+	Sys_Settings = 3,
+	Sys_Net      = 4,
+	Sys_Audio    = 5,
+	Sys_Notify   = 6,
+}
+
+@(rodata)
+TOPIC_ID_NAMES := [Topic_Id]string {
+	.None         = "none",
+	.Wm_State     = "wm.state.v1",
+	.Sys_Metrics  = "sys.metrics.v1",
+	.Sys_Settings = "sys.settings.v1",
+	.Sys_Net      = "sys.net.v1",
+	.Sys_Audio    = "sys.audio.v1",
+	.Sys_Notify   = "sys.notify.v1",
+}
+
+// Closed set of commands accepted by session_bus.
+// Zero means unset and is refused at the border.
+Bus_Command :: enum u32 {
+	None             = 0,
+	Publish          = 1,
+	Subscribe        = 2,
+	Unsubscribe      = 3,
+	Register_Actions = 4,
+	List_Actions     = 5,
+	Invoke_Action    = 6,
+	Launcher_Spawn   = 7,
+	Call             = 8,
+	Reply            = 9,
+}
+
+// Closed set of status codes returned by bus codecs and broker operations.
+Bus_Status :: enum u32 {
+	Ok                = 0,
+	Bad_Version       = 1,
+	Unknown_Command   = 2,
+	Unknown_Topic     = 3,
+	Invalid_Field     = 4,
+	Invalid_Text      = 5,
+	Buffer_Too_Small  = 6,
+	Truncated         = 7,
+	Trailing_Bytes    = 8,
+	Payload_Too_Large = 9,
+	Registry_Full     = 10,
+	Not_Found         = 11,
+	Already_Exists    = 12,
+	Permission_Denied = 13,
+}
+
+// Capability and presentation flags for one registered action.
+Action_Flag :: enum u32 {
+	Enabled     = 0,
+	Destructive = 1,
+	Global      = 2,
+	Checkable   = 3,
+	Checked     = 4,
+}
+
+Action_Flags :: bit_set[Action_Flag; u32]
+
+ACTION_FLAGS_KNOWN_MASK :: (u32(1) << u32(Action_Flag.Enabled)) |
+	(u32(1) << u32(Action_Flag.Destructive)) |
+	(u32(1) << u32(Action_Flag.Global)) |
+	(u32(1) << u32(Action_Flag.Checkable)) |
+	(u32(1) << u32(Action_Flag.Checked))
+
+// Active window-manager layout mode published on wm.state.v1.
+Wm_Layout_Mode :: enum u8 {
+	None     = 0,
+	Tiling   = 1,
+	Floating = 2,
+	Tabbed   = 3,
+	Stacked  = 4,
+}
+
+// Fixed 32-byte binary frame header for modus.bus.v1 ring messages.
+Bus_Message_Header :: struct {
+	version:     u32,
+	command:     Bus_Command,
+	topic:       Topic_Id,
+	status:      Bus_Status,
+	request_id:  u64,
+	payload_len: u32,
+	reserved:    u32,
+}
+
+#assert(size_of(Bus_Message_Header) == BUS_HEADER_SIZE)
+#assert(offset_of(Bus_Message_Header, version) == 0)
+#assert(offset_of(Bus_Message_Header, command) == 4)
+#assert(offset_of(Bus_Message_Header, topic) == 8)
+#assert(offset_of(Bus_Message_Header, status) == 12)
+#assert(offset_of(Bus_Message_Header, request_id) == 16)
+#assert(offset_of(Bus_Message_Header, payload_len) == 24)
+#assert(offset_of(Bus_Message_Header, reserved) == 28)
+
+// Fixed 72-byte action advertised by a surface or global service for the
+// command palette and right-click context menu.
+Action_Descriptor :: struct {
+	id:            u32,
+	shortcut_phys: u16,
+	shortcut_mods: u16,
+	surface_id:    u64,
+	flags:         Action_Flags,
+	label_len:     u8,
+	reserved:      [3]u8,
+	label:         [ACTION_LABEL_CAPACITY]u8,
+}
+
+#assert(size_of(Action_Descriptor) == ACTION_DESCRIPTOR_SIZE)
+#assert(offset_of(Action_Descriptor, id) == 0)
+#assert(offset_of(Action_Descriptor, shortcut_phys) == 4)
+#assert(offset_of(Action_Descriptor, shortcut_mods) == 6)
+#assert(offset_of(Action_Descriptor, surface_id) == 8)
+#assert(offset_of(Action_Descriptor, flags) == 16)
+#assert(offset_of(Action_Descriptor, label_len) == 20)
+#assert(offset_of(Action_Descriptor, reserved) == 21)
+#assert(offset_of(Action_Descriptor, label) == 24)
+
+// Fixed 48-byte live system telemetry payload published on sys.metrics.v1.
+Metrics_Snapshot :: struct {
+	timestamp_ns:    u64,
+	mem_used_pages:  u64,
+	mem_total_pages: u64,
+	gpu_presents:    u64,
+	ipc_ops_per_sec: u64,
+	cpu_permille:    u32,
+	process_count:   u32,
+}
+
+#assert(size_of(Metrics_Snapshot) == METRICS_SNAPSHOT_SIZE)
+#assert(offset_of(Metrics_Snapshot, timestamp_ns) == 0)
+#assert(offset_of(Metrics_Snapshot, mem_used_pages) == 8)
+#assert(offset_of(Metrics_Snapshot, mem_total_pages) == 16)
+#assert(offset_of(Metrics_Snapshot, gpu_presents) == 24)
+#assert(offset_of(Metrics_Snapshot, ipc_ops_per_sec) == 32)
+#assert(offset_of(Metrics_Snapshot, cpu_permille) == 40)
+#assert(offset_of(Metrics_Snapshot, process_count) == 44)
+
+// Fixed 72-byte window-manager state payload published on wm.state.v1.
+Wm_State_Snapshot :: struct {
+	active_workspace:  u8,
+	mode:              Wm_Layout_Mode,
+	occupied_mask:     u16,
+	modifier_is_alt:   bool,
+	focused_title_len: u8,
+	reserved:          [2]u8,
+	focused_title:     [FOCUSED_TITLE_CAPACITY]u8,
+}
+
+#assert(size_of(Wm_State_Snapshot) == WM_STATE_SNAPSHOT_SIZE)
+#assert(offset_of(Wm_State_Snapshot, active_workspace) == 0)
+#assert(offset_of(Wm_State_Snapshot, mode) == 1)
+#assert(offset_of(Wm_State_Snapshot, occupied_mask) == 2)
+#assert(offset_of(Wm_State_Snapshot, modifier_is_alt) == 4)
+#assert(offset_of(Wm_State_Snapshot, focused_title_len) == 5)
+#assert(offset_of(Wm_State_Snapshot, reserved) == 6)
+#assert(offset_of(Wm_State_Snapshot, focused_title) == 8)
+
+// Border parsers for closed enums and bit sets.
+
+topic_id_from_word :: proc "contextless" (word: u32) -> (topic: Topic_Id, ok: bool) {
+	member := enum_word.member_of_word(Topic_Id, u64(word)) or_return
+	if member == .None {
+		return .None, false
+	}
+	return member, true
+}
+
+topic_id_name :: proc "contextless" (topic: Topic_Id) -> string {
+	return TOPIC_ID_NAMES[topic]
+}
+
+bus_command_from_word :: proc "contextless" (word: u32) -> (cmd: Bus_Command, ok: bool) {
+	member := enum_word.member_of_word(Bus_Command, u64(word)) or_return
+	if member == .None {
+		return .None, false
+	}
+	return member, true
+}
+
+bus_status_from_word :: proc "contextless" (word: u32) -> (status: Bus_Status, ok: bool) {
+	return enum_word.member_of_word(Bus_Status, u64(word))
+}
+
+wm_layout_mode_from_word :: proc "contextless" (word: u8) -> (mode: Wm_Layout_Mode, ok: bool) {
+	member := enum_word.member_of_word(Wm_Layout_Mode, u64(word)) or_return
+	if member == .None {
+		return .None, false
+	}
+	return member, true
+}
+
+action_flags_to_word :: proc "contextless" (flags: Action_Flags) -> u32 {
+	return transmute(u32)flags & ACTION_FLAGS_KNOWN_MASK
+}
+
+action_flags_from_word :: proc "contextless" (word: u32) -> (flags: Action_Flags, ok: bool) {
+	if word & ~ACTION_FLAGS_KNOWN_MASK != 0 {
+		return {}, false
+	}
+	return transmute(Action_Flags)word, true
+}
+
+// Helpers for fixed-capacity UTF-8 text fields.
+
+@(private = "file")
+tail_all_zero :: proc "contextless" (data: []u8) -> bool {
+	acc: u8 = 0
+	for b in data {
+		acc |= b
+	}
+	return acc == 0
+}
+
+action_descriptor_make :: proc "contextless" (
+	id: u32,
+	surface_id: u64,
+	shortcut_phys: u16,
+	shortcut_mods: u16,
+	label: string,
+	flags: Action_Flags,
+) -> (desc: Action_Descriptor, status: Bus_Status) {
+	if id == 0 {
+		return {}, .Invalid_Field
+	}
+	raw := transmute([]u8)label
+	if len(raw) == 0 || len(raw) > ACTION_LABEL_CAPACITY {
+		return {}, .Invalid_Text
+	}
+	if !text_encoding.text_valid(raw) {
+		return {}, .Invalid_Text
+	}
+	desc = Action_Descriptor {
+		id            = id,
+		shortcut_phys = shortcut_phys,
+		shortcut_mods = shortcut_mods,
+		surface_id    = surface_id,
+		flags         = flags,
+		label_len     = u8(len(raw)),
+	}
+	for i in 0 ..< len(raw) {
+		desc.label[i] = raw[i]
+	}
+	return desc, .Ok
+}
+
+action_descriptor_label :: proc "contextless" (desc: ^Action_Descriptor) -> string {
+	if desc == nil {
+		return ""
+	}
+	n := int(desc.label_len)
+	if n > ACTION_LABEL_CAPACITY {
+		n = ACTION_LABEL_CAPACITY
+	}
+	return string(desc.label[:n])
+}
+
+wm_state_snapshot_set_title :: proc "contextless" (snap: ^Wm_State_Snapshot, title: string) -> Bus_Status {
+	if snap == nil {
+		return .Invalid_Field
+	}
+	raw := transmute([]u8)title
+	if len(raw) > 0 && !text_encoding.text_valid(raw) {
+		return .Invalid_Text
+	}
+	limit := min(len(raw), FOCUSED_TITLE_CAPACITY)
+	cut := text_encoding.complete_characters(raw[:limit])
+	for i in 0 ..< FOCUSED_TITLE_CAPACITY {
+		snap.focused_title[i] = 0
+	}
+	for i in 0 ..< cut {
+		snap.focused_title[i] = raw[i]
+	}
+	snap.focused_title_len = u8(cut)
+	return .Ok
+}
+
+wm_state_snapshot_title :: proc "contextless" (snap: ^Wm_State_Snapshot) -> string {
+	if snap == nil {
+		return ""
+	}
+	n := int(snap.focused_title_len)
+	if n > FOCUSED_TITLE_CAPACITY {
+		n = FOCUSED_TITLE_CAPACITY
+	}
+	return string(snap.focused_title[:n])
+}
+
+// Binary codecs (canonical little-endian, fail-closed on invalid fields).
+
+bus_header_encode :: proc "contextless" (hdr: ^Bus_Message_Header, out: []u8) -> (written: int, status: Bus_Status) {
+	if hdr == nil {
+		return 0, .Invalid_Field
+	}
+	if hdr.version != PROTOCOL_VERSION {
+		return 0, .Bad_Version
+	}
+	if hdr.command == .None {
+		return 0, .Unknown_Command
+	}
+	if (hdr.command == .Publish || hdr.command == .Subscribe || hdr.command == .Unsubscribe) && hdr.topic == .None {
+		return 0, .Unknown_Topic
+	}
+	if hdr.payload_len > MAX_BUS_PAYLOAD_BYTES {
+		return 0, .Payload_Too_Large
+	}
+	if hdr.reserved != 0 {
+		return 0, .Invalid_Field
+	}
+	if len(out) < BUS_HEADER_SIZE {
+		return 0, .Buffer_Too_Small
+	}
+	byte_order.write_u32_little_endian(out, 0, hdr.version)
+	byte_order.write_u32_little_endian(out, 4, u32(hdr.command))
+	byte_order.write_u32_little_endian(out, 8, u32(hdr.topic))
+	byte_order.write_u32_little_endian(out, 12, u32(hdr.status))
+	byte_order.write_u64_little_endian(out, 16, hdr.request_id)
+	byte_order.write_u32_little_endian(out, 24, hdr.payload_len)
+	byte_order.write_u32_little_endian(out, 28, 0)
+	return BUS_HEADER_SIZE, .Ok
+}
+
+bus_header_decode :: proc "contextless" (data: []u8) -> (hdr: Bus_Message_Header, status: Bus_Status) {
+	if len(data) < BUS_HEADER_SIZE {
+		return {}, .Truncated
+	}
+	if len(data) > BUS_HEADER_SIZE {
+		return {}, .Trailing_Bytes
+	}
+	version := byte_order.read_u32_little_endian(data, 0)
+	if version != PROTOCOL_VERSION {
+		return {}, .Bad_Version
+	}
+	cmd, cmd_ok := bus_command_from_word(byte_order.read_u32_little_endian(data, 4))
+	if !cmd_ok {
+		return {}, .Unknown_Command
+	}
+	topic_word := byte_order.read_u32_little_endian(data, 8)
+	topic: Topic_Id = .None
+	if topic_word != 0 {
+		t, t_ok := topic_id_from_word(topic_word)
+		if !t_ok {
+			return {}, .Unknown_Topic
+		}
+		topic = t
+	} else if cmd == .Publish || cmd == .Subscribe || cmd == .Unsubscribe {
+		return {}, .Unknown_Topic
+	}
+	st, st_ok := bus_status_from_word(byte_order.read_u32_little_endian(data, 12))
+	if !st_ok {
+		return {}, .Invalid_Field
+	}
+	request_id := byte_order.read_u64_little_endian(data, 16)
+	payload_len := byte_order.read_u32_little_endian(data, 24)
+	if payload_len > MAX_BUS_PAYLOAD_BYTES {
+		return {}, .Payload_Too_Large
+	}
+	reserved := byte_order.read_u32_little_endian(data, 28)
+	if reserved != 0 {
+		return {}, .Invalid_Field
+	}
+	return Bus_Message_Header {
+		version     = version,
+		command     = cmd,
+		topic       = topic,
+		status      = st,
+		request_id  = request_id,
+		payload_len = payload_len,
+		reserved    = 0,
+	}, .Ok
+}
+
+action_descriptor_validate :: proc "contextless" (desc: ^Action_Descriptor) -> Bus_Status {
+	if desc == nil || desc.id == 0 {
+		return .Invalid_Field
+	}
+	if transmute(u32)desc.flags & ~ACTION_FLAGS_KNOWN_MASK != 0 {
+		return .Invalid_Field
+	}
+	if desc.reserved[0] != 0 || desc.reserved[1] != 0 || desc.reserved[2] != 0 {
+		return .Invalid_Field
+	}
+	if desc.label_len == 0 || int(desc.label_len) > ACTION_LABEL_CAPACITY {
+		return .Invalid_Text
+	}
+	if !text_encoding.text_valid(desc.label[:desc.label_len]) {
+		return .Invalid_Text
+	}
+	if !tail_all_zero(desc.label[desc.label_len:]) {
+		return .Invalid_Text
+	}
+	return .Ok
+}
+
+action_descriptor_encode :: proc "contextless" (desc: ^Action_Descriptor, out: []u8) -> (written: int, status: Bus_Status) {
+	if check := action_descriptor_validate(desc); check != .Ok {
+		return 0, check
+	}
+	if len(out) < ACTION_DESCRIPTOR_SIZE {
+		return 0, .Buffer_Too_Small
+	}
+	byte_order.write_u32_little_endian(out, 0, desc.id)
+	byte_order.write_u16_little_endian(out, 4, desc.shortcut_phys)
+	byte_order.write_u16_little_endian(out, 6, desc.shortcut_mods)
+	byte_order.write_u64_little_endian(out, 8, desc.surface_id)
+	byte_order.write_u32_little_endian(out, 16, action_flags_to_word(desc.flags))
+	out[20] = desc.label_len
+	out[21] = 0
+	out[22] = 0
+	out[23] = 0
+	for i in 0 ..< ACTION_LABEL_CAPACITY {
+		out[24 + i] = desc.label[i]
+	}
+	return ACTION_DESCRIPTOR_SIZE, .Ok
+}
+
+action_descriptor_decode :: proc "contextless" (data: []u8) -> (desc: Action_Descriptor, status: Bus_Status) {
+	if len(data) < ACTION_DESCRIPTOR_SIZE {
+		return {}, .Truncated
+	}
+	if len(data) > ACTION_DESCRIPTOR_SIZE {
+		return {}, .Trailing_Bytes
+	}
+	flags, flags_ok := action_flags_from_word(byte_order.read_u32_little_endian(data, 16))
+	if !flags_ok {
+		return {}, .Invalid_Field
+	}
+	desc = Action_Descriptor {
+		id            = byte_order.read_u32_little_endian(data, 0),
+		shortcut_phys = byte_order.read_u16_little_endian(data, 4),
+		shortcut_mods = byte_order.read_u16_little_endian(data, 6),
+		surface_id    = byte_order.read_u64_little_endian(data, 8),
+		flags         = flags,
+		label_len     = data[20],
+		reserved      = {data[21], data[22], data[23]},
+	}
+	for i in 0 ..< ACTION_LABEL_CAPACITY {
+		desc.label[i] = data[24 + i]
+	}
+	if check := action_descriptor_validate(&desc); check != .Ok {
+		return {}, check
+	}
+	return desc, .Ok
+}
+
+metrics_snapshot_validate :: proc "contextless" (snap: ^Metrics_Snapshot) -> Bus_Status {
+	if snap == nil {
+		return .Invalid_Field
+	}
+	if snap.cpu_permille > 1000 {
+		return .Invalid_Field
+	}
+	if snap.mem_total_pages > 0 && snap.mem_used_pages > snap.mem_total_pages {
+		return .Invalid_Field
+	}
+	return .Ok
+}
+
+metrics_snapshot_encode :: proc "contextless" (snap: ^Metrics_Snapshot, out: []u8) -> (written: int, status: Bus_Status) {
+	if check := metrics_snapshot_validate(snap); check != .Ok {
+		return 0, check
+	}
+	if len(out) < METRICS_SNAPSHOT_SIZE {
+		return 0, .Buffer_Too_Small
+	}
+	byte_order.write_u64_little_endian(out, 0, snap.timestamp_ns)
+	byte_order.write_u64_little_endian(out, 8, snap.mem_used_pages)
+	byte_order.write_u64_little_endian(out, 16, snap.mem_total_pages)
+	byte_order.write_u64_little_endian(out, 24, snap.gpu_presents)
+	byte_order.write_u64_little_endian(out, 32, snap.ipc_ops_per_sec)
+	byte_order.write_u32_little_endian(out, 40, snap.cpu_permille)
+	byte_order.write_u32_little_endian(out, 44, snap.process_count)
+	return METRICS_SNAPSHOT_SIZE, .Ok
+}
+
+metrics_snapshot_decode :: proc "contextless" (data: []u8) -> (snap: Metrics_Snapshot, status: Bus_Status) {
+	if len(data) < METRICS_SNAPSHOT_SIZE {
+		return {}, .Truncated
+	}
+	if len(data) > METRICS_SNAPSHOT_SIZE {
+		return {}, .Trailing_Bytes
+	}
+	snap = Metrics_Snapshot {
+		timestamp_ns    = byte_order.read_u64_little_endian(data, 0),
+		mem_used_pages  = byte_order.read_u64_little_endian(data, 8),
+		mem_total_pages = byte_order.read_u64_little_endian(data, 16),
+		gpu_presents    = byte_order.read_u64_little_endian(data, 24),
+		ipc_ops_per_sec = byte_order.read_u64_little_endian(data, 32),
+		cpu_permille    = byte_order.read_u32_little_endian(data, 40),
+		process_count   = byte_order.read_u32_little_endian(data, 44),
+	}
+	if check := metrics_snapshot_validate(&snap); check != .Ok {
+		return {}, check
+	}
+	return snap, .Ok
+}
+
+wm_state_snapshot_validate :: proc "contextless" (snap: ^Wm_State_Snapshot) -> Bus_Status {
+	if snap == nil {
+		return .Invalid_Field
+	}
+	if snap.active_workspace == 0 || snap.active_workspace > 9 {
+		return .Invalid_Field
+	}
+	if snap.mode == .None {
+		return .Invalid_Field
+	}
+	if snap.reserved[0] != 0 || snap.reserved[1] != 0 {
+		return .Invalid_Field
+	}
+	if int(snap.focused_title_len) > FOCUSED_TITLE_CAPACITY {
+		return .Invalid_Text
+	}
+	if snap.focused_title_len > 0 && !text_encoding.text_valid(snap.focused_title[:snap.focused_title_len]) {
+		return .Invalid_Text
+	}
+	if !tail_all_zero(snap.focused_title[snap.focused_title_len:]) {
+		return .Invalid_Text
+	}
+	return .Ok
+}
+
+wm_state_snapshot_encode :: proc "contextless" (snap: ^Wm_State_Snapshot, out: []u8) -> (written: int, status: Bus_Status) {
+	if check := wm_state_snapshot_validate(snap); check != .Ok {
+		return 0, check
+	}
+	if len(out) < WM_STATE_SNAPSHOT_SIZE {
+		return 0, .Buffer_Too_Small
+	}
+	out[0] = snap.active_workspace
+	out[1] = u8(snap.mode)
+	byte_order.write_u16_little_endian(out, 2, snap.occupied_mask)
+	out[4] = snap.modifier_is_alt ? 1 : 0
+	out[5] = snap.focused_title_len
+	out[6] = 0
+	out[7] = 0
+	for i in 0 ..< FOCUSED_TITLE_CAPACITY {
+		out[8 + i] = snap.focused_title[i]
+	}
+	return WM_STATE_SNAPSHOT_SIZE, .Ok
+}
+
+wm_state_snapshot_decode :: proc "contextless" (data: []u8) -> (snap: Wm_State_Snapshot, status: Bus_Status) {
+	if len(data) < WM_STATE_SNAPSHOT_SIZE {
+		return {}, .Truncated
+	}
+	if len(data) > WM_STATE_SNAPSHOT_SIZE {
+		return {}, .Trailing_Bytes
+	}
+	mode, mode_ok := wm_layout_mode_from_word(data[1])
+	if !mode_ok {
+		return {}, .Invalid_Field
+	}
+	if data[4] > 1 {
+		return {}, .Invalid_Field
+	}
+	snap = Wm_State_Snapshot {
+		active_workspace  = data[0],
+		mode              = mode,
+		occupied_mask     = byte_order.read_u16_little_endian(data, 2),
+		modifier_is_alt   = data[4] == 1,
+		focused_title_len = data[5],
+		reserved          = {data[6], data[7]},
+	}
+	for i in 0 ..< FOCUSED_TITLE_CAPACITY {
+		snap.focused_title[i] = data[8 + i]
+	}
+	if check := wm_state_snapshot_validate(&snap); check != .Ok {
+		return {}, check
+	}
+	return snap, .Ok
+}
+
+// ============================================================================
+// Bounded Action_Registry (zero-allocation, fixed capacity)
+// ============================================================================
+
+Action_Registry :: struct {
+	entries:  [MAX_REGISTERED_ACTIONS]Action_Descriptor,
+	occupied: [MAX_REGISTERED_ACTIONS]bool,
+	count:    u32,
+}
+
+// action_registry_register validates and upserts an action by (surface_id, id).
+action_registry_register :: proc "contextless" (reg: ^Action_Registry, desc: Action_Descriptor) -> Bus_Status {
+	if reg == nil {
+		return .Invalid_Field
+	}
+	local := desc
+	if check := action_descriptor_validate(&local); check != .Ok {
+		return check
+	}
+	free_slot := -1
+	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+		if reg.occupied[i] {
+			if reg.entries[i].surface_id == local.surface_id && reg.entries[i].id == local.id {
+				reg.entries[i] = local
+				return .Ok
+			}
+		} else if free_slot < 0 {
+			free_slot = i
+		}
+	}
+	if free_slot < 0 {
+		return .Registry_Full
+	}
+	reg.entries[free_slot] = local
+	reg.occupied[free_slot] = true
+	reg.count += 1
+	return .Ok
+}
+
+// action_registry_unregister removes one action identified by (surface_id, id).
+action_registry_unregister :: proc "contextless" (reg: ^Action_Registry, surface_id: u64, action_id: u32) -> Bus_Status {
+	if reg == nil || action_id == 0 {
+		return .Invalid_Field
+	}
+	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+		if reg.occupied[i] && reg.entries[i].surface_id == surface_id && reg.entries[i].id == action_id {
+			reg.occupied[i] = false
+			reg.entries[i] = {}
+			reg.count -= 1
+			return .Ok
+		}
+	}
+	return .Not_Found
+}
+
+// action_registry_unregister_surface removes every action owned by surface_id.
+action_registry_unregister_surface :: proc "contextless" (reg: ^Action_Registry, surface_id: u64) -> u32 {
+	if reg == nil {
+		return 0
+	}
+	removed: u32 = 0
+	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+		if reg.occupied[i] && reg.entries[i].surface_id == surface_id {
+			reg.occupied[i] = false
+			reg.entries[i] = {}
+			reg.count -= 1
+			removed += 1
+		}
+	}
+	return removed
+}
+
+// action_registry_list_for_surface writes actions targeting surface_id (and
+// optionally global actions) into out, returning the number written.
+action_registry_list_for_surface :: proc "contextless" (
+	reg: ^Action_Registry,
+	surface_id: u64,
+	include_global: bool,
+	out: []Action_Descriptor,
+) -> int {
+	if reg == nil || len(out) == 0 {
+		return 0
+	}
+	written := 0
+	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+		if !reg.occupied[i] {
+			continue
+		}
+		entry := reg.entries[i]
+		matches := entry.surface_id == surface_id || (include_global && (.Global in entry.flags))
+		if !matches {
+			continue
+		}
+		out[written] = entry
+		written += 1
+		if written == len(out) {
+			break
+		}
+	}
+	return written
+}
+
+// action_registry_find looks up an action by (surface_id, action_id).
+action_registry_find :: proc "contextless" (reg: ^Action_Registry, surface_id: u64, action_id: u32) -> (desc: Action_Descriptor, ok: bool) {
+	if reg == nil || action_id == 0 {
+		return {}, false
+	}
+	for i in 0 ..< MAX_REGISTERED_ACTIONS {
+		if reg.occupied[i] && reg.entries[i].surface_id == surface_id && reg.entries[i].id == action_id {
+			return reg.entries[i], true
+		}
+	}
+	return {}, false
+}
+
+// ============================================================================
+// Bounded Topic_Router (zero-allocation, fixed subscribers per topic)
+// ============================================================================
+
+Topic_Subscription_List :: struct {
+	subscribers: [MAX_SUBSCRIBERS_PER_TOPIC]u64,
+	count:       u32,
+}
+
+Topic_Router :: struct {
+	topics: [TOPIC_COUNT]Topic_Subscription_List,
+}
+
+@(private = "file")
+topic_slot_index :: proc "contextless" (topic: Topic_Id) -> (idx: int, ok: bool) {
+	val := int(topic)
+	if val < 1 || val > TOPIC_COUNT {
+		return 0, false
+	}
+	return val - 1, true
+}
+
+topic_router_subscribe :: proc "contextless" (router: ^Topic_Router, topic: Topic_Id, client_id: u64) -> Bus_Status {
+	if router == nil || client_id == 0 {
+		return .Invalid_Field
+	}
+	idx, ok := topic_slot_index(topic)
+	if !ok {
+		return .Unknown_Topic
+	}
+	list := &router.topics[idx]
+	for i in 0 ..< int(list.count) {
+		if list.subscribers[i] == client_id {
+			return .Already_Exists
+		}
+	}
+	if int(list.count) >= MAX_SUBSCRIBERS_PER_TOPIC {
+		return .Registry_Full
+	}
+	list.subscribers[list.count] = client_id
+	list.count += 1
+	return .Ok
+}
+
+topic_router_unsubscribe :: proc "contextless" (router: ^Topic_Router, topic: Topic_Id, client_id: u64) -> Bus_Status {
+	if router == nil || client_id == 0 {
+		return .Invalid_Field
+	}
+	idx, ok := topic_slot_index(topic)
+	if !ok {
+		return .Unknown_Topic
+	}
+	list := &router.topics[idx]
+	for i in 0 ..< int(list.count) {
+		if list.subscribers[i] == client_id {
+			last := int(list.count) - 1
+			list.subscribers[i] = list.subscribers[last]
+			list.subscribers[last] = 0
+			list.count -= 1
+			return .Ok
+		}
+	}
+	return .Not_Found
+}
+
+topic_router_unsubscribe_all :: proc "contextless" (router: ^Topic_Router, client_id: u64) -> u32 {
+	if router == nil || client_id == 0 {
+		return 0
+	}
+	removed: u32 = 0
+	for t in 0 ..< TOPIC_COUNT {
+		list := &router.topics[t]
+		for i := 0; i < int(list.count); {
+			if list.subscribers[i] == client_id {
+				last := int(list.count) - 1
+				list.subscribers[i] = list.subscribers[last]
+				list.subscribers[last] = 0
+				list.count -= 1
+				removed += 1
+			} else {
+				i += 1
+			}
+		}
+	}
+	return removed
+}
+
+topic_router_subscribers :: proc "contextless" (router: ^Topic_Router, topic: Topic_Id, out: []u64) -> int {
+	if router == nil || len(out) == 0 {
+		return 0
+	}
+	idx, ok := topic_slot_index(topic)
+	if !ok {
+		return 0
+	}
+	list := &router.topics[idx]
+	n := min(int(list.count), len(out))
+	for i in 0 ..< n {
+		out[i] = list.subscribers[i]
+	}
+	return n
+}
+
+topic_router_is_subscribed :: proc "contextless" (router: ^Topic_Router, topic: Topic_Id, client_id: u64) -> bool {
+	if router == nil || client_id == 0 {
+		return false
+	}
+	idx, ok := topic_slot_index(topic)
+	if !ok {
+		return false
+	}
+	list := &router.topics[idx]
+	for i in 0 ..< int(list.count) {
+		if list.subscribers[i] == client_id {
+			return true
+		}
+	}
+	return false
+}

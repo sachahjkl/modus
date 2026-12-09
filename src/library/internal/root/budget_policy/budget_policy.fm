@@ -78,7 +78,9 @@ SYSTEM_MODULES := [?]string {
 	"remote_display",
 	"root",
 	"serial_terminal",
+	"session_bus",
 	"settings",
+	"shell",
 	"sound",
 	"start_policy",
 	"storage",
@@ -88,6 +90,7 @@ SYSTEM_MODULES := [?]string {
 	"usb_hid",
 	"usb_xhci",
 	"wiring",
+	"wm",
 }
 
 // is_system_module reports whether `name` belongs to Tier 1 (`src/modules/system/*`),

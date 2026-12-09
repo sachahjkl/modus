@@ -66,7 +66,6 @@ manual_layout_refuses_out_of_bounds_and_avoids_overlap :: proc(t: ^testing.T) {
 				testing.expect(t, area_inside(boxes.text_view, w, h))
 				testing.expect(t, area_inside(boxes.text_column, w, h))
 				testing.expect(t, area_inside(boxes.scroll_bar, w, h))
-				testing.expect(t, area_inside(boxes.action_bar, w, h))
 				testing.expect(t, area_inside(boxes.row_status, w, h))
 
 				testing.expect(t, !areas_overlap(boxes.list_pane, boxes.right_pane))
@@ -74,7 +73,6 @@ manual_layout_refuses_out_of_bounds_and_avoids_overlap :: proc(t: ^testing.T) {
 				testing.expect(t, !areas_overlap(boxes.list_header, boxes.list_rows))
 				testing.expect(t, !areas_overlap(boxes.text_view, boxes.scroll_bar))
 				testing.expect(t, !areas_overlap(boxes.page_row, boxes.footer_row))
-				testing.expect(t, !areas_overlap(boxes.action_bar, boxes.row_status))
 				if hrows > 0 {
 					testing.expect(t, area_inside(boxes.heading, w, h))
 					testing.expect(t, !areas_overlap(boxes.heading, boxes.text_column))

@@ -103,6 +103,7 @@ vt_bridge: Linux_Vt_Bridge
 workstation_bus: Linux_Workstation_Bus
 gui_window: Linux_Gui_Window
 guest_disk: Linux_Guest_Disk
+guest_net: Linux_Guest_Net
 gpu_ram: guest_regions.Owned_Memory
 session: Linux_Runtime_Session
 process_ctx: ^system.Context
@@ -175,11 +176,21 @@ key_bytes :: proc "contextless" (pressed: terminal.Key) -> (bytes: [4]u8, count:
 	return {}, 0
 }
 
+// net_pump drains guest virtio-net TX frames into Modus's frame ring, delivers
+// incoming frame completions into virtio-net RX queue 0, and syncs IRQ 12.
+net_pump :: proc "contextless" () {
+	if guest_net.opened {
+		_, _ = guest_net_pump(&guest_net, &workstation_bus.net, machine.memory)
+		workstation_bus_sync_irqs(&workstation_bus, &machine)
+	}
+}
+
 // input_forward takes the input of the terminal while the queue of the
 // waiting bytes has room for a key, and gives the virtio console of the
 // guest what its buffers hold. A key that does not fit stays in the
 // terminal ring until the guest reads: no character of a paste is lost.
 input_forward :: proc "contextless" () {
+	net_pump()
 	if gui_window.opened {
 		_ = gui_window_poll_events(&gui_window, &workstation_bus.gpu)
 		workstation_bus_sync_irqs(&workstation_bus, &machine)
@@ -326,6 +337,9 @@ guest_wait :: proc "contextless" (registers: ^op.Guest_Registers) {
 	if gui_window.opened {
 		display.wait_events(&wait, &gui_window.window)
 	}
+	if guest_net.opened {
+		system.wait_records(&wait, &guest_net.frames_ring.completions)
+	}
 	system.wait_end(&wait, deadline)
 	input_forward()
 	guest_os.linux_machine_resume(&machine, registers, nanoseconds_as_ticks(system.nanoseconds() - start))
@@ -397,6 +411,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	client, store_opened := storage.open(ctx)
 	disk_opened := guest_disk_open(&guest_disk, ctx)
+	net_opened := guest_net_open(&guest_net, ctx, opened, disk_opened)
 	if !store_opened && !(disk_opened && guest_disk.has_pack) {
 		system.log_fact(.Info, No_Store{})
 		refuse("The guest did not start: this window has no private store, which holds the kernel and the initial archive of the guest.")
@@ -551,7 +566,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if guest_disk.opened {
 		virtio_blk_init_backend(&workstation_bus.blk, guest_disk_virtio_backend(&guest_disk), false, "modus-linux-rootfs")
 	}
-	virtio_net_init(&workstation_bus.net)
+	if net_opened {
+		virtio_net_init(&workstation_bus.net, guest_net.mac, guest_net.link_up)
+	} else {
+		virtio_net_init(&workstation_bus.net)
+	}
 	base_places := guest_os.linux_machine_places()
 	all_places: [WORKSTATION_MAX_PLACES]guest_os.Machine_Device_Place
 	place_count := workstation_bus_device_places(&workstation_bus, base_places[:], all_places[:])
@@ -642,7 +661,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			continue
 		}
 		vcpu := &smp_runtime.vcpus[vcpu_idx]
-		if mmio_transport_irq_pending(&workstation_bus.gpu.transport) {
+		if mmio_transport_irq_pending(&workstation_bus.gpu.transport) || mmio_transport_irq_pending(&workstation_bus.net.transport) {
 			workstation_bus_sync_irqs(&workstation_bus, &machine)
 			guest_os.linux_machine_resume(&machine, &vcpu.registers, 0)
 		}
@@ -673,6 +692,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			step = guest_os.linux_machine_handle_exit(&machine, &vcpu.registers, machine_exit)
 			workstation_bus_sync_irqs(&workstation_bus, &machine)
 		}
+		net_pump()
 		_ = gui_window_present_from_gpu(&gui_window, process_ctx, &workstation_bus.gpu)
 		console_drain()
 		switch step {

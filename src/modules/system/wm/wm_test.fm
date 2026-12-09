@@ -1,0 +1,245 @@
+#+build !freestanding
+#+build !modus
+#module wm
+
+#import "std:testing"
+bus :: #import "modus:contract/session_bus"
+wmp :: #import "modus:contract/wm_protocol"
+
+// VM default resolves modifier to Alt, bare-metal default resolves to Super,
+// and wm.lex evaluation overrides gaps, rules, and modifier cleanly.
+@(test)
+test_vm_defaults_and_wm_lex_config :: proc(t: ^testing.T) {
+	vm_wm: Wm_State
+	wm_init(&vm_wm, true)
+	testing.expect_value(t, wm_resolved_modifier(&vm_wm), wmp.Wm_Modifier.Alt)
+	testing.expect(t, vm_wm.has_snapshot && vm_wm.last_snapshot.modifier_is_alt)
+	testing.expect_value(t, vm_wm.config.workspaces, u8(9))
+
+	bare_wm: Wm_State
+	wm_init(&bare_wm, false)
+	testing.expect_value(t, wm_resolved_modifier(&bare_wm), wmp.Wm_Modifier.Super)
+	testing.expect(t, bare_wm.has_snapshot && !bare_wm.last_snapshot.modifier_is_alt)
+
+	// Parse a full wm.lex block with auto modifier and per-app rules.
+	lex_src := `
+// wm.lex test config
+wm {
+  modifier = "auto",
+  workspaces = 9,
+  gaps_inner = 10,
+  gaps_outer = 12,
+  border_px = 2,
+  focus_follows_mouse = true,
+  rules = [
+    { app = "chromium", floating = true, decoration = "client", width = 1024, height = 700 },
+    { app = "settings", floating = true, width = 860, height = 640 },
+  ],
+}
+`
+	testing.expect_value(t, wm_load_config(&vm_wm, transmute([]u8)lex_src), wmp.Wm_Config_Error.None)
+	testing.expect_value(t, wm_resolved_modifier(&vm_wm), wmp.Wm_Modifier.Alt)
+	testing.expect_value(t, vm_wm.config.gaps_inner, u16(10))
+	testing.expect_value(t, vm_wm.config.gaps_outer, u16(12))
+	testing.expect_value(t, vm_wm.config.rule_count, u8(2))
+
+	// Same wm.lex on bare metal resolves modifier = "auto" to Super.
+	testing.expect_value(t, wm_load_config(&bare_wm, transmute([]u8)lex_src), wmp.Wm_Config_Error.None)
+	testing.expect_value(t, wm_resolved_modifier(&bare_wm), wmp.Wm_Modifier.Super)
+	testing.expect(t, !bare_wm.last_snapshot.modifier_is_alt)
+
+	// Malformed wm.lex is rejected without corrupting existing config.
+	bad_lex := `wm { workspaces = 99 }`
+	testing.expect_value(t, wm_load_config(&vm_wm, transmute([]u8)bad_lex), wmp.Wm_Config_Error.Out_Of_Range)
+	testing.expect_value(t, vm_wm.config.workspaces, u8(9))
+}
+
+// Mapping 2+ windows tiles them across the output with exact gap math, emits
+// atomic Begin_Tx..Commit_Tx batches, applies chromium floating + Client CSD
+// rule, and restores geometry and focus on unmap.
+@(test)
+test_tiling_split_unmap_and_chromium_csd_rule :: proc(t: ^testing.T) {
+	w: Wm_State
+	wm_init(&w, true)
+	wm_set_output_rect(&w, 0, 0, 1000, 600)
+
+	lex_src := `
+wm {
+  modifier = "alt",
+  gaps_inner = 10,
+  gaps_outer = 20,
+  rules = [
+    { app = "chromium", floating = true, decoration = "client", width = 800, height = 500 },
+  ],
+}
+`
+	testing.expect_value(t, wm_load_config(&w, transmute([]u8)lex_src), wmp.Wm_Config_Error.None)
+
+	// Map first tiled window: fills usable area (1000 - 40 = 960, 600 - 40 = 560).
+	testing.expect(t, wm_map_surface(&w, 101, "terminal", "shell 1"))
+	s1 := wm_find_surface(&w, 101)
+	testing.expect(t, s1 != nil && !s1.floating)
+	testing.expect_value(t, s1.decoration, wmp.Decoration_Mode.Server)
+	testing.expect_value(t, s1.x, i32(20))
+	testing.expect_value(t, s1.y, i32(20))
+	testing.expect_value(t, s1.width, u32(960))
+	testing.expect_value(t, s1.height, u32(560))
+
+	// Map second tiled window: splits horizontally with 10px inner gap -> (960 - 10) / 2 = 475 each.
+	testing.expect(t, wm_map_surface(&w, 102, "editor", "main.fm"))
+	s1 = wm_find_surface(&w, 101)
+	s2 := wm_find_surface(&w, 102)
+	testing.expect(t, s1 != nil && s2 != nil)
+	testing.expect_value(t, s1.x, i32(20))
+	testing.expect_value(t, s1.width, u32(475))
+	testing.expect_value(t, s2.x, i32(20 + 475 + 10))
+	testing.expect_value(t, s2.width, u32(475))
+	testing.expect_value(t, s2.height, u32(560))
+
+	// Verify atomic Layout_Tx_Command batch structure and binary codec validity.
+	cmds := wm_tx_commands(&w)
+	testing.expect(t, len(cmds) >= 4)
+	testing.expect_value(t, cmds[0].op, wmp.Layout_Tx_Op.Begin_Tx)
+	testing.expect_value(t, cmds[len(cmds) - 1].op, wmp.Layout_Tx_Op.Commit_Tx)
+	testing.expect_value(t, cmds[0].tx_id, cmds[len(cmds) - 1].tx_id)
+	wire: [wmp.LAYOUT_TX_COMMAND_SIZE]u8
+	for i in 0 ..< len(cmds) {
+		cmd := cmds[i]
+		written, enc_st := wmp.layout_tx_command_encode(&cmd, wire[:])
+		testing.expect(t, enc_st == .Ok && written == wmp.LAYOUT_TX_COMMAND_SIZE)
+		dec, dec_st := wmp.layout_tx_command_decode(wire[:])
+		testing.expect(t, dec_st == .Ok && dec == cmd)
+	}
+
+	// Switch to vertical split via Hotkey event -> (560 - 10) / 2 = 275 each.
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{kind = .Hotkey, binding_id = u32(Wm_Hotkey_Id.Split_V)}))
+	s1 = wm_find_surface(&w, 101)
+	s2 = wm_find_surface(&w, 102)
+	testing.expect_value(t, s1.width, u32(960))
+	testing.expect_value(t, s1.height, u32(275))
+	testing.expect_value(t, s2.y, i32(20 + 275 + 10))
+	testing.expect_value(t, s2.height, u32(275))
+
+	// Map chromium: matches rule -> floating + Client CSD, does not disturb tiled split.
+	testing.expect(t, wm_map_surface(&w, 200, "chromium", "Chromium"))
+	sc := wm_find_surface(&w, 200)
+	testing.expect(t, sc != nil && sc.floating)
+	testing.expect_value(t, sc.decoration, wmp.Decoration_Mode.Client)
+	testing.expect_value(t, sc.width, u32(800))
+	testing.expect_value(t, sc.height, u32(500))
+	testing.expect_value(t, w.workspaces[0].focused_surface, u64(200))
+
+	// Unmap chromium via Surface_Unmapped event -> focus restores to 102.
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{kind = .Surface_Unmapped, surface_id = 200}))
+	testing.expect(t, wm_find_surface(&w, 200) == nil)
+	testing.expect_value(t, w.workspaces[0].focused_surface, u64(102))
+
+	// Unmap 102 -> 101 reclaims full tiled area and focus.
+	testing.expect(t, wm_unmap_surface(&w, 102))
+	s1 = wm_find_surface(&w, 101)
+	testing.expect(t, s1 != nil)
+	testing.expect_value(t, s1.width, u32(960))
+	testing.expect_value(t, s1.height, u32(560))
+	testing.expect_value(t, w.workspaces[0].focused_surface, u64(101))
+}
+
+// Workspace switching (0..8), move-to-workspace, tiling-only Wm_Action_Flags
+// (never Minimize/Maximize), pointer mod drag, and Wm_State_Snapshot emission.
+@(test)
+test_workspaces_action_flags_and_state_snapshots :: proc(t: ^testing.T) {
+	w: Wm_State
+	wm_init(&w, true)
+
+	testing.expect(t, wm_map_surface(&w, 10, "terminal", "term-a"))
+	testing.expect(t, wm_map_surface(&w, 20, "monitor", "system monitor"))
+
+	// Wm_Action_Flags advertise exactly the 6 tiling actions (bits 0..5), never Minimize/Maximize.
+	flags := wm_actions_for_surface(&w, 20)
+	testing.expect_value(t, flags, wmp.WM_TILING_DEFAULT_ACTIONS)
+	testing.expect_value(t, wmp.wm_action_flags_to_word(flags), u32(0b0011_1111))
+	testing.expect(t, .Close in flags)
+	testing.expect(t, .Toggle_Float in flags)
+	testing.expect(t, .Toggle_Fullscreen in flags)
+	testing.expect(t, .Move_Workspace in flags)
+	testing.expect(t, .Split_H in flags)
+	testing.expect(t, .Split_V in flags)
+	testing.expect_value(t, wm_actions_for_surface(&w, 999), wmp.Wm_Action_Flags{})
+
+	// Move focused surface (20) to workspace 8 via Hotkey event.
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
+		kind       = .Hotkey,
+		binding_id = u32(Wm_Hotkey_Id.Move_Workspace),
+		arg0       = 8,
+	}))
+	s20 := wm_find_surface(&w, 20)
+	testing.expect(t, s20 != nil && s20.workspace == 8)
+	// Workspace 0 focus falls back to 10; occupied mask has bits 0 and 8 set.
+	testing.expect_value(t, w.workspaces[0].focused_surface, u64(10))
+	testing.expect_value(t, wm_occupied_workspace_mask(&w), u16((1 << 0) | (1 << 8)))
+
+	// Out-of-range workspace switch (9) is refused.
+	testing.expect(t, !wm_switch_workspace(&w, 9))
+	testing.expect_value(t, w.active_workspace, u8(0))
+
+	// Switch to workspace 8 via Hotkey event -> snapshot updates to 1-based workspace 9.
+	snaps_before := w.snapshots_published
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
+		kind       = .Hotkey,
+		binding_id = u32(Wm_Hotkey_Id.Switch_Workspace),
+		arg0       = 8,
+	}))
+	testing.expect_value(t, w.active_workspace, u8(8))
+	testing.expect(t, w.snapshots_published > snaps_before)
+
+	// Decode published Wm_State_Snapshot wire bytes to verify session_bus contract compliance.
+	decoded, dec_st := bus.wm_state_snapshot_decode(w.last_snapshot_bytes[:])
+	testing.expect_value(t, dec_st, bus.Bus_Status.Ok)
+	testing.expect_value(t, decoded.active_workspace, u8(9))
+	testing.expect_value(t, decoded.mode, bus.Wm_Layout_Mode.Tiling)
+	testing.expect_value(t, decoded.occupied_mask, u16((1 << 0) | (1 << 8)))
+	testing.expect(t, decoded.modifier_is_alt)
+	testing.expect(t, bus.wm_state_snapshot_title(&decoded) == "system monitor")
+
+	// Verify visibility commands hide workspace 0 surface (10) and show workspace 8 surface (20).
+	saw_hide_10 := false
+	saw_show_20 := false
+	for cmd in wm_tx_commands(&w) {
+		if cmd.op == .Set_Visibility && cmd.surface_id == 10 && !cmd.visible {
+			saw_hide_10 = true
+		}
+		if cmd.op == .Set_Visibility && cmd.surface_id == 20 && cmd.visible {
+			saw_show_20 = true
+		}
+	}
+	testing.expect(t, saw_hide_10 && saw_show_20)
+
+	// Pointer_Mod_Action promotes surface 20 to floating and moves it by (+30, +40).
+	orig_x := wm_find_surface(&w, 20).x
+	orig_y := wm_find_surface(&w, 20).y
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
+		kind       = .Pointer_Mod_Action,
+		surface_id = 20,
+		arg0       = 30,
+		arg1       = 40,
+		arg2       = u32(Wm_Pointer_Action.Move),
+	}))
+	s20 = wm_find_surface(&w, 20)
+	testing.expect(t, s20.floating)
+	testing.expect_value(t, s20.x, orig_x + 30)
+	testing.expect_value(t, s20.y, orig_y + 40)
+
+	// Cycle layout mode to Floating and confirm snapshot mode updates.
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
+		kind       = .Hotkey,
+		binding_id = u32(Wm_Hotkey_Id.Cycle_Mode),
+	}))
+	testing.expect_value(t, w.last_snapshot.mode, bus.Wm_Layout_Mode.Floating)
+}
+
+run_wm_tests :: proc() -> int {
+	t: testing.T
+	test_vm_defaults_and_wm_lex_config(&t)
+	test_tiling_split_unmap_and_chromium_csd_rule(&t)
+	test_workspaces_action_flags_and_state_snapshots(&t)
+	return t.failed
+}
