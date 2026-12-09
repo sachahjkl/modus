@@ -1,0 +1,3 @@
+type: Changed
+
+**Partial offscreen floating drag, direct tiled border-drag resize, and terminal `Ctrl+C` / `Ctrl+Shift+C` clipboard split.** Replaced the brick-wall work-area clamp during floating drag, rip-to-float, and resize with `tiling_floating_keep_reachable_rect` (keeping at least 48×24 px reachable inside the work area while preserving strict spawn clamping). Wired left-button drag on any tiled window's border/gap to resize its BSP split directly (and updated `Alt+Right-Drag` to focus the dragged tile). Updated `compositor` clipboard key handling so bare `Ctrl+C`/`X`/`V` pass through to terminal windows (`console`, `linux`) for `SIGINT` and shell editing while `Ctrl+Shift+C`/`V` drive the compositor system clipboard.

@@ -43,13 +43,36 @@ clipboard_lend_client := -1
 clipboard_lend_handle: system.Handle
 clipboard_lend_owner := -1
 
+// is_terminal_front_window reports whether the currently focused window is a
+// terminal (console or linux), where bare Ctrl+C/X/V must reach the shell
+// (SIGINT, etc.) and Ctrl+Shift+C/V drives the system clipboard instead.
+@(private = "file")
+is_terminal_front_window :: proc "contextless" () -> bool {
+	if order_count <= 0 {
+		return false
+	}
+	front := order[order_count - 1]
+	if front < 0 || front >= CLIENT_CAPACITY || !clients[front].created {
+		return false
+	}
+	title := system.name_of(clients[front].title[:])
+	return title == "console" || title == "linux"
+}
+
 // clipboard_key takes a key record of the input service that is a key of
 // the clipboard, and gives false for any other key. The press of C or V
-// with Control acts. Its release is taken too, so no process sees the
-// release of a key whose press it did not see. The Control key itself is a
+// with Control acts (requiring Ctrl+Shift in terminal windows so bare Ctrl+C
+// reaches the shell as SIGINT). Its release is taken too, so no process sees
+// the release of a key whose press it did not see. The Control key itself is a
 // record of its own, which goes on its usual path.
 clipboard_key :: proc "contextless" (character: rune, modifiers: u32, pressed: bool) -> bool {
 	key := clipboard_rules.clipboard_key_of(character, modifiers)
+	if key == .None {
+		return false
+	}
+	if is_terminal_front_window() && (modifiers & display.MODIFIER_SHIFT == 0) {
+		return false
+	}
 	switch key {
 	case .None:
 		return false

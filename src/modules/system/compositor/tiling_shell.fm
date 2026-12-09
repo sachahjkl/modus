@@ -35,12 +35,13 @@ Mod_Drag_Mode :: enum u8 {
 }
 
 Mod_Right_Drag :: struct {
-	mode:    Mod_Drag_Mode,
-	window:  int,
-	last_x:  int,
-	last_y:  int,
-	accum_x: int,
-	accum_y: int,
+	mode:            Mod_Drag_Mode,
+	window:          int,
+	last_x:          int,
+	last_y:          int,
+	accum_x:         int,
+	accum_y:         int,
+	use_left_button: bool,
 }
 
 // Mod+Right-drag live resize state (works for both floating and tiled windows).
@@ -474,8 +475,35 @@ tiling_refit_client :: proc "contextless" (client: ^Client) {
 	tiling_apply_workspace_layout(client.workspace_index)
 }
 
+// Minimum visible margin kept inside the work area when dragging or resizing
+// a floating window partially offscreen so the window can never be lost.
+TILING_FLOATING_KEEP_X :: 48
+TILING_FLOATING_KEEP_Y :: 24
+
+// tiling_floating_keep_reachable_rect allows a floating window to move
+// partially off the left, right, or bottom edge of work while guaranteeing
+// that at least TILING_FLOATING_KEEP_X x TILING_FLOATING_KEEP_Y pixels remain
+// reachable inside work (and the top edge never rises above work.y).
+tiling_floating_keep_reachable_rect :: proc "contextless" (x, y, w, h: int, work: Tiling_Rect) -> Tiling_Rect {
+	if work.width <= 0 || work.height <= 0 {
+		return {x, y, max(1, w), max(1, h)}
+	}
+	clamped_w := max(1, w)
+	clamped_h := max(1, h)
+	keep_x := min(TILING_FLOATING_KEEP_X, min(clamped_w, work.width))
+	keep_y := min(TILING_FLOATING_KEEP_Y, min(clamped_h, work.height))
+	min_x := work.x + keep_x - clamped_w
+	max_x := work.x + work.width - keep_x
+	min_y := work.y
+	max_y := work.y + work.height - keep_y
+	kept_x := clamp(x, min_x, max_x)
+	kept_y := clamp(y, min_y, max_y)
+	return {kept_x, kept_y, clamped_w, clamped_h}
+}
+
 // tiling_floating_clamp_rect clamps a floating window's outer rectangle so it
-// fits completely inside work (never overflowing any edge or overlapping i3bar).
+// fits completely inside work (used for initial placement so new windows never
+// spawn offscreen).
 tiling_floating_clamp_rect :: proc "contextless" (x, y, w, h: int, work: Tiling_Rect) -> Tiling_Rect {
 	if work.width <= 0 || work.height <= 0 {
 		return {x, y, max(1, w), max(1, h)}
@@ -509,7 +537,7 @@ tiling_floating_clamp_client :: proc "contextless" (client: ^Client, center: boo
 		want_x = is_linux_gui_client(client) ? work.x + max(0, work.width - target_w - 24) : work.x + (work.width - target_w) / 2
 		want_y = work.y + (work.height - target_h) / 2
 	}
-	clamped := tiling_floating_clamp_rect(want_x, want_y, target_w, target_h, work)
+	clamped := center ? tiling_floating_clamp_rect(want_x, want_y, target_w, target_h, work) : tiling_floating_keep_reachable_rect(want_x, want_y, target_w, target_h, work)
 	if clamped.width != outer_w || clamped.height != outer_h {
 		if client.resizable && !window_waits_for_answer(client) {
 			window_frame_take(client, clamped.x, clamped.y, clamped.width, clamped.height)
@@ -807,7 +835,7 @@ tiling_floating_resize_by :: proc "contextless" (client: ^Client, dw, dh: int) {
 	min_h := min(80, work.height)
 	next_w := clamp(outer_w + dw, min_w, work.width)
 	next_h := clamp(outer_h + dh, min_h, work.height)
-	clamped := tiling_floating_clamp_rect(client.x, client.y, next_w, next_h, work)
+	clamped := tiling_floating_keep_reachable_rect(client.x, client.y, next_w, next_h, work)
 	if clamped.x != client.x || clamped.y != client.y || clamped.width != outer_w || clamped.height != outer_h {
 		window_frame_take(client, clamped.x, clamped.y, clamped.width, clamped.height)
 	}
@@ -924,8 +952,8 @@ tiling_rip_tiled_to_floating :: proc "contextless" (
 	hold_y := clamp(rel_y * outer_h / max(1, src_h), 0, max(0, outer_h - 1))
 
 	if tiling_session_is_i3() || client.decoration == .Client {
-		clamped := tiling_floating_clamp_rect(cur_x - hold_x, cur_y - hold_y, outer_w, outer_h, tiling_work_rect())
-		client.x, client.y = clamped.x, clamped.y
+		kept := tiling_floating_keep_reachable_rect(cur_x - hold_x, cur_y - hold_y, outer_w, outer_h, tiling_work_rect())
+		client.x, client.y = kept.x, kept.y
 	} else {
 		client.x, client.y = bar.dragged_window_place(cur_x, cur_y, hold_x, hold_y, window_frame_of(client), desktop_work_box())
 	}
@@ -1003,25 +1031,53 @@ tiling_mod_right_drag_begin :: proc "contextless" (client_index: int, x, y: int)
 	if client_index < 0 || client_index >= CLIENT_CAPACITY || !clients[client_index].created {
 		return
 	}
+	tiled := tiling_window_is_tiled(client_index)
+	if tiled {
+		ws := clients[client_index].workspace_index
+		if tiling_valid_workspace(ws) {
+			tiling_controller_state.manager.workspaces[ws].focused_window = client_index
+		}
+	}
 	mod_right_drag = {
-		mode   = tiling_window_is_tiled(client_index) ? .Tiled : .Floating,
-		window = client_index,
-		last_x = x,
-		last_y = y,
+		mode            = tiled ? .Tiled : .Floating,
+		window          = client_index,
+		last_x          = x,
+		last_y          = y,
+		use_left_button = false,
 	}
 	if tiling_active_modifier() == .Super {
 		tiling_super_chord_used = true
 	}
 }
 
-// tiling_mod_right_drag_move updates an active Mod+Right-drag resize.
-// Returns true while the drag owns pointer events.
-tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool) -> bool {
+// tiling_border_drag_begin starts a left-button tiled split resize when the
+// user grabs the border/gap edge of a tiled window directly.
+tiling_border_drag_begin :: proc "contextless" (client_index: int, x, y: int) {
+	if client_index < 0 || client_index >= CLIENT_CAPACITY || !clients[client_index].created || !tiling_window_is_tiled(client_index) {
+		return
+	}
+	ws := clients[client_index].workspace_index
+	if tiling_valid_workspace(ws) {
+		tiling_controller_state.manager.workspaces[ws].focused_window = client_index
+	}
+	mod_right_drag = {
+		mode            = .Tiled,
+		window          = client_index,
+		last_x          = x,
+		last_y          = y,
+		use_left_button = true,
+	}
+}
+
+// tiling_mod_right_drag_move updates an active Mod+Right-drag or tiled border
+// left-drag resize. Returns true while the drag owns pointer events.
+tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool, left_held: bool = false) -> bool {
 	if mod_right_drag.mode == .None {
 		return false
 	}
 	win := mod_right_drag.window
-	if !right_held || win < 0 || win >= CLIENT_CAPACITY || !clients[win].created {
+	held := mod_right_drag.use_left_button ? left_held : right_held
+	if !held || win < 0 || win >= CLIENT_CAPACITY || !clients[win].created {
 		mod_right_drag = {}
 		return false
 	}

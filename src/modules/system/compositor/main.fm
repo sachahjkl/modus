@@ -1905,13 +1905,12 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 				clients[dragging].bar_refit_due = false
 			}
 			damage_window(&clients[dragging])
-			// In i3 mode or for client-decorated (.Client) windows, strictly clamp
-			// floating drags inside the active work area so no window overflows the
-			// screen edge or i3bar. Classic Modus Desktop keeps title-on-screen drag.
+			// Allow floating windows to move partially offscreen as long as a
+			// grab-able margin stays inside the work area so they can never be lost.
 			if tiling_session_is_i3() || clients[dragging].decoration == .Client {
 				outer_w, outer_h := window_outer_size(&clients[dragging])
-				clamped := tiling_floating_clamp_rect(pointer_x - drag_x, pointer_y - drag_y, outer_w, outer_h, tiling_work_rect())
-				clients[dragging].x, clients[dragging].y = clamped.x, clamped.y
+				kept := tiling_floating_keep_reachable_rect(pointer_x - drag_x, pointer_y - drag_y, outer_w, outer_h, tiling_work_rect())
+				clients[dragging].x, clients[dragging].y = kept.x, kept.y
 			} else {
 				clients[dragging].x, clients[dragging].y = bar.dragged_window_place(pointer_x, pointer_y, drag_x, drag_y, window_frame_of(&clients[dragging]), desktop_work_box())
 			}
@@ -1935,7 +1934,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		resize_pointer_moved(buttons & display.BUTTON_LEFT != 0) // window_resize.odin
 		return
 	}
-	if tiling_mod_right_drag_move(pointer_x, pointer_y, buttons & display.BUTTON_RIGHT != 0) {
+	if tiling_mod_right_drag_move(pointer_x, pointer_y, buttons & display.BUTTON_RIGHT != 0, buttons & display.BUTTON_LEFT != 0) {
 		return
 	}
 	// The start menu: its button opens it. A press on a line
@@ -2107,9 +2106,14 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			}
 		}
 		// An edge of a resizable window, before the window under the
-		// pointer: the band of an edge lies outside the frame.
+		// pointer: the band of an edge lies outside the frame. For a tiled
+		// window, dragging its border resizes its BSP split directly.
 		if index, edges := resize_edges_under_pointer(); edges != {} {
-			resize_begin(index, edges) // window_resize.odin
+			if tiling_window_is_tiled(index) {
+				tiling_border_drag_begin(index, pointer_x, pointer_y)
+			} else {
+				resize_begin(index, edges) // window_resize.odin
+			}
 			return
 		}
 		if position := window_position_at(pointer_x, pointer_y); position >= 0 {

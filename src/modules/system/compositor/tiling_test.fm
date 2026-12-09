@@ -648,6 +648,19 @@ tiling_csd_floating_clamping_and_hints :: proc(t: ^testing.T) {
 	c3 := tiling_floating_clamp_rect(100, 100, 2400, 1500, work)
 	testing.expect_value(t, c3, Tiling_Rect{0, 0, 1920, 1056})
 
+	// Interactive offscreen drag: partial offscreen left/right/bottom is allowed,
+	// while full offscreen loss is prevented (48x24 px minimum kept reachable).
+	k_left := tiling_floating_keep_reachable_rect(-400, 100, 800, 600, work)
+	testing.expect_value(t, k_left, Tiling_Rect{-400, 100, 800, 600})
+	k_far_left := tiling_floating_keep_reachable_rect(-2000, 100, 800, 600, work)
+	testing.expect_value(t, k_far_left, Tiling_Rect{TILING_FLOATING_KEEP_X - 800, 100, 800, 600})
+	k_right := tiling_floating_keep_reachable_rect(1600, 800, 800, 600, work)
+	testing.expect_value(t, k_right, Tiling_Rect{1600, 800, 800, 600})
+	k_far_right := tiling_floating_keep_reachable_rect(3000, 2000, 800, 600, work)
+	testing.expect_value(t, k_far_right, Tiling_Rect{1920 - TILING_FLOATING_KEEP_X, 1056 - TILING_FLOATING_KEEP_Y, 800, 600})
+	k_top := tiling_floating_keep_reachable_rect(100, -50, 800, 600, work)
+	testing.expect_value(t, k_top, Tiling_Rect{100, 0, 800, 600})
+
 	// A .Client window (Modus Linux / Chromium) opens floating with zero server
 	// chrome and is centered strictly inside the work area.
 	clients[0] = {}
