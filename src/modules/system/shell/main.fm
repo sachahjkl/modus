@@ -8,10 +8,14 @@
 // (`wm_protocol.Wm_Action_Flags`) and the focused surface (`Action_Descriptor`).
 #module shell_service
 
+#import "base:intrinsics"
+#import "driver:keyboard_layout"
 #import "modus:contract/byte_order"
+#import "modus:contract/fixed_addresses"
 notif :: #import "modus:contract/notifications"
 #import "modus:contract/ring"
 bus :: #import "modus:contract/session_bus"
+#import "modus:contract/settings"
 #import "modus:contract/text_encoding"
 wm :: #import "modus:contract/wm_protocol"
 #import "modus:system"
@@ -41,6 +45,8 @@ MAX_QUERY_LEN :: 48
 MAX_APP_ID_LEN :: 32
 MAX_ARGS_LEN :: 64
 NET_LABEL_CAPACITY :: 24
+KEYBOARD_CODE_CAPACITY :: 8
+VOLUME_LABEL_CAPACITY :: 8
 
 NET_STATUS_SIZE :: 36
 AUDIO_STATUS_SIZE :: 4
@@ -97,6 +103,11 @@ Bar_View :: struct {
 	mem_percent:          u8,
 	net:                  Net_Status,
 	audio:                Audio_Status,
+	keyboard_layout:      settings.Keyboard_Layout,
+	keyboard_code_len:    u8,
+	keyboard_code:        [KEYBOARD_CODE_CAPACITY]u8,
+	volume_label_len:     u8,
+	volume_label:         [VOLUME_LABEL_CAPACITY]u8,
 	clock:                Clock_State,
 	active_notifications: u32,
 }
@@ -234,9 +245,10 @@ Shell_State :: struct {
 	has_wm_state:   bool,
 	metrics:        bus.Metrics_Snapshot,
 	has_metrics:    bool,
-	net:            Net_Status,
-	audio:          Audio_Status,
-	clock:          Clock_State,
+	net:             Net_Status,
+	audio:           Audio_Status,
+	keyboard_layout: settings.Keyboard_Layout,
+	clock:           Clock_State,
 	notifications:  notif.Notification_Queue,
 	launcher:       [MAX_LAUNCHER_ENTRIES]Launcher_Entry,
 	launcher_count: u32,
@@ -713,6 +725,69 @@ shell_active_notification_count :: proc "contextless" (s: ^Shell_State) -> u32 {
 	return count
 }
 
+// shell_apply_settings updates live status-bar keyboard layout and audio
+// volume/mute state from a settings.Choice.
+shell_apply_settings :: proc "contextless" (s: ^Shell_State, choice: settings.Choice) -> bool {
+	if s == nil {
+		return false
+	}
+	vol := u8(min(choice.master_volume, u32(100)))
+	muted := choice.audio_muted == .On
+	changed := false
+	if s.keyboard_layout != choice.keyboard_layout {
+		s.keyboard_layout = choice.keyboard_layout
+		changed = true
+	}
+	if s.audio.volume_percent != vol {
+		s.audio.volume_percent = vol
+		changed = true
+	}
+	if s.audio.muted != muted {
+		s.audio.muted = muted
+		changed = true
+	}
+	return changed
+}
+
+// shell_sync_settings reads the mapped settings page (when present) and applies
+// live keyboard layout and audio volume/mute choices to the top bar.
+shell_sync_settings :: proc "contextless" (s: ^Shell_State, page: ^settings.Page) -> bool {
+	if s == nil || page == nil {
+		return false
+	}
+	choice, ok := settings.read(page)
+	if !ok {
+		return false
+	}
+	return shell_apply_settings(s, choice)
+}
+
+@(private = "file")
+format_volume_badge :: proc "contextless" (audio: Audio_Status, dst: []u8) -> u8 {
+	if audio.muted {
+		return copy_text(dst, "MUTE")
+	}
+	vol := min(audio.volume_percent, u8(100))
+	buf: [4]u8
+	n := 0
+	if vol >= 100 {
+		buf[0] = '1'
+		buf[1] = '0'
+		buf[2] = '0'
+		n = 3
+	} else if vol >= 10 {
+		buf[0] = '0' + vol / 10
+		buf[1] = '0' + vol % 10
+		n = 2
+	} else {
+		buf[0] = '0' + vol
+		n = 1
+	}
+	buf[n] = '%'
+	n += 1
+	return copy_text(dst, string(buf[:n]))
+}
+
 // shell_bar_view builds a snapshot of all top-bar widgets from live bus state.
 shell_bar_view :: proc "contextless" (s: ^Shell_State) -> Bar_View {
 	if s == nil {
@@ -729,9 +804,13 @@ shell_bar_view :: proc "contextless" (s: ^Shell_State) -> Bar_View {
 		mem_total_pages      = s.metrics.mem_total_pages,
 		net                  = s.net,
 		audio                = s.audio,
+		keyboard_layout      = s.keyboard_layout,
 		clock                = s.clock,
 		active_notifications = shell_active_notification_count(s),
 	}
+	kb_info := keyboard_layout.info_of(s.keyboard_layout)
+	view.keyboard_code_len = copy_text(view.keyboard_code[:], kb_info.code)
+	view.volume_label_len = format_volume_badge(s.audio, view.volume_label[:])
 	if s.metrics.mem_total_pages > 0 {
 		pct := (s.metrics.mem_used_pages * 100) / s.metrics.mem_total_pages
 		if pct > 100 {
@@ -757,6 +836,58 @@ bar_view_focused_title :: proc "contextless" (view: ^Bar_View) -> string {
 	}
 	n := min(int(view.focused_title_len), bus.FOCUSED_TITLE_CAPACITY)
 	return string(view.focused_title[:n])
+}
+
+// bar_view_keyboard_badge returns the compact keyboard layout badge (e.g. "US", "FR", "DE", "BE").
+bar_view_keyboard_badge :: proc "contextless" (view: ^Bar_View) -> string {
+	if view == nil {
+		return ""
+	}
+	n := min(int(view.keyboard_code_len), KEYBOARD_CODE_CAPACITY)
+	return string(view.keyboard_code[:n])
+}
+
+// bar_view_volume_badge returns the compact volume/mute indicator ("MUTE" or "<N>%").
+bar_view_volume_badge :: proc "contextless" (view: ^Bar_View) -> string {
+	if view == nil {
+		return ""
+	}
+	n := min(int(view.volume_label_len), VOLUME_LABEL_CAPACITY)
+	return string(view.volume_label[:n])
+}
+
+// bar_view_format_status_right formats the right-side status bar cluster next
+// to the clock: "<KB> <VOL> <HH:MM>" (for example "FR 80% 14:35" or "US MUTE 14:35").
+bar_view_format_status_right :: proc "contextless" (view: ^Bar_View, out: []u8) -> string {
+	if view == nil || len(out) == 0 {
+		return ""
+	}
+	append_bytes :: proc "contextless" (dst: []u8, pos: ^int, src: string) {
+		raw := transmute([]u8)src
+		for b in raw {
+			if pos^ >= len(dst) {
+				return
+			}
+			dst[pos^] = b
+			pos^ += 1
+		}
+	}
+	pos := 0
+	kb := bar_view_keyboard_badge(view)
+	vol := bar_view_volume_badge(view)
+	if len(kb) > 0 {
+		append_bytes(out, &pos, kb)
+		append_bytes(out, &pos, " ")
+	}
+	if len(vol) > 0 {
+		append_bytes(out, &pos, vol)
+		append_bytes(out, &pos, " ")
+	}
+	h := view.clock.hour % 24
+	m := view.clock.minute % 60
+	clock_buf := [5]u8{'0' + h / 10, '0' + h % 10, ':', '0' + m / 10, '0' + m % 10}
+	append_bytes(out, &pos, string(clock_buf[:]))
+	return string(out[:pos])
 }
 
 // ============================================================================
@@ -1235,13 +1366,19 @@ shell_wm_open: bool
 shell_bus_ring: ring.Ring
 @(private = "file")
 shell_bus_open: bool
+@(private = "file")
+shell_settings_page: ^settings.Page
 
 @(private = "file")
 shell_ipc_init :: proc "contextless" (ctx: ^system.Context) {
 	shell_wm_open = false
 	shell_bus_open = false
+	shell_settings_page = nil
 	if ctx == nil {
 		return
+	}
+	if .Settings_Page in fixed_addresses.ranges_mapped(&ctx.values) {
+		shell_settings_page = (^settings.Page)(uintptr(settings.PAGE_ADDRESS))
 	}
 	if mem := ctx.handles[SHELL_GRANT_WM_RING]; mem != 0 {
 		if r, st := system.ring_open(mem); st == .Succeeded {
@@ -1378,8 +1515,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	shell_init(&shell_state)
 	service, _ = system.service_open(ctx)
 	shell_ipc_init(ctx)
+	_ = shell_sync_settings(&shell_state, shell_settings_page)
 	system.ready()
 	for {
+		_ = shell_sync_settings(&shell_state, shell_settings_page)
 		shell_ipc_pump()
 		wait: system.Wait
 		system.service_wait(&wait, &service)
@@ -1388,6 +1527,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		if shell_wm_open {
 			system.wait_records(&wait, &shell_wm_ring.completions)
+		}
+		if shell_settings_page != nil {
+			system.wait_word(&wait, &shell_settings_page.change_count, intrinsics.atomic_load_explicit(&shell_settings_page.change_count, .Acquire))
 		}
 		system.wait_end(&wait, max(u64))
 		system.service_run(&service)

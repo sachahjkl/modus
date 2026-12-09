@@ -4,6 +4,7 @@
 
 #import "std:testing"
 bus :: #import "modus:contract/session_bus"
+#import "modus:contract/settings"
 wmp :: #import "modus:contract/wm_protocol"
 
 // VM default resolves modifier to Alt, bare-metal default resolves to Super,
@@ -236,10 +237,77 @@ test_workspaces_action_flags_and_state_snapshots :: proc(t: ^testing.T) {
 	testing.expect_value(t, w.last_snapshot.mode, bus.Wm_Layout_Mode.Floating)
 }
 
+// Live settings page updates apply Window_Gap to tile geometry and Focus_Policy
+// (.Click vs .Follow_Pointer) to pointer hover focus.
+@(test)
+test_live_settings_window_gap_and_focus_policy :: proc(t: ^testing.T) {
+	w: Wm_State
+	wm_init(&w, true)
+	wm_set_output_rect(&w, 0, 0, 1000, 600)
+	testing.expect(t, wm_map_surface(&w, 10, "terminal", "left"))
+	testing.expect(t, wm_map_surface(&w, 20, "editor", "right"))
+
+	// Prepare a valid settings page with Medium (8px) gap and Click focus policy.
+	page: settings.Page
+	settings.page_defaults_write(&page)
+	choice, ok := settings.read(&page)
+	testing.expect(t, ok)
+	choice.window_gap = .Medium
+	choice.focus_policy = .Click
+	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
+
+	testing.expect(t, wm_sync_settings(&w, &page))
+	testing.expect_value(t, w.config.gaps_inner, u16(8))
+	testing.expect_value(t, w.config.gaps_outer, u16(8))
+	testing.expect(t, !w.config.focus_follows_mouse)
+
+	// Usable width = 1000 - 16 = 984; 2 tiled windows with 8px inner gap -> (984 - 8) / 2 = 488 each.
+	s1 := wm_find_surface(&w, 10)
+	s2 := wm_find_surface(&w, 20)
+	testing.expect_value(t, s1.x, i32(8))
+	testing.expect_value(t, s1.width, u32(488))
+	testing.expect_value(t, s2.x, i32(8 + 488 + 8))
+	testing.expect_value(t, s2.width, u32(488))
+
+	// Under Click policy, pointer hover over surface 10 does not steal focus from 20.
+	testing.expect_value(t, w.workspaces[0].focused_surface, u64(20))
+	testing.expect(t, !wm_handle_event(&w, wmp.Surface_Event{
+		kind       = .Pointer_Mod_Action,
+		surface_id = 10,
+		arg2       = u32(Wm_Pointer_Action.Hover),
+	}))
+	testing.expect_value(t, w.workspaces[0].focused_surface, u64(20))
+
+	// Switch to Follow_Pointer and Large (12px) gap on the live settings page.
+	choice.focus_policy = .Follow_Pointer
+	choice.window_gap = .Large
+	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
+	testing.expect(t, wm_sync_settings(&w, &page))
+	testing.expect(t, w.config.focus_follows_mouse)
+	testing.expect_value(t, w.config.gaps_inner, u16(12))
+	// Usable width = 1000 - 24 = 976; (976 - 12) / 2 = 482 each.
+	s1 = wm_find_surface(&w, 10)
+	s2 = wm_find_surface(&w, 20)
+	testing.expect_value(t, s1.x, i32(12))
+	testing.expect_value(t, s1.width, u32(482))
+	testing.expect_value(t, s2.x, i32(12 + 482 + 12))
+	testing.expect_value(t, s2.width, u32(482))
+
+	// Pointer hover over surface 10 now focuses surface 10 and updates snapshot.
+	testing.expect(t, wm_handle_event(&w, wmp.Surface_Event{
+		kind       = .Pointer_Mod_Action,
+		surface_id = 10,
+		arg2       = u32(Wm_Pointer_Action.Hover),
+	}))
+	testing.expect_value(t, w.workspaces[0].focused_surface, u64(10))
+	testing.expect(t, bus.wm_state_snapshot_title(&w.last_snapshot) == "left")
+}
+
 run_wm_tests :: proc() -> int {
 	t: testing.T
 	test_vm_defaults_and_wm_lex_config(&t)
 	test_tiling_split_unmap_and_chromium_csd_rule(&t)
 	test_workspaces_action_flags_and_state_snapshots(&t)
+	test_live_settings_window_gap_and_focus_policy(&t)
 	return t.failed
 }

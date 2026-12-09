@@ -1,0 +1,271 @@
+// Reusable freestanding UI controls for modus:interface (zero-heap):
+// toggle switch, segmented control, horizontal slider, and section card.
+#module interface
+
+#import "modus:graphics"
+
+// Plan value: horizontal padding inside each segment of a segmented control.
+SEGMENTED_PAD_X :: 6
+// Plan value: horizontal and vertical insets inside a section card header.
+SECTION_CARD_PAD_X :: 12
+SECTION_CARD_PAD_Y :: 8
+// Plan value: Lucide icon size and spacing in a section card header.
+SECTION_CARD_ICON_SIZE :: 16
+SECTION_CARD_ICON_GAP :: 8
+SECTION_CARD_SUBTITLE_GAP :: 2
+
+// draw_toggle_switch draws a bordered toggle track (`chosen` when on, `recess`
+// when off), a sliding thumb block on the left or right, and an accent focus
+// outline when focused.
+draw_toggle_switch :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, on: bool, hovered: bool, focused: bool) {
+	if table == nil || w <= 0 || h <= 0 {
+		return
+	}
+
+	track_fill: graphics.Color
+	if on {
+		track_fill = hovered ? graphics.shade(graphics.colors.chosen, 112) : graphics.colors.chosen
+	} else {
+		track_fill = hovered ? graphics.colors.track : graphics.colors.recess
+	}
+	draw_bordered_box(table, x, y, w, h, track_fill, graphics.colors.edge)
+
+	// Sliding thumb inset adapts to small toggle heights so it never overflows the track.
+	pad := 3
+	if h <= 6 {
+		pad = 1
+	} else if h <= 10 {
+		pad = 2
+	}
+	thumb_h := max(h - 2 * pad, 1)
+	thumb_w := min(thumb_h, max(w - 2 * pad, 1))
+	if w >= 2 * pad + 2 {
+		thumb_w = min(thumb_w, max(w / 2 - pad, 1))
+	}
+	thumb_y := y + (h - thumb_h) / 2
+	thumb_x := on ? (x + w - pad - thumb_w) : (x + pad)
+	thumb_fill := on ? graphics.COLOR_WHITE : (hovered ? graphics.colors.text_strong : graphics.colors.text)
+	draw_bordered_box(table, thumb_x, thumb_y, thumb_w, thumb_h, thumb_fill, graphics.colors.edge)
+
+	if focused {
+		draw_outline(
+			table,
+			x - FOCUS_RING_WIDTH,
+			y - FOCUS_RING_WIDTH,
+			w + 2 * FOCUS_RING_WIDTH,
+			h + 2 * FOCUS_RING_WIDTH,
+			FOCUS_RING_WIDTH,
+			graphics.colors.title,
+		)
+	}
+}
+
+@(private = "file")
+segmented_bounds :: proc "contextless" (x, w, count, index: int) -> (x0, x1: int) {
+	x0 = x + int((i64(index) * i64(w)) / i64(count))
+	x1 = x + int((i64(index + 1) * i64(w)) / i64(count))
+	return x0, x1
+}
+
+// segmented_hit_index returns the 0-based segment index containing `(px, py)`,
+// or `-1` when the point is outside the control or the geometry is empty.
+segmented_hit_index :: proc "contextless" (x, y, w, h, count, px, py: int) -> int {
+	if count <= 0 || w <= 0 || h <= 0 {
+		return -1
+	}
+	if px < x || px >= x + w || py < y || py >= y + h {
+		return -1
+	}
+	// Exact inverse of `x + floor(i * w / count) <= px`.
+	rel := i64(px - x)
+	idx := int(((rel + 1) * i64(count) - 1) / i64(w))
+	return clamp(idx, 0, count - 1)
+}
+
+// draw_segmented_control draws grouped bordered segments with 1px inner
+// dividers, highlighting `selected` with `chosen` fill and `text_on_chosen`.
+// Returns true when every label fits inside its segment without truncation.
+draw_segmented_control :: proc "contextless" (
+	table: ^Draw_Table,
+	x, y, w, h: int,
+	labels: []string,
+	selected: int,
+	hovered_idx: int,
+) -> (item_widths_ok: bool) {
+	count := len(labels)
+	if count <= 0 || w <= 0 || h <= 0 {
+		return false
+	}
+
+	if table != nil {
+		draw_bordered_box(table, x, y, w, h, graphics.colors.card_top, graphics.colors.edge)
+	}
+
+	theme := widget_theme_default()
+	inner_y := y + 1
+	inner_h := max(h - 2, 0)
+	text_h := line_height(FONT_INTERFACE)
+	ty := y + (h - text_h) / 2
+
+	item_widths_ok = true
+	for i in 0 ..< count {
+		seg_x0, seg_x1 := segmented_bounds(x, w, count, i)
+		if i > 0 && table != nil && inner_h > 0 {
+			draw_rectangle(table, seg_x0, inner_y, 1, inner_h, graphics.colors.edge)
+		}
+
+		// Stay inside the outer 1px border and after any left 1px divider.
+		inner_x0 := seg_x0 + 1
+		inner_x1 := i == count - 1 ? seg_x1 - 1 : seg_x1
+		inner_w := max(inner_x1 - inner_x0, 0)
+
+		is_selected := i == selected
+		is_hovered := i == hovered_idx
+		if table != nil && inner_w > 0 && inner_h > 0 {
+			if is_selected {
+				draw_rectangle(table, inner_x0, inner_y, inner_w, inner_h, graphics.colors.chosen)
+			} else if is_hovered {
+				draw_rectangle(table, inner_x0, inner_y, inner_w, inner_h, graphics.colors.track)
+			}
+		}
+
+		room := max(inner_w - 2 * SEGMENTED_PAD_X, 0)
+		full_w := text_measured_width(table, FONT_INTERFACE, labels[i])
+		if full_w > room {
+			item_widths_ok = false
+		}
+
+		if table != nil && inner_w > 0 && inner_h > 0 && len(labels[i]) > 0 {
+			fitted := text_fit(table, FONT_INTERFACE, labels[i], room)
+			if len(fitted) > 0 {
+				fg := is_selected ? theme.text_on_chosen : (is_hovered ? graphics.colors.text_strong : graphics.colors.text)
+				fitted_w := text_measured_width(table, FONT_INTERFACE, fitted)
+				tx := inner_x0 + max((inner_w - fitted_w) / 2, 0)
+				draw_text(table, tx, ty, fitted, fg, FONT_INTERFACE)
+			}
+		}
+	}
+
+	return item_widths_ok
+}
+
+// slider_value_at_x maps a horizontal pointer coordinate `px` onto the slider
+// span `[x, x + w)` and clamps the result to `[min_val, max_val]`.
+slider_value_at_x :: proc "contextless" (x, w, min_val, max_val, px: int) -> int {
+	if min_val >= max_val || w <= 0 {
+		return min_val
+	}
+	if w == 1 {
+		return px <= x ? min_val : max_val
+	}
+	thumb_w := min(SLIDER_THUMB_WIDTH, w)
+	travel := w - thumb_w
+	usable_x0 := travel > 0 ? (x + thumb_w / 2) : x
+	usable_w := travel > 0 ? travel : (w - 1)
+
+	if px <= usable_x0 {
+		return min_val
+	}
+	if px >= usable_x0 + usable_w {
+		return max_val
+	}
+	span := i64(max_val) - i64(min_val)
+	rel := i64(px - usable_x0)
+	offset := int((rel * span + i64(usable_w) / 2) / i64(usable_w))
+	return clamp(min_val + offset, min_val, max_val)
+}
+
+// draw_slider draws a horizontal bordered track (`recess`), a filled accent
+// bar (`chosen`), and a bordered thumb clamped to `[min_val, max_val]`.
+draw_slider :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, value, min_val, max_val: int, hovered: bool) {
+	if table == nil || w <= 0 || h <= 0 {
+		return
+	}
+
+	track_h := h < 4 ? h : clamp(h / 3, 4, 8)
+	track_y := y + (h - track_h) / 2
+	draw_bordered_box(table, x, track_y, w, track_h, graphics.colors.recess, graphics.colors.edge)
+
+	thumb_w := min(SLIDER_THUMB_WIDTH, w)
+	thumb_h := min(h, max(track_h + 8, 12))
+	thumb_y := y + (h - thumb_h) / 2
+	travel := max(w - thumb_w, 0)
+
+	thumb_x := x
+	if min_val < max_val && travel > 0 {
+		clamped := clamp(value, min_val, max_val)
+		span := i64(max_val) - i64(min_val)
+		num := (i64(clamped) - i64(min_val)) * i64(travel) + span / 2
+		thumb_x = x + int(num / span)
+	}
+
+	thumb_center_x := thumb_x + thumb_w / 2
+	fill_w := clamp(thumb_center_x - (x + 1), 0, max(w - 2, 0))
+	if fill_w > 0 && track_h > 2 {
+		draw_rectangle(table, x + 1, track_y + 1, fill_w, track_h - 2, graphics.colors.chosen)
+	}
+
+	thumb_fill := hovered ? graphics.COLOR_WHITE : graphics.colors.text
+	thumb_border := hovered ? graphics.colors.chosen : graphics.colors.edge
+	draw_bordered_box(table, thumb_x, thumb_y, thumb_w, thumb_h, thumb_fill, thumb_border)
+}
+
+// draw_section_card draws a 1px bordered card (`card_bottom` fill, `edge`
+// border) with a header band containing an optional Lucide icon, bold title,
+// and optional dim subtitle.
+draw_section_card :: proc "contextless" (table: ^Draw_Table, x, y, w, h: int, icon: rune, title: string, subtitle: string) {
+	if table == nil || w <= 0 || h <= 0 {
+		return
+	}
+
+	draw_bordered_box(table, x, y, w, h, graphics.colors.card_bottom, graphics.colors.edge)
+	if w <= 2 || h <= 2 {
+		return
+	}
+
+	title_h := line_height(FONT_INTERFACE_BOLD)
+	has_sub := len(subtitle) > 0
+	sub_line_h := line_height(FONT_CAPTION)
+	sub_h := has_sub ? (SECTION_CARD_SUBTITLE_GAP + sub_line_h) : 0
+	desired_header_h := SECTION_CARD_PAD_Y * 2 + title_h + sub_h
+	header_h := min(desired_header_h, h - 2)
+
+	if header_h > 0 {
+		draw_rectangle(table, x + 1, y + 1, w - 2, header_h, graphics.colors.card_top)
+		if y + 1 + header_h < y + h - 1 {
+			draw_rectangle(table, x + 1, y + 1 + header_h, w - 2, 1, graphics.colors.edge)
+		}
+	}
+
+	cursor_x := x + SECTION_CARD_PAD_X
+	right_x := x + w - SECTION_CARD_PAD_X
+	if icon != 0 && cursor_x + SECTION_CARD_ICON_SIZE <= right_x && header_h >= SECTION_CARD_ICON_SIZE {
+		icon_y := y + 1 + (header_h - SECTION_CARD_ICON_SIZE) / 2
+		draw_icon(table, cursor_x, icon_y, SECTION_CARD_ICON_SIZE, icon, graphics.colors.title)
+		cursor_x += SECTION_CARD_ICON_SIZE + SECTION_CARD_ICON_GAP
+	}
+
+	room := max(right_x - cursor_x, 0)
+	if room <= 0 {
+		return
+	}
+
+	text_block_h := title_h + sub_h
+	title_y := y + 1 + max((header_h - text_block_h) / 2, 0)
+	if len(title) > 0 && title_y + title_h <= y + 1 + header_h {
+		fitted_title := text_fit(table, FONT_INTERFACE_BOLD, title, room)
+		if len(fitted_title) > 0 {
+			draw_text(table, cursor_x, title_y, fitted_title, graphics.colors.text_strong, FONT_INTERFACE_BOLD)
+		}
+	}
+
+	if has_sub {
+		sub_y := title_y + title_h + SECTION_CARD_SUBTITLE_GAP
+		if sub_y + sub_line_h <= y + 1 + header_h {
+			fitted_sub := text_fit(table, FONT_CAPTION, subtitle, room)
+			if len(fitted_sub) > 0 {
+				draw_text(table, cursor_x, sub_y, fitted_sub, graphics.colors.dim, FONT_CAPTION)
+			}
+		}
+	}
+}

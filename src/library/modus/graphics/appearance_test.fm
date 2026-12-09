@@ -3,6 +3,7 @@
 #module graphics
 
 #import "std:testing"
+#import "modus:contract/settings"
 
 // The contrast rules of docs/DESIGN.md hold in each appearance
 // (src/md/features/appearance.md, "The contrast rules hold in both
@@ -282,6 +283,39 @@ the_contrast_check_of_the_outline_refuses_a_faint_outline :: proc(t: ^testing.T)
 	}
 }
 
+// contrast_use / set_contrast toggles the live high-contrast WCAG AAA palette
+// for both Dark and Light appearances and tracks subsequent appearance_use calls.
+@(test)
+contrast_use_switches_high_contrast_palettes :: proc(t: ^testing.T) {
+	defer {
+		contrast_use(.Standard)
+		appearance_use(.Dark)
+	}
+	appearance_use(.Dark)
+	testing.expect_value(t, contrast, settings.Contrast_Mode.Standard)
+	testing.expect_value(t, colors, DARK_COLOR_TOKENS)
+
+	set_contrast(.High)
+	testing.expect_value(t, contrast, settings.Contrast_Mode.High)
+	testing.expect_value(t, colors, FORCED_HIGH_CONTRAST_DARK_COLORS)
+	testing.expect_value(t, colors.background, Color(COLOR_BLACK))
+	testing.expect(t, contrast_ratio_x100(colors.text, colors.background) >= WCAG_AAA_CONTRAST_RATIO_X100)
+	testing.expect(t, contrast_ratio_x100(COLOR_WHITE, colors.chosen) >= WCAG_AAA_CONTRAST_RATIO_X100)
+	testing.expect(t, contrast_ratio_x100(colors.edge, colors.background) >= WCAG_AAA_CONTRAST_RATIO_X100)
+
+	// Switching appearance while High contrast is active picks High Contrast Light.
+	appearance_use(.Light)
+	testing.expect_value(t, colors, FORCED_HIGH_CONTRAST_LIGHT_COLORS)
+	testing.expect_value(t, colors.background, Color(COLOR_WHITE))
+	testing.expect(t, contrast_ratio_x100(colors.text, colors.background) >= WCAG_AAA_CONTRAST_RATIO_X100)
+	testing.expect(t, contrast_ratio_x100(COLOR_WHITE, colors.chosen) >= WCAG_AAA_CONTRAST_RATIO_X100)
+	testing.expect(t, contrast_ratio_x100(colors.edge, colors.background) >= WCAG_AAA_CONTRAST_RATIO_X100)
+
+	// Returning to Standard restores the normal Light palette.
+	contrast_use(.Standard)
+	testing.expect_value(t, colors, LIGHT_COLOR_TOKENS)
+}
+
 run_appearance_test :: proc() -> int {
 	state: testing.T
 	the_rules_keep_their_contrast_in_each_appearance(&state)
@@ -289,6 +323,7 @@ run_appearance_test :: proc() -> int {
 	the_border_of_a_card_follows_the_appearance(&state)
 	the_ink_is_the_dark_background_and_the_light_text(&state)
 	appearance_use_changes_the_tokens(&state)
+	contrast_use_switches_high_contrast_palettes(&state)
 	the_two_appearances_differ_where_they_must(&state)
 	the_outline_of_the_focus_keeps_its_contrast(&state)
 	the_contrast_check_of_the_outline_refuses_a_faint_outline(&state)

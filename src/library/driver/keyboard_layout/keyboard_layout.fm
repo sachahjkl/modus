@@ -1,6 +1,7 @@
 // The layouts of the keyboard (src/md/features/keyboard_layout.md): the
-// character of each key as a code point, the third level that AltGr gives,
-// and the dead keys of the layout of France. The input service reads the
+// character of each key as a code point across 4 levels (Normal, Shift,
+// AltGr, Shift+AltGr), the ISO-105 key (0x56), and universal dead-key
+// composition for all 16 international layouts. The input service reads the
 // setting `keyboard_layout` at each key, and `unlock` applies a principal's
 // saved unlock hint layout during passphrase entry; each caller keeps its
 // own waiting accent in a `Dead_Key_State`.
@@ -12,66 +13,51 @@
 #import "modus:contract/settings"
 
 // The keys of scan code set 1 that the tables hold: 0x01 to 0x39, the main
-// block of the keyboard. A key past them gives no character, but the key
-// between the left Shift and Z of a keyboard of 102 keys.
+// block of the keyboard. A key past them gives no character, except
+// KEY_LESS_GREATER (0x56), the ISO-105 key between left Shift and Z.
 TABLE_KEY_COUNT :: 0x3A
-KEY_LESS_GREATER :: 0x56 // The key between the left Shift and Z (or W) of a keyboard of 102 keys.
+KEY_LESS_GREATER :: 0x56 // The key between the left Shift and Z (or W) of a keyboard of 102/105 keys.
 KEY_DEAD_ACCENTS :: 0x1A // The key right of P: the dead keys of the layout of France.
 KEY_DEAD_TILDE :: 0x03 // The key of 2: with AltGr, the dead tilde of the layout of France.
 KEY_DEAD_GRAVE :: 0x08 // The key of 7: with AltGr, the dead grave accent of the layout of France.
 
 // The keys that choose the level of a key: Shift gives the second level,
-// AltGr the third. AltGr is the right Alt key, the scan code 0x38 after the
-// prefix 0xE0.
+// AltGr the third, Shift+AltGr the fourth. AltGr is the right Alt key,
+// scan code 0x38 after prefix 0xE0.
 Level_Key :: enum u8 {
 	Shift,
 	Alt_Graph,
 }
 Level_Keys :: bit_set[Level_Key;u8]
 
-// The characters of the keys, without Shift and with Shift.
-Key_Characters :: [2][TABLE_KEY_COUNT]rune
-
-// Scan code set 1, layout of the United States: the character of each key,
-// without and with Shift.
-@(rodata)
-characters_united_states := Key_Characters {
-	{0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0, '\\', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' '},
-	{0, 0, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0, '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' '},
+// Display metadata for each keyboard layout.
+Layout_Info :: struct {
+	code:  string,
+	label: string,
 }
 
-// Scan code set 1, layout of France (AZERTY): the character of each key,
-// without and with Shift. The key right of P is a dead key in both: its
-// entry is 0, and dead_accent_of gives its accent.
 @(rodata)
-characters_french := Key_Characters {
-	{0, 0, '&', 'é', '"', '\'', '(', '-', 'è', '_', 'ç', 'à', ')', '=', 8, '\t', 'a', 'z', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', 0, '$', '\n', 0, 'q', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'ù', '²', 0, '*', 'w', 'x', 'c', 'v', 'b', 'n', ',', ';', ':', '!', 0, '*', 0, ' '},
-	{0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '°', '+', 8, '\t', 'A', 'Z', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', 0, '£', '\n', 0, 'Q', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'M', '%', 0, 0, 'µ', 'W', 'X', 'C', 'V', 'B', 'N', '?', '.', '/', '§', 0, '*', 0, ' '},
+layout_info := [settings.Keyboard_Layout]Layout_Info {
+	.United_States    = {"US", "United States (QWERTY)"},
+	.French           = {"FR", "French (AZERTY)"},
+	.US_International = {"US-INTL", "United States (International)"},
+	.United_Kingdom   = {"GB", "United Kingdom (QWERTY)"},
+	.Belgian          = {"BE", "Belgian (AZERTY)"},
+	.French_Bepo      = {"BÉPO", "French (BÉPO)"},
+	.Canadian_French  = {"CA", "Canadian French (QWERTY)"},
+	.German           = {"DE", "German (QWERTZ)"},
+	.Swiss_French     = {"CH-FR", "Swiss French (QWERTZ)"},
+	.Swiss_German     = {"CH-DE", "Swiss German (QWERTZ)"},
+	.Spanish          = {"ES", "Spanish (QWERTY)"},
+	.Italian          = {"IT", "Italian (QWERTY)"},
+	.Portuguese       = {"PT", "Portuguese (QWERTY)"},
+	.Swedish          = {"SE", "Swedish (QWERTY)"},
+	.Colemak          = {"CLMK", "Colemak"},
+	.Dvorak           = {"DVRK", "Dvorak"},
 }
 
-// Scan code set 1, layout of France: the character of each key with AltGr,
-// the third level. A key that the list does not name gives no character.
-// The keys of 2 and 7 are dead keys: their entry is 0, and dead_accent_of
-// gives their accent. AltGr with e gives the euro sign, as on each AZERTY
-// keyboard.
-@(rodata)
-characters_french_alt_graph := [TABLE_KEY_COUNT]rune {
-	0x04 = '#',
-	0x05 = '{',
-	0x06 = '[',
-	0x07 = '|',
-	0x09 = '\\',
-	0x0A = '^',
-	0x0B = '@',
-	0x0C = ']',
-	0x0D = '}',
-	0x0E = 8,
-	0x0F = '\t',
-	0x12 = '€',
-	0x1B = '¤',
-	0x1C = '\n',
-	0x37 = '*',
-	0x39 = ' ',
+info_of :: proc "contextless" (layout: settings.Keyboard_Layout) -> Layout_Info {
+	return layout_info[layout]
 }
 
 // The accent of a dead key. It never leaves this package as a word: a
@@ -82,6 +68,9 @@ Accent :: enum u8 {
 	Diaeresis,
 	Tilde,
 	Grave,
+	Acute,
+	Ring,
+	Cedilla,
 }
 
 // The character that each accent alone gives: the accent typed with a
@@ -93,6 +82,443 @@ accent_characters := [Accent]rune {
 	.Diaeresis  = '¨',
 	.Tilde      = '~',
 	.Grave      = '`',
+	.Acute      = '´',
+	.Ring       = '°',
+	.Cedilla    = '¸',
+}
+
+// Private-use sentinel runes used inside layout tables so character and
+// dead-key definitions share a single source of truth and can never drift.
+@(private)
+DEAD_BASE :: rune(0xE000)
+@(private)
+DEAD_CIRCUMFLEX :: DEAD_BASE + rune(Accent.Circumflex)
+@(private)
+DEAD_DIAERESIS :: DEAD_BASE + rune(Accent.Diaeresis)
+@(private)
+DEAD_TILDE :: DEAD_BASE + rune(Accent.Tilde)
+@(private)
+DEAD_GRAVE :: DEAD_BASE + rune(Accent.Grave)
+@(private)
+DEAD_ACUTE :: DEAD_BASE + rune(Accent.Acute)
+@(private)
+DEAD_RING :: DEAD_BASE + rune(Accent.Ring)
+@(private)
+DEAD_CEDILLA :: DEAD_BASE + rune(Accent.Cedilla)
+
+@(private)
+is_dead_rune :: #force_inline proc "contextless" (r: rune) -> bool {
+	return r > DEAD_BASE && r <= DEAD_BASE + rune(max(Accent))
+}
+
+// Four-level keymap table for one layout: Normal, Shift, AltGr, Shift+AltGr.
+@(private)
+Layout_Table :: struct {
+	levels:          [4][TABLE_KEY_COUNT]rune,
+	less_greater:    [4]rune,
+	altgr_fallback:  bool, // True for layouts without AltGr: AltGr falls back to Normal/Shift.
+	level4_fallback: bool, // True when Shift+AltGr falls back to AltGr if level 3 is 0.
+}
+
+// All 16 international keyboard layouts in scan code set 1.
+// Every printable character belongs to ASCII (0x20..0x7E), Latin-1 Supplement
+// (0xA0..0xFF), or EURO_SIGN (U+20AC) so all system fonts draw it.
+@(rodata)
+@(private)
+layout_tables := [settings.Keyboard_Layout]Layout_Table {
+	.United_States = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0, '\\', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0, '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' '},
+		},
+		less_greater   = {'\\', '|', '\\', '|'},
+		altgr_fallback = true,
+	},
+	.French = {
+		levels = {
+			0 = {0, 0, '&', 'é', '"', '\'', '(', '-', 'è', '_', 'ç', 'à', ')', '=', 8, '\t', 'a', 'z', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', DEAD_CIRCUMFLEX, '$', '\n', 0, 'q', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'ù', '²', 0, '*', 'w', 'x', 'c', 'v', 'b', 'n', ',', ';', ':', '!', 0, '*', 0, ' '},
+			1 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '°', '+', 8, '\t', 'A', 'Z', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', DEAD_DIAERESIS, '£', '\n', 0, 'Q', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'M', '%', 0, 0, 'µ', 'W', 'X', 'C', 'V', 'B', 'N', '?', '.', '/', '§', 0, '*', 0, ' '},
+			2 = {
+				0x03 = DEAD_TILDE,
+				0x04 = '#',
+				0x05 = '{',
+				0x06 = '[',
+				0x07 = '|',
+				0x08 = DEAD_GRAVE,
+				0x09 = '\\',
+				0x0A = '^',
+				0x0B = '@',
+				0x0C = ']',
+				0x0D = '}',
+				0x12 = '€',
+				0x1B = '¤',
+			},
+		},
+		less_greater    = {'<', '>', 0, 0},
+		level4_fallback = true,
+	},
+	.US_International = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', DEAD_ACUTE, DEAD_GRAVE, 0, '\\', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '@', '#', '$', '%', DEAD_CIRCUMFLEX, '&', '*', '(', ')', '_', '+', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', DEAD_DIAERESIS, DEAD_TILDE, 0, '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' '},
+			2 = {
+				0x02 = '¡',
+				0x03 = '²',
+				0x04 = '³',
+				0x05 = '¤',
+				0x06 = '€',
+				0x07 = '¼',
+				0x08 = '½',
+				0x09 = '¾',
+				0x0C = '¥',
+				0x0D = '×',
+				0x10 = 'ä',
+				0x11 = 'å',
+				0x12 = 'é',
+				0x13 = '®',
+				0x14 = 'þ',
+				0x15 = 'ü',
+				0x16 = 'ú',
+				0x17 = 'í',
+				0x18 = 'ó',
+				0x19 = 'ö',
+				0x1A = '«',
+				0x1B = '»',
+				0x1E = 'á',
+				0x1F = 'ß',
+				0x20 = 'ð',
+				0x26 = 'ø',
+				0x27 = '¶',
+				0x28 = '´',
+				0x2B = '¬',
+				0x2C = 'æ',
+				0x2E = '©',
+				0x31 = 'ñ',
+				0x32 = 'µ',
+				0x33 = 'ç',
+				0x35 = '¿',
+			},
+			3 = {
+				0x02 = '¹',
+				0x05 = '£',
+				0x0D = '÷',
+				0x10 = 'Ä',
+				0x11 = 'Å',
+				0x12 = 'É',
+				0x14 = 'Þ',
+				0x15 = 'Ü',
+				0x16 = 'Ú',
+				0x17 = 'Í',
+				0x18 = 'Ó',
+				0x19 = 'Ö',
+				0x1E = 'Á',
+				0x1F = '§',
+				0x20 = 'Ð',
+				0x26 = 'Ø',
+				0x27 = '°',
+				0x28 = '¨',
+				0x2B = '¦',
+				0x2C = 'Æ',
+				0x2E = '¢',
+				0x31 = 'Ñ',
+				0x33 = 'Ç',
+			},
+		},
+		less_greater = {'\\', '|', '\\', '|'},
+	},
+	.United_Kingdom = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0, '#', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '"', '£', '$', '%', '^', '&', '*', '(', ')', '_', '+', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '@', '¬', 0, '~', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' '},
+			2 = {
+				0x05 = '€',
+				0x12 = 'é',
+				0x16 = 'ú',
+				0x17 = 'í',
+				0x18 = 'ó',
+				0x1E = 'á',
+				0x29 = '¦',
+			},
+			3 = {
+				0x12 = 'É',
+				0x16 = 'Ú',
+				0x17 = 'Í',
+				0x18 = 'Ó',
+				0x1E = 'Á',
+			},
+		},
+		less_greater = {'\\', '|', '|', '¦'},
+	},
+	.Belgian = {
+		levels = {
+			0 = {0, 0, '&', 'é', '"', '\'', '(', '§', 'è', '!', 'ç', 'à', ')', '-', 8, '\t', 'a', 'z', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', DEAD_CIRCUMFLEX, '$', '\n', 0, 'q', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'm', 'ù', '²', 0, 'µ', 'w', 'x', 'c', 'v', 'b', 'n', ',', ';', ':', '=', 0, '*', 0, ' '},
+			1 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '°', '_', 8, '\t', 'A', 'Z', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', DEAD_DIAERESIS, '*', '\n', 0, 'Q', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'M', '%', '³', 0, '£', 'W', 'X', 'C', 'V', 'B', 'N', '?', '.', '/', '+', 0, '*', 0, ' '},
+			2 = {
+				0x02 = '|',
+				0x03 = '@',
+				0x04 = '#',
+				0x07 = '^',
+				0x0A = '{',
+				0x0B = '}',
+				0x12 = '€',
+				0x1A = '[',
+				0x1B = ']',
+				0x28 = DEAD_ACUTE,
+				0x2B = DEAD_GRAVE,
+				0x35 = DEAD_TILDE,
+			},
+		},
+		less_greater    = {'<', '>', '\\', 0},
+		level4_fallback = true,
+	},
+	.French_Bepo = {
+		levels = {
+			0 = {0, 0, '"', '«', '»', '(', ')', '@', '+', '-', '/', '*', '=', '%', 8, '\t', 'b', 'é', 'p', 'o', 'è', DEAD_CIRCUMFLEX, 'v', 'd', 'l', 'j', 'z', 'w', '\n', 0, 'a', 'u', 'i', 'e', ',', 'c', 't', 's', 'r', 'n', 'm', '$', 0, 'ç', 'à', 'y', 'x', '.', 'k', '\'', 'q', 'g', 'h', 'f', 0, '*', 0, ' '},
+			1 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '°', '`', 8, '\t', 'B', 'É', 'P', 'O', 'È', '!', 'V', 'D', 'L', 'J', 'Z', 'W', '\n', 0, 'A', 'U', 'I', 'E', ';', 'C', 'T', 'S', 'R', 'N', 'M', '#', 0, 'Ç', 'À', 'Y', 'X', ':', 'K', '?', 'Q', 'G', 'H', 'F', 0, '*', 0, ' '},
+			2 = {
+				0x03 = '<',
+				0x04 = '>',
+				0x05 = '[',
+				0x06 = ']',
+				0x07 = '^',
+				0x08 = '±',
+				0x0B = '÷',
+				0x10 = '|',
+				0x11 = DEAD_ACUTE,
+				0x12 = '&',
+				0x14 = DEAD_GRAVE,
+				0x15 = '¡',
+				0x18 = '£',
+				0x1E = 'æ',
+				0x1F = 'ù',
+				0x20 = DEAD_DIAERESIS,
+				0x21 = '€',
+				0x23 = '©',
+				0x24 = 'þ',
+				0x25 = 'ß',
+				0x26 = '®',
+				0x27 = DEAD_TILDE,
+				0x2C = '\\',
+				0x2D = '{',
+				0x2E = '}',
+				0x30 = '~',
+				0x31 = '¿',
+				0x32 = DEAD_RING,
+				0x33 = 'µ',
+			},
+			3 = {
+				0x1E = 'Æ',
+				0x1F = 'Ù',
+				0x24 = 'Þ',
+				0x25 = '§',
+			},
+		},
+		less_greater = {'ê', 'Ê', '/', 0},
+	},
+	.Canadian_French = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', DEAD_CIRCUMFLEX, DEAD_CEDILLA, '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', 'è', '#', 0, 'à', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', 'é', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '"', '/', '$', '%', '?', '&', '*', '(', ')', '_', '+', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', DEAD_DIAERESIS, '¨', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', 'È', '|', 0, 'À', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '\'', '.', 'É', 0, '*', 0, ' '},
+			2 = {
+				0x02 = '±',
+				0x03 = '@',
+				0x04 = '£',
+				0x05 = '¢',
+				0x06 = '¤',
+				0x07 = '¬',
+				0x08 = '¦',
+				0x09 = '²',
+				0x0A = '³',
+				0x0B = '¼',
+				0x0C = '½',
+				0x0D = '¾',
+				0x12 = '€',
+				0x1A = '[',
+				0x1B = ']',
+				0x27 = '~',
+				0x28 = '{',
+				0x29 = '\\',
+				0x2B = '}',
+				0x33 = '¯',
+				0x35 = DEAD_ACUTE,
+			},
+		},
+		less_greater    = {'«', '»', '°', 0},
+		level4_fallback = true,
+	},
+	.German = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'ß', DEAD_ACUTE, 8, '\t', 'q', 'w', 'e', 'r', 't', 'z', 'u', 'i', 'o', 'p', 'ü', '+', '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ö', 'ä', DEAD_CIRCUMFLEX, 0, '#', 'y', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '"', '§', '$', '%', '&', '/', '(', ')', '=', '?', DEAD_GRAVE, 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Z', 'U', 'I', 'O', 'P', 'Ü', '*', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'Ö', 'Ä', '°', 0, '\'', 'Y', 'X', 'C', 'V', 'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' '},
+			2 = {
+				0x03 = '²',
+				0x04 = '³',
+				0x08 = '{',
+				0x09 = '[',
+				0x0A = ']',
+				0x0B = '}',
+				0x0C = '\\',
+				0x10 = '@',
+				0x12 = '€',
+				0x1B = '~',
+				0x32 = 'µ',
+			},
+		},
+		less_greater    = {'<', '>', '|', 0},
+		level4_fallback = true,
+	},
+	.Swiss_French = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\'', DEAD_CIRCUMFLEX, 8, '\t', 'q', 'w', 'e', 'r', 't', 'z', 'u', 'i', 'o', 'p', 'è', DEAD_DIAERESIS, '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'é', 'à', '§', 0, '$', 'y', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' '},
+			1 = {0, 0, '+', '"', '*', 'ç', '%', '&', '/', '(', ')', '=', '?', DEAD_GRAVE, 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Z', 'U', 'I', 'O', 'P', 'ü', '!', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'ö', 'ä', '°', 0, '£', 'Y', 'X', 'C', 'V', 'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' '},
+			2 = {
+				0x02 = '¦',
+				0x03 = '@',
+				0x04 = '#',
+				0x05 = '°',
+				0x06 = '§',
+				0x07 = '¬',
+				0x08 = '|',
+				0x09 = '¢',
+				0x0C = DEAD_ACUTE,
+				0x0D = DEAD_TILDE,
+				0x12 = '€',
+				0x1A = '[',
+				0x1B = ']',
+				0x27 = DEAD_DIAERESIS,
+				0x28 = '{',
+				0x2B = '}',
+			},
+		},
+		less_greater    = {'<', '>', '\\', 0},
+		level4_fallback = true,
+	},
+	.Swiss_German = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\'', DEAD_CIRCUMFLEX, 8, '\t', 'q', 'w', 'e', 'r', 't', 'z', 'u', 'i', 'o', 'p', 'ü', DEAD_DIAERESIS, '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ö', 'ä', '§', 0, '$', 'y', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' '},
+			1 = {0, 0, '+', '"', '*', 'ç', '%', '&', '/', '(', ')', '=', '?', DEAD_GRAVE, 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Z', 'U', 'I', 'O', 'P', 'è', '!', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'é', 'à', '°', 0, '£', 'Y', 'X', 'C', 'V', 'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' '},
+			2 = {
+				0x02 = '¦',
+				0x03 = '@',
+				0x04 = '#',
+				0x05 = '°',
+				0x06 = '§',
+				0x07 = '¬',
+				0x08 = '|',
+				0x09 = '¢',
+				0x0C = DEAD_ACUTE,
+				0x0D = DEAD_TILDE,
+				0x12 = '€',
+				0x1A = '[',
+				0x1B = ']',
+				0x27 = DEAD_DIAERESIS,
+				0x28 = '{',
+				0x2B = '}',
+			},
+		},
+		less_greater    = {'<', '>', '\\', 0},
+		level4_fallback = true,
+	},
+	.Spanish = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\'', '¡', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', DEAD_GRAVE, '+', '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ñ', DEAD_ACUTE, 'º', 0, 'ç', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '"', '·', '$', '%', '&', '/', '(', ')', '=', '?', '¿', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', DEAD_CIRCUMFLEX, '*', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'Ñ', DEAD_DIAERESIS, 'ª', 0, 'Ç', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' '},
+			2 = {
+				0x02 = '|',
+				0x03 = '@',
+				0x04 = '#',
+				0x05 = '~',
+				0x06 = '€',
+				0x07 = '¬',
+				0x12 = '€',
+				0x1A = '[',
+				0x1B = ']',
+				0x28 = '{',
+				0x29 = '\\',
+				0x2B = '}',
+			},
+		},
+		less_greater    = {'<', '>', 0, 0},
+		level4_fallback = true,
+	},
+	.Italian = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\'', 'ì', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', 'è', '+', '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ò', 'à', '\\', 0, 'ù', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '"', '£', '$', '%', '&', '/', '(', ')', '=', '?', '^', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', 'é', '*', '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'ç', '°', '|', 0, '§', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' '},
+			2 = {
+				0x0D = DEAD_TILDE,
+				0x12 = '€',
+				0x1A = '[',
+				0x1B = ']',
+				0x27 = '@',
+				0x28 = '#',
+				0x29 = DEAD_GRAVE,
+			},
+			3 = {
+				0x1A = '{',
+				0x1B = '}',
+			},
+		},
+		less_greater = {'<', '>', '«', '»'},
+	},
+	.Portuguese = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\'', '«', 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '+', DEAD_ACUTE, '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ç', 'º', '\\', 0, DEAD_TILDE, 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '"', '#', '$', '%', '&', '/', '(', ')', '=', '?', '»', 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '*', DEAD_GRAVE, '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'Ç', 'ª', '|', 0, DEAD_CIRCUMFLEX, 'Z', 'X', 'C', 'V', 'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' '},
+			2 = {
+				0x03 = '@',
+				0x04 = '£',
+				0x05 = '§',
+				0x06 = '€',
+				0x08 = '{',
+				0x09 = '[',
+				0x0A = ']',
+				0x0B = '}',
+				0x12 = '€',
+				0x1A = DEAD_DIAERESIS,
+			},
+		},
+		less_greater    = {'<', '>', 0, 0},
+		level4_fallback = true,
+	},
+	.Swedish = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '+', DEAD_ACUTE, 8, '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', 'å', DEAD_DIAERESIS, '\n', 0, 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'ö', 'ä', '§', 0, '\'', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '-', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '"', '#', '¤', '%', '&', '/', '(', ')', '=', '?', DEAD_GRAVE, 8, '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', 'Å', DEAD_CIRCUMFLEX, '\n', 0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'Ö', 'Ä', '½', 0, '*', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', ';', ':', '_', 0, '*', 0, ' '},
+			2 = {
+				0x03 = '@',
+				0x04 = '£',
+				0x05 = '$',
+				0x06 = '€',
+				0x08 = '{',
+				0x09 = '[',
+				0x0A = ']',
+				0x0B = '}',
+				0x0C = '\\',
+				0x12 = '€',
+				0x1B = DEAD_TILDE,
+				0x32 = 'µ',
+			},
+		},
+		less_greater    = {'<', '>', '|', 0},
+		level4_fallback = true,
+	},
+	.Colemak = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 8, '\t', 'q', 'w', 'f', 'p', 'g', 'j', 'l', 'u', 'y', ';', '[', ']', '\n', 0, 'a', 'r', 's', 't', 'd', 'h', 'n', 'e', 'i', 'o', '\'', '`', 0, '\\', 'z', 'x', 'c', 'v', 'b', 'k', 'm', ',', '.', '/', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', 8, '\t', 'Q', 'W', 'F', 'P', 'G', 'J', 'L', 'U', 'Y', ':', '{', '}', '\n', 0, 'A', 'R', 'S', 'T', 'D', 'H', 'N', 'E', 'I', 'O', '"', '~', 0, '|', 'Z', 'X', 'C', 'V', 'B', 'K', 'M', '<', '>', '?', 0, '*', 0, ' '},
+		},
+		less_greater   = {'\\', '|', '\\', '|'},
+		altgr_fallback = true,
+	},
+	.Dvorak = {
+		levels = {
+			0 = {0, 0, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '[', ']', 8, '\t', '\'', ',', '.', 'p', 'y', 'f', 'g', 'c', 'r', 'l', '/', '=', '\n', 0, 'a', 'o', 'e', 'u', 'i', 'd', 'h', 't', 'n', 's', '-', '`', 0, '\\', ';', 'q', 'j', 'k', 'x', 'b', 'm', 'w', 'v', 'z', 0, '*', 0, ' '},
+			1 = {0, 0, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '{', '}', 8, '\t', '"', '<', '>', 'P', 'Y', 'F', 'G', 'C', 'R', 'L', '?', '+', '\n', 0, 'A', 'O', 'E', 'U', 'I', 'D', 'H', 'T', 'N', 'S', '_', '~', 0, '|', ':', 'Q', 'J', 'K', 'X', 'B', 'M', 'W', 'V', 'Z', 0, '*', 0, ' '},
+		},
+		less_greater   = {'\\', '|', '\\', '|'},
+		altgr_fallback = true,
+	},
 }
 
 // One letter with an accent: the letter, then the letter that the accent
@@ -117,64 +543,82 @@ tilde_letters := [?]Accented_Letter{{'a', 'ã'}, {'o', 'õ'}, {'n', 'ñ'}, {'A',
 @(rodata)
 @(private)
 grave_letters := [?]Accented_Letter{{'a', 'à'}, {'e', 'è'}, {'i', 'ì'}, {'o', 'ò'}, {'u', 'ù'}, {'A', 'À'}, {'E', 'È'}, {'I', 'Ì'}, {'O', 'Ò'}, {'U', 'Ù'}}
+@(rodata)
+@(private)
+acute_letters := [?]Accented_Letter{{'a', 'á'}, {'e', 'é'}, {'i', 'í'}, {'o', 'ó'}, {'u', 'ú'}, {'y', 'ý'}, {'A', 'Á'}, {'E', 'É'}, {'I', 'Í'}, {'O', 'Ó'}, {'U', 'Ú'}, {'Y', 'Ý'}}
+@(rodata)
+@(private)
+ring_letters := [?]Accented_Letter{{'a', 'å'}, {'A', 'Å'}}
+@(rodata)
+@(private)
+cedilla_letters := [?]Accented_Letter{{'c', 'ç'}, {'C', 'Ç'}}
+
+@(private)
+raw_key_entry :: proc "contextless" (layout: settings.Keyboard_Layout, held: Level_Keys, code: u32) -> rune {
+	table := &layout_tables[layout]
+	shift := .Shift in held
+	altgr := .Alt_Graph in held
+	level: int
+	if altgr {
+		if table.altgr_fallback {
+			level = shift ? 1 : 0
+		} else {
+			level = shift ? 3 : 2
+		}
+	} else {
+		level = shift ? 1 : 0
+	}
+	entry: rune
+	if code == KEY_LESS_GREATER {
+		entry = table.less_greater[level]
+		if entry == 0 && level == 3 && table.level4_fallback {
+			entry = table.less_greater[2]
+		}
+	} else if code < TABLE_KEY_COUNT {
+		entry = table.levels[level][code]
+		if entry == 0 && level == 3 && table.level4_fallback {
+			entry = table.levels[2][code]
+		}
+	}
+	// Control and whitespace keys remain active on AltGr levels when not
+	// explicitly overridden by the layout.
+	if entry == 0 && altgr && !table.altgr_fallback && code < TABLE_KEY_COUNT {
+		switch code {
+		case 0x0E:
+			return 8
+		case 0x0F:
+			return '\t'
+		case 0x1C:
+			return '\n'
+		case 0x37:
+			return '*'
+		case 0x39:
+			return ' '
+		}
+	}
+	return entry
+}
 
 // key_character gives the character of a key in a layout, as a code point,
 // or 0: a key with no character, a dead key, a key past the tables. held
 // is the keys of the level that are down. code is the scan code, with
 // display.KEY_EXTENDED for an extended key.
 key_character :: proc "contextless" (layout: settings.Keyboard_Layout, held: Level_Keys, code: u32) -> rune {
-	shift := .Shift in held
-	// The layout of the United States has no third level: AltGr there
-	// changes no character.
-	third_level := layout == .French && (.Alt_Graph in held)
-	row := shift ? 1 : 0
-	if code == KEY_LESS_GREATER {
-		switch layout {
-		case .United_States:
-			return shift ? '|' : '\\'
-		case .French:
-			if third_level {
-				return 0
-			}
-			return shift ? '>' : '<'
-		}
+	entry := raw_key_entry(layout, held, code)
+	if is_dead_rune(entry) {
 		return 0
 	}
-	if code >= TABLE_KEY_COUNT {
-		return 0
-	}
-	switch layout {
-	case .United_States:
-		return characters_united_states[row][code]
-	case .French:
-		// The third level ignores Shift: the layout builds no fourth level.
-		if third_level {
-			return characters_french_alt_graph[code]
-		}
-		return characters_french[row][code]
-	}
-	return 0
+	return entry
 }
 
 // dead_accent_of gives the accent of a dead key, or .None for a key that is
 // not a dead key in this layout with the keys of the level that are down.
 dead_accent_of :: proc "contextless" (layout: settings.Keyboard_Layout, held: Level_Keys, code: u32) -> Accent {
-	if layout != .French {
+	entry := raw_key_entry(layout, held, code)
+	if !is_dead_rune(entry) {
 		return .None
 	}
-	if .Alt_Graph in held {
-		switch code {
-		case KEY_DEAD_TILDE:
-			return .Tilde
-		case KEY_DEAD_GRAVE:
-			return .Grave
-		}
-		return .None
-	}
-	if code == KEY_DEAD_ACCENTS {
-		return (.Shift in held) ? .Diaeresis : .Circumflex
-	}
-	return .None
+	return Accent(entry - DEAD_BASE)
 }
 
 // accented_letter gives the letter that an accent makes of a letter. found
@@ -192,6 +636,12 @@ accented_letter :: proc "contextless" (accent: Accent, letter: rune) -> (accente
 		letters = tilde_letters[:]
 	case .Grave:
 		letters = grave_letters[:]
+	case .Acute:
+		letters = acute_letters[:]
+	case .Ring:
+		letters = ring_letters[:]
+	case .Cedilla:
+		letters = cedilla_letters[:]
 	}
 	for item in letters {
 		if item.letter == letter {

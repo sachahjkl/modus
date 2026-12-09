@@ -236,10 +236,32 @@ desktop_locale_tray_sync :: proc "contextless" (layout: settings.Keyboard_Layout
 	}
 	label: string
 	switch layout {
-	case .United_States:
+	case .United_States, .US_International:
 		label = "EN"
-	case .French:
+	case .French, .French_Bepo:
 		label = "FR"
+	case .United_Kingdom:
+		label = "GB"
+	case .Belgian:
+		label = "BE"
+	case .Canadian_French:
+		label = "CA"
+	case .German:
+		label = "DE"
+	case .Swiss_French, .Swiss_German:
+		label = "CH"
+	case .Spanish:
+		label = "ES"
+	case .Italian:
+		label = "IT"
+	case .Portuguese:
+		label = "PT"
+	case .Swedish:
+		label = "SE"
+	case .Colemak:
+		label = "CLMK"
+	case .Dvorak:
+		label = "DVRK"
 	}
 	desktop_shell.tray_set(&desktop_tray, .Locale, true, false, label)
 }

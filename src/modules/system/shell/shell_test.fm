@@ -4,6 +4,7 @@
 #import "modus:contract/byte_order"
 notif :: #import "modus:contract/notifications"
 bus :: #import "modus:contract/session_bus"
+#import "modus:contract/settings"
 wm :: #import "modus:contract/wm_protocol"
 
 // Layer-Shell surface configs match modus.layer.v1 requirements for top bar,
@@ -336,11 +337,74 @@ live_bus_topics_and_bar_view :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.topic_updates, u64(5))
 }
 
+// Live settings page updates populate the status bar keyboard layout badge
+// (US, FR, DE, BE, BÉPO) and compact volume/mute indicator next to the clock.
+@(private = "file")
+live_settings_keyboard_badge_and_volume_indicator :: proc(t: ^testing.T) {
+	s: Shell_State
+	shell_init(&s)
+	shell_set_clock_seconds(&s, 14 * 3600 + 35 * 60)
+
+	// Default state: US layout, 50% unmuted.
+	v0 := shell_bar_view(&s)
+	testing.expect(t, bar_view_keyboard_badge(&v0) == "US")
+	testing.expect(t, bar_view_volume_badge(&v0) == "50%")
+	buf: [64]u8
+	testing.expect(t, bar_view_format_status_right(&v0, buf[:]) == "US 50% 14:35")
+
+	// Live settings page update: French layout, 80% volume, unmuted.
+	page: settings.Page
+	settings.page_defaults_write(&page)
+	choice, ok := settings.read(&page)
+	testing.expect(t, ok)
+	choice.keyboard_layout = .French
+	choice.master_volume = 80
+	choice.audio_muted = .Off
+	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
+
+	testing.expect(t, shell_sync_settings(&s, &page))
+	v1 := shell_bar_view(&s)
+	testing.expect(t, bar_view_keyboard_badge(&v1) == "FR")
+	testing.expect(t, bar_view_volume_badge(&v1) == "80%")
+	testing.expect(t, bar_view_format_status_right(&v1, buf[:]) == "FR 80% 14:35")
+
+	// Switch to German (DE) and mute audio -> shows MUTE.
+	choice.keyboard_layout = .German
+	choice.audio_muted = .On
+	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
+	testing.expect(t, shell_sync_settings(&s, &page))
+	v2 := shell_bar_view(&s)
+	testing.expect(t, bar_view_keyboard_badge(&v2) == "DE")
+	testing.expect(t, bar_view_volume_badge(&v2) == "MUTE")
+	testing.expect(t, bar_view_format_status_right(&v2, buf[:]) == "DE MUTE 14:35")
+
+	// Belgian (BE) at 100% unmuted and BÉPO at 0%.
+	choice.keyboard_layout = .Belgian
+	choice.master_volume = 100
+	choice.audio_muted = .Off
+	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
+	testing.expect(t, shell_sync_settings(&s, &page))
+	v3 := shell_bar_view(&s)
+	testing.expect(t, bar_view_keyboard_badge(&v3) == "BE")
+	testing.expect(t, bar_view_volume_badge(&v3) == "100%")
+	testing.expect(t, bar_view_format_status_right(&v3, buf[:]) == "BE 100% 14:35")
+
+	choice.keyboard_layout = .French_Bepo
+	choice.master_volume = 0
+	settings.write(&page, choice, choice.zone_offset_minutes, choice.appearance_in_force)
+	testing.expect(t, shell_sync_settings(&s, &page))
+	v4 := shell_bar_view(&s)
+	testing.expect(t, bar_view_keyboard_badge(&v4) == "BÉPO")
+	testing.expect(t, bar_view_volume_badge(&v4) == "0%")
+	testing.expect(t, bar_view_format_status_right(&v4, buf[:]) == "BÉPO 0% 14:35")
+}
+
 run_shell_service_tests :: proc() -> int {
 	t: testing.T
 	layer_shell_surface_configs(&t)
 	context_menu_data_driven_filtering(&t)
 	command_palette_filter_and_dispatch(&t)
 	live_bus_topics_and_bar_view(&t)
+	live_settings_keyboard_badge_and_volume_indicator(&t)
 	return t.failed
 }

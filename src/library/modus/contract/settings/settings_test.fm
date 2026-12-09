@@ -232,7 +232,28 @@ values_differ_compares_the_values_only :: proc(t: ^testing.T) {
 	second.change_count = 1_000_002
 	testing.expect(t, !values_differ(first, second))
 	testing.expect(t, !values_differ(first, first))
-	other := Choice{font = .Vector, subpixel_order = .Red_Green_Blue, pointer_theme = .Of_The_System, grid_fit = .On, keyboard_layout = .United_States, appearance = .Dark, scale = .Eleven_Eighths, tiling_modifier = .Alt}
+	other := Choice{
+		font             = .Vector,
+		subpixel_order   = .Red_Green_Blue,
+		pointer_theme    = .Of_The_System,
+		grid_fit         = .On,
+		keyboard_layout  = .United_States,
+		appearance       = .Dark,
+		scale            = .Eleven_Eighths,
+		tiling_modifier  = .Alt,
+		contrast_mode    = .High,
+		motion_mode      = .Reduced,
+		pointer_size     = .Extra_Large,
+		scroll_direction = .Natural,
+		primary_button   = .Right,
+		focus_policy     = .Follow_Pointer,
+		window_gap       = .Large,
+		pointer_speed    = .Fast,
+		sticky_keys      = .On,
+		slow_keys_ms     = .Long,
+		audio_muted      = .On,
+		master_volume    = 50,
+	}
 	other_values := values_of(other)
 	for setting in Setting {
 		values := values_of(first)
@@ -240,9 +261,14 @@ values_differ_compares_the_values_only :: proc(t: ^testing.T) {
 		changed, _, ok := choice_of_values(values)
 		testing.expect(t, ok)
 		changed.change_count = first.change_count
+		changed.master_volume = first.master_volume
 		testing.expect(t, values_differ(first, changed), "changed setting not detected")
 		testing.expect(t, values_differ(changed, first), "changed setting not detected in reverse")
 	}
+	// Master volume alone makes two choices differ.
+	vol_changed := first
+	vol_changed.master_volume = 50
+	testing.expect(t, values_differ(first, vol_changed))
 	// The appearance in force alone, as the root service changes it at an
 	// edge of the day: the compositor must tell the windows.
 	changed := first
@@ -329,17 +355,16 @@ the_arguments_of_set_refuse_a_value_past_the_enum :: proc(t: ^testing.T) {
 		arguments.scale_presence, arguments.scale = .Given, scale_factor.Scale(word)
 		push_case(&past, &past_count, Case{arguments, .Scale, .Bad_Value})
 	}
-	// The member None of the subpixel order, 2, written as a layout of the
-	// keyboard, which has two members: a member of another enum is no
-	// member of this one.
+	// The member None of the subpixel order, 2, written as a Font, which has
+	// two members: a member of another enum is no member of this one.
 	another := nothing_given()
-	another.keyboard_layout_presence, another.keyboard_layout = .Given, Keyboard_Layout(Subpixel_Order.None)
+	another.font_presence, another.font = .Given, Font(Subpixel_Order.None)
 	for presence in ([?]u64{2, max(u64)}) {
 		wrong := nothing_given()
 		wrong.grid_fit_presence, wrong.grid_fit = module.Presence(presence), .Off
 		push_case(&past, &past_count, Case{wrong, .Grid_Fit, .Bad_Value})
 	}
-	push_case(&past, &past_count, Case{another, .Keyboard_Layout, .Bad_Value})
+	push_case(&past, &past_count, Case{another, .Font, .Bad_Value})
 	// A good value before a bad one changes nothing either.
 	mixed := nothing_given()
 	mixed.font_presence, mixed.font, mixed.appearance_presence, mixed.appearance = .Given, .Spleen, .Given, Appearance(3)
@@ -910,6 +935,94 @@ tiling_modifier_resolves_and_persists :: proc(t: ^testing.T) {
 	testing.expect(t, !value_valid(.Tiling_Modifier, 3))
 }
 
+// All 16 keyboard layouts and all desktop system settings have valid defaults,
+// helpers, page round-trip, and chosen_values persistence.
+@(test)
+desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
+	testing.expect_value(t, len(Keyboard_Layout), 16)
+	for layout in Keyboard_Layout {
+		testing.expect(t, value_valid(.Keyboard_Layout, u32(layout)), "keyboard layout should be valid")
+		testing.expect(t, len(value_name_of(.Keyboard_Layout, u32(layout))) > 0, "keyboard layout should have a name")
+	}
+	testing.expect(t, !value_valid(.Keyboard_Layout, 16))
+	testing.expect_value(t, value_name_of(.Keyboard_Layout, 16), "")
+
+	defaults := choice_default()
+	testing.expect_value(t, defaults.contrast_mode, Contrast_Mode.Standard)
+	testing.expect_value(t, defaults.motion_mode, Motion_Mode.Standard)
+	testing.expect_value(t, defaults.pointer_size, Pointer_Size.Standard)
+	testing.expect_value(t, defaults.scroll_direction, Scroll_Direction.Classic)
+	testing.expect_value(t, defaults.primary_button, Primary_Button.Left)
+	testing.expect_value(t, defaults.focus_policy, Focus_Policy.Click)
+	testing.expect_value(t, defaults.window_gap, Window_Gap.None)
+	testing.expect_value(t, defaults.pointer_speed, Pointer_Speed.Standard)
+	testing.expect_value(t, defaults.sticky_keys, Sticky_Keys.Off)
+	testing.expect_value(t, defaults.slow_keys_ms, Slow_Keys_Ms.Off)
+	testing.expect_value(t, defaults.audio_muted, Audio_Muted.Off)
+	testing.expect_value(t, defaults.master_volume, MASTER_VOLUME_DEFAULT)
+
+	testing.expect_value(t, window_gap_pixels(.None), u32(0))
+	testing.expect_value(t, window_gap_pixels(.Small), u32(4))
+	testing.expect_value(t, window_gap_pixels(.Medium), u32(8))
+	testing.expect_value(t, window_gap_pixels(.Large), u32(12))
+
+	testing.expect_value(t, slow_keys_milliseconds(.Off), u32(0))
+	testing.expect_value(t, slow_keys_milliseconds(.Short), u32(150))
+	testing.expect_value(t, slow_keys_milliseconds(.Medium), u32(300))
+	testing.expect_value(t, slow_keys_milliseconds(.Long), u32(500))
+
+	// Page round-trip with non-default desktop settings and master volume.
+	custom := defaults
+	custom.keyboard_layout = .Dvorak
+	custom.contrast_mode = .High
+	custom.motion_mode = .Reduced
+	custom.pointer_size = .Extra_Large
+	custom.scroll_direction = .Natural
+	custom.primary_button = .Right
+	custom.focus_policy = .Follow_Pointer
+	custom.window_gap = .Large
+	custom.pointer_speed = .Very_Fast
+	custom.sticky_keys = .On
+	custom.slow_keys_ms = .Medium
+	custom.audio_muted = .On
+	custom.master_volume = 42
+
+	page: Page
+	write(&page, custom, 0, .Dark)
+	got, ok := read(&page)
+	testing.expect(t, ok)
+	testing.expect(t, !values_differ(got, custom))
+	testing.expect_value(t, got.keyboard_layout, Keyboard_Layout.Dvorak)
+	testing.expect_value(t, got.master_volume, Master_Volume(42))
+
+	// Master volume > 100 refuses the page.
+	page.master_volume = 101
+	_, bad_vol_ok := read(&page)
+	testing.expect(t, !bad_vol_ok)
+
+	// Kept record persistence for all new settings + master_volume.
+	kept := kept_changes_of(defaults, 0, custom, 0)
+	testing.expect_value(t, kept.count, 13)
+	buffer: [chosen_values.HEADER_SIZE + 24 * chosen_values.ENTRY_SIZE]u8
+	written, problem := chosen_values.write_record({}, kept.changes[:kept.count], buffer[:])
+	testing.expect_value(t, problem, chosen_values.Record_Problem.None)
+	record, _ := chosen_values.read_record(buffer[:written])
+	restored, _, layers := choice_of_kept(record, nil, false)
+	testing.expect(t, !values_differ(restored, custom))
+	testing.expect_value(t, layers.values[.Keyboard_Layout], chosen_values.Layer.Chosen)
+	testing.expect_value(t, layers.values[.Contrast_Mode], chosen_values.Layer.Chosen)
+	testing.expect_value(t, layers.values[.Audio_Muted], chosen_values.Layer.Chosen)
+	testing.expect_value(t, layers.master_volume, chosen_values.Layer.Chosen)
+
+	// Invalid master_volume in kept record falls back to default.
+	bad_entries := [1]chosen_values.Change{{name = MASTER_VOLUME_NAME, kind = .Choose, value = 101}}
+	written, _ = chosen_values.write_record({}, bad_entries[:], buffer[:])
+	bad_record, _ := chosen_values.read_record(buffer[:written])
+	bad_choice, _, bad_layers := choice_of_kept(bad_record, nil, false)
+	testing.expect_value(t, bad_choice.master_volume, MASTER_VOLUME_DEFAULT)
+	testing.expect_value(t, bad_layers.master_volume, chosen_values.Layer.Contract_Default)
+}
+
 run_settings_test :: proc() -> int {
 	state: testing.T
 	a_page_left_in_a_change(&state)
@@ -936,5 +1049,6 @@ run_settings_test :: proc() -> int {
 	a_call_that_gives_a_locked_setting_is_named(&state)
 	a_change_that_meets_a_lock_is_refused_at_every_door(&state)
 	tiling_modifier_resolves_and_persists(&state)
+	desktop_settings_defaults_and_persistence(&state)
 	return state.failed
 }

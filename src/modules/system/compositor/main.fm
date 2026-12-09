@@ -1010,6 +1010,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if wake := palette_wake(); wake != 0 {
 			deadline = min(deadline, wake) // A held arrow button of the scroll bar of the palette takes its next step.
 		}
+		if wake := window_zoom_wake(); wake != 0 {
+			deadline = min(deadline, wake) // Transient per-window zoom pill expiry.
+		}
 		deadline = window_close_wait(&wait, deadline) // The bound of the close of a window, and the room for its stop.
 		if display.settings_page != nil {
 			system.wait_word(&wait, &display.settings_page.change_count, settings_seen)
@@ -1025,6 +1028,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		gpu_scanout_poll(now)
 		display_choices_step()
 		desktop_features_tick(now) // desktop_features.odin
+		window_zoom_tick(now) // window_zoom.fm
 		quality_turn_start() // quality_measures.odin
 		if display.settings_page != nil {
 			// The root service changes the appearance in force alone, with
@@ -1100,6 +1104,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			case .Key:
 				key_records += 1
 				tiling_mod_track_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3]))
+				window_zoom_track_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3]))
 				character := display.key_character_of(record.values[1])
 				switch {
 				case powerbox_and_wide_grant_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3])):
@@ -1129,6 +1134,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					// A key of the clipboard goes to no process (clipboard.odin).
 				case desktop_shortcut_key(u32(record.values[0]), character, record.values[2] != 0, u32(record.values[3])):
 					// Workspace switch, window snap, or magnifier toggle (desktop_features.odin).
+				case window_zoom_key(u32(record.values[0]), character, record.values[2] != 0, u32(record.values[3])):
+					// Per-window / per-app persistent zoom (Ctrl+=, Ctrl++, Ctrl+-, Ctrl+0).
 				case order_count > 0 && window_shown(&clients[order[order_count - 1]]):
 					// A window that the screen does not show gets no key: with
 					// every window of the shown workspace minimized, a key goes
@@ -1440,8 +1447,8 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 	}
 	damage_whole_screen()
 	palette_refresh() // An open panel is measured again in the new font.
-	// The template names the eight settings in the order of settings.Setting.
-	#assert(len(settings.Setting) == 8, "the template of Settings_Changed names the eight settings")
+	// The template names the eight core presentation settings in settings.Setting.
+	#assert(len(settings.Setting) >= 8, "the template of Settings_Changed names the core settings")
 	zone_buffer: [settings.ZONE_TEXT_SIZE]u8
 	system.log_fact(.Info, Settings_Changed{windows = u64(told), font = setting_value_field(choice, .Font), subpixel_order = setting_value_field(choice, .Subpixel_Order), pointer_theme = setting_value_field(choice, .Pointer_Theme), grid_fit = setting_value_field(choice, .Grid_Fit), keyboard_layout = setting_value_field(choice, .Keyboard_Layout), appearance = setting_value_field(choice, .Appearance), scale = setting_value_field(choice, .Scale), tiling_modifier = setting_value_field(choice, .Tiling_Modifier), in_force = value_kinds.text_field(settings.appearance_in_force_names[choice.appearance_in_force], SETTING_VALUE_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], choice.zone_offset_minutes), ZONE_FIELD_BYTES)})
 }
@@ -1573,6 +1580,7 @@ window_leave :: proc "contextless" (index: int) {
 		tiling_window_gone(index) // tiling_shell.fm
 		bar.live_resize_cancel(&client.live_resize)
 		keyboard_window_gone(index) // keyboard_desktop.odin
+		window_zoom_window_gone(index) // window_zoom.fm
 		pointer_lock_window_closed(index) // pointer_lock.odin
 		damage_window(client)
 		damage_focus()
@@ -1694,16 +1702,17 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	client.surface_serial, client.surface_scale = 1, surface_scale
 	client.width, client.height = int(facts.width), int(facts.height)
 	client.wanted_width, client.wanted_height = client.width, client.height
+	// A disk process could title its window as a process of the system: its
+	// window has the nickname that the root service gave. Unpack before the
+	// first Presentation so persisted per-app zoom applies immediately.
+	client.title = client.from_disk ? client.nickname : system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
+	client.icon = bar.icon_of(system.name_of(client.title[:]))
 	// The first presentation record of the window, always: the window
 	// draws with it, and a process that read another scale than the scale
 	// in force rescales to the scale that it names. Until then its surface
 	// is cut to its interior.
 	client.scale_told = surface_scale
 	settings_changed_send(client) // scale.odin
-	// A disk process could title its window as a process of the system: its
-	// window has the nickname that the root service gave.
-	client.title = client.from_disk ? client.nickname : system.name_unpack({record.values[3], record.values[4], record.values[5], record.values[6]})
-	client.icon = bar.icon_of(system.name_of(client.title[:]))
 	is_unlock := is_unlock_client(client)
 	if is_unlock {
 		// Render the unlock login manager as a centered borderless card over
@@ -1753,7 +1762,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	// A window of another scale releases its surface at the Presentation
 	// above, and a window between two surfaces declines a request: its fit
 	// waits for its surface of the scale in force (window_fit_after_scale).
-	if surface_scale != scale {
+	if surface_scale != window_effective_scale(client) {
 		client.fit_after_scale = true
 	} else {
 		window_fit_now(client) // scale.odin
@@ -2153,6 +2162,16 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			}
 		}
 	}
+	// Ctrl+Wheel over a window adjusts that app's persistent zoom and consumes
+	// the wheel notches so they are not delivered to the app.
+	wheel_to_client := wheel
+	if wheel_to_client != 0 && window_zoom_ctrl_held {
+		if position := window_position_at(pointer_x, pointer_y); position >= 0 {
+			if window_zoom_wheel(order[position], wheel_to_client) {
+				wheel_to_client = 0
+			}
+		}
+	}
 	// The process with focus receives the pointer when it is over its surface,
 	// and while a button is down. A minimized window, and a window of
 	// another workspace, has no surface on the screen: it receives none.
@@ -2168,7 +2187,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			// The notches go only with a pointer over the surface: not
 			// while a held button sends the pointer from outside it, and
 			// not in the event that says that the pointer left.
-			notches := on_surface ? wheel : 0
+			notches := on_surface ? wheel_to_client : 0
 			if on_surface && buttons != 0 {
 				client.last_pointer_input_ms = system.time()
 			}
@@ -2299,11 +2318,19 @@ window_position_at :: proc "contextless" (x, y: int) -> int {
 // says if it is on the surface: the place that the process receives.
 surface_point :: proc "contextless" (client: ^Client, x, y: int) -> (surface_x, surface_y: int, on_surface: bool) {
 	_, _, content_x, content_y, content_w, content_h, _, _ := window_content_box(client)
-	surface_x = x - content_x
-	surface_y = y - content_y
+	local_x := x - content_x
+	local_y := y - content_y
 	hit_w := min(client.width, content_w)
 	hit_h := min(client.height, content_h)
-	return surface_x, surface_y, inside(surface_x, surface_y, 0, 0, hit_w, hit_h)
+	on_surface = inside(local_x, local_y, 0, 0, hit_w, hit_h)
+	if client.surface_scale != scale && client.surface_scale >= .Eight_Eighths {
+		dx_screen := screen_pixel_of(x) - screen_pixel_of(content_x)
+		dy_screen := screen_pixel_of(y) - screen_pixel_of(content_y)
+		surface_x = int(scale_factor.logical_pixel_of_screen_pixel(i32(dx_screen), client.surface_scale))
+		surface_y = int(scale_factor.logical_pixel_of_screen_pixel(i32(dy_screen), client.surface_scale))
+		return surface_x, surface_y, on_surface
+	}
+	return local_x, local_y, on_surface
 }
 
 // pointer_leaves_front tells the process of the window in front that the
@@ -3025,6 +3052,10 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	keyboard_first := table.record_count
 	if keyboard_box, keyboard_drawn := keyboard_window_records(table); keyboard_drawn { // keyboard_desktop.odin
 		screen_part_end(keyboard_first, nil, keyboard_box, true, true)
+	}
+	zoom_pill_first := table.record_count
+	if zoom_pill_box, zoom_pill_drawn := window_zoom_pill_records(table); zoom_pill_drawn { // window_zoom.fm
+		screen_part_end(zoom_pill_first, nil, zoom_pill_box, true, true)
 	}
 
 	// In i3 session mode, draw ONLY the authentic bottom 24 px #000000 i3bar

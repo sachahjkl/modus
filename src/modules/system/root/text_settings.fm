@@ -282,6 +282,8 @@ settings_keyboard_layout_from_control :: proc "contextless" (values: [7]u64) -> 
 		pass = .Keyboard_Layout_US
 	case .French:
 		pass = .Keyboard_Layout_French
+	case:
+		return false
 	}
 	if (!settings_boot_pass_started && start_policy_running() != nil) {
 		settings_keyboard_layout_due = true

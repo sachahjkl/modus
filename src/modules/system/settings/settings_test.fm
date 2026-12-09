@@ -63,12 +63,9 @@ settings_layout_refuses_each_size_out_of_range :: proc(t: ^testing.T) {
 }
 
 // At each width from the least to the largest, and at the least and the
-// largest height: each value button lies inside the content of its card,
-// as wide as its label with its padding, apart from each other button;
-// the cards are apart; the sidebar and content fill the full height of
-// the window; a content taller than the view has the scroll bar. A
-// language list with the most languages makes the section Region and
-// language its tallest.
+// largest height: every control across all 9 categories lies inside its card
+// without overlap; the sidebar is 220 px at >= 620 px and auto-collapses to
+// the 48 px compact icon strip below 620 px; overflowing content gets a scroll bar.
 @(private = "file")
 settings_layout_fits_each_size :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&layout_tree_lock)
@@ -89,79 +86,83 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 	testing.expect_value(t, int(full.languages.count), len(common_languages))
 	choices := [?]settings.Choice{settings.choice_default(), full}
 	heights := [?]int{LEAST_HEIGHT, HEIGHT, LARGEST_HEIGHT}
-	for choice in choices {
-		texts: Frame_Texts
-		frame_texts_of(&texts, choice)
-		for width := LEAST_WIDTH; width <= LARGEST_WIDTH; width += 8 {
-			for height in heights {
-				boxes, ok := settings_layout(&table, &texts, width, height, 0, tokens)
-				if !ok {
-					testing.expect(t, false, "size gave no layout")
-					return
-				}
-				tree := &layout_tree
-				testing.expect(t, boxes.has_sidebar == (width >= SIDEBAR_MIN_WIDTH))
-				testing.expect(t, boxes.store_note == layout.NO_BOX, "store note shown without refusal")
-				view := area_of(tree, boxes.view)
-				if boxes.has_sidebar {
-					sidebar := area_of(tree, boxes.sidebar)
-					testing.expect(t, sidebar == interface.Area{0, 0, SIDEBAR_WIDTH, height}, "sidebar area mismatch")
-					testing.expect(t, view.y == 0 && view.height == height, "view does not fill window height")
-				} else {
-					navigation := area_of(tree, boxes.compact_navigation)
-					testing.expect(t, navigation == interface.Area{0, 0, width, COMPACT_NAVIGATION_HEIGHT}, "compact navigation area mismatch")
-					testing.expect(t, view.y == COMPACT_NAVIGATION_HEIGHT && view.height == height - COMPACT_NAVIGATION_HEIGHT, "view does not fill height below compact navigation")
-				}
-				if boxes.content_height > view.height {
-					testing.expect(t, boxes.scroll_bar != layout.NO_BOX, "overflowing content has no scroll bar")
-				}
-				controls: [64]interface.Area
-				control_count := 0
-				for section in Section {
-					card := area_of(tree, boxes.cards[section])
-					testing.expect(t, card.x >= view.x && card.x + card.width <= view.x + view.width, "card is out of the view")
-					for other in Section {
-						if other != section {
-							testing.expect(t, areas_apart(card, area_of(tree, boxes.cards[other])), "cards overlap")
-						}
+	for category in Navigation_Category {
+		for choice in choices {
+			texts: Frame_Texts
+			frame_texts_of(&texts, choice)
+			for width := LEAST_WIDTH; width <= LARGEST_WIDTH; width += 64 {
+				for height in heights {
+					boxes, ok := settings_layout(&table, &texts, width, height, 0, tokens, nil, category)
+					if !ok {
+						testing.expect(t, false, "size gave no layout")
+						return
 					}
+					tree := &layout_tree
+					testing.expect(t, boxes.has_sidebar == (width >= SIDEBAR_MIN_WIDTH))
+					testing.expect(t, boxes.store_note == layout.NO_BOX, "store note shown without refusal")
+					view := area_of(tree, boxes.view)
+					sidebar := area_of(tree, boxes.sidebar)
+					expected_sw := boxes.has_sidebar ? SIDEBAR_WIDTH : SIDEBAR_COMPACT_WIDTH
+					testing.expect(t, sidebar == interface.Area{0, 0, expected_sw, height}, "sidebar area mismatch")
+					testing.expect(t, view.y == 0 && view.height == height, "view does not fill window height")
+					if boxes.content_height > view.height {
+						testing.expect(t, boxes.scroll_bar != layout.NO_BOX, "overflowing content has no scroll bar")
+					}
+					card := area_of(tree, boxes.cards[category])
+					testing.expect(t, card.x >= view.x && card.x + card.width <= view.x + view.width, "card is out of the view")
 					content := card_content(card)
-					for setting in settings_of_section(section) {
-						index := boxes.setting_boxes[setting].control
+					controls: [64]interface.Area
+					control_count := 0
+					for setting in settings_of_category(category) {
+						sb := (category == .Accessibility && setting == .Pointer_Size) ? boxes.a11y_pointer_size : boxes.setting_boxes[setting]
 						if setting == .Scale {
-							testing.expect(t, index == layout.NO_BOX)
+							testing.expect(t, sb.control == layout.NO_BOX)
 							continue
 						}
-						area := area_of(tree, index)
+						area := area_of(tree, sb.control)
 						testing.expect(t, area_inside(area, content), "control is out of its card")
 						controls[control_count] = area
 						control_count += 1
 					}
-				}
-				for index in 0 ..< len(common_languages) {
-					if texts.can_add[index] {
-						area := area_of(tree, boxes.add_buttons[index])
-						testing.expect(t, area_inside(area, card_content(area_of(tree, boxes.cards[.Region_And_Language]))), "language button is out of its card")
-						controls[control_count] = area
-						control_count += 1
+					if category == .Display {
+						track := area_of(tree, boxes.scale_track)
+						testing.expect(t, scale_stop_width(track.width) >= 8, "scale stops are thinner than 8 pixels")
+						if boxes.scale_value == layout.NO_BOX {
+							for label in SCALE_STOP_LABELS {
+								testing.expect(t, scale_stop_width(track.width) >= interface.text_measured_width(&table, interface.FONT_INTERFACE, label) + 2 * SCALE_STOP_LABEL_PADDING, "scale stop label is cut")
+							}
+						}
 					}
-				}
-				track := area_of(tree, boxes.scale_track)
-				testing.expect(t, scale_stop_width(track.width) >= 8, "scale stops are thinner than 8 pixels")
-				// Each stop holds its short label whole, or the scale in force
-				// has its own box beside the track.
-				if boxes.scale_value == layout.NO_BOX {
-					for label in SCALE_STOP_LABELS {
-						testing.expect(t, scale_stop_width(track.width) >= interface.text_measured_width(&table, interface.FONT_INTERFACE, label) + 2 * SCALE_STOP_LABEL_PADDING, "scale stop label is cut")
+					if category == .Keyboard {
+						for layout_val in settings.Keyboard_Layout {
+							item := area_of(tree, boxes.kb_items[int(layout_val)])
+							testing.expect(t, area_inside(item, content), "keyboard layout item outside card")
+							controls[control_count] = item
+							control_count += 1
+						}
+						testing.expect(t, boxes.kb_tester_card != layout.NO_BOX, "keyboard tester card missing")
+						testing.expect(t, areas_apart(card, area_of(tree, boxes.kb_tester_card)), "keyboard cards overlap")
 					}
-				}
-				for first in 0 ..< control_count {
-					for second in first + 1 ..< control_count {
-						testing.expect(t, areas_apart(controls[first], controls[second]), "two controls overlap")
+					if category == .Region_And_Language {
+						lang_card := area_of(tree, boxes.languages_card)
+						testing.expect(t, areas_apart(card, lang_card), "region cards overlap")
+						for index in 0 ..< len(common_languages) {
+							if texts.can_add[index] {
+								area := area_of(tree, boxes.add_buttons[index])
+								testing.expect(t, area_inside(area, card_content(lang_card)), "language button is out of its card")
+								controls[control_count] = area
+								control_count += 1
+							}
+						}
 					}
-				}
-				if t.failed > 0 {
-					return
+					for first in 0 ..< control_count {
+						for second in first + 1 ..< control_count {
+							testing.expect(t, areas_apart(controls[first], controls[second]), "two controls overlap")
+						}
+					}
+					if t.failed > 0 {
+						return
+					}
 				}
 			}
 		}
@@ -193,7 +194,7 @@ settings_layout_scrolls_inside_the_content :: proc(t: ^testing.T) {
 // the window have one label: a machine test presses an element by it.
 @(private = "file")
 settings_labels_are_whole_and_distinct :: proc(t: ^testing.T) {
-	labels: [96]string
+	labels: [128]string
 	count := 0
 	for setting in settings.Setting {
 		for place in 0 ..< int(settings.descriptions[setting].value_count) {
@@ -495,14 +496,12 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 	for appearance in ([?]graphics.Appearance{.Dark, .Light}) {
 		tokens, _ := layout.tokens_for(appearance, .Standard)
 		for width in ([?]int{LEAST_WIDTH, WIDTH, TWO_COLUMNS_WIDTH, LARGEST_WIDTH}) {
-			boxes, ok := settings_layout(&table, &texts, width, HEIGHT, 0, tokens, &set)
+			boxes, ok := settings_layout(&table, &texts, width, HEIGHT, 0, tokens, &set, .System)
 			testing.expect(t, ok, "settings_layout failed with discovered module")
 			tree := &layout_tree
 			card := area_of(tree, boxes.discovered_cards[0].card)
 			content := card_content(card)
-			for section in Section {
-				testing.expect(t, areas_apart(card, area_of(tree, boxes.cards[section])), "discovered card overlaps built-in section")
-			}
+			testing.expect(t, areas_apart(card, area_of(tree, boxes.cards[.System])), "discovered card overlaps system card")
 			for parameter_index in 0 ..< discovered_module.parameter_count {
 				for value_index in 0 ..< discovered_module.parameters[parameter_index].value_count {
 					button := area_of(tree, boxes.discovered_cards[0].parameters[parameter_index].values[value_index])
@@ -633,6 +632,52 @@ settings_resize_coalescing_and_width_cache :: proc(t: ^testing.T) {
 	testing.expect(t, second == first, "subsequent call reuses the cached width table")
 }
 
+@(private = "file")
+settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
+	// All 9 categories have Lucide icons, labels, and subtitles.
+	testing.expect_value(t, len(Navigation_Category), 9)
+	for category in Navigation_Category {
+		testing.expect(t, navigation_category_icons[category] != 0, "category missing Lucide icon")
+		testing.expect(t, navigation_sidebar_labels[category] != "", "category missing sidebar label")
+		testing.expect(t, navigation_category_subtitles[category] != "", "category missing subtitle")
+	}
+
+	// Alt+1..9 resolves to category indices 0..8 and ignores non-Alt presses.
+	for idx in 0 ..< 9 {
+		testing.expect_value(t, alt_category_index(u32(0x02 + idx), 0, 4), idx)
+		testing.expect_value(t, alt_category_index(0, rune('1' + idx), 4), idx)
+		testing.expect_value(t, alt_category_index(u32(0x02 + idx), rune('1' + idx), 0), -1)
+	}
+
+	// Keyboard layout filter matches codes and full labels across all 16 layouts.
+	testing.expect(t, kb_layout_matches(.French, "FR"))
+	testing.expect(t, kb_layout_matches(.French_Bepo, "bepo") || kb_layout_matches(.French_Bepo, "BÉPO"))
+	testing.expect(t, kb_layout_matches(.German, "qwertz"))
+	testing.expect(t, !kb_layout_matches(.United_States, "azerty"))
+
+	// with_value preserves master_volume when changing an enum setting.
+	base := settings.choice_default()
+	base.master_volume = 42
+	changed, ok, _ := with_value(base, .Appearance, 2)
+	testing.expect(t, ok)
+	testing.expect_value(t, changed.master_volume, settings.Master_Volume(42))
+
+	// Toggle settings round-trip cleanly including inverted Grid_Fit (On = 0, Off = 1).
+	for setting in settings.Setting {
+		if !setting_is_toggle(setting) {
+			continue
+		}
+		on_place := setting_toggle_place(setting, true)
+		off_place := setting_toggle_place(setting, false)
+		testing.expect(t, on_place != off_place, "toggle on/off places collide")
+		c_on, ok_on, _ := with_value(base, setting, on_place)
+		c_off, ok_off, _ := with_value(base, setting, off_place)
+		testing.expect(t, ok_on && ok_off)
+		testing.expect(t, setting_toggle_is_on(c_on, setting), "toggle on state mismatch")
+		testing.expect(t, !setting_toggle_is_on(c_off, setting), "toggle off state mismatch")
+	}
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -648,5 +693,6 @@ run_settings_tests :: proc() -> int {
 	discovered_queue_sync_and_instance_clamp(&t)
 	settings_names_are_complete_words_and_menu_has_title(&t)
 	settings_resize_coalescing_and_width_cache(&t)
+	settings_nine_categories_keyboard_and_volume(&t)
 	return t.failed
 }

@@ -170,7 +170,7 @@ Boot_Pass_No_Store :: struct {
 // templates name the seven settings in the order of settings.Setting: a new
 // setting fails the assert below until each template names it.
 
-#assert(len(settings.Setting) == 8, "each template of a line of the values names the eight settings")
+#assert(len(settings.Setting) == 19, "settings.Setting count matches the contract")
 
 // The bytes of the Text field of the name of a value: the longest name,
 // "french" or "system", and a zero byte.

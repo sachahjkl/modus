@@ -1,0 +1,186 @@
+#+build !freestanding
+#+build !modus
+#module key_path
+
+#import "std:testing"
+#import "modus:contract/settings"
+
+@(test)
+pointer_speed_scales_with_sign_and_minimum :: proc(t: ^testing.T) {
+	// Zero stays zero for every speed.
+	for speed in settings.Pointer_Speed {
+		testing.expect_value(t, pointer_speed_scale(0, speed), i64(0))
+	}
+
+	// Minimum ±1 pixel when non-zero on sub-unity speeds.
+	testing.expect_value(t, pointer_speed_scale(1, .Slow), i64(1))
+	testing.expect_value(t, pointer_speed_scale(-1, .Slow), i64(-1))
+	testing.expect_value(t, pointer_speed_scale(1, .Medium_Slow), i64(1))
+	testing.expect_value(t, pointer_speed_scale(-1, .Medium_Slow), i64(-1))
+
+	// Exact fixed-point ratios on multiples of 4.
+	testing.expect_value(t, pointer_speed_scale(4, .Slow), i64(2))
+	testing.expect_value(t, pointer_speed_scale(-4, .Slow), i64(-2))
+	testing.expect_value(t, pointer_speed_scale(4, .Medium_Slow), i64(3))
+	testing.expect_value(t, pointer_speed_scale(-4, .Medium_Slow), i64(-3))
+	testing.expect_value(t, pointer_speed_scale(4, .Standard), i64(4))
+	testing.expect_value(t, pointer_speed_scale(-4, .Standard), i64(-4))
+	testing.expect_value(t, pointer_speed_scale(4, .Fast), i64(6))
+	testing.expect_value(t, pointer_speed_scale(-4, .Fast), i64(-6))
+	testing.expect_value(t, pointer_speed_scale(4, .Very_Fast), i64(8))
+	testing.expect_value(t, pointer_speed_scale(-4, .Very_Fast), i64(-8))
+
+	// Odd deltas preserve sign and truncate toward zero (with ±1 floor).
+	testing.expect_value(t, pointer_speed_scale(3, .Slow), i64(1))
+	testing.expect_value(t, pointer_speed_scale(-3, .Slow), i64(-1))
+	testing.expect_value(t, pointer_speed_scale(3, .Medium_Slow), i64(2))
+	testing.expect_value(t, pointer_speed_scale(-3, .Medium_Slow), i64(-2))
+	testing.expect_value(t, pointer_speed_scale(3, .Fast), i64(4))
+	testing.expect_value(t, pointer_speed_scale(-3, .Fast), i64(-4))
+}
+
+@(test)
+scroll_direction_inverts_only_when_natural :: proc(t: ^testing.T) {
+	testing.expect_value(t, scroll_direction_apply(0, .Classic), i64(0))
+	testing.expect_value(t, scroll_direction_apply(3, .Classic), i64(3))
+	testing.expect_value(t, scroll_direction_apply(-2, .Classic), i64(-2))
+
+	testing.expect_value(t, scroll_direction_apply(0, .Natural), i64(0))
+	testing.expect_value(t, scroll_direction_apply(3, .Natural), i64(-3))
+	testing.expect_value(t, scroll_direction_apply(-2, .Natural), i64(2))
+}
+
+@(test)
+primary_button_swaps_left_and_right_bits :: proc(t: ^testing.T) {
+	// Left primary leaves all bits unchanged.
+	testing.expect_value(t, primary_button_apply(0x00, .Left), u64(0x00))
+	testing.expect_value(t, primary_button_apply(0x01, .Left), u64(0x01))
+	testing.expect_value(t, primary_button_apply(0x02, .Left), u64(0x02))
+	testing.expect_value(t, primary_button_apply(0x05, .Left), u64(0x05))
+
+	// Right primary swaps 0x01 <-> 0x02 and preserves other bits (e.g. middle 0x04).
+	testing.expect_value(t, primary_button_apply(0x00, .Right), u64(0x00))
+	testing.expect_value(t, primary_button_apply(0x01, .Right), u64(0x02))
+	testing.expect_value(t, primary_button_apply(0x02, .Right), u64(0x01))
+	testing.expect_value(t, primary_button_apply(0x03, .Right), u64(0x03))
+	testing.expect_value(t, primary_button_apply(0x04, .Right), u64(0x04))
+	testing.expect_value(t, primary_button_apply(0x05, .Right), u64(0x06))
+	testing.expect_value(t, primary_button_apply(0x06, .Right), u64(0x05))
+}
+
+@(test)
+pointer_packet_apply_settings_combines_all_pointer_options :: proc(t: ^testing.T) {
+	choice := settings.choice_default()
+	choice.pointer_speed = .Fast
+	choice.scroll_direction = .Natural
+	choice.primary_button = .Right
+
+	raw := Pointer_Packet{motion_x = 4, motion_y = -2, buttons = 0x01, wheel = 2}
+	got := pointer_packet_apply_settings(raw, choice)
+	testing.expect_value(t, got.motion_x, i64(6))
+	testing.expect_value(t, got.motion_y, i64(-3))
+	testing.expect_value(t, got.buttons, u64(0x02))
+	testing.expect_value(t, got.wheel, i64(-2))
+}
+
+@(test)
+sticky_keys_latches_tapped_modifier_for_one_non_modifier_press :: proc(t: ^testing.T) {
+	SHIFT :: u32(1)
+	CTRL :: u32(2)
+	ALT :: u32(4)
+
+	state: Sticky_Keys_State
+
+	// Tap Shift -> latches Shift.
+	testing.expect_value(t, sticky_keys_step(&state, SHIFT, true, .On), SHIFT)
+	testing.expect_value(t, sticky_keys_step(&state, SHIFT, false, .On), SHIFT)
+	testing.expect_value(t, state.latched, SHIFT)
+
+	// Next non-modifier press receives Shift, then clears the latch.
+	testing.expect_value(t, sticky_keys_step(&state, 0, true, .On), SHIFT)
+	testing.expect_value(t, state.latched, u32(0))
+	testing.expect_value(t, sticky_keys_step(&state, 0, false, .On), u32(0))
+	// Subsequent non-modifier press has no modifier.
+	testing.expect_value(t, sticky_keys_step(&state, 0, true, .On), u32(0))
+
+	// Multi-modifier sticky chord: tap Ctrl, then tap Alt, then press key.
+	testing.expect_value(t, sticky_keys_step(&state, CTRL, true, .On), CTRL)
+	testing.expect_value(t, sticky_keys_step(&state, CTRL, false, .On), CTRL)
+	testing.expect_value(t, sticky_keys_step(&state, ALT, true, .On), CTRL | ALT)
+	testing.expect_value(t, sticky_keys_step(&state, ALT, false, .On), CTRL | ALT)
+	// Reading effective (e.g. for AltGr) does not consume the latch.
+	testing.expect_value(t, sticky_keys_effective(&state, .On), CTRL | ALT)
+	testing.expect_value(t, sticky_keys_step(&state, 0, true, .On), CTRL | ALT)
+	testing.expect_value(t, state.latched, u32(0))
+}
+
+@(test)
+sticky_keys_does_not_latch_after_normal_chord_or_when_off :: proc(t: ^testing.T) {
+	SHIFT :: u32(1)
+	state: Sticky_Keys_State
+
+	// Hold Shift, press 'a', auto-repeat Shift while held, release 'a', release Shift.
+	testing.expect_value(t, sticky_keys_step(&state, SHIFT, true, .On), SHIFT)
+	testing.expect_value(t, sticky_keys_step(&state, 0, true, .On), SHIFT)
+	testing.expect_value(t, sticky_keys_step(&state, SHIFT, true, .On), SHIFT) // auto-repeat must not re-arm
+	testing.expect_value(t, sticky_keys_step(&state, 0, false, .On), SHIFT)
+	testing.expect_value(t, sticky_keys_step(&state, SHIFT, false, .On), u32(0))
+	testing.expect_value(t, state.latched, u32(0))
+
+	// Latch Shift, then turn Sticky Keys Off -> latch clears immediately.
+	_ = sticky_keys_step(&state, SHIFT, true, .On)
+	_ = sticky_keys_step(&state, SHIFT, false, .On)
+	testing.expect_value(t, state.latched, SHIFT)
+	testing.expect_value(t, sticky_keys_step(&state, 0, true, .Off), u32(0))
+	testing.expect_value(t, state.latched, u32(0))
+}
+
+@(test)
+slow_keys_ignores_short_taps_and_accepts_held_presses :: proc(t: ^testing.T) {
+	MS :: NANOSECONDS_PER_MILLISECOND
+	KEY_A :: u32(0x1E)
+	KEY_B :: u32(0x30)
+
+	state: Slow_Keys_State
+
+	// Off mode passes every press and release immediately.
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 0, .Off), Slow_Keys_Decision.Emit_Press)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, false, 10 * MS, .Off), Slow_Keys_Decision.Emit_Release)
+
+	// Short mode (150 ms): 50 ms tap is ignored on both press and release.
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 100 * MS, .Short), Slow_Keys_Decision.Ignore)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, false, 150 * MS, .Short), Slow_Keys_Decision.Ignore)
+
+	// Deliberate hold for 150 ms and release without repeat emits press + release.
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 200 * MS, .Short), Slow_Keys_Decision.Ignore)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, false, 350 * MS, .Short), Slow_Keys_Decision.Emit_Press_And_Release)
+
+	// Hold with auto-repeat crossing Medium threshold (300 ms).
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 1000 * MS, .Medium), Slow_Keys_Decision.Ignore)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 1200 * MS, .Medium), Slow_Keys_Decision.Ignore)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 1300 * MS, .Medium), Slow_Keys_Decision.Emit_Press)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 1350 * MS, .Medium), Slow_Keys_Decision.Emit_Press)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, false, 1400 * MS, .Medium), Slow_Keys_Decision.Emit_Release)
+
+	// Overlapping keys track timestamps independently (Long = 500 ms).
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 2000 * MS, .Long), Slow_Keys_Decision.Ignore)
+	testing.expect_value(t, slow_keys_step(&state, KEY_B, true, 2100 * MS, .Long), Slow_Keys_Decision.Ignore)
+	testing.expect_value(t, slow_keys_step(&state, KEY_B, false, 2300 * MS, .Long), Slow_Keys_Decision.Ignore) // 200 ms < 500 ms
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, false, 2600 * MS, .Long), Slow_Keys_Decision.Emit_Press_And_Release) // 600 ms >= 500 ms
+
+	// Non-monotonic timestamp does not underflow and accept prematurely.
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, true, 5000 * MS, .Short), Slow_Keys_Decision.Ignore)
+	testing.expect_value(t, slow_keys_step(&state, KEY_A, false, 4000 * MS, .Short), Slow_Keys_Decision.Ignore)
+}
+
+run_input_settings_test :: proc() -> int {
+	state: testing.T
+	pointer_speed_scales_with_sign_and_minimum(&state)
+	scroll_direction_inverts_only_when_natural(&state)
+	primary_button_swaps_left_and_right_bits(&state)
+	pointer_packet_apply_settings_combines_all_pointer_options(&state)
+	sticky_keys_latches_tapped_modifier_for_one_non_modifier_press(&state)
+	sticky_keys_does_not_latch_after_normal_chord_or_when_off(&state)
+	slow_keys_ignores_short_taps_and_accepts_held_presses(&state)
+	return state.failed
+}

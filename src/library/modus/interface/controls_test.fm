@@ -1,0 +1,168 @@
+#+build !freestanding
+#+build !modus
+#module interface
+
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
+#import "modus:lucide"
+
+@(private = "file")
+expect_all_records_valid :: proc(t: ^testing.T, table: ^Draw_Table) {
+	testing.expect(t, !table.full && !table.refused, "draw table must not overflow or refuse records")
+	for i in 0 ..< table.record_count {
+		_, prob := draw_record.read(table.records[i])
+		testing.expect_value(t, prob, draw_record.Problem.None)
+	}
+}
+
+@(test)
+toggle_switch_draws_states_and_focus_outline :: proc(t: ^testing.T) {
+	records: [128]Draw_Record
+	text_buf: [4096]u8
+	table := Draw_Table{records = records[:], text = text_buf[:]}
+
+	// Off, unfocused.
+	draw_toggle_switch(&table, 10, 10, 38, 20, false, false, false)
+	off_count := table.record_count
+	testing.expect(t, off_count >= 10, "toggle switch must draw track and thumb boxes")
+	expect_all_records_valid(t, &table)
+
+	// On, hovered, focused adds the 4-rect accent focus outline.
+	draw_table_clear(&table)
+	draw_toggle_switch(&table, 10, 10, 38, 20, true, true, true)
+	testing.expect(t, table.record_count == off_count + 4, "focused toggle must emit 4 outline rectangles")
+	expect_all_records_valid(t, &table)
+
+	// Guard against nil table and degenerate dimensions.
+	draw_table_clear(&table)
+	draw_toggle_switch(nil, 10, 10, 38, 20, true, false, true)
+	draw_toggle_switch(&table, 10, 10, 0, 20, true, false, false)
+	draw_toggle_switch(&table, 10, 10, 38, -4, false, false, false)
+	testing.expect_value(t, table.record_count, 0)
+}
+
+@(test)
+segmented_control_hit_index_matches_bounds_and_fits_labels :: proc(t: ^testing.T) {
+	// Exhaustively check non-divisible width so hit testing matches segment boundaries on every pixel.
+	x, y, w, h, count := 20, 30, 100, 26, 3
+	testing.expect_value(t, segmented_hit_index(x, y, w, h, count, x - 1, y + 5), -1)
+	testing.expect_value(t, segmented_hit_index(x, y, w, h, count, x + w, y + 5), -1)
+	testing.expect_value(t, segmented_hit_index(x, y, w, h, count, x + 5, y - 1), -1)
+	testing.expect_value(t, segmented_hit_index(x, y, w, h, count, x + 5, y + h), -1)
+	testing.expect_value(t, segmented_hit_index(x, y, w, h, 0, x + 5, y + 5), -1)
+	testing.expect_value(t, segmented_hit_index(x, y, 0, h, count, x, y + 5), -1)
+
+	for px in x ..< x + w {
+		idx := segmented_hit_index(x, y, w, h, count, px, y + h / 2)
+		testing.expect(t, idx >= 0 && idx < count)
+		seg_x0 := x + (idx * w) / count
+		seg_x1 := x + ((idx + 1) * w) / count
+		testing.expect(t, px >= seg_x0 && px < seg_x1, "hit index must match exact segment bounds")
+	}
+
+	records: [128]Draw_Record
+	text_buf: [8192]u8
+	table := Draw_Table{records = records[:], text = text_buf[:]}
+	labels := [3]string{"Dark", "Light", "Auto"}
+
+	// Wide control fits all labels.
+	ok_wide := draw_segmented_control(&table, 10, 10, 240, 28, labels[:], 1, 2)
+	testing.expect(t, ok_wide, "wide segmented control must fit short labels")
+	testing.expect(t, table.record_count > 0)
+	expect_all_records_valid(t, &table)
+
+	// Narrow control reports truncation without erroring.
+	draw_table_clear(&table)
+	ok_narrow := draw_segmented_control(&table, 10, 10, 48, 28, labels[:], 0, -1)
+	testing.expect(t, !ok_narrow, "narrow segmented control must report item_widths_ok = false")
+	expect_all_records_valid(t, &table)
+}
+
+@(test)
+slider_value_mapping_clamps_and_draws_valid_records :: proc(t: ^testing.T) {
+	// Clamping outside bounds and midpoint accuracy.
+	testing.expect_value(t, slider_value_at_x(100, 200, 0, 100, 50), 0)
+	testing.expect_value(t, slider_value_at_x(100, 200, 0, 100, 100), 0)
+	testing.expect_value(t, slider_value_at_x(100, 200, 0, 100, 200), 50)
+	testing.expect_value(t, slider_value_at_x(100, 200, 0, 100, 299), 100)
+	testing.expect_value(t, slider_value_at_x(100, 200, 0, 100, 400), 100)
+
+	// Signed range and degenerate ranges.
+	testing.expect_value(t, slider_value_at_x(0, 100, -50, 50, 50), 0)
+	testing.expect_value(t, slider_value_at_x(0, 100, -50, 50, 0), -50)
+	testing.expect_value(t, slider_value_at_x(0, 100, -50, 50, 100), 50)
+	testing.expect_value(t, slider_value_at_x(10, 100, 42, 42, 50), 42)
+	testing.expect_value(t, slider_value_at_x(10, 100, 50, 10, 50), 50)
+	testing.expect_value(t, slider_value_at_x(10, 0, 0, 100, 50), 0)
+
+	// Monotonicity across every pixel of the slider.
+	prev := slider_value_at_x(10, 120, 0, 100, 10)
+	for px in 10 ..= 130 {
+		cur := slider_value_at_x(10, 120, 0, 100, px)
+		testing.expect(t, cur >= prev && cur >= 0 && cur <= 100, "slider_value_at_x must be monotonic and clamped")
+		prev = cur
+	}
+
+	// Drawing with in-range, out-of-range, and hovered states emits valid records.
+	records: [128]Draw_Record
+	text_buf: [4096]u8
+	table := Draw_Table{records = records[:], text = text_buf[:]}
+	draw_slider(&table, 10, 10, 160, 22, 50, 0, 100, false)
+	draw_slider(&table, 10, 40, 160, 22, -999, 0, 100, true)
+	draw_slider(&table, 10, 70, 160, 22, 999, 0, 100, false)
+	draw_slider(&table, 10, 100, 160, 22, 5, 5, 5, false)
+	testing.expect(t, table.record_count > 0)
+	expect_all_records_valid(t, &table)
+}
+
+@(test)
+section_card_draws_icon_title_and_subtitle :: proc(t: ^testing.T) {
+	records: [128]Draw_Record
+	text_buf: [16384]u8
+	table := Draw_Table{records = records[:], text = text_buf[:]}
+
+	draw_section_card(&table, 12, 12, 320, 160, lucide.SETTINGS, "Appearance", "Theme and text scale")
+	expect_all_records_valid(t, &table)
+
+	found_path := false
+	text_count := 0
+	for i in 0 ..< table.record_count {
+		prim, _ := draw_record.read(table.records[i])
+		if _, ok := prim.(draw_record.Draw_Path); ok {
+			found_path = true
+		}
+		if _, ok := prim.(draw_record.Draw_Text); ok {
+			text_count += 1
+		}
+	}
+	testing.expect(t, found_path, "section card with icon must emit a Lucide Draw_Path")
+	testing.expect_value(t, text_count, 2)
+
+	// Without icon or subtitle: emits title text only, no path.
+	draw_table_clear(&table)
+	draw_section_card(&table, 12, 12, 240, 80, 0, "Display", "")
+	expect_all_records_valid(t, &table)
+	found_path = false
+	text_count = 0
+	for i in 0 ..< table.record_count {
+		prim, _ := draw_record.read(table.records[i])
+		if _, ok := prim.(draw_record.Draw_Path); ok {
+			found_path = true
+		}
+		if _, ok := prim.(draw_record.Draw_Text); ok {
+			text_count += 1
+		}
+	}
+	testing.expect(t, !found_path)
+	testing.expect_value(t, text_count, 1)
+}
+
+run_controls_test :: proc() -> int {
+	state: testing.T
+	toggle_switch_draws_states_and_focus_outline(&state)
+	segmented_control_hit_index_matches_bounds_and_fits_labels(&state)
+	slider_value_mapping_clamps_and_draws_valid_records(&state)
+	section_card_draws_icon_title_and_subtitle(&state)
+	return state.failed
+}

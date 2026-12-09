@@ -224,10 +224,202 @@ the_dead_keys_of_the_layout_of_france :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.accent, Accent.None)
 }
 
+// Verify Layout_Info and every one of the 16 international layouts across
+// base, Shift, AltGr, Shift+AltGr, ISO-105 (0x56), and dead-key compositions.
+@(test)
+all_sixteen_international_layouts :: proc(t: ^testing.T) {
+	// Every layout has non-empty code and label, and every ISO-105 character
+	// on every level is either control or drawn by system fonts.
+	for layout in settings.Keyboard_Layout {
+		info := info_of(layout)
+		testing.expect(t, len(info.code) > 0, "layout info code must be non-empty")
+		testing.expect(t, len(info.label) > 0, "layout info label must be non-empty")
+		for held in ([4]Level_Keys{{}, {.Shift}, {.Alt_Graph}, {.Shift, .Alt_Graph}}) {
+			ch := key_character(layout, held, KEY_LESS_GREATER)
+			_, drawn := font_characters.character_index(ch)
+			testing.expect(t, ch < ' ' || drawn, "ISO-105 key character must be control or drawn")
+		}
+	}
+	testing.expect_value(t, info_of(.United_States).code, "US")
+	testing.expect_value(t, info_of(.French).code, "FR")
+	testing.expect_value(t, info_of(.French).label, "French (AZERTY)")
+	testing.expect_value(t, info_of(.French_Bepo).code, "BÉPO")
+	testing.expect_value(t, info_of(.German).code, "DE")
+	testing.expect_value(t, info_of(.Colemak).code, "CLMK")
+	testing.expect_value(t, info_of(.Dvorak).code, "DVRK")
+
+	// Universal dead-key composition table: all 7 accents.
+	dead_pairs := [?]struct {
+		accent:   Accent,
+		letter:   rune,
+		expected: rune,
+	}{
+		{.Circumflex, 'e', 'ê'},
+		{.Circumflex, 'A', 'Â'},
+		{.Diaeresis, 'u', 'ü'},
+		{.Diaeresis, 'y', 'ÿ'},
+		{.Tilde, 'n', 'ñ'},
+		{.Tilde, 'O', 'Õ'},
+		{.Grave, 'a', 'à'},
+		{.Grave, 'E', 'È'},
+		{.Acute, 'e', 'é'},
+		{.Acute, 'Y', 'Ý'},
+		{.Ring, 'a', 'å'},
+		{.Ring, 'A', 'Å'},
+		{.Cedilla, 'c', 'ç'},
+		{.Cedilla, 'C', 'Ç'},
+	}
+	for pair in dead_pairs {
+		got, found := accented_letter(pair.accent, pair.letter)
+		testing.expect(t, found && got == pair.expected, "accented_letter mismatch")
+		_, drawn := font_characters.character_index(got)
+		testing.expect(t, drawn, "accented letter must be drawn by fonts")
+		_, acc_drawn := font_characters.character_index(accent_characters[pair.accent])
+		testing.expect(t, acc_drawn, "standalone accent must be drawn by fonts")
+	}
+
+	press_seq :: proc(t: ^testing.T, layout: settings.Keyboard_Layout, keys: []Pressed_Key, expected: string) {
+		state: Dead_Key_State
+		backing: [64]u8
+		arena := memory.arena_make(backing[:])
+		builder := strings.builder_make(0, memory.arena_allocator(&arena))
+		for key in keys {
+			mod := key.code == SCAN_LEFT_SHIFT || key.code == SCAN_RIGHT_ALT
+			alone, ch := key_press(&state, layout, key.held, key.code, mod)
+			if alone != 0 {
+				_, _ = strings.builder_write_rune(&builder, alone)
+			}
+			if ch != 0 {
+				_, _ = strings.builder_write_rune(&builder, ch)
+			}
+		}
+		testing.expect_value(t, strings.to_string(&builder), expected)
+	}
+
+	// 1. United States
+	testing.expect_value(t, key_character(.United_States, {}, 0x10), rune('q'))
+	testing.expect_value(t, key_character(.United_States, {.Shift}, 0x03), rune('@'))
+	testing.expect_value(t, key_character(.United_States, {}, KEY_LESS_GREATER), rune('\\'))
+
+	// 2. French (AZERTY)
+	testing.expect_value(t, key_character(.French, {}, 0x10), rune('a'))
+	testing.expect_value(t, key_character(.French, {.Alt_Graph}, SCAN_E), font_characters.EURO_SIGN)
+	testing.expect_value(t, key_character(.French, {}, KEY_LESS_GREATER), rune('<'))
+
+	// 3. US International (dead acute, dead circumflex, 4-level AltGr / Shift+AltGr)
+	testing.expect_value(t, dead_accent_of(.US_International, {}, 0x28), Accent.Acute)
+	testing.expect_value(t, key_character(.US_International, {.Alt_Graph}, 0x12), rune('é'))
+	testing.expect_value(t, key_character(.US_International, {.Shift, .Alt_Graph}, 0x12), rune('É'))
+	testing.expect_value(t, key_character(.US_International, {.Alt_Graph}, 0x06), font_characters.EURO_SIGN)
+	us_intl_seq := [?]Pressed_Key{{0x28, {}}, {SCAN_E, {}}}
+	press_seq(t, .US_International, us_intl_seq[:], "é")
+
+	// 4. United Kingdom (Shift+3 = £, Shift+' = @, AltGr+4 = €, ISO-105 = \ |)
+	testing.expect_value(t, key_character(.United_Kingdom, {.Shift}, 0x04), rune('£'))
+	testing.expect_value(t, key_character(.United_Kingdom, {.Shift}, 0x28), rune('@'))
+	testing.expect_value(t, key_character(.United_Kingdom, {.Alt_Graph}, 0x05), font_characters.EURO_SIGN)
+	testing.expect_value(t, key_character(.United_Kingdom, {.Shift, .Alt_Graph}, 0x12), rune('É'))
+	testing.expect_value(t, key_character(.United_Kingdom, {}, KEY_LESS_GREATER), rune('\\'))
+	testing.expect_value(t, key_character(.United_Kingdom, {.Shift, .Alt_Graph}, KEY_LESS_GREATER), rune('¦'))
+
+	// 5. Belgian (AZERTY BE: 6=§, AltGr+2=@, AltGr+0x56=\, dead acute on AltGr+')
+	testing.expect_value(t, key_character(.Belgian, {}, 0x07), rune('§'))
+	testing.expect_value(t, key_character(.Belgian, {.Alt_Graph}, 0x03), rune('@'))
+	testing.expect_value(t, key_character(.Belgian, {.Alt_Graph}, KEY_LESS_GREATER), rune('\\'))
+	be_seq := [?]Pressed_Key{{0x28, {.Alt_Graph}}, {SCAN_E, {}}}
+	press_seq(t, .Belgian, be_seq[:], "é")
+
+	// 6. French BÉPO (b on 0x10, é on 0x11, € on AltGr+0x21, ISO-105 = ê/Ê, dead ring on AltGr+0x32)
+	testing.expect_value(t, key_character(.French_Bepo, {}, 0x10), rune('b'))
+	testing.expect_value(t, key_character(.French_Bepo, {}, 0x11), rune('é'))
+	testing.expect_value(t, key_character(.French_Bepo, {.Alt_Graph}, 0x21), font_characters.EURO_SIGN)
+	testing.expect_value(t, key_character(.French_Bepo, {}, KEY_LESS_GREATER), rune('ê'))
+	testing.expect_value(t, key_character(.French_Bepo, {.Shift}, KEY_LESS_GREATER), rune('Ê'))
+	bepo_ring := [?]Pressed_Key{{0x32, {.Alt_Graph}}, {0x1E, {}}}
+	press_seq(t, .French_Bepo, bepo_ring[:], "å")
+
+	// 7. Canadian French (dead cedilla on 0x1B, ISO-105 = «/», AltGr+e = €)
+	testing.expect_value(t, dead_accent_of(.Canadian_French, {}, 0x1B), Accent.Cedilla)
+	testing.expect_value(t, key_character(.Canadian_French, {}, KEY_LESS_GREATER), rune('«'))
+	testing.expect_value(t, key_character(.Canadian_French, {.Shift}, KEY_LESS_GREATER), rune('»'))
+	testing.expect_value(t, key_character(.Canadian_French, {.Alt_Graph}, SCAN_E), font_characters.EURO_SIGN)
+	ca_cedilla := [?]Pressed_Key{{0x1B, {}}, {0x2E, {}}}
+	press_seq(t, .Canadian_French, ca_cedilla[:], "ç")
+
+	// 8. German (QWERTZ: 0x15=z, 0x2C=y, 0x0C=ß, AltGr+q=@, ISO-105 AltGr=|, dead acute on 0x0D)
+	testing.expect_value(t, key_character(.German, {}, 0x15), rune('z'))
+	testing.expect_value(t, key_character(.German, {}, 0x2C), rune('y'))
+	testing.expect_value(t, key_character(.German, {}, 0x0C), rune('ß'))
+	testing.expect_value(t, key_character(.German, {.Alt_Graph}, 0x10), rune('@'))
+	testing.expect_value(t, key_character(.German, {.Alt_Graph}, KEY_LESS_GREATER), rune('|'))
+	de_acute := [?]Pressed_Key{{0x0D, {}}, {SCAN_E, {}}}
+	press_seq(t, .German, de_acute[:], "é")
+
+	// 9. Swiss French (QWERTZ: 0x1A=è/ü, 0x27=é/ö, ISO-105 AltGr=\)
+	testing.expect_value(t, key_character(.Swiss_French, {}, 0x1A), rune('è'))
+	testing.expect_value(t, key_character(.Swiss_French, {.Shift}, 0x1A), rune('ü'))
+	testing.expect_value(t, key_character(.Swiss_French, {.Alt_Graph}, KEY_LESS_GREATER), rune('\\'))
+	ch_fr_seq := [?]Pressed_Key{{0x0D, {}}, {0x1E, {}}}
+	press_seq(t, .Swiss_French, ch_fr_seq[:], "â")
+
+	// 10. Swiss German (QWERTZ: 0x1A=ü/è, 0x27=ö/é, 0x28=ä/à)
+	testing.expect_value(t, key_character(.Swiss_German, {}, 0x1A), rune('ü'))
+	testing.expect_value(t, key_character(.Swiss_German, {.Shift}, 0x1A), rune('è'))
+	testing.expect_value(t, key_character(.Swiss_German, {}, 0x27), rune('ö'))
+	testing.expect_value(t, key_character(.Swiss_German, {.Alt_Graph}, 0x12), font_characters.EURO_SIGN)
+
+	// 11. Spanish (0x27=ñ/Ñ, 0x0D=¡/¿, dead acute on 0x28, AltGr+2=@)
+	testing.expect_value(t, key_character(.Spanish, {}, 0x27), rune('ñ'))
+	testing.expect_value(t, key_character(.Spanish, {.Shift}, 0x27), rune('Ñ'))
+	testing.expect_value(t, key_character(.Spanish, {}, 0x0D), rune('¡'))
+	testing.expect_value(t, key_character(.Spanish, {.Alt_Graph}, 0x03), rune('@'))
+	es_acute := [?]Pressed_Key{{0x28, {}}, {0x1E, {}}}
+	press_seq(t, .Spanish, es_acute[:], "á")
+
+	// 12. Italian (0x1A=è/é, AltGr+0x1A=[, Shift+AltGr+0x1A={, ISO-105 AltGr=«/»)
+	testing.expect_value(t, key_character(.Italian, {}, 0x1A), rune('è'))
+	testing.expect_value(t, key_character(.Italian, {.Shift}, 0x1A), rune('é'))
+	testing.expect_value(t, key_character(.Italian, {.Alt_Graph}, 0x1A), rune('['))
+	testing.expect_value(t, key_character(.Italian, {.Shift, .Alt_Graph}, 0x1A), rune('{'))
+	testing.expect_value(t, key_character(.Italian, {.Alt_Graph}, KEY_LESS_GREATER), rune('«'))
+	testing.expect_value(t, key_character(.Italian, {.Shift, .Alt_Graph}, KEY_LESS_GREATER), rune('»'))
+	it_tilde := [?]Pressed_Key{{0x0D, {.Alt_Graph}}, {0x31, {}}}
+	press_seq(t, .Italian, it_tilde[:], "ñ")
+
+	// 13. Portuguese (0x27=ç/Ç, dead tilde on 0x2B, AltGr+2=@)
+	testing.expect_value(t, key_character(.Portuguese, {}, 0x27), rune('ç'))
+	testing.expect_value(t, key_character(.Portuguese, {.Shift}, 0x27), rune('Ç'))
+	testing.expect_value(t, key_character(.Portuguese, {.Alt_Graph}, 0x03), rune('@'))
+	pt_tilde := [?]Pressed_Key{{0x2B, {}}, {0x1E, {}}}
+	press_seq(t, .Portuguese, pt_tilde[:], "ã")
+
+	// 14. Swedish (0x1A=å/Å, 0x27=ö/Ö, 0x28=ä/Ä, dead diaeresis on 0x1B, ISO-105 AltGr=|)
+	testing.expect_value(t, key_character(.Swedish, {}, 0x1A), rune('å'))
+	testing.expect_value(t, key_character(.Swedish, {.Shift}, 0x1A), rune('Å'))
+	testing.expect_value(t, key_character(.Swedish, {}, 0x27), rune('ö'))
+	testing.expect_value(t, key_character(.Swedish, {.Alt_Graph}, KEY_LESS_GREATER), rune('|'))
+	se_uml := [?]Pressed_Key{{0x1B, {}}, {0x16, {}}}
+	press_seq(t, .Swedish, se_uml[:], "ü")
+
+	// 15. Colemak (0x12=f, 0x13=p, 0x1F=r, 0x20=s, 0x21=t, AltGr fallback)
+	testing.expect_value(t, key_character(.Colemak, {}, 0x12), rune('f'))
+	testing.expect_value(t, key_character(.Colemak, {}, 0x1F), rune('r'))
+	testing.expect_value(t, key_character(.Colemak, {.Shift}, 0x21), rune('T'))
+	testing.expect_value(t, key_character(.Colemak, {.Alt_Graph}, 0x12), rune('f'))
+
+	// 16. Dvorak (0x10=', 0x11=,, 0x1E=a, 0x1F=o, 0x20=e, 0x21=u, AltGr fallback)
+	testing.expect_value(t, key_character(.Dvorak, {}, 0x10), rune('\''))
+	testing.expect_value(t, key_character(.Dvorak, {.Shift}, 0x10), rune('"'))
+	testing.expect_value(t, key_character(.Dvorak, {}, 0x1F), rune('o'))
+	testing.expect_value(t, key_character(.Dvorak, {}, 0x20), rune('e'))
+	testing.expect_value(t, key_character(.Dvorak, {.Alt_Graph}, 0x21), rune('u'))
+}
+
 run_keyboard_layout_test :: proc() -> int {
 	state: _ft.T
 	the_letters_of_the_layout_of_france(&state)
 	the_third_level_of_the_layout_of_france(&state)
 	the_dead_keys_of_the_layout_of_france(&state)
+	all_sixteen_international_layouts(&state)
 	return state.failed
 }

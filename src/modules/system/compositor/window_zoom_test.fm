@@ -1,0 +1,172 @@
+#+build !freestanding
+#module compositor
+
+_ft_wz :: #import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "std:testing"
+
+@(test)
+window_zoom_step_clamp_and_reset :: proc(t: ^testing.T) {
+	window_zoom_table = {}
+	defer { window_zoom_table = {} }
+
+	testing.expect_value(t, window_zoom_step("code", 1), i8(1))
+	testing.expect_value(t, window_zoom_step("code", 1), i8(2))
+	testing.expect_value(t, window_zoom_table.count, 1)
+
+	// Clamp upper bound to +8 eighths.
+	testing.expect_value(t, window_zoom_step("code", 20), WINDOW_ZOOM_MAX_DELTA)
+
+	// Clamp lower bound to -2 eighths.
+	testing.expect_value(t, window_zoom_step("code", -50), WINDOW_ZOOM_MIN_DELTA)
+
+	// Stepping back to 0 removes the entry cleanly.
+	testing.expect_value(t, window_zoom_step("code", 2), i8(0))
+	testing.expect_value(t, window_zoom_table.count, 0)
+
+	// Independent apps do not interfere; reset clears only the target app.
+	testing.expect_value(t, window_zoom_step("code", 2), i8(2))
+	testing.expect_value(t, window_zoom_step("console", -1), i8(-1))
+	testing.expect_value(t, window_zoom_table.count, 2)
+	testing.expect(t, window_zoom_reset("code"))
+	testing.expect(t, !window_zoom_reset("code"))
+	testing.expect_value(t, window_zoom_table.count, 1)
+	testing.expect_value(t, window_zoom_table_delta(&window_zoom_table, "console"), i8(-1))
+}
+
+@(test)
+window_zoom_effective_scale_and_percent :: proc(t: ^testing.T) {
+	window_zoom_table = {}
+	defer { window_zoom_table = {} }
+
+	// Default (no entry) returns base_scale unchanged.
+	testing.expect_value(t, window_zoom_effective_scale(.Ten_Eighths, "code"), scale_factor.Scale.Ten_Eighths)
+
+	// +2 eighths from 100% (8) -> 125% (10); from 125% (10) -> 150% (12).
+	_ = window_zoom_step("code", 2)
+	testing.expect_value(t, window_zoom_effective_scale(.Eight_Eighths, "code"), scale_factor.Scale.Ten_Eighths)
+	testing.expect_value(t, window_zoom_effective_scale(.Ten_Eighths, "code"), scale_factor.Scale.Twelve_Eighths)
+
+	// Strictly clamped at Sixteen_Eighths (200%).
+	testing.expect_value(t, window_zoom_effective_scale(.Fifteen_Eighths, "code"), scale_factor.Scale.Sixteen_Eighths)
+
+	// -2 eighths from 125% (10) -> 100% (8); from 100% (8) clamped at 100% (8).
+	_ = window_zoom_step("console", -2)
+	testing.expect_value(t, window_zoom_effective_scale(.Ten_Eighths, "console"), scale_factor.Scale.Eight_Eighths)
+	testing.expect_value(t, window_zoom_effective_scale(.Eight_Eighths, "console"), scale_factor.Scale.Eight_Eighths)
+
+	// Percentage conversion across all Scale values.
+	testing.expect_value(t, window_zoom_percent(.Eight_Eighths), u32(100))
+	testing.expect_value(t, window_zoom_percent(.Nine_Eighths), u32(113))
+	testing.expect_value(t, window_zoom_percent(.Ten_Eighths), u32(125))
+	testing.expect_value(t, window_zoom_percent(.Eleven_Eighths), u32(138))
+	testing.expect_value(t, window_zoom_percent(.Twelve_Eighths), u32(150))
+	testing.expect_value(t, window_zoom_percent(.Thirteen_Eighths), u32(163))
+	testing.expect_value(t, window_zoom_percent(.Fourteen_Eighths), u32(175))
+	testing.expect_value(t, window_zoom_percent(.Fifteen_Eighths), u32(188))
+	testing.expect_value(t, window_zoom_percent(.Sixteen_Eighths), u32(200))
+}
+
+@(test)
+window_zoom_capacity_and_eviction :: proc(t: ^testing.T) {
+	tbl: Window_Zoom_Table
+	name_buf: [8]u8
+	for i in 0 ..< MAX_ZOOM_APPS {
+		name_buf[0] = 'a'
+		name_buf[1] = 'p'
+		name_buf[2] = 'p'
+		name_buf[3] = u8('0' + (i / 10))
+		name_buf[4] = u8('0' + (i % 10))
+		_, changed := window_zoom_table_set(&tbl, string(name_buf[:5]), 1)
+		testing.expect(t, changed)
+	}
+	testing.expect_value(t, tbl.count, MAX_ZOOM_APPS)
+	testing.expect_value(t, window_zoom_table_delta(&tbl, "app00"), i8(1))
+
+	// Adding a 33rd app evicts the oldest entry ("app00") and keeps count at MAX_ZOOM_APPS.
+	_, changed := window_zoom_table_set(&tbl, "newest", 3)
+	testing.expect(t, changed)
+	testing.expect_value(t, tbl.count, MAX_ZOOM_APPS)
+	testing.expect_value(t, window_zoom_table_delta(&tbl, "app00"), i8(0))
+	testing.expect_value(t, window_zoom_table_delta(&tbl, "newest"), i8(3))
+}
+
+@(test)
+window_zoom_persistence_round_trip :: proc(t: ^testing.T) {
+	src: Window_Zoom_Table
+	_, _ = window_zoom_table_set(&src, "code", 2)
+	_, _ = window_zoom_table_set(&src, "console", -1)
+	_, _ = window_zoom_table_set(&src, "a=b", 4)
+
+	buf: [chosen_values.TEXT_BYTES_MOST]u8
+	encoded, ok := window_zoom_encode(&src, buf[:])
+	testing.expect(t, ok)
+	testing.expect(t, len(encoded) > 0)
+
+	// Round-trip through chosen_values.write_record + read_record + window_zoom_load_from_record.
+	record_bytes: [2048]u8
+	changes := [1]chosen_values.Change{{name = WINDOW_ZOOM_STORE_KEY, kind = .Choose_Text, text = encoded}}
+	written, write_problem := chosen_values.write_record({}, changes[:], record_bytes[:])
+	testing.expect_value(t, write_problem, chosen_values.Record_Problem.None)
+	testing.expect(t, written > 0)
+
+	record, read_problem := chosen_values.read_record(record_bytes[:written])
+	testing.expect_value(t, read_problem, chosen_values.Record_Problem.None)
+
+	window_zoom_table = {}
+	defer { window_zoom_table = {} }
+	window_zoom_load_from_record(record)
+
+	testing.expect_value(t, window_zoom_table.count, 3)
+	testing.expect_value(t, window_zoom_table_delta(&window_zoom_table, "code"), i8(2))
+	testing.expect_value(t, window_zoom_table_delta(&window_zoom_table, "console"), i8(-1))
+	testing.expect_value(t, window_zoom_table_delta(&window_zoom_table, "a=b"), i8(4))
+
+	// Malformed lines, zero deltas, and out-of-range values are ignored safely.
+	dst: Window_Zoom_Table
+	window_zoom_decode(&dst, "badline\n=3\nzero=0\nhigh=99\nlow=-9\nvalid=3\nneg=-2\n")
+	testing.expect_value(t, dst.count, 2)
+	testing.expect_value(t, window_zoom_table_delta(&dst, "valid"), i8(3))
+	testing.expect_value(t, window_zoom_table_delta(&dst, "neg"), i8(-2))
+}
+
+@(test)
+window_zoom_ctrl_tracking_and_pill_lifetime :: proc(t: ^testing.T) {
+	window_zoom_ctrl_held = false
+	window_zoom_pill = {}
+	defer {
+		window_zoom_ctrl_held = false
+		window_zoom_pill = {}
+	}
+
+	window_zoom_track_key(WINDOW_ZOOM_KEY_LEFT_CTRL, true, display.MODIFIER_CONTROL)
+	testing.expect(t, window_zoom_ctrl_held)
+	window_zoom_track_key(WINDOW_ZOOM_KEY_LEFT_CTRL, false, 0)
+	testing.expect(t, !window_zoom_ctrl_held)
+	window_zoom_track_key(WINDOW_ZOOM_KEY_RIGHT_CTRL, true, display.MODIFIER_CONTROL)
+	testing.expect(t, window_zoom_ctrl_held)
+	window_zoom_track_key(WINDOW_ZOOM_KEY_RIGHT_CTRL, false, 0)
+	testing.expect(t, !window_zoom_ctrl_held)
+
+	// Pill wake deadline and 900 ms expiry.
+	testing.expect_value(t, window_zoom_wake(), u64(0))
+	window_zoom_pill_show(0, 125, 1000)
+	testing.expect(t, window_zoom_pill.active)
+	testing.expect_value(t, window_zoom_pill.percent, u32(125))
+	testing.expect_value(t, window_zoom_wake(), u64(1000 + WINDOW_ZOOM_PILL_MS))
+	window_zoom_tick(1000 + WINDOW_ZOOM_PILL_MS)
+	testing.expect(t, !window_zoom_pill.active)
+	testing.expect_value(t, window_zoom_wake(), u64(0))
+}
+
+run_window_zoom_test :: proc() -> int {
+	state: _ft_wz.T
+	window_zoom_step_clamp_and_reset(&state)
+	window_zoom_effective_scale_and_percent(&state)
+	window_zoom_capacity_and_eviction(&state)
+	window_zoom_persistence_round_trip(&state)
+	window_zoom_ctrl_tracking_and_pill_lifetime(&state)
+	return state.failed
+}

@@ -76,7 +76,10 @@ display_choices_step :: proc "contextless" () {
 		system.log_fact(.Warning, Display_Choices_Not_Kept(errors.error_record_fact_fields(step.error)))
 	}
 	if step.changed {
-		display_choices_apply(display_choices.choices_of_record(kept_choices.kept_record(&display_kept), display_plan))
+		record := kept_choices.kept_record(&display_kept)
+		display_choices_apply(display_choices.choices_of_record(record, display_plan))
+		window_zoom_load_from_record(record)
+		window_zoom_rescale_all()
 	}
 }
 

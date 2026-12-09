@@ -92,14 +92,14 @@ settings_page: ^settings.Page
 // The accent of a dead key that waits for the next key.
 dead_key: keyboard_layout.Dead_Key_State
 
-// layout_now gives the layout that the settings name now. A refused page
-// gives the defaults: the layout of the United States, as with no page.
-layout_now :: proc "contextless" () -> settings.Keyboard_Layout {
+// choice_now gives the live settings that the page holds now. A missing or
+// refused page gives the defaults.
+choice_now :: proc "contextless" () -> settings.Choice {
 	if settings_page == nil {
-		return .United_States
+		return settings.choice_default()
 	}
 	choice, _ := settings.read(settings_page)
-	return choice.keyboard_layout
+	return choice
 }
 
 SCAN_LEFT_SHIFT :: 0x2A
@@ -126,7 +126,8 @@ MOUSE_SAMPLE_RATE :: 200
 
 output: ring.Ring
 output_memory: system.Handle
-modifiers: u32
+sticky_keys: key_path.Sticky_Keys_State
+slow_keys: key_path.Slow_Keys_State
 // AltGr is down. It is not a bit of the modifiers of a key record: the
 // character of the record already holds the third level that it gives.
 alt_graph_held: bool
@@ -304,8 +305,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 			from_mouse := state & ps2_controller.STATUS_MOUSE != 0
 			// A byte of the keyboard needs room for two records while an
-			// accent waits: the accent alone and the character.
-			records_needed := from_mouse ? 1 : keyboard_layout.key_records_needed(&dead_key)
+			// accent waits: the accent alone and the character. Slow keys can
+			// also emit both a press and a release on a single release byte.
+			records_needed := from_mouse ? 1 : keyboard_layout.key_records_needed(&dead_key) + (choice_now().slow_keys_ms != .Off ? 1 : 0)
 			has_room := int(ring.count(&output.commands)) + records_needed <= int(ring.capacity(&output.commands))
 			if !key_path.input_byte_can_be_read(from_mouse, has_room, pointer_backlog.count) {
 				// No place for the record of this byte: the byte stays in
@@ -409,6 +411,7 @@ keyboard_byte :: proc "contextless" (value: u8) {
 		code |= display.KEY_EXTENDED
 		extended = false
 	}
+	choice := choice_now()
 	bit: u32
 	switch code {
 	case SCAN_LEFT_SHIFT, SCAN_RIGHT_SHIFT:
@@ -418,22 +421,37 @@ keyboard_byte :: proc "contextless" (value: u8) {
 	case SCAN_ALT:
 		bit = display.MODIFIER_ALT
 	}
-	if bit != 0 {
-		if pressed {
-			modifiers |= bit
-		} else {
-			modifiers &~= bit
-		}
-	}
 	// Only the right Alt key is AltGr: the left Alt key changes no
 	// character.
 	alt_graph_key := code == (SCAN_ALT | display.KEY_EXTENDED)
 	if alt_graph_key {
 		alt_graph_held = pressed
 	}
-	layout := layout_now()
+	if bit != 0 || alt_graph_key {
+		effective := bit != 0 ? key_path.sticky_keys_step(&sticky_keys, bit, pressed, choice.sticky_keys) : key_path.sticky_keys_effective(&sticky_keys, choice.sticky_keys)
+		keyboard_emit(choice.keyboard_layout, code, pressed, effective, true)
+		return
+	}
+	switch key_path.slow_keys_step(&slow_keys, code, pressed, system.nanoseconds(), choice.slow_keys_ms) {
+	case .Ignore:
+		return
+	case .Emit_Press:
+		effective := key_path.sticky_keys_step(&sticky_keys, 0, true, choice.sticky_keys)
+		keyboard_emit(choice.keyboard_layout, code, true, effective, false)
+	case .Emit_Release:
+		effective := key_path.sticky_keys_step(&sticky_keys, 0, false, choice.sticky_keys)
+		keyboard_emit(choice.keyboard_layout, code, false, effective, false)
+	case .Emit_Press_And_Release:
+		effective_press := key_path.sticky_keys_step(&sticky_keys, 0, true, choice.sticky_keys)
+		keyboard_emit(choice.keyboard_layout, code, true, effective_press, false)
+		effective_release := key_path.sticky_keys_step(&sticky_keys, 0, false, choice.sticky_keys)
+		keyboard_emit(choice.keyboard_layout, code, false, effective_release, false)
+	}
+}
+
+keyboard_emit :: proc "contextless" (layout: settings.Keyboard_Layout, code: u32, pressed: bool, effective_modifiers: u32, is_modifier: bool) {
 	held: keyboard_layout.Level_Keys
-	if modifiers & display.MODIFIER_SHIFT != 0 {
+	if effective_modifiers & display.MODIFIER_SHIFT != 0 {
 		held += {.Shift}
 	}
 	if alt_graph_held {
@@ -441,14 +459,14 @@ keyboard_byte :: proc "contextless" (value: u8) {
 	}
 	accent_alone, character: rune
 	if pressed {
-		accent_alone, character = keyboard_layout.key_press(&dead_key, layout, held, code, bit != 0 || alt_graph_key)
+		accent_alone, character = keyboard_layout.key_press(&dead_key, layout, held, code, is_modifier)
 	} else {
 		character = keyboard_layout.key_character(layout, held, code)
 	}
 	if accent_alone != 0 {
-		key_record_send(code, accent_alone, true)
+		key_record_send(code, accent_alone, true, effective_modifiers)
 	}
-	key_record_send(code, character, pressed)
+	key_record_send(code, character, pressed, effective_modifiers)
 }
 
 // key_record_send writes one record `Key`. The loop of entry read the byte
@@ -457,8 +475,8 @@ keyboard_byte :: proc "contextless" (value: u8) {
 // record holds the time of the system at the read of the byte, the start
 // of the measure of a key to the screen
 // (src/md/features/desktop_to_browser.md, "The three measures on the path of the system").
-key_record_send :: proc "contextless" (code: u32, character: rune, pressed: bool) {
-	if !system.send(&output.commands, ring.Record{kind = u32(display.Input.Key), values = {0 = u64(code), 1 = u64(character), 2 = u64(pressed), 3 = u64(modifiers), display.INPUT_KEY_READ_AT = system.nanoseconds()}}) {
+key_record_send :: proc "contextless" (code: u32, character: rune, pressed: bool, effective_modifiers: u32) {
+	if !system.send(&output.commands, ring.Record{kind = u32(display.Input.Key), values = {0 = u64(code), 1 = u64(character), 2 = u64(pressed), 3 = u64(effective_modifiers), display.INPUT_KEY_READ_AT = system.nanoseconds()}}) {
 		key_records_refused += 1
 		system.log_fact(.Info, Key_Records_Lost{key_records = key_records_refused})
 	}
@@ -475,6 +493,7 @@ mouse_byte :: proc "contextless" (value: u8) {
 	}
 	// The decoder counts the notches toward the principal.
 	moved.wheel *= display.WHEEL_TOWARD_THE_END
+	moved = key_path.pointer_packet_apply_settings(moved, choice_now())
 	// A packet that waits goes first. With none, the ring takes this one,
 	// or it is the first one that waits.
 	if pointer_backlog.count == 0 && system.send(&output.commands, pointer_record(moved)) {
@@ -578,15 +597,17 @@ tablet_device_open :: proc "contextless" (ctx: ^system.Context) {
 }
 
 tablet_record :: proc "contextless" (event: tablet.Tablet_Event) -> ring.Record {
+	choice := choice_now()
 	// Linux evdev REL_WHEEL is positive away from the user; display wheel is
 	// WHEEL_TOWARD_THE_END toward the user.
-	wheel := tablet.tablet_wheel_toward_end(event.wheel) * display.WHEEL_TOWARD_THE_END
+	wheel := key_path.scroll_direction_apply(tablet.tablet_wheel_toward_end(event.wheel) * display.WHEEL_TOWARD_THE_END, choice.scroll_direction)
+	buttons := key_path.primary_button_apply(u64(event.buttons & (display.BUTTON_LEFT | display.BUTTON_RIGHT)), choice.primary_button)
 	return {
 		kind = u32(display.Input.Pointer_Absolute),
 		values = {
 			0 = u64(event.x),
 			1 = u64(event.y),
-			2 = u64(event.buttons & (display.BUTTON_LEFT | display.BUTTON_RIGHT)),
+			2 = buttons,
 			3 = u64(wheel),
 			4 = u64(TABLET_COORDINATE_EXTENT),
 			5 = u64(TABLET_COORDINATE_EXTENT),

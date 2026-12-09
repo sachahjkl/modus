@@ -1,0 +1,613 @@
+#module compositor
+
+#import "modus:contract/chosen_values"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:kept_choices"
+#import "modus:system"
+
+// Per-window / per-app persistent zoom (Ctrl+Wheel, Ctrl+= / Ctrl++, Ctrl+-,
+// Ctrl+0). Each entry stores an eighths delta relative to the desktop scale,
+// keyed by window title / app name, with the effective scale strictly clamped
+// to scale_factor.Scale (8..16 eighths, i.e., 100%..200%). Entries persist in
+// the compositor's existing chosen_values role store under "window_zoom".
+
+MAX_ZOOM_APPS :: 32
+WINDOW_ZOOM_NAME_BYTES :: 32
+WINDOW_ZOOM_MIN_DELTA :: i8(-2)
+WINDOW_ZOOM_MAX_DELTA :: i8(8)
+WINDOW_ZOOM_STORE_KEY :: "window_zoom"
+
+// Transient zoom pill overlay geometry and lifetime.
+WINDOW_ZOOM_PILL_MS :: u64(900)
+WINDOW_ZOOM_PILL_INSET :: 8
+WINDOW_ZOOM_PILL_PAD_X :: 8
+WINDOW_ZOOM_PILL_HEIGHT :: 22
+
+// PC Set 1 scan codes for Ctrl and zoom keys (QWERTY + AZERTY + numpad).
+WINDOW_ZOOM_KEY_LEFT_CTRL :: u32(0x1D)
+WINDOW_ZOOM_KEY_RIGHT_CTRL :: display.KEY_EXTENDED | 0x1D
+WINDOW_ZOOM_KEY_0 :: u32(0x0B)
+WINDOW_ZOOM_KEY_MINUS :: u32(0x0C)
+WINDOW_ZOOM_KEY_EQUAL :: u32(0x0D)
+WINDOW_ZOOM_KEY_KP_MINUS :: u32(0x4A)
+WINDOW_ZOOM_KEY_KP_PLUS :: u32(0x4E)
+WINDOW_ZOOM_KEY_KP_0 :: u32(0x52)
+
+Window_Zoom_Entry :: struct {
+	name:          [WINDOW_ZOOM_NAME_BYTES]u8,
+	name_len:      u8,
+	delta_eighths: i8,
+}
+
+Window_Zoom_Table :: struct {
+	entries: [MAX_ZOOM_APPS]Window_Zoom_Entry,
+	count:   int,
+}
+
+Window_Zoom_Pill :: struct {
+	active:       bool,
+	client_index: int,
+	percent:      u32,
+	until_ms:     u64,
+	drawn_box:    interface.Area,
+}
+
+window_zoom_table: Window_Zoom_Table
+window_zoom_ctrl_held: bool
+window_zoom_kept_key: u32
+window_zoom_pill: Window_Zoom_Pill
+
+// window_zoom_normalize_title trims leading/trailing whitespace and clamps to
+// WINDOW_ZOOM_NAME_BYTES, stripping line delimiters used by the text format.
+@(private = "file")
+window_zoom_normalize_title :: proc "contextless" (title: string, out: ^[WINDOW_ZOOM_NAME_BYTES]u8) -> int {
+	bytes := transmute([]u8)title
+	start := 0
+	for start < len(bytes) && (bytes[start] == ' ' || bytes[start] == '\t' || bytes[start] == '\r' || bytes[start] == '\n') {
+		start += 1
+	}
+	end := len(bytes)
+	for end > start && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t' || bytes[end - 1] == '\r' || bytes[end - 1] == '\n') {
+		end -= 1
+	}
+	n := 0
+	for i in start ..< end {
+		b := bytes[i]
+		if b < 0x20 || b == 0x7F || b == ';' {
+			continue
+		}
+		if n >= WINDOW_ZOOM_NAME_BYTES {
+			break
+		}
+		out[n] = b
+		n += 1
+	}
+	return n
+}
+
+// window_zoom_table_find returns the slot index of title in table, if present.
+window_zoom_table_find :: proc "contextless" (table: ^Window_Zoom_Table, title: string) -> (index: int, found: bool) {
+	if table == nil {
+		return -1, false
+	}
+	key_buf: [WINDOW_ZOOM_NAME_BYTES]u8
+	key_len := window_zoom_normalize_title(title, &key_buf)
+	if key_len == 0 {
+		return -1, false
+	}
+	key := string(key_buf[:key_len])
+	for i in 0 ..< table.count {
+		entry := &table.entries[i]
+		if string(entry.name[:entry.name_len]) == key {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// window_zoom_table_delta returns the stored eighths delta for title, or 0.
+window_zoom_table_delta :: proc "contextless" (table: ^Window_Zoom_Table, title: string) -> i8 {
+	if idx, found := window_zoom_table_find(table, title); found {
+		return table.entries[idx].delta_eighths
+	}
+	return 0
+}
+
+// window_zoom_table_set sets title's eighths delta (clamped to -2..+8). A
+// delta of 0 removes the entry so default-zoom apps do not consume table slots.
+window_zoom_table_set :: proc "contextless" (table: ^Window_Zoom_Table, title: string, delta_eighths: i8) -> (new_delta: i8, changed: bool) {
+	if table == nil {
+		return 0, false
+	}
+	key_buf: [WINDOW_ZOOM_NAME_BYTES]u8
+	key_len := window_zoom_normalize_title(title, &key_buf)
+	if key_len == 0 {
+		return 0, false
+	}
+	clamped := clamp(delta_eighths, WINDOW_ZOOM_MIN_DELTA, WINDOW_ZOOM_MAX_DELTA)
+	if idx, found := window_zoom_table_find(table, string(key_buf[:key_len])); found {
+		old := table.entries[idx].delta_eighths
+		if clamped == 0 {
+			for j in idx + 1 ..< table.count {
+				table.entries[j - 1] = table.entries[j]
+			}
+			table.count -= 1
+			table.entries[table.count] = {}
+			return 0, true
+		}
+		table.entries[idx].delta_eighths = clamped
+		return clamped, clamped != old
+	}
+	if clamped == 0 {
+		return 0, false
+	}
+	if table.count >= MAX_ZOOM_APPS {
+		// Evict the oldest entry so zooming a new app always succeeds.
+		for j in 1 ..< MAX_ZOOM_APPS {
+			table.entries[j - 1] = table.entries[j]
+		}
+		table.count = MAX_ZOOM_APPS - 1
+	}
+	slot := &table.entries[table.count]
+	slot^ = {}
+	copy(slot.name[:key_len], key_buf[:key_len])
+	slot.name_len = u8(key_len)
+	slot.delta_eighths = clamped
+	table.count += 1
+	return clamped, true
+}
+
+// window_zoom_table_step adjusts title's delta by delta_steps eighths, clamped
+// to [WINDOW_ZOOM_MIN_DELTA, WINDOW_ZOOM_MAX_DELTA].
+window_zoom_table_step :: proc "contextless" (table: ^Window_Zoom_Table, title: string, delta_steps: int) -> (new_delta: i8, changed: bool) {
+	current := int(window_zoom_table_delta(table, title))
+	target := clamp(current + delta_steps, int(WINDOW_ZOOM_MIN_DELTA), int(WINDOW_ZOOM_MAX_DELTA))
+	return window_zoom_table_set(table, title, i8(target))
+}
+
+// window_zoom_table_reset clears any stored zoom delta for title.
+window_zoom_table_reset :: proc "contextless" (table: ^Window_Zoom_Table, title: string) -> bool {
+	_, changed := window_zoom_table_set(table, title, 0)
+	return changed
+}
+
+// window_zoom_table_effective_scale computes base_scale + delta_eighths,
+// strictly clamped to scale_factor.Scale bounds (8..16 eighths).
+window_zoom_table_effective_scale :: proc "contextless" (table: ^Window_Zoom_Table, base_scale: scale_factor.Scale, title: string) -> scale_factor.Scale {
+	raw := int(base_scale) + int(window_zoom_table_delta(table, title))
+	clamped := clamp(raw, int(scale_factor.Scale.Eight_Eighths), int(scale_factor.Scale.Sixteen_Eighths))
+	return scale_factor.Scale(clamped)
+}
+
+// window_zoom_step adjusts the global per-app zoom delta for title by
+// delta_steps eighths and returns the resulting delta.
+window_zoom_step :: proc "contextless" (title: string, delta_steps: int) -> i8 {
+	new_delta, _ := window_zoom_table_step(&window_zoom_table, title, delta_steps)
+	return new_delta
+}
+
+// window_zoom_reset resets the global per-app zoom delta for title back to 0.
+window_zoom_reset :: proc "contextless" (title: string) -> bool {
+	return window_zoom_table_reset(&window_zoom_table, title)
+}
+
+// window_zoom_effective_scale returns the effective scale_factor.Scale for
+// title relative to base_scale, clamped to 8..16 eighths (100%..200%).
+window_zoom_effective_scale :: proc "contextless" (base_scale: scale_factor.Scale, title: string) -> scale_factor.Scale {
+	return window_zoom_table_effective_scale(&window_zoom_table, base_scale, title)
+}
+
+// window_zoom_percent converts a scale_factor.Scale (8..16 eighths) into its
+// rounded whole-number percentage (100..200).
+window_zoom_percent :: proc "contextless" (s: scale_factor.Scale) -> u32 {
+	clamped := clamp(u32(s), u32(scale_factor.Scale.Eight_Eighths), u32(scale_factor.Scale.Sixteen_Eighths))
+	return (clamped * 100 + u32(scale_factor.EIGHTHS_OF_ONE) / 2) / u32(scale_factor.EIGHTHS_OF_ONE)
+}
+
+// window_zoom_encode serializes table into compact printable ASCII entries
+// ("<name>=<delta>;...") suitable for chosen_values Choose_Text persistence
+// (no control characters, <= 1024 bytes).
+window_zoom_encode :: proc "contextless" (table: ^Window_Zoom_Table, out: []u8) -> (text: string, ok: bool) {
+	if table == nil {
+		return "", false
+	}
+	pos := 0
+	for i in 0 ..< table.count {
+		entry := &table.entries[i]
+		if entry.name_len == 0 || entry.delta_eighths == 0 {
+			continue
+		}
+		num_buf: [4]u8
+		num_len := 0
+		d := int(entry.delta_eighths)
+		if d < 0 {
+			num_buf[num_len] = '-'
+			num_len += 1
+			d = -d
+		}
+		if d >= 10 {
+			num_buf[num_len] = u8('0' + d / 10)
+			num_len += 1
+		}
+		num_buf[num_len] = u8('0' + d % 10)
+		num_len += 1
+
+		sep := pos > 0 ? 1 : 0
+		need := sep + int(entry.name_len) + 1 + num_len
+		if pos + need > len(out) {
+			break
+		}
+		if sep > 0 {
+			out[pos] = ';'
+			pos += 1
+		}
+		copy(out[pos:][:entry.name_len], entry.name[:entry.name_len])
+		pos += int(entry.name_len)
+		out[pos] = '='
+		pos += 1
+		copy(out[pos:][:num_len], num_buf[:num_len])
+		pos += num_len
+	}
+	return string(out[:pos]), true
+}
+
+// window_zoom_decode parses compact "<name>=<delta>" lines into table.
+// Malformed lines and out-of-range deltas are skipped cleanly.
+window_zoom_decode :: proc "contextless" (table: ^Window_Zoom_Table, text: string) {
+	if table == nil {
+		return
+	}
+	table^ = {}
+	bytes := transmute([]u8)text
+	pos := 0
+	for pos < len(bytes) {
+		line_start := pos
+		for pos < len(bytes) && bytes[pos] != '\n' && bytes[pos] != ';' {
+			pos += 1
+		}
+		line_end := pos
+		if pos < len(bytes) {
+			pos += 1
+		}
+		for line_end > line_start && bytes[line_end - 1] == '\r' {
+			line_end -= 1
+		}
+		if line_end <= line_start {
+			continue
+		}
+		// Split on the last '=' so a title containing '=' still parses.
+		eq := -1
+		for i := line_end - 1; i >= line_start; i -= 1 {
+			if bytes[i] == '=' {
+				eq = i
+				break
+			}
+		}
+		if eq <= line_start || eq + 1 >= line_end {
+			continue
+		}
+		name := string(bytes[line_start:eq])
+		val_bytes := bytes[eq + 1:line_end]
+		neg := false
+		vi := 0
+		if val_bytes[vi] == '-' {
+			neg = true
+			vi += 1
+		} else if val_bytes[vi] == '+' {
+			vi += 1
+		}
+		if vi >= len(val_bytes) {
+			continue
+		}
+		valid := true
+		mag := 0
+		for vi < len(val_bytes) {
+			c := val_bytes[vi]
+			if c < '0' || c > '9' {
+				valid = false
+				break
+			}
+			mag = mag * 10 + int(c - '0')
+			if mag > 32 {
+				valid = false
+				break
+			}
+			vi += 1
+		}
+		if !valid {
+			continue
+		}
+		signed := neg ? -mag : mag
+		if signed < int(WINDOW_ZOOM_MIN_DELTA) || signed > int(WINDOW_ZOOM_MAX_DELTA) || signed == 0 {
+			continue
+		}
+		_, _ = window_zoom_table_set(table, name, i8(signed))
+	}
+}
+
+// window_zoom_load_from_record reloads the global per-app zoom table from a
+// checked chosen_values.Record (called when display_kept finishes reading).
+window_zoom_load_from_record :: proc "contextless" (record: chosen_values.Record) {
+	if text, found := chosen_values.find_text(record, WINDOW_ZOOM_STORE_KEY); found {
+		window_zoom_decode(&window_zoom_table, text)
+	} else {
+		window_zoom_table = {}
+	}
+}
+
+// window_zoom_persist writes the global per-app zoom table to the compositor's
+// chosen_values role store (non-blocking via display_kept's worker thread).
+window_zoom_persist :: proc "contextless" () {
+	buf: [chosen_values.TEXT_BYTES_MOST]u8
+	encoded, ok := window_zoom_encode(&window_zoom_table, buf[:])
+	if !ok {
+		return
+	}
+	changes: [1]chosen_values.Change
+	if len(encoded) == 0 {
+		changes[0] = {name = WINDOW_ZOOM_STORE_KEY, kind = .Reset}
+	} else {
+		changes[0] = {name = WINDOW_ZOOM_STORE_KEY, kind = .Choose_Text, text = encoded}
+	}
+	_ = kept_choices.kept_change_for_this_run(&display_kept, changes[:])
+}
+
+// window_zoom_rescale_client triggers scale.fm's live rescale path on one client.
+@(private = "file")
+window_zoom_rescale_client :: proc "contextless" (client: ^Client) {
+	if !client.created || client.ring.head == nil {
+		return
+	}
+	target := window_effective_scale(client)
+	if client.scale_told == target && client.surface_scale == target && !client.scale_due {
+		return
+	}
+	old_scale := client.surface_scale
+	if old_scale == 0 {
+		old_scale = scale_factor.Scale.Eight_Eighths
+	}
+	client.scale_due, client.fit_due = true, true
+	client.clamp_asks = 0
+	if !window_scale_step(client) {
+		settings_changed_send(client)
+	}
+	if client.resizable && client.width > 0 && client.height > 0 {
+		phys_w := scale_factor.screen_edge(i32(client.width), old_scale)
+		phys_h := scale_factor.screen_edge(i32(client.height), old_scale)
+		limits := size_range_of(client)
+		new_w := clamp(int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_w), target)), limits.least_width, limits.largest_width)
+		new_h := clamp(int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_h), target)), limits.least_height, limits.largest_height)
+		client.wanted_width, client.wanted_height = new_w, new_h
+		_ = window_size_ask(client, new_w, new_h, {})
+	}
+	windows_at_scale_due = true
+	damage_window(client)
+}
+
+// window_zoom_rescale_app rescales every open window whose title matches title.
+window_zoom_rescale_app :: proc "contextless" (title: string) {
+	if len(title) == 0 {
+		return
+	}
+	for &client in clients {
+		if !client.created || client.ring.head == nil {
+			continue
+		}
+		if system.name_of(client.title[:]) == title {
+			window_zoom_rescale_client(&client)
+		}
+	}
+}
+
+// window_zoom_rescale_all reconciles every open window's scale after the role
+// store finishes loading persisted per-app zoom entries.
+window_zoom_rescale_all :: proc "contextless" () {
+	for &client in clients {
+		window_zoom_rescale_client(&client)
+	}
+}
+
+// window_zoom_apply_step steps the zoom of client_index's app, persists the
+// change, rescales all windows of that app, and shows the transient zoom pill.
+window_zoom_apply_step :: proc "contextless" (client_index: int, delta_steps: int) -> bool {
+	if client_index < 0 || client_index >= CLIENT_CAPACITY || delta_steps == 0 {
+		return false
+	}
+	client := &clients[client_index]
+	if !client.created || !window_shown(client) {
+		return false
+	}
+	title := system.name_of(client.title[:])
+	if len(title) == 0 {
+		return false
+	}
+	old_eff := window_zoom_effective_scale(scale, title)
+	// Avoid accumulating dead negative/positive delta past the Scale bounds.
+	can_step := (delta_steps > 0 && old_eff < .Sixteen_Eighths) || (delta_steps < 0 && old_eff > .Eight_Eighths)
+	if can_step {
+		_ = window_zoom_step(title, delta_steps)
+	}
+	new_eff := window_zoom_effective_scale(scale, title)
+	if new_eff != old_eff {
+		window_zoom_persist()
+		window_zoom_rescale_app(title)
+	}
+	window_zoom_pill_show(client_index, window_zoom_percent(new_eff), system.time())
+	return true
+}
+
+// window_zoom_apply_reset resets client_index's app back to desktop scale (delta 0).
+window_zoom_apply_reset :: proc "contextless" (client_index: int) -> bool {
+	if client_index < 0 || client_index >= CLIENT_CAPACITY {
+		return false
+	}
+	client := &clients[client_index]
+	if !client.created || !window_shown(client) {
+		return false
+	}
+	title := system.name_of(client.title[:])
+	if len(title) == 0 {
+		return false
+	}
+	if window_zoom_reset(title) {
+		window_zoom_persist()
+		window_zoom_rescale_app(title)
+	}
+	new_eff := window_zoom_effective_scale(scale, title)
+	window_zoom_pill_show(client_index, window_zoom_percent(new_eff), system.time())
+	return true
+}
+
+// window_zoom_track_key keeps window_zoom_ctrl_held synchronized on every key
+// event so Ctrl+Wheel works accurately even when pointer events carry no modifiers.
+window_zoom_track_key :: proc "contextless" (code: u32, pressed: bool, modifiers: u32) {
+	if code == WINDOW_ZOOM_KEY_LEFT_CTRL || code == WINDOW_ZOOM_KEY_RIGHT_CTRL {
+		window_zoom_ctrl_held = pressed
+	} else {
+		window_zoom_ctrl_held = modifiers & display.MODIFIER_CONTROL != 0
+	}
+}
+
+// window_zoom_key handles Ctrl+= / Ctrl++ (zoom in), Ctrl+- (zoom out), and
+// Ctrl+0 (reset) on the focused window, supporting both QWERTY and AZERTY.
+window_zoom_key :: proc "contextless" (code: u32, character: rune, pressed: bool, modifiers: u32) -> bool {
+	if !pressed {
+		if window_zoom_kept_key != 0 && code == window_zoom_kept_key {
+			window_zoom_kept_key = 0
+			return true
+		}
+		return false
+	}
+	if palette_is_open() || keyboard_window_mode != .None || bar_focus.kind != .None {
+		return false
+	}
+	if (modifiers & display.MODIFIER_CONTROL) == 0 || (modifiers & display.MODIFIER_ALT) != 0 {
+		return false
+	}
+	action := 0 // +1 = zoom in, -1 = zoom out, 2 = reset
+	switch {
+	case character == '+' || character == '=' || code == WINDOW_ZOOM_KEY_EQUAL || code == WINDOW_ZOOM_KEY_KP_PLUS:
+		action = 1
+	case character == '-' || code == WINDOW_ZOOM_KEY_MINUS || code == WINDOW_ZOOM_KEY_KP_MINUS:
+		action = -1
+	case character == '0' || code == WINDOW_ZOOM_KEY_0 || code == WINDOW_ZOOM_KEY_KP_0:
+		action = 2
+	case:
+		return false
+	}
+	if order_count == 0 {
+		return false
+	}
+	focused := order[order_count - 1]
+	if !clients[focused].created || !window_shown(&clients[focused]) {
+		return false
+	}
+	window_zoom_kept_key = code
+	if action == 2 {
+		return window_zoom_apply_reset(focused)
+	}
+	return window_zoom_apply_step(focused, action)
+}
+
+// window_zoom_wheel intercepts Ctrl+Wheel over a window: Wheel Up (< 0) zooms
+// in +1 eighth, Wheel Down (> 0) zooms out -1 eighth.
+window_zoom_wheel :: proc "contextless" (client_index: int, wheel: int) -> bool {
+	if wheel == 0 || !window_zoom_ctrl_held {
+		return false
+	}
+	delta := wheel < 0 ? 1 : -1
+	return window_zoom_apply_step(client_index, delta)
+}
+
+// window_zoom_pill_show activates or refreshes the transient zoom pill on client_index.
+window_zoom_pill_show :: proc "contextless" (client_index: int, percent: u32, now_ms: u64) {
+	if window_zoom_pill.drawn_box.width > 0 {
+		b := window_zoom_pill.drawn_box
+		damage_add(b.x, b.y, b.width, b.height)
+	}
+	window_zoom_pill.active = true
+	window_zoom_pill.client_index = client_index
+	window_zoom_pill.percent = percent
+	window_zoom_pill.until_ms = now_ms + WINDOW_ZOOM_PILL_MS
+	if client_index >= 0 && client_index < CLIENT_CAPACITY && clients[client_index].created {
+		damage_window(&clients[client_index])
+	}
+}
+
+// window_zoom_pill_dismiss clears the transient zoom pill and damages its old area.
+window_zoom_pill_dismiss :: proc "contextless" () {
+	if !window_zoom_pill.active && window_zoom_pill.drawn_box.width == 0 {
+		return
+	}
+	if window_zoom_pill.drawn_box.width > 0 {
+		b := window_zoom_pill.drawn_box
+		damage_add(b.x, b.y, b.width, b.height)
+	}
+	window_zoom_pill = {}
+}
+
+// window_zoom_window_gone dismisses the pill if its window closed.
+window_zoom_window_gone :: proc "contextless" (index: int) {
+	if window_zoom_pill.active && window_zoom_pill.client_index == index {
+		window_zoom_pill_dismiss()
+	}
+}
+
+// window_zoom_wake returns the expiry timestamp of the active zoom pill, or 0.
+window_zoom_wake :: proc "contextless" () -> u64 {
+	if !window_zoom_pill.active {
+		return 0
+	}
+	return window_zoom_pill.until_ms
+}
+
+// window_zoom_tick expires the transient zoom pill once 900 ms have elapsed or
+// its window is no longer visible.
+window_zoom_tick :: proc "contextless" (now_ms: u64) {
+	if !window_zoom_pill.active {
+		return
+	}
+	idx := window_zoom_pill.client_index
+	if now_ms >= window_zoom_pill.until_ms || idx < 0 || idx >= CLIENT_CAPACITY || !clients[idx].created || !window_shown(&clients[idx]) {
+		window_zoom_pill_dismiss()
+	}
+}
+
+// window_zoom_pill_records draws the subtle transient zoom pill (e.g. "125%")
+// in the top-right corner of the target window's content area.
+window_zoom_pill_records :: proc "contextless" (table: ^interface.Draw_Table) -> (box: Rectangle, drawn: bool) {
+	if !window_zoom_pill.active {
+		window_zoom_pill.drawn_box = {}
+		return {}, false
+	}
+	idx := window_zoom_pill.client_index
+	if idx < 0 || idx >= CLIENT_CAPACITY {
+		window_zoom_pill.drawn_box = {}
+		return {}, false
+	}
+	client := &clients[idx]
+	if !client.created || !window_shown(client) {
+		window_zoom_pill.drawn_box = {}
+		return {}, false
+	}
+	builder: interface.Text_Builder
+	interface.text_put_number(&builder, u64(window_zoom_pill.percent))
+	interface.text_put(&builder, "%")
+	label := interface.text_of(&builder)
+
+	_, _, content_x, content_y, content_w, _, _, _ := window_content_box(client)
+	text_w := interface.text_measured_width(table, interface.FONT_INTERFACE, label)
+	pill_w := text_w + 2 * WINDOW_ZOOM_PILL_PAD_X
+	pill_h := WINDOW_ZOOM_PILL_HEIGHT
+	pill_x := content_x + max(0, content_w - pill_w - WINDOW_ZOOM_PILL_INSET)
+	pill_y := content_y + WINDOW_ZOOM_PILL_INSET
+
+	window_zoom_pill.drawn_box = {pill_x, pill_y, pill_w, pill_h}
+	interface.draw_rectangle(table, pill_x, pill_y, pill_w, pill_h, graphics.colors.recess)
+	interface.draw_outline(table, pill_x, pill_y, pill_w, pill_h, 1, graphics.colors.text_strong)
+	interface.draw_text(table, pill_x + WINDOW_ZOOM_PILL_PAD_X, pill_y + (pill_h - graphics.CELL_HEIGHT) / 2, label, graphics.colors.text_strong, interface.FONT_INTERFACE)
+	return screen_rectangle_of(pill_x, pill_y, pill_w, pill_h), true
+}

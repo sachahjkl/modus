@@ -8,7 +8,9 @@
 // and publishes `Wm_State_Snapshot` updates for `session_bus` (`wm.state.v1`).
 #module wm
 
+#import "base:intrinsics"
 #import "modus:contract/byte_order"
+#import "modus:contract/fixed_addresses"
 #import "modus:contract/ring"
 bus :: #import "modus:contract/session_bus"
 #import "modus:contract/settings"
@@ -56,6 +58,7 @@ Wm_Pointer_Action :: enum u32 {
 	Resize                  = 1,
 	Rip_To_Float            = 2, // Alt+Left-Drag on a tiled surface detaches it into floating mode.
 	Double_Click_Fullscreen = 3, // Alt+Double-Click toggles fullscreen and restores prior geometry.
+	Hover                   = 4, // Pointer entered a surface; focuses it when focus_policy == .Follow_Pointer.
 }
 
 // One managed client surface in the bounded WM table.
@@ -168,6 +171,69 @@ wm_load_config :: proc "contextless" (w: ^Wm_State, source: []u8) -> wmp.Wm_Conf
 	wm_recompute_and_emit(w, 0)
 	wm_publish_snapshot(w)
 	return .None
+}
+
+// wm_apply_settings applies live desktop settings (focus policy and window gap)
+// from a settings.Choice, re-tiling and emitting a transaction when gaps change.
+wm_apply_settings :: proc "contextless" (w: ^Wm_State, choice: settings.Choice) -> bool {
+	if w == nil {
+		return false
+	}
+	focus_follows := choice.focus_policy == .Follow_Pointer
+	gap := u16(settings.window_gap_pixels(choice.window_gap))
+	changed := false
+	layout_changed := false
+	if w.config.focus_follows_mouse != focus_follows {
+		w.config.focus_follows_mouse = focus_follows
+		changed = true
+	}
+	if w.config.gaps_inner != gap || w.config.gaps_outer != gap {
+		w.config.gaps_inner = gap
+		w.config.gaps_outer = gap
+		changed = true
+		layout_changed = true
+	}
+	if layout_changed {
+		wm_recompute_and_emit(w, 0)
+		wm_publish_snapshot(w)
+	}
+	return changed
+}
+
+// wm_sync_settings reads the mapped settings page (when present) and applies
+// Focus_Policy and Window_Gap live.
+wm_sync_settings :: proc "contextless" (w: ^Wm_State, page: ^settings.Page) -> bool {
+	if w == nil || page == nil {
+		return false
+	}
+	choice, ok := settings.read(page)
+	if !ok {
+		return false
+	}
+	return wm_apply_settings(w, choice)
+}
+
+// wm_handle_pointer_hover focuses surface_id on pointer hover when
+// focus_follows_mouse (Focus_Policy.Follow_Pointer) is enabled.
+wm_handle_pointer_hover :: proc "contextless" (w: ^Wm_State, surface_id: u64) -> bool {
+	if w == nil || !w.config.focus_follows_mouse || surface_id == 0 {
+		return false
+	}
+	idx := find_surface_slot(w, surface_id)
+	if idx < 0 {
+		return false
+	}
+	ws := w.surfaces[idx].workspace
+	if ws != w.active_workspace {
+		return false
+	}
+	if w.workspaces[ws].focused_surface == surface_id {
+		return false
+	}
+	focus_stack_push(&w.workspaces[ws], surface_id)
+	wm_recompute_and_emit(w, 0)
+	wm_publish_snapshot(w)
+	return true
 }
 
 // wm_resolved_modifier returns the concrete modifier (.Alt or .Super) after
@@ -542,6 +608,10 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 		return false
 
 	case .Pointer_Mod_Action:
+		action := Wm_Pointer_Action(ev.arg2)
+		if action == .Hover {
+			return wm_handle_pointer_hover(w, ev.surface_id)
+		}
 		target := ev.surface_id
 		if target == 0 {
 			target = w.workspaces[w.active_workspace].focused_surface
@@ -550,7 +620,6 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 		if idx < 0 {
 			return false
 		}
-		action := Wm_Pointer_Action(ev.arg2)
 		if action == .Double_Click_Fullscreen {
 			return wm_toggle_fullscreen(w, target)
 		}
@@ -574,7 +643,7 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 			nh := i32(surf.float_h) + ev.arg1
 			surf.float_w = nw > i32(MIN_FLOAT_DIM) ? u32(nw) : MIN_FLOAT_DIM
 			surf.float_h = nh > i32(MIN_FLOAT_DIM) ? u32(nh) : MIN_FLOAT_DIM
-		case .Double_Click_Fullscreen:
+		case .Double_Click_Fullscreen, .Hover:
 		}
 		focus_stack_push(&w.workspaces[surf.workspace], target)
 		wm_recompute_and_emit(w, 0)
@@ -1003,6 +1072,8 @@ wm_bus_ring: ring.Ring
 @(private = "file")
 wm_bus_open: bool
 @(private = "file")
+wm_settings_page: ^settings.Page
+@(private = "file")
 wm_last_sent_snapshot: u64
 @(private = "file")
 wm_last_sent_tx_seq: u32
@@ -1012,10 +1083,14 @@ wm_ipc_init :: proc "contextless" (ctx: ^system.Context) {
 	wm_compositor_open = false
 	wm_shell_open = false
 	wm_bus_open = false
+	wm_settings_page = nil
 	wm_last_sent_snapshot = 0
 	wm_last_sent_tx_seq = 0
 	if ctx == nil {
 		return
+	}
+	if .Settings_Page in fixed_addresses.ranges_mapped(&ctx.values) {
+		wm_settings_page = (^settings.Page)(uintptr(settings.PAGE_ADDRESS))
 	}
 	if mem := ctx.handles[WM_GRANT_COMPOSITOR_RING]; mem != 0 {
 		if r, st := system.ring_open(mem); st == .Succeeded {
@@ -1119,9 +1194,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	wm_init(&wm_state, settings.in_virtual_machine())
 	service, _ = system.service_open(ctx)
 	wm_ipc_init(ctx)
+	_ = wm_sync_settings(&wm_state, wm_settings_page)
+	wm_ipc_flush_tx(&wm_state)
 	wm_ipc_publish_snapshot(&wm_state)
 	system.ready()
 	for {
+		if wm_sync_settings(&wm_state, wm_settings_page) {
+			wm_ipc_flush_tx(&wm_state)
+			wm_ipc_publish_snapshot(&wm_state)
+		}
 		if wm_compositor_open {
 			wm_ipc_drain_ring(&wm_compositor_ring)
 		}
@@ -1135,6 +1216,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		if wm_shell_open {
 			system.wait_records(&wait, &wm_shell_ring.commands)
+		}
+		if wm_settings_page != nil {
+			system.wait_word(&wait, &wm_settings_page.change_count, intrinsics.atomic_load_explicit(&wm_settings_page.change_count, .Acquire))
 		}
 		system.wait_end(&wait, max(u64))
 		system.service_run(&service)

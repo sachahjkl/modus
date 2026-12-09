@@ -2173,16 +2173,22 @@ interface_font_of :: proc "contextless" () -> ^Interface_Font {
 	return process_interface_font_given ? &process_interface_font : nil
 }
 
-// appearance_of_choice_use makes the appearance in force of a choice the
-// appearance of the graphics package, and gives true when it changed.
+// appearance_of_choice_use makes the appearance and contrast mode in force of a
+// choice the active tokens of the graphics package, and gives true when either changed.
 @(private)
 appearance_of_choice_use :: proc "contextless" (choice: settings.Choice) -> bool {
 	wanted := choice.appearance_in_force == .Light ? graphics.Appearance.Light : graphics.Appearance.Dark
-	if wanted == graphics.appearance {
-		return false
+	wanted_contrast := choice.contrast_mode
+	changed := false
+	if wanted != graphics.appearance {
+		graphics.appearance_use(wanted)
+		changed = true
 	}
-	graphics.appearance_use(wanted)
-	return true
+	if wanted_contrast != graphics.contrast {
+		graphics.contrast_use(wanted_contrast)
+		changed = true
+	}
+	return changed
 }
 
 // The face of the cells of each value of the setting "grid_fit".

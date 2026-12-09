@@ -1,0 +1,217 @@
+#module key_path
+
+#import "modus:contract/settings"
+
+// Input settings transformations and accessibility state machines (pointer
+// speed, natural scroll, primary button swap, sticky keys, and slow keys).
+// Freestanding and zero-heap so both the input service and host tests run them.
+
+// pointer_speed_scale scales a relative pointer delta by the pointer speed
+// setting using integer fixed-point math:
+//   Slow = 1/2, Medium_Slow = 3/4, Standard = 1/1, Fast = 3/2, Very_Fast = 2/1.
+// Non-zero deltas preserve their sign and have a minimum magnitude of 1 pixel.
+pointer_speed_scale :: proc "contextless" (delta: i64, speed: settings.Pointer_Speed) -> i64 {
+	if delta == 0 {
+		return 0
+	}
+	scaled: i64
+	switch speed {
+	case .Slow:
+		scaled = delta / 2
+	case .Medium_Slow:
+		scaled = (delta * 3) / 4
+	case .Standard:
+		return delta
+	case .Fast:
+		scaled = (delta * 3) / 2
+	case .Very_Fast:
+		scaled = delta * 2
+	}
+	if scaled == 0 {
+		return delta > 0 ? 1 : -1
+	}
+	return scaled
+}
+
+// scroll_direction_apply inverts the wheel notch sign when Natural scrolling
+// is active.
+scroll_direction_apply :: proc "contextless" (wheel: i64, direction: settings.Scroll_Direction) -> i64 {
+	return direction == .Natural ? -wheel : wheel
+}
+
+// primary_button_apply swaps the left (0x01) and right (0x02) button bits when
+// the right button is primary, preserving all other button bits.
+primary_button_apply :: proc "contextless" (buttons: u64, primary: settings.Primary_Button) -> u64 {
+	if primary != .Right {
+		return buttons
+	}
+	left := (buttons & 0x01) != 0
+	right := (buttons & 0x02) != 0
+	swapped := buttons & ~u64(0x03)
+	if left {
+		swapped |= 0x02
+	}
+	if right {
+		swapped |= 0x01
+	}
+	return swapped
+}
+
+// pointer_packet_apply_settings applies pointer speed, scroll direction, and
+// primary button settings to a relative mouse packet.
+pointer_packet_apply_settings :: proc "contextless" (packet: Pointer_Packet, choice: settings.Choice) -> Pointer_Packet {
+	result := packet
+	result.motion_x = pointer_speed_scale(packet.motion_x, choice.pointer_speed)
+	result.motion_y = pointer_speed_scale(packet.motion_y, choice.pointer_speed)
+	result.wheel = scroll_direction_apply(packet.wheel, choice.scroll_direction)
+	result.buttons = primary_button_apply(packet.buttons, choice.primary_button)
+	return result
+}
+
+// Sticky_Keys_State tracks physically held, armed, and latched modifier bits
+// (Shift, Control, Alt) for accessibility Sticky Keys.
+Sticky_Keys_State :: struct {
+	held:    u32, // Physically held modifier bits.
+	armed:   u32, // Modifiers pressed with no intervening non-modifier key yet.
+	latched: u32, // Modifiers latched for the next non-modifier key press.
+}
+
+// sticky_keys_effective returns the current effective modifiers without
+// consuming any latch, clearing armed/latched state when sticky keys is Off.
+sticky_keys_effective :: proc "contextless" (state: ^Sticky_Keys_State, enabled: settings.Sticky_Keys) -> u32 {
+	if enabled == .Off {
+		state.armed = 0
+		state.latched = 0
+		return state.held
+	}
+	return state.held | state.latched
+}
+
+// sticky_keys_step updates modifier state for one key event and returns the
+// effective modifier mask for that event.
+//
+// modifier_bit is non-zero for a tracked modifier key (Shift, Control, Alt)
+// and 0 for a non-modifier key.
+sticky_keys_step :: proc "contextless" (state: ^Sticky_Keys_State, modifier_bit: u32, pressed: bool, enabled: settings.Sticky_Keys) -> (effective_modifiers: u32) {
+	if enabled == .Off {
+		state.armed = 0
+		state.latched = 0
+		if modifier_bit != 0 {
+			if pressed {
+				state.held |= modifier_bit
+			} else {
+				state.held &~= modifier_bit
+			}
+		}
+		return state.held
+	}
+
+	if modifier_bit != 0 {
+		if pressed {
+			// Only arm on the rising edge so auto-repeat of a held modifier
+			// after a normal chord does not re-arm it.
+			if state.held & modifier_bit == 0 {
+				state.armed |= modifier_bit
+			}
+			state.held |= modifier_bit
+		} else {
+			state.held &~= modifier_bit
+			if state.armed & modifier_bit != 0 {
+				state.latched |= modifier_bit
+				state.armed &~= modifier_bit
+			}
+		}
+		return state.held | state.latched
+	}
+
+	effective := state.held | state.latched
+	if pressed {
+		state.latched = 0
+		state.armed = 0
+	}
+	return effective
+}
+
+SLOW_KEYS_SLOT_CAPACITY :: 16
+NANOSECONDS_PER_MILLISECOND :: u64(1_000_000)
+
+Slow_Keys_Slot :: struct {
+	code:          u32,
+	pressed_at_ns: u64,
+	active:        bool,
+	accepted:      bool,
+}
+
+Slow_Keys_State :: struct {
+	slots: [SLOW_KEYS_SLOT_CAPACITY]Slow_Keys_Slot,
+}
+
+Slow_Keys_Decision :: enum u8 {
+	Ignore,                 // Drop this event (pending press, early repeat, or short tap release).
+	Emit_Press,             // Emit a key press (normal press, or threshold reached while held).
+	Emit_Release,           // Emit a key release (release of an accepted key).
+	Emit_Press_And_Release, // Key was held >= threshold and released before any repeat.
+}
+
+// slow_keys_step filters non-modifier key events against the slow-keys hold
+// threshold using per-key timestamps.
+slow_keys_step :: proc "contextless" (state: ^Slow_Keys_State, code: u32, pressed: bool, now_ns: u64, mode: settings.Slow_Keys_Ms) -> Slow_Keys_Decision {
+	threshold_ms := settings.slow_keys_milliseconds(mode)
+	if threshold_ms == 0 {
+		state^ = {}
+		return pressed ? .Emit_Press : .Emit_Release
+	}
+	threshold_ns := u64(threshold_ms) * NANOSECONDS_PER_MILLISECOND
+
+	slot_index := -1
+	free_index := -1
+	for index in 0 ..< SLOW_KEYS_SLOT_CAPACITY {
+		if state.slots[index].active {
+			if state.slots[index].code == code {
+				slot_index = index
+				break
+			}
+		} else if free_index < 0 {
+			free_index = index
+		}
+	}
+
+	if pressed {
+		if slot_index >= 0 {
+			slot := &state.slots[slot_index]
+			if slot.accepted {
+				return .Emit_Press
+			}
+			elapsed := now_ns >= slot.pressed_at_ns ? now_ns - slot.pressed_at_ns : 0
+			if elapsed >= threshold_ns {
+				slot.accepted = true
+				return .Emit_Press
+			}
+			return .Ignore
+		}
+		if free_index < 0 {
+			return .Emit_Press
+		}
+		state.slots[free_index] = {
+			code          = code,
+			pressed_at_ns = now_ns,
+			active        = true,
+			accepted      = false,
+		}
+		return .Ignore
+	}
+
+	if slot_index < 0 {
+		return .Emit_Release
+	}
+	slot := state.slots[slot_index]
+	state.slots[slot_index] = {}
+	if slot.accepted {
+		return .Emit_Release
+	}
+	elapsed := now_ns >= slot.pressed_at_ns ? now_ns - slot.pressed_at_ns : 0
+	if elapsed >= threshold_ns {
+		return .Emit_Press_And_Release
+	}
+	return .Ignore
+}

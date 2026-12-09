@@ -4,6 +4,8 @@
 // modules read this one table.
 #module graphics
 
+#import "modus:contract/settings"
+
 // The spacing tokens, in logical pixels (docs/DESIGN.md, "6. Spacing"). A
 // space between two elements of the desktop is a token or a sum of tokens,
 // so the elements of two windows line up. Each is a multiple of 8, so at a
@@ -250,6 +252,9 @@ LIGHT_COLOR_TOKENS :: Color_Tokens {
 colors := DARK_COLOR_TOKENS
 // The appearance in force in this process: the one whose tokens `colors` holds.
 appearance: Appearance
+// The contrast mode in force in this process: Standard follows appearance,
+// High applies the WCAG AAA (>= 7:1) high-contrast palette for the appearance.
+contrast: settings.Contrast_Mode
 
 // color_tokens_of gives the tokens of one appearance.
 color_tokens_of :: proc "contextless" (of: Appearance) -> Color_Tokens {
@@ -261,13 +266,33 @@ color_tokens_of :: proc "contextless" (of: Appearance) -> Color_Tokens {
 	return DARK_COLOR_TOKENS
 }
 
+// color_tokens_for gives the tokens for one appearance and contrast mode.
+color_tokens_for :: proc "contextless" (of: Appearance, mode: settings.Contrast_Mode) -> Color_Tokens {
+	if mode == .High {
+		return of == .Light ? FORCED_HIGH_CONTRAST_LIGHT_COLORS : FORCED_HIGH_CONTRAST_DARK_COLORS
+	}
+	return color_tokens_of(of)
+}
+
 // appearance_use makes one appearance the appearance in force of this
 // process: each draw after it reads its tokens. The caller draws its whole
 // window again: a frame that kept a part of the picture before would show
 // two appearances.
 appearance_use :: proc "contextless" (of: Appearance) {
 	appearance = of
-	colors = color_tokens_of(of)
+	colors = color_tokens_for(appearance, contrast)
+}
+
+// contrast_use makes one contrast mode the contrast mode in force of this
+// process and updates `colors` immediately for the current appearance.
+contrast_use :: proc "contextless" (mode: settings.Contrast_Mode) {
+	contrast = mode
+	colors = color_tokens_for(appearance, contrast)
+}
+
+// set_contrast sets the contrast mode in force for this process.
+set_contrast :: proc "contextless" (mode: settings.Contrast_Mode) {
+	contrast_use(mode)
 }
 
 // card_border_colors gives the border of a card in its accent, at the top

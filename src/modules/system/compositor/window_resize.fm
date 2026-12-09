@@ -451,6 +451,7 @@ surface_rescale_take :: proc "contextless" (client: ^Client, record: ring.Record
 	}
 	budget := system.Handle(record.values[0])
 	kind, rights, through := system.handle_state(budget, client.ring_memory)
+	target_scale := window_effective_scale(client)
 	facts := bar.Surface_Rescale_Facts {
 		gift            = through,
 		width           = record.values[1],
@@ -462,7 +463,7 @@ surface_rescale_take :: proc "contextless" (client: ^Client, record: ring.Record
 		pending         = client.resize_pictures != nil,
 		asked           = client.resize_asked,
 		released_serial = client.surface_serial,
-		scale           = scale,
+		scale           = target_scale,
 		window_width    = client.width,
 		window_height   = client.height,
 		screen_side_limit = bar.surface_screen_side_limit(screen.width, screen.height),
@@ -487,7 +488,7 @@ surface_rescale_take :: proc "contextless" (client: ^Client, record: ring.Record
 	client.resize_pictures, client.resize_memory = pictures, memory
 	client.resize_width, client.resize_height = int(facts.width), int(facts.height)
 	client.resize_logical_width, client.resize_logical_height = client.width, client.height
-	client.resize_scale, client.resize_serial = scale, serial
+	client.resize_scale, client.resize_serial = target_scale, serial
 	client.resize_pending_edges = {}
 	send(client, .Surface_Answer, {0 = u64(display.Surface_Answer_Kind.Rescale_Taken), 1 = serial, 2 = u64(given)})
 	if client.declined {
@@ -507,6 +508,7 @@ surface_rescale_take :: proc "contextless" (client: ^Client, record: ring.Record
 // counted with the refused resizes.
 surface_declined_take :: proc "contextless" (client: ^Client, record: ring.Record) {
 	serial := record.values[0]
+	target_scale := window_effective_scale(client)
 	facts := bar.Surface_Declined_Facts {
 		scale_word      = record.values[1],
 		serial          = serial,
@@ -514,18 +516,18 @@ surface_declined_take :: proc "contextless" (client: ^Client, record: ring.Recor
 		released        = client.released,
 		pending         = client.resize_pictures != nil,
 		released_serial = client.surface_serial,
-		scale           = scale,
+		scale           = target_scale,
 	}
 	if bar.surface_declined_refusal(facts) != .None {
 		client.resizes_refused += 1
 		return
 	}
 	client.surface_serial = serial
-	if !bar.surface_decline_is_news(client.declined, client.declined_scale, scale) {
+	if !bar.surface_decline_is_news(client.declined, client.declined_scale, target_scale) {
 		return
 	}
-	client.declined, client.declined_scale = true, scale
-	system.log_fact(.Warning, Window_Declined_Scale{scale = u64(scale), window = window_field(client.title[:])})
+	client.declined, client.declined_scale = true, target_scale
+	system.log_fact(.Warning, Window_Declined_Scale{scale = u64(target_scale), window = window_field(client.title[:])})
 	windows_declined_tell() // scale.odin
 }
 

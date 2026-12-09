@@ -116,10 +116,16 @@ interior_screen_box :: proc "contextless" (client: ^Client) -> bar.Screen_Box {
 // Presentation named it to each window.
 windows_declined_told: int
 
-// window_declined_scale_in_force says if a window declined the scale in
-// force and shows no surface: its budget does not pay a surface at it.
+// window_effective_scale gives the target scale of client: the desktop scale
+// plus any per-app zoom delta, strictly clamped to scale_factor.Scale bounds.
+window_effective_scale :: proc "contextless" (client: ^Client) -> scale_factor.Scale {
+	return window_zoom_effective_scale(scale, system.name_of(client.title[:]))
+}
+
+// window_declined_scale_in_force says if a window declined its effective scale
+// in force and shows no surface: its budget does not pay a surface at it.
 window_declined_scale_in_force :: proc "contextless" (client: ^Client) -> bool {
-	return client.created && client.released && client.declined && client.declined_scale == scale
+	return client.created && client.released && client.declined && client.declined_scale == window_effective_scale(client)
 }
 
 // windows_declined_count counts the windows that declined the scale in
@@ -139,7 +145,7 @@ windows_declined_count :: proc "contextless" () -> int {
 // window whose fit waits (scale_due) is named the scale that it was told
 // before, so its fit request is not declined by a release.
 settings_changed_send :: proc "contextless" (client: ^Client) {
-	told := client.scale_due ? client.scale_told : scale
+	told := client.scale_due ? client.scale_told : window_effective_scale(client)
 	client.scale_told = told
 	send(client, .Presentation, {0 = settings_count_told, 1 = u64(told), 2 = u64(windows_declined_told), 3 = presentation_told[0], 4 = presentation_told[1], 5 = presentation_told[2], 6 = presentation_told[3]})
 }
@@ -186,7 +192,7 @@ window_scale_step :: proc "contextless" (client: ^Client) -> (sent: bool) {
 // paid at the new, smaller scale. A window that declined the scale shows
 // no such surface, and keeps its size.
 window_fit_after_scale :: proc "contextless" (client: ^Client) {
-	if !client.fit_after_scale || client.scale_due || client.surface_scale != scale || client.resize_asked {
+	if !client.fit_after_scale || client.scale_due || client.surface_scale != window_effective_scale(client) || client.resize_asked {
 		return
 	}
 	client.fit_after_scale = false
@@ -219,7 +225,16 @@ window_fit_target :: proc "contextless" (client: ^Client) -> (x, y, width, heigh
 	}
 	wanted_width, wanted_height = width, height
 	work_box := desktop_work_box()
-	work := bar.Work_Box{left = work_box.x, top = work_box.y, width = work_box.width, height = work_box.height}
+	eff_scale := window_effective_scale(client)
+	work_w := work_box.width
+	work_h := work_box.height
+	if eff_scale != scale && eff_scale != 0 {
+		phys_w := scale_factor.screen_edge(i32(work_box.width), scale)
+		phys_h := scale_factor.screen_edge(i32(work_box.height), scale)
+		work_w = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_w), eff_scale))
+		work_h = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_h), eff_scale))
+	}
+	work := bar.Work_Box{left = work_box.x, top = work_box.y, width = work_w, height = work_h}
 	fitted_x, fitted_y: int
 	fitted_x, fitted_y, width, height = bar.window_fit({x = x, y = y, width = width, height = height, chrome_width = chrome_width, chrome_height = chrome_height}, work)
 	if !maximized {
@@ -275,7 +290,7 @@ windows_at_scale_check :: proc "contextless" () {
 		if window_declined_scale_in_force(&client) {
 			continue
 		}
-		if client.released || client.resize_pictures != nil || client.surface_scale != scale {
+		if client.released || client.resize_pictures != nil || client.surface_scale != window_effective_scale(&client) {
 			return
 		}
 		windows += 1
