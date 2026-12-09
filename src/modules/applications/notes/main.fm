@@ -86,8 +86,8 @@ WIDTH :: 800
 HEIGHT :: 540
 LEAST_WIDTH :: 480
 LEAST_HEIGHT :: 320
-LARGEST_WIDTH :: 1280
-LARGEST_HEIGHT :: 960
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 #assert(LEAST_WIDTH > PANE_WIDTH + DIVIDER_WIDTH + 2 * TEXT_PADDING + interface.SCROLL_BAR_THICKNESS + (text_model.COLUMNS_LEAST + 1) * graphics.CELL_WIDTH)
 #assert(LEAST_HEIGHT >= PANE_HEADING_HEIGHT + 4 * PANE_ROW_HEIGHT + STATUS_HEIGHT + interface.ACTION_BAR_ROW_HEIGHT)
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
@@ -314,9 +314,17 @@ arenas_start :: proc "contextless" () {
 	note_list.list_init_overflow(&store_listed, nil, note_list_arena_grow, &store_listed_arena)
 }
 
+// Static inline fallback for transfer_bytes so note loads, copies, and
+// pastes up to 32 KiB never fail when transfer_arena cannot extend.
+TRANSFER_INLINE_BYTES :: storage.WHOLE_PIECE_BYTES
+transfer_inline: [TRANSFER_INLINE_BYTES]u8
+
 // transfer_bytes gives count bytes of the transfer arena after its first
 // `after` bytes, which stay. nil: the budget cannot pay them.
 transfer_bytes :: proc "contextless" (after, count: int) -> []u8 {
+	if after >= 0 && count >= 0 && after + count <= TRANSFER_INLINE_BYTES {
+		return transfer_inline[after:][:count]
+	}
 	whole, status := system.arena_extend_to(&transfer_arena, u64(after + count))
 	if status != .Succeeded {
 		return nil
@@ -1349,7 +1357,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		display.wait_events(&wait, &window)
 		system.wait_event(&wait, &results_event, results_seen)
 		deadline, has_deadline := note_list.change_wait_deadline(&change_wait)
-		system.wait_end(&wait, has_deadline ? deadline : system.WAIT_FOREVER)
+		wait_until := has_deadline ? deadline : system.WAIT_FOREVER
+		if repeat_at := window_memory.drawing.state.scroll_bar_repeat_at; repeat_at != 0 {
+			wait_until = min(wait_until, repeat_at)
+		}
+		system.wait_end(&wait, wait_until)
 		for event in display.next_event(&window) {
 			switch event.kind {
 			case .Pointer:

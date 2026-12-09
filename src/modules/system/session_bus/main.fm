@@ -10,6 +10,7 @@
 #module session_bus_service
 
 #import "modus:contract/byte_order"
+#import "modus:contract/ring"
 bus :: #import "modus:contract/session_bus"
 #import "modus:contract/text_encoding"
 #import "modus:system"
@@ -87,6 +88,228 @@ Bus_Broker :: struct {
 // Global broker instance served by the process.
 broker: Bus_Broker
 service: system.Service
+
+// Context handle slots for the 4-plane desktop IPC rings granted by root.
+BUS_GRANT_COMPOSITOR_RING :: 1
+BUS_GRANT_WM_RING         :: 2
+BUS_GRANT_SHELL_RING      :: 3
+BUS_PLANE_COUNT           :: 3
+WM_TITLE_PACK_MAX         :: 48
+
+Plane_Link :: struct {
+	open:      bool,
+	ring_io:   ring.Ring,
+	client_id: u64,
+}
+
+plane_links: [BUS_PLANE_COUNT]Plane_Link
+
+@(private = "file")
+plane_links_init :: proc "contextless" (ctx: ^system.Context) {
+	plane_links = {}
+	if ctx == nil {
+		return
+	}
+	slots := [BUS_PLANE_COUNT]int{BUS_GRANT_COMPOSITOR_RING, BUS_GRANT_WM_RING, BUS_GRANT_SHELL_RING}
+	names := [BUS_PLANE_COUNT]string{"compositor", "wm", "shell"}
+	for i in 0 ..< BUS_PLANE_COUNT {
+		mem := ctx.handles[slots[i]]
+		if mem == 0 {
+			continue
+		}
+		if r, st := system.ring_open(mem); st == .Succeeded {
+			cid, reg_st := broker_register_client(&broker, names[i], 0)
+			if reg_st == .Ok {
+				plane_links[i] = {
+					open      = true,
+					ring_io   = r,
+					client_id = cid,
+				}
+				if i == 0 {
+					_ = broker_set_launcher(&broker, cid)
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+plane_record_to_wm_snapshot :: proc "contextless" (rec: ring.Record) -> (payload: [bus.WM_STATE_SNAPSHOT_SIZE]u8, ok: bool) {
+	meta := rec.values[0]
+	active_ws := u8(meta & 0xFF)
+	mode, mode_ok := bus.wm_layout_mode_from_word(u8((meta >> 8) & 0xFF))
+	if !mode_ok {
+		return {}, false
+	}
+	occupied := u16((meta >> 16) & 0xFFFF)
+	mod_alt := ((meta >> 32) & 1) != 0
+	title_len := min(int((meta >> 40) & 0xFF), WM_TITLE_PACK_MAX)
+	snap := bus.Wm_State_Snapshot {
+		active_workspace = active_ws,
+		mode             = mode,
+		occupied_mask    = occupied,
+		modifier_is_alt  = mod_alt,
+	}
+	title_buf: [WM_TITLE_PACK_MAX]u8
+	for i in 0 ..< 6 {
+		byte_order.write_u64_little_endian(title_buf[:], i * 8, rec.values[1 + i])
+	}
+	if title_len > 0 {
+		cut := text_encoding.complete_characters(title_buf[:title_len])
+		_ = bus.wm_state_snapshot_set_title(&snap, string(title_buf[:cut]))
+	}
+	if _, enc_st := bus.wm_state_snapshot_encode(&snap, payload[:]); enc_st != .Ok {
+		return {}, false
+	}
+	return payload, true
+}
+
+@(private = "file")
+plane_envelope_to_record :: proc "contextless" (env: ^Bus_Envelope) -> (rec: ring.Record, ok: bool) {
+	if env == nil {
+		return {}, false
+	}
+	rec.kind = u32(env.command)
+	rec.tag = u32(env.topic)
+	switch env.command {
+	case .Publish:
+		#partial switch env.topic {
+		case .Wm_State:
+			snap, st := bus.wm_state_snapshot_decode(env.payload[:env.payload_len])
+			if st != .Ok {
+				return {}, false
+			}
+			tlen := min(int(snap.focused_title_len), WM_TITLE_PACK_MAX)
+			if tlen > 0 {
+				tlen = text_encoding.complete_characters(snap.focused_title[:tlen])
+			}
+			rec.values[0] = u64(snap.active_workspace) |
+				(u64(snap.mode) << 8) |
+				(u64(snap.occupied_mask) << 16) |
+				((snap.modifier_is_alt ? u64(1) : u64(0)) << 32) |
+				(u64(tlen) << 40)
+			title_buf: [WM_TITLE_PACK_MAX]u8
+			for i in 0 ..< tlen {
+				title_buf[i] = snap.focused_title[i]
+			}
+			for i in 0 ..< 6 {
+				rec.values[1 + i] = byte_order.read_u64_little_endian(title_buf[:], i * 8)
+			}
+			return rec, true
+		case .Sys_Metrics:
+			if env.payload_len != bus.METRICS_SNAPSHOT_SIZE {
+				return {}, false
+			}
+			for i in 0 ..< 6 {
+				rec.values[i] = byte_order.read_u64_little_endian(env.payload[:], i * 8)
+			}
+			return rec, true
+		}
+		return {}, false
+	case .Invoke_Action:
+		if env.payload_len < 12 {
+			return {}, false
+		}
+		rec.values[0] = byte_order.read_u64_little_endian(env.payload[:], 0)
+		rec.tag = byte_order.read_u32_little_endian(env.payload[:], 8)
+		return rec, true
+	case .Launcher_Spawn:
+		n := min(int(env.payload_len), MAX_APP_ID_LEN)
+		rec.tag = u32(n)
+		buf: [MAX_APP_ID_LEN]u8
+		for i in 0 ..< n {
+			buf[i] = env.payload[i]
+		}
+		for i in 0 ..< 4 {
+			rec.values[i] = byte_order.read_u64_little_endian(buf[:], i * 8)
+		}
+		return rec, true
+	case .None, .Subscribe, .Unsubscribe, .Register_Actions, .List_Actions, .Call, .Reply:
+		return {}, false
+	}
+	return {}, false
+}
+
+@(private = "file")
+plane_links_pump :: proc "contextless" () {
+	for i in 0 ..< BUS_PLANE_COUNT {
+		link := &plane_links[i]
+		if !link.open {
+			continue
+		}
+		for {
+			rec, ok := system.receive(&link.ring_io.commands)
+			if !ok {
+				break
+			}
+			cmd, cmd_ok := bus.bus_command_from_word(rec.kind)
+			if !cmd_ok {
+				continue
+			}
+			#partial switch cmd {
+			case .Subscribe:
+				if topic, t_ok := bus.topic_id_from_word(rec.tag); t_ok {
+					_ = broker_subscribe(&broker, link.client_id, topic)
+					if retained, has_ret := broker_latest_topic(&broker, topic); has_ret {
+						if out_rec, enc_ok := plane_envelope_to_record(&retained); enc_ok {
+							_ = system.send(&link.ring_io.completions, out_rec)
+						}
+					}
+				}
+			case .Unsubscribe:
+				if topic, t_ok := bus.topic_id_from_word(rec.tag); t_ok {
+					_ = broker_unsubscribe(&broker, link.client_id, topic)
+				}
+			case .Publish:
+				topic, t_ok := bus.topic_id_from_word(rec.tag)
+				if !t_ok {
+					continue
+				}
+				#partial switch topic {
+				case .Wm_State:
+					if payload, dec_ok := plane_record_to_wm_snapshot(rec); dec_ok {
+						_, _ = broker_publish(&broker, link.client_id, .Wm_State, payload[:])
+					}
+				case .Sys_Metrics:
+					payload: [bus.METRICS_SNAPSHOT_SIZE]u8
+					for k in 0 ..< 6 {
+						byte_order.write_u64_little_endian(payload[:], k * 8, rec.values[k])
+					}
+					_, _ = broker_publish(&broker, link.client_id, .Sys_Metrics, payload[:])
+				}
+			case .Invoke_Action:
+				_ = broker_invoke_action(&broker, link.client_id, rec.values[0], rec.tag)
+			case .Launcher_Spawn:
+				n := min(int(rec.tag), MAX_APP_ID_LEN)
+				if n > 0 {
+					buf: [MAX_APP_ID_LEN]u8
+					for k in 0 ..< 4 {
+						byte_order.write_u64_little_endian(buf[:], k * 8, rec.values[k])
+					}
+					_ = broker_launcher_spawn(&broker, link.client_id, string(buf[:n]))
+				}
+			}
+		}
+	}
+	// Fan out queued broker envelopes to each plane's completion ring.
+	for i in 0 ..< BUS_PLANE_COUNT {
+		link := &plane_links[i]
+		if !link.open {
+			continue
+		}
+		for {
+			env, has := broker_client_pop(&broker, link.client_id)
+			if !has {
+				break
+			}
+			if out_rec, enc_ok := plane_envelope_to_record(&env); enc_ok {
+				if !system.send(&link.ring_io.completions, out_rec) {
+					break
+				}
+			}
+		}
+	}
+}
 
 @(private = "file")
 find_client_slot :: proc "contextless" (b: ^Bus_Broker, client_id: u64) -> int {
@@ -544,9 +767,17 @@ stats :: proc "c" (result: ^Bus_Stats) {
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	broker_init(&broker)
 	service, _ = system.service_open(ctx)
+	plane_links_init(ctx)
+	system.ready()
 	for {
+		plane_links_pump()
 		wait: system.Wait
 		system.service_wait(&wait, &service)
+		for i in 0 ..< BUS_PLANE_COUNT {
+			if plane_links[i].open {
+				system.wait_records(&wait, &plane_links[i].ring_io.commands)
+			}
+		}
 		system.wait_end(&wait, max(u64))
 		system.service_run(&service)
 	}

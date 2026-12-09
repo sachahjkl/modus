@@ -220,6 +220,33 @@ tablet_backlog_coalesces_moves_and_keeps_button_transitions :: proc(t: ^testing.
 	testing.expect_value(t, backlog.count, TABLET_BACKLOG_CAPACITY - 1)
 }
 
+// Linux/QEMU virtio-input REL_WHEEL (+1 = scroll up, -1 = scroll down) maps
+// to display wheel convention (+1 = WHEEL_TOWARD_THE_END / viewport down,
+// -1 = toward start / viewport up), matching PS/2 IntelliMouse.
+@(test)
+tablet_wheel_sign_matches_display_convention :: proc(t: ^testing.T) {
+	testing.expect_value(t, tablet_wheel_toward_end(-1), i64(1))
+	testing.expect_value(t, tablet_wheel_toward_end(1), i64(-1))
+	testing.expect_value(t, tablet_wheel_toward_end(0), i64(0))
+	testing.expect_value(t, tablet_wheel_toward_end(-3), i64(3))
+
+	state, init_problem := tablet_state_init(QEMU_RANGE, QEMU_RANGE, 1280, 800)
+	testing.expect_value(t, init_problem, virtio_input.Scale_Problem.None)
+	_, ready, problem := tablet_state_feed(&state, raw_wheel(-1))
+	testing.expect(t, !ready && problem == .None)
+	ev, syn_ready, syn_problem := tablet_state_feed(&state, raw_syn())
+	testing.expect(t, syn_ready && syn_problem == .None)
+	testing.expect_value(t, ev.wheel, i32(-1))
+	testing.expect_value(t, tablet_wheel_toward_end(ev.wheel), i64(1))
+
+	_, ready, problem = tablet_state_feed(&state, raw_wheel(1))
+	testing.expect(t, !ready && problem == .None)
+	ev, syn_ready, syn_problem = tablet_state_feed(&state, raw_syn())
+	testing.expect(t, syn_ready && syn_problem == .None)
+	testing.expect_value(t, ev.wheel, i32(1))
+	testing.expect_value(t, tablet_wheel_toward_end(ev.wheel), i64(-1))
+}
+
 run_tablet_test :: proc() -> int {
 	state: _ft.T
 	tablet_state_init_refuses_bad_ranges_and_zero_screen(&state)
@@ -227,5 +254,6 @@ run_tablet_test :: proc() -> int {
 	tablet_state_refuses_unknown_events_and_clamps_out_of_range(&state)
 	a_full_ring_keeps_each_tablet_event_until_it_has_room(&state)
 	tablet_backlog_coalesces_moves_and_keeps_button_transitions(&state)
+	tablet_wheel_sign_matches_display_convention(&state)
 	return state.failed
 }

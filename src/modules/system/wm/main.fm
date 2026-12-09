@@ -8,6 +8,8 @@
 // and publishes `Wm_State_Snapshot` updates for `session_bus` (`wm.state.v1`).
 #module wm
 
+#import "modus:contract/byte_order"
+#import "modus:contract/ring"
 bus :: #import "modus:contract/session_bus"
 #import "modus:contract/settings"
 #import "modus:contract/text_encoding"
@@ -50,8 +52,10 @@ Wm_Client_Request :: enum u32 {
 
 // Pointer modifier action encoded in `Surface_Event.arg2` for `Pointer_Mod_Action`.
 Wm_Pointer_Action :: enum u32 {
-	Move   = 0,
-	Resize = 1,
+	Move                    = 0,
+	Resize                  = 1,
+	Rip_To_Float            = 2, // Alt+Left-Drag on a tiled surface detaches it into floating mode.
+	Double_Click_Fullscreen = 3, // Alt+Double-Click toggles fullscreen and restores prior geometry.
 }
 
 // One managed client surface in the bounded WM table.
@@ -439,6 +443,10 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 	case .Surface_Mapped:
 		req_w := ev.arg0 > 0 ? u32(ev.arg0) : 0
 		req_h := ev.arg1 > 0 ? u32(ev.arg1) : 0
+		if req_w >= 640 && req_h >= 400 {
+			w.output_w = req_w
+			w.output_h = req_h
+		}
 		return wm_map_surface(w, ev.surface_id, "", "", req_w, req_h)
 
 	case .Surface_Unmapped:
@@ -539,16 +547,23 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 		if idx < 0 {
 			return false
 		}
+		action := Wm_Pointer_Action(ev.arg2)
+		if action == .Double_Click_Fullscreen {
+			return wm_toggle_fullscreen(w, target)
+		}
 		surf := &w.surfaces[idx]
-		if !surf.floating {
+		ripped := false
+		if !surf.floating || surf.fullscreen {
 			surf.floating = true
+			surf.fullscreen = false
 			surf.float_x = surf.x
 			surf.float_y = surf.y
 			surf.float_w = max(surf.width, MIN_FLOAT_DIM)
 			surf.float_h = max(surf.height, MIN_FLOAT_DIM)
+			ripped = true
 		}
-		switch Wm_Pointer_Action(ev.arg2) {
-		case .Move:
+		switch action {
+		case .Move, .Rip_To_Float:
 			surf.float_x += ev.arg0
 			surf.float_y += ev.arg1
 		case .Resize:
@@ -556,8 +571,13 @@ wm_handle_event :: proc "contextless" (w: ^Wm_State, ev: wmp.Surface_Event) -> b
 			nh := i32(surf.float_h) + ev.arg1
 			surf.float_w = nw > i32(MIN_FLOAT_DIM) ? u32(nw) : MIN_FLOAT_DIM
 			surf.float_h = nh > i32(MIN_FLOAT_DIM) ? u32(nh) : MIN_FLOAT_DIM
+		case .Double_Click_Fullscreen:
 		}
+		focus_stack_push(&w.workspaces[surf.workspace], target)
 		wm_recompute_and_emit(w, 0)
+		if ripped {
+			wm_publish_snapshot(w)
+		}
 		return true
 	}
 
@@ -961,13 +981,154 @@ stats :: proc "c" (result: ^Wm_Stats) {
 	}
 }
 
+// Context handle slots for the 4-plane desktop IPC rings granted by root.
+WM_GRANT_COMPOSITOR_RING :: 6
+WM_GRANT_SHELL_RING      :: 11
+WM_GRANT_BUS_RING        :: 13
+WM_TITLE_PACK_MAX        :: 48
+
+@(private = "file")
+wm_compositor_ring: ring.Ring
+@(private = "file")
+wm_compositor_open: bool
+@(private = "file")
+wm_shell_ring: ring.Ring
+@(private = "file")
+wm_shell_open: bool
+@(private = "file")
+wm_bus_ring: ring.Ring
+@(private = "file")
+wm_bus_open: bool
+@(private = "file")
+wm_last_sent_snapshot: u64
+
+@(private = "file")
+wm_ipc_init :: proc "contextless" (ctx: ^system.Context) {
+	wm_compositor_open = false
+	wm_shell_open = false
+	wm_bus_open = false
+	wm_last_sent_snapshot = 0
+	if ctx == nil {
+		return
+	}
+	if mem := ctx.handles[WM_GRANT_COMPOSITOR_RING]; mem != 0 {
+		if r, st := system.ring_open(mem); st == .Succeeded {
+			wm_compositor_ring = r
+			wm_compositor_open = true
+		}
+	}
+	if mem := ctx.handles[WM_GRANT_SHELL_RING]; mem != 0 {
+		if r, st := system.ring_open(mem); st == .Succeeded {
+			wm_shell_ring = r
+			wm_shell_open = true
+		}
+	}
+	if mem := ctx.handles[WM_GRANT_BUS_RING]; mem != 0 {
+		if r, st := system.ring_open(mem); st == .Succeeded {
+			wm_bus_ring = r
+			wm_bus_open = true
+		}
+	}
+}
+
+@(private = "file")
+wm_ipc_flush_tx :: proc "contextless" (w: ^Wm_State) {
+	if !wm_compositor_open || w == nil {
+		return
+	}
+	cmds := wm_tx_commands(w)
+	for i in 0 ..< len(cmds) {
+		cmd := cmds[i]
+		raw: [wmp.LAYOUT_TX_COMMAND_SIZE]u8
+		if _, st := wmp.layout_tx_command_encode(&cmd, raw[:]); st != .Ok {
+			continue
+		}
+		rec := ring.Record {
+			kind = u32(cmd.op),
+			tag  = cmd.tx_id,
+		}
+		for k in 0 ..< 5 {
+			rec.values[k] = byte_order.read_u64_little_endian(raw[:], k * 8)
+		}
+		_ = system.send(&wm_compositor_ring.completions, rec)
+	}
+}
+
+@(private = "file")
+wm_ipc_publish_snapshot :: proc "contextless" (w: ^Wm_State) {
+	if !wm_bus_open || w == nil || !w.has_snapshot || w.snapshots_published == wm_last_sent_snapshot {
+		return
+	}
+	snap := &w.last_snapshot
+	tlen := min(int(snap.focused_title_len), WM_TITLE_PACK_MAX)
+	if tlen > 0 {
+		tlen = text_encoding.complete_characters(snap.focused_title[:tlen])
+	}
+	rec := ring.Record {
+		kind = u32(bus.Bus_Command.Publish),
+		tag  = u32(bus.Topic_Id.Wm_State),
+	}
+	rec.values[0] = u64(snap.active_workspace) |
+		(u64(snap.mode) << 8) |
+		(u64(snap.occupied_mask) << 16) |
+		((snap.modifier_is_alt ? u64(1) : u64(0)) << 32) |
+		(u64(tlen) << 40)
+	title_buf: [WM_TITLE_PACK_MAX]u8
+	for i in 0 ..< tlen {
+		title_buf[i] = snap.focused_title[i]
+	}
+	for i in 0 ..< 6 {
+		rec.values[1 + i] = byte_order.read_u64_little_endian(title_buf[:], i * 8)
+	}
+	if system.send(&wm_bus_ring.commands, rec) {
+		wm_last_sent_snapshot = w.snapshots_published
+	}
+}
+
+@(private = "file")
+wm_ipc_drain_ring :: proc "contextless" (r: ^ring.Ring) {
+	for {
+		rec, ok := system.receive(&r.commands)
+		if !ok {
+			break
+		}
+		raw: [wmp.SURFACE_EVENT_SIZE]u8
+		for k in 0 ..< 5 {
+			byte_order.write_u64_little_endian(raw[:], k * 8, rec.values[k])
+		}
+		ev, dec_st := wmp.surface_event_decode(raw[:])
+		if dec_st != .Ok {
+			continue
+		}
+		if wm_handle_event(&wm_state, ev) {
+			wm_ipc_flush_tx(&wm_state)
+			wm_ipc_publish_snapshot(&wm_state)
+		}
+	}
+}
+
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	wm_init(&wm_state, settings.in_virtual_machine())
 	service, _ = system.service_open(ctx)
+	wm_ipc_init(ctx)
+	wm_ipc_publish_snapshot(&wm_state)
+	system.ready()
 	for {
+		if wm_compositor_open {
+			wm_ipc_drain_ring(&wm_compositor_ring)
+		}
+		if wm_shell_open {
+			wm_ipc_drain_ring(&wm_shell_ring)
+		}
 		wait: system.Wait
 		system.service_wait(&wait, &service)
+		if wm_compositor_open {
+			system.wait_records(&wait, &wm_compositor_ring.commands)
+		}
+		if wm_shell_open {
+			system.wait_records(&wait, &wm_shell_ring.commands)
+		}
 		system.wait_end(&wait, max(u64))
 		system.service_run(&service)
 	}

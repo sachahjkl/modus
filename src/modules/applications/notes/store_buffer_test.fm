@@ -1,0 +1,67 @@
+#+build !freestanding
+#+build !modus
+#module notes
+
+#import "std:testing"
+#import "modus:text_model"
+
+// Verify that notes save + reload buffers succeed via the static inline tier
+// even when runtime arenas are unallocated (zero Arena under budget pressure).
+@(test)
+notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T) {
+	// Reset arenas to zero to simulate budget-refused arena_create.
+	write_arena = {}
+	read_arena = {}
+	transfer_arena = {}
+	write_uses_inline = false
+	write_inline_used = 0
+	read_uses_inline = false
+	read_inline_used = 0
+	read_hold = {}
+
+	payload := "First line title\nSecond line body with UTF-8: café"
+
+	// 1. Save path: write_memory allocates from inline buffer and keeps exact bytes.
+	dst, write_ok := write_memory(len(payload))
+	testing.expect(t, write_ok)
+	testing.expect(t, write_uses_inline)
+	testing.expect_value(t, len(dst), len(payload))
+	copy(dst, payload)
+
+	// Simulate store persistence into an independent backing slice.
+	stored: [128]u8
+	stored_len := copy(stored[:], write_inline[:write_inline_used])
+	testing.expect_value(t, string(stored[:stored_len]), payload)
+
+	// 2. Reload path: read_room + read_memory + text_take (using transfer_inline)
+	// restore the saved bytes into a fresh text_model.Text.
+	room, read_ok := read_room(nil, stored_len)
+	testing.expect(t, read_ok)
+	testing.expect(t, read_uses_inline)
+	testing.expect_value(t, len(room), stored_len)
+	copy(room, stored[:stored_len])
+
+	reloaded_bytes := read_memory()
+	testing.expect_value(t, string(reloaded_bytes), payload)
+
+	loaded: text_model.Text
+	replaced, take_ok := text_take(&loaded, reloaded_bytes)
+	testing.expect(t, take_ok)
+	testing.expect_value(t, replaced, 0)
+	testing.expect_value(t, string(text_model.text_bytes(&loaded)), payload)
+	testing.expect_value(t, text_title(&loaded), "First line title")
+
+	// 3. Inline tier covers up to STORE_INLINE_BYTES (32 KiB) without arenas.
+	big, big_ok := write_memory(STORE_INLINE_BYTES)
+	testing.expect(t, big_ok && len(big) == STORE_INLINE_BYTES && write_uses_inline)
+	big_read, big_read_ok := read_room(nil, STORE_INLINE_BYTES)
+	testing.expect(t, big_read_ok && len(big_read) == STORE_INLINE_BYTES && read_uses_inline)
+	big_xfer := transfer_bytes(0, TRANSFER_INLINE_BYTES)
+	testing.expect(t, len(big_xfer) == TRANSFER_INLINE_BYTES)
+}
+
+run_store_buffer_test :: proc() -> int {
+	state: testing.T
+	notes_inline_store_buffers_save_and_reload_without_arenas(&state)
+	return state.failed
+}

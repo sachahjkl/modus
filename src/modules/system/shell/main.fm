@@ -10,6 +10,7 @@
 
 #import "modus:contract/byte_order"
 notif :: #import "modus:contract/notifications"
+#import "modus:contract/ring"
 bus :: #import "modus:contract/session_bus"
 #import "modus:contract/text_encoding"
 wm :: #import "modus:contract/wm_protocol"
@@ -19,6 +20,10 @@ WORKSPACE_COUNT :: 9
 TOP_BAR_HEIGHT :: u32(28)
 PALETTE_WIDTH :: u32(560)
 PALETTE_HEIGHT :: u32(380)
+PALETTE_MIN_WIDTH :: u32(420)
+PALETTE_MIN_HEIGHT :: u32(280)
+PALETTE_MAX_WIDTH :: u32(1920)
+PALETTE_MAX_HEIGHT :: u32(1080)
 PALETTE_MARGIN_TOP :: i16(64)
 CONTEXT_MENU_WIDTH :: u32(240)
 CONTEXT_MENU_ROW_HEIGHT :: u32(28)
@@ -221,6 +226,8 @@ Shell_Stats :: struct {
 Shell_State :: struct {
 	bar_layer:      wm.Layer_Config,
 	palette_layer:  wm.Layer_Config,
+	palette_width:  u32,
+	palette_height: u32,
 	popup_layer:    wm.Layer_Config,
 	notify_layer:   wm.Layer_Config,
 	wm_state:       bus.Wm_State_Snapshot,
@@ -509,6 +516,8 @@ shell_init :: proc "contextless" (s: ^Shell_State) {
 	}
 	s^ = {}
 	s.bar_layer = bar_layer_config()
+	s.palette_width = PALETTE_WIDTH
+	s.palette_height = PALETTE_HEIGHT
 	s.palette_layer = palette_layer_config()
 	s.popup_layer = context_menu_layer_config(0, 0, 1)
 	s.notify_layer = notifications_layer_config()
@@ -791,6 +800,12 @@ shell_palette_open :: proc "contextless" (
 		focused_surface_id = focused_surface_id,
 	}
 	s.palette_layer = palette_layer_config()
+	if s.palette_width >= PALETTE_MIN_WIDTH {
+		s.palette_layer.width = min(s.palette_width, PALETTE_MAX_WIDTH)
+	}
+	if s.palette_height >= PALETTE_MIN_HEIGHT {
+		s.palette_layer.height = min(s.palette_height, PALETTE_MAX_HEIGHT)
+	}
 
 	// 1. Add enabled focused-surface and global actions from List_Actions.
 	for i in 0 ..< len(surface_actions) {
@@ -846,6 +861,22 @@ shell_palette_open :: proc "contextless" (
 
 	palette_refilter(&s.palette)
 	s.palette_opens += 1
+}
+
+// shell_palette_set_size updates and persists the resizable Command Palette /
+// launcher geometry (clamped to [PALETTE_MIN_WIDTH..PALETTE_MAX_WIDTH] x
+// [PALETTE_MIN_HEIGHT..PALETTE_MAX_HEIGHT]) across open/close cycles.
+shell_palette_set_size :: proc "contextless" (s: ^Shell_State, width: u32, height: u32) -> (clamped_w: u32, clamped_h: u32) {
+	if s == nil {
+		return PALETTE_WIDTH, PALETTE_HEIGHT
+	}
+	clamped_w = clamp(width, PALETTE_MIN_WIDTH, PALETTE_MAX_WIDTH)
+	clamped_h = clamp(height, PALETTE_MIN_HEIGHT, PALETTE_MAX_HEIGHT)
+	s.palette_width = clamped_w
+	s.palette_height = clamped_h
+	s.palette_layer.width = clamped_w
+	s.palette_layer.height = clamped_h
+	return clamped_w, clamped_h
 }
 
 // shell_palette_close dismisses the Command Palette overlay.
@@ -1191,13 +1222,173 @@ stats :: proc "c" (result: ^Shell_Stats) {
 	}
 }
 
+// Context handle slots for the 4-plane desktop IPC rings granted by root.
+SHELL_GRANT_WM_RING  :: 6
+SHELL_GRANT_BUS_RING :: 13
+SHELL_WM_TITLE_PACK_MAX :: 48
+
+@(private = "file")
+shell_wm_ring: ring.Ring
+@(private = "file")
+shell_wm_open: bool
+@(private = "file")
+shell_bus_ring: ring.Ring
+@(private = "file")
+shell_bus_open: bool
+
+@(private = "file")
+shell_ipc_init :: proc "contextless" (ctx: ^system.Context) {
+	shell_wm_open = false
+	shell_bus_open = false
+	if ctx == nil {
+		return
+	}
+	if mem := ctx.handles[SHELL_GRANT_WM_RING]; mem != 0 {
+		if r, st := system.ring_open(mem); st == .Succeeded {
+			shell_wm_ring = r
+			shell_wm_open = true
+		}
+	}
+	if mem := ctx.handles[SHELL_GRANT_BUS_RING]; mem != 0 {
+		if r, st := system.ring_open(mem); st == .Succeeded {
+			shell_bus_ring = r
+			shell_bus_open = true
+			// Subscribe to live top-bar topics on session_bus.
+			topics := [2]bus.Topic_Id{.Wm_State, .Sys_Metrics}
+			for t in topics {
+				_ = system.send(&shell_bus_ring.commands, ring.Record{
+					kind = u32(bus.Bus_Command.Subscribe),
+					tag  = u32(t),
+				})
+			}
+		}
+	}
+}
+
+@(private = "file")
+shell_ipc_pump :: proc "contextless" () {
+	if shell_bus_open {
+		for {
+			rec, ok := system.receive(&shell_bus_ring.completions)
+			if !ok {
+				break
+			}
+			cmd, cmd_ok := bus.bus_command_from_word(rec.kind)
+			if !cmd_ok || cmd != .Publish {
+				continue
+			}
+			topic, t_ok := bus.topic_id_from_word(rec.tag)
+			if !t_ok {
+				continue
+			}
+			#partial switch topic {
+			case .Wm_State:
+				meta := rec.values[0]
+				mode, mode_ok := bus.wm_layout_mode_from_word(u8((meta >> 8) & 0xFF))
+				if !mode_ok {
+					continue
+				}
+				tlen := min(int((meta >> 40) & 0xFF), SHELL_WM_TITLE_PACK_MAX)
+				snap := bus.Wm_State_Snapshot {
+					active_workspace = u8(meta & 0xFF),
+					mode             = mode,
+					occupied_mask    = u16((meta >> 16) & 0xFFFF),
+					modifier_is_alt  = ((meta >> 32) & 1) != 0,
+				}
+				title_buf: [SHELL_WM_TITLE_PACK_MAX]u8
+				for i in 0 ..< 6 {
+					byte_order.write_u64_little_endian(title_buf[:], i * 8, rec.values[1 + i])
+				}
+				if tlen > 0 {
+					cut := text_encoding.complete_characters(title_buf[:tlen])
+					_ = bus.wm_state_snapshot_set_title(&snap, string(title_buf[:cut]))
+				}
+				payload: [bus.WM_STATE_SNAPSHOT_SIZE]u8
+				if _, enc_st := bus.wm_state_snapshot_encode(&snap, payload[:]); enc_st == .Ok {
+					_ = shell_handle_topic_message(&shell_state, .Wm_State, payload[:])
+				}
+			case .Sys_Metrics:
+				payload: [bus.METRICS_SNAPSHOT_SIZE]u8
+				for i in 0 ..< 6 {
+					byte_order.write_u64_little_endian(payload[:], i * 8, rec.values[i])
+				}
+				_ = shell_handle_topic_message(&shell_state, .Sys_Metrics, payload[:])
+			}
+		}
+	}
+	// Forward queued shell dispatches to session_bus or wm.
+	for {
+		d, has := shell_pop_dispatch(&shell_state)
+		if !has {
+			break
+		}
+		switch d.kind {
+		case .Bus_Invoke_Action:
+			if shell_bus_open {
+				_ = system.send(&shell_bus_ring.commands, ring.Record{
+					kind   = u32(bus.Bus_Command.Invoke_Action),
+					tag    = d.action_id,
+					values = {0 = d.surface_id},
+				})
+			}
+		case .Bus_Launcher_Spawn:
+			if shell_bus_open {
+				rec := ring.Record {
+					kind = u32(bus.Bus_Command.Launcher_Spawn),
+					tag  = u32(d.app_id_len),
+				}
+				for i in 0 ..< 4 {
+					rec.values[i] = byte_order.read_u64_little_endian(d.app_id[:], i * 8)
+				}
+				_ = system.send(&shell_bus_ring.commands, rec)
+			}
+		case .Wm_Action:
+			if shell_wm_open {
+				binding: u32 = 0
+				switch d.wm_action {
+				case .Close:             binding = 1
+				case .Toggle_Float:      binding = 2
+				case .Toggle_Fullscreen: binding = 3
+				case .Move_Workspace:    binding = 5
+				case .Split_H, .Split_V: binding = 0
+				}
+				if binding != 0 {
+					ev := wm.Surface_Event {
+						kind       = .Client_Request,
+						binding_id = binding,
+						surface_id = d.surface_id,
+					}
+					raw: [wm.SURFACE_EVENT_SIZE]u8
+					if _, enc_st := wm.surface_event_encode(&ev, raw[:]); enc_st == .Ok {
+						rec := ring.Record{kind = u32(ev.kind)}
+						for i in 0 ..< 5 {
+							rec.values[i] = byte_order.read_u64_little_endian(raw[:], i * 8)
+						}
+						_ = system.send(&shell_wm_ring.commands, rec)
+					}
+				}
+			}
+		case .None:
+		}
+	}
+}
+
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	shell_init(&shell_state)
 	service, _ = system.service_open(ctx)
+	shell_ipc_init(ctx)
+	system.ready()
 	for {
+		shell_ipc_pump()
 		wait: system.Wait
 		system.service_wait(&wait, &service)
+		if shell_bus_open {
+			system.wait_records(&wait, &shell_bus_ring.completions)
+		}
+		if shell_wm_open {
+			system.wait_records(&wait, &shell_wm_ring.completions)
+		}
 		system.wait_end(&wait, max(u64))
 		system.service_run(&service)
 	}

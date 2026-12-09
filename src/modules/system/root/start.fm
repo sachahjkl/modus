@@ -754,6 +754,41 @@ start_rings_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 		start_grant_put(work, .Datagram_Ring, {work.endpoint_ring, {.Read, .Write}})
 		start_grant_put(work, .Datagram_Region, {work.endpoint_region, {.Read, .Write}})
 	}
+	// Wire explicit 4-plane desktop IPC rings for session_bus, wm, and shell.
+	if work.hold != .For_Replay {
+		switch work.name {
+		case "session_bus":
+			desktop_planes_rings_ensure()
+			if plane_bus_compositor_ring_memory != 0 {
+				system.grant_put(&work.grants, BUS_GRANT_COMPOSITOR_RING, {plane_bus_compositor_ring_memory, {.Read, .Write}})
+			}
+			if plane_bus_wm_ring_memory != 0 {
+				system.grant_put(&work.grants, BUS_GRANT_WM_RING, {plane_bus_wm_ring_memory, {.Read, .Write}})
+			}
+			if plane_bus_shell_ring_memory != 0 {
+				system.grant_put(&work.grants, BUS_GRANT_SHELL_RING, {plane_bus_shell_ring_memory, {.Read, .Write}})
+			}
+		case "wm":
+			desktop_planes_rings_ensure()
+			if plane_wm_ring_memory != 0 {
+				system.grant_put(&work.grants, WM_GRANT_COMPOSITOR_RING, {plane_wm_ring_memory, {.Read, .Write}})
+			}
+			if plane_shell_wm_ring_memory != 0 {
+				system.grant_put(&work.grants, WM_GRANT_SHELL_RING, {plane_shell_wm_ring_memory, {.Read, .Write}})
+			}
+			if plane_bus_wm_ring_memory != 0 {
+				system.grant_put(&work.grants, WM_GRANT_BUS_RING, {plane_bus_wm_ring_memory, {.Read, .Write}})
+			}
+		case "shell":
+			desktop_planes_rings_ensure()
+			if plane_shell_wm_ring_memory != 0 {
+				system.grant_put(&work.grants, SHELL_GRANT_WM_RING, {plane_shell_wm_ring_memory, {.Read, .Write}})
+			}
+			if plane_bus_shell_ring_memory != 0 {
+				system.grant_put(&work.grants, SHELL_GRANT_BUS_RING, {plane_bus_shell_ring_memory, {.Read, .Write}})
+			}
+		}
+	}
 	return .Succeeded
 }
 

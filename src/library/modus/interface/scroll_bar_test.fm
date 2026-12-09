@@ -721,6 +721,102 @@ scroll_bar_inner_line_is_opaque :: proc(t: ^testing.T) {
 	testing.expect_value(t, graphics.scroll_bar_stop_place(percents[3], 15), 14)
 }
 
+// Verify thumb drag capture outside the narrow scrollbar strip, stale-press
+// recovery, track click page-up/page-down, arrow clicks, and wheel direction.
+@(test)
+scroll_bar_thumb_drag_track_click_arrow_and_wheel_move_accurately :: proc(t: ^testing.T) {
+	memory: Bar_Tables
+	table := bar_table_of(&memory)
+	state: Interface_State
+	input: Input
+	first := 20
+
+	// 1. Grab thumb inside the 17px strip, drag horizontally far outside while
+	// left button stays held, and verify continuous tracking until release.
+	geom := scroll_bar_geometry(428, 17, {total = 100, visible = 26, first = first})
+	thumb_mid := geom.thumb_start + geom.thumb_length / 2
+	pointer_at(&input, 8, thumb_mid, true)
+	result := bar_frame(&table, &state, &input, first)
+	testing.expect_value(t, result.pressed_now, Scroll_Bar_Part.Thumb)
+	testing.expect_value(t, result.held, Scroll_Bar_Part.Thumb)
+
+	// Move horizontally to x=250 (far outside 0..<17) and down 80px.
+	pointer_at(&input, 250, thumb_mid + 80, true)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect(t, !result.under_pointer)
+	testing.expect_value(t, result.held, Scroll_Bar_Part.Thumb)
+	testing.expect(t, result.changed && result.first > first)
+	first = result.first
+
+	// Move horizontally to x=-120 (negative X outside strip) and back up 120px.
+	pointer_at(&input, -120, thumb_mid - 40, true)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect(t, !result.under_pointer)
+	testing.expect_value(t, result.held, Scroll_Bar_Part.Thumb)
+	testing.expect(t, result.changed && result.first < first)
+	first = result.first
+
+	// Release outside the strip ends drag cleanly.
+	pointer_at(&input, -120, thumb_mid - 40, false)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect(t, result.drag_ended)
+	testing.expect_value(t, state.pressed, Element_Identity(0))
+
+	// 2. Stale press (button_held == false without released edge) is cleared.
+	state.pressed = identity("bar")
+	state.scroll_bar_part = .Thumb
+	state.scroll_bar_grab = 10
+	pointer_at(&input, 8, 300, false)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect_value(t, result.held, Scroll_Bar_Part.None)
+	testing.expect_value(t, state.pressed, Element_Identity(0))
+	testing.expect(t, !result.changed)
+
+	// 3. Track click forward (page down) and back (page up).
+	first = 10
+	pointer_at(&input, 8, 350, true)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect_value(t, result.pressed_now, Scroll_Bar_Part.Track_Forward)
+	testing.expect_value(t, result.first, 36)
+	first = result.first
+	pointer_at(&input, 8, 350, false)
+	_ = bar_frame(&table, &state, &input, first)
+
+	pointer_at(&input, 8, 25, true)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect_value(t, result.pressed_now, Scroll_Bar_Part.Track_Back)
+	testing.expect_value(t, result.first, 10)
+	first = result.first
+	pointer_at(&input, 8, 25, false)
+	_ = bar_frame(&table, &state, &input, first)
+
+	// 4. Arrow button clicks step by one line forward and back.
+	pointer_at(&input, 8, 420, true)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect_value(t, result.pressed_now, Scroll_Bar_Part.Arrow_Forward)
+	testing.expect_value(t, result.first, 11)
+	first = result.first
+	pointer_at(&input, 8, 420, false)
+	_ = bar_frame(&table, &state, &input, first)
+
+	pointer_at(&input, 8, 5, true)
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect_value(t, result.pressed_now, Scroll_Bar_Part.Arrow_Back)
+	testing.expect_value(t, result.first, 10)
+	first = result.first
+	pointer_at(&input, 8, 5, false)
+	_ = bar_frame(&table, &state, &input, first)
+
+	// 5. Wheel down (+WHEEL_TOWARD_THE_END) increases first; wheel up decreases.
+	input_add(&input, {kind = .Pointer, x = 8, y = 200, wheel = display.WHEEL_TOWARD_THE_END})
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect(t, result.wheel_taken && result.first == first + SCROLL_WHEEL_LINES_PER_NOTCH)
+	first = result.first
+	input_add(&input, {kind = .Pointer, x = 8, y = 200, wheel = -display.WHEEL_TOWARD_THE_END})
+	result = bar_frame(&table, &state, &input, first)
+	testing.expect(t, result.wheel_taken && result.first == first - SCROLL_WHEEL_LINES_PER_NOTCH)
+}
+
 run_scroll_bar_test :: proc() -> int {
 	state: testing.T
 	scroll_bar_geometry_places_the_thumb(&state)
@@ -740,5 +836,6 @@ run_scroll_bar_test :: proc() -> int {
 	scroll_bar_short_bar_draws_its_track_and_its_thumb(&state)
 	list_with_choice_scroll_bar_moves_the_choice(&state)
 	scroll_bar_inner_line_is_opaque(&state)
+	scroll_bar_thumb_drag_track_click_arrow_and_wheel_move_accurately(&state)
 	return state.failed
 }

@@ -1,0 +1,175 @@
+// 4-Plane Desktop IPC Bridge for the compositor (src/md/features/desktop_architecture.md).
+//
+// Connects the compositor to the standalone `wm` (`modus.wm.v1`) and
+// `session_bus` (`modus.bus.v1`) processes over lock-free shared-memory rings
+// granted by `root` in the compositor's startup context:
+//   - Slot 6  (`IPC_PLANES_GRANT_WM_RING`):  compositor <-> wm (`Surface_Event` / `Layout_Tx_Command`)
+//   - Slot 13 (`IPC_PLANES_GRANT_BUS_RING`): compositor <-> session_bus (`Wm_State_Snapshot` / bus events)
+//
+// Zero dynamic allocation, fail-closed contract validation on every message.
+#module compositor
+
+#import "modus:contract/byte_order"
+#import "modus:contract/ring"
+bus :: #import "modus:contract/session_bus"
+#import "modus:contract/text_encoding"
+wmp :: #import "modus:contract/wm_protocol"
+#import "modus:system"
+
+IPC_PLANES_GRANT_WM_RING  :: 6
+IPC_PLANES_GRANT_BUS_RING :: 13
+IPC_PLANES_WM_TITLE_PACK_MAX :: 48
+
+@(private = "file")
+ipc_planes_wm_ring: ring.Ring
+@(private = "file")
+ipc_planes_wm_open: bool
+@(private = "file")
+ipc_planes_bus_ring: ring.Ring
+@(private = "file")
+ipc_planes_bus_open: bool
+
+// ipc_planes_init opens the compositor's 4-plane IPC rings from ctx when
+// granted by root. Safe to call when running without wm/session_bus (returns false).
+ipc_planes_init :: proc "contextless" (ctx: ^system.Context) -> bool {
+	ipc_planes_wm_open = false
+	ipc_planes_bus_open = false
+	if ctx == nil {
+		return false
+	}
+	if wm_mem := ctx.handles[IPC_PLANES_GRANT_WM_RING]; wm_mem != 0 {
+		if r, st := system.ring_open(wm_mem); st == .Succeeded {
+			ipc_planes_wm_ring = r
+			ipc_planes_wm_open = true
+		}
+	}
+	if bus_mem := ctx.handles[IPC_PLANES_GRANT_BUS_RING]; bus_mem != 0 {
+		if r, st := system.ring_open(bus_mem); st == .Succeeded {
+			ipc_planes_bus_ring = r
+			ipc_planes_bus_open = true
+		}
+	}
+	return ipc_planes_wm_open || ipc_planes_bus_open
+}
+
+// ipc_planes_wm_connected reports whether the live compositor <-> wm ring is open.
+ipc_planes_wm_connected :: proc "contextless" () -> bool {
+	return ipc_planes_wm_open
+}
+
+// ipc_planes_bus_connected reports whether the live compositor <-> session_bus ring is open.
+ipc_planes_bus_connected :: proc "contextless" () -> bool {
+	return ipc_planes_bus_open
+}
+
+// ipc_planes_wait adds the wm and session_bus inbound completion queues to wait
+// for zero-poll wakeups in the compositor's main loop.
+ipc_planes_wait :: proc "contextless" (wait: ^system.Wait) {
+	if wait == nil {
+		return
+	}
+	if ipc_planes_wm_open {
+		system.wait_records(wait, &ipc_planes_wm_ring.completions)
+	}
+	if ipc_planes_bus_open {
+		system.wait_records(wait, &ipc_planes_bus_ring.completions)
+	}
+}
+
+// ipc_planes_publish_surface_event encodes a modus.wm.v1 Surface_Event and
+// sends it to the standalone wm process over the wm command ring.
+ipc_planes_publish_surface_event :: proc "contextless" (ev: wmp.Surface_Event) -> bool {
+	if !ipc_planes_wm_open {
+		return false
+	}
+	local := ev
+	raw: [wmp.SURFACE_EVENT_SIZE]u8
+	if _, st := wmp.surface_event_encode(&local, raw[:]); st != .Ok {
+		return false
+	}
+	rec := ring.Record {
+		kind = u32(local.kind),
+		tag  = local.serial,
+	}
+	for i in 0 ..< 5 {
+		rec.values[i] = byte_order.read_u64_little_endian(raw[:], i * 8)
+	}
+	return system.send(&ipc_planes_wm_ring.commands, rec)
+}
+
+// ipc_planes_poll_wm_commands drains up to len(out) incoming Layout_Tx_Command
+// records from the standalone wm process, validating each record fail-closed.
+ipc_planes_poll_wm_commands :: proc "contextless" (out: []wmp.Layout_Tx_Command) -> int {
+	if !ipc_planes_wm_open || len(out) == 0 {
+		return 0
+	}
+	count := 0
+	for count < len(out) {
+		rec, ok := system.receive(&ipc_planes_wm_ring.completions)
+		if !ok {
+			break
+		}
+		raw: [wmp.LAYOUT_TX_COMMAND_SIZE]u8
+		for i in 0 ..< 5 {
+			byte_order.write_u64_little_endian(raw[:], i * 8, rec.values[i])
+		}
+		cmd, st := wmp.layout_tx_command_decode(raw[:])
+		if st != .Ok {
+			continue
+		}
+		out[count] = cmd
+		count += 1
+	}
+	return count
+}
+
+// ipc_planes_publish_wm_state publishes a validated Wm_State_Snapshot to
+// session_bus topic `wm.state.v1` so the standalone shell top bar updates live.
+ipc_planes_publish_wm_state :: proc "contextless" (snap: ^bus.Wm_State_Snapshot) -> bool {
+	if !ipc_planes_bus_open || snap == nil {
+		return false
+	}
+	if bus.wm_state_snapshot_validate(snap) != .Ok {
+		return false
+	}
+	title_len := min(int(snap.focused_title_len), IPC_PLANES_WM_TITLE_PACK_MAX)
+	if title_len > 0 {
+		title_len = text_encoding.complete_characters(snap.focused_title[:title_len])
+	}
+	packed_meta := u64(snap.active_workspace) |
+		(u64(snap.mode) << 8) |
+		(u64(snap.occupied_mask) << 16) |
+		((snap.modifier_is_alt ? u64(1) : u64(0)) << 32) |
+		(u64(title_len) << 40)
+	rec := ring.Record {
+		kind = u32(bus.Bus_Command.Publish),
+		tag  = u32(bus.Topic_Id.Wm_State),
+	}
+	rec.values[0] = packed_meta
+	title_buf: [IPC_PLANES_WM_TITLE_PACK_MAX]u8
+	for i in 0 ..< title_len {
+		title_buf[i] = snap.focused_title[i]
+	}
+	for i in 0 ..< 6 {
+		rec.values[1 + i] = byte_order.read_u64_little_endian(title_buf[:], i * 8)
+	}
+	return system.send(&ipc_planes_bus_ring.commands, rec)
+}
+
+// ipc_planes_poll_bus_events drains up to len(out) inbound records from
+// session_bus (for example Launcher_Spawn or Invoke_Action envelopes).
+ipc_planes_poll_bus_events :: proc "contextless" (out: []ring.Record) -> int {
+	if !ipc_planes_bus_open || len(out) == 0 {
+		return 0
+	}
+	count := 0
+	for count < len(out) {
+		rec, ok := system.receive(&ipc_planes_bus_ring.completions)
+		if !ok {
+			break
+		}
+		out[count] = rec
+		count += 1
+	}
+	return count
+}

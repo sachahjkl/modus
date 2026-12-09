@@ -164,6 +164,13 @@ tablet_state_feed :: proc "contextless" (state: ^Tablet_State, raw: virtio_input
 	return {}, false, .None
 }
 
+// tablet_wheel_toward_end converts a Linux/VirtIO evdev REL_WHEEL delta
+// (+1 away from user / scroll up, -1 toward user / scroll down) into the
+// display wheel convention (+1 toward the end of the content / viewport down).
+tablet_wheel_toward_end :: proc "contextless" (rel_wheel: i32) -> i64 {
+	return -i64(rel_wheel)
+}
+
 // tablet_backlog_add appends a committed event to the backlog, coalescing
 // moves whose button mask matches the last queued event. Returns false only
 // when the backlog is full and a button transition cannot be merged.

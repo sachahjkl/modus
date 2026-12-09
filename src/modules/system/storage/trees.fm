@@ -523,6 +523,9 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 			if principal_keys_held(slot) == nil {
 				return -1, refuse(error, .Wrong_State, .State, .Stores)
 			}
+			if error != nil && error.kind == i64(errors.Kind.Seed_Too_Weak) {
+				return -1, .Wrong_State
+			}
 			return -1, refuse(error, .Argument_Refused, .Too_Long, .Bytes, 1, 0, format.OWNER_FIELD_SIZE - 1)
 		}
 	}

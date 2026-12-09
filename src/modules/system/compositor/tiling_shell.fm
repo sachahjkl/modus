@@ -10,11 +10,14 @@
 #import "modus:calendar"
 #import "modus:contract/date"
 #import "modus:contract/ring"
+bus :: #import "modus:contract/session_bus"
 #import "modus:contract/settings"
+wmp :: #import "modus:contract/wm_protocol"
 #import "modus:display"
 #import "modus:graphics"
 #import "modus:interface"
 #import "modus:system"
+build_target :: #import "base:target"
 
 tiling_controller_state: Tiling_Controller_State
 layout_controller: Layout_Controller
@@ -42,6 +45,43 @@ Mod_Right_Drag :: struct {
 
 // Mod+Right-drag live resize state (works for both floating and tiled windows).
 mod_right_drag: Mod_Right_Drag
+
+// Mod+Left double-click timing & distance bounds for toggling fullscreen.
+TILING_DOUBLE_CLICK_MS :: u64(350)
+TILING_DOUBLE_CLICK_PX :: 6
+
+Mod_Double_Click :: struct {
+	armed:   bool,
+	time_ms: u64,
+	x, y:    int,
+	window:  int,
+}
+
+mod_double_click: Mod_Double_Click
+
+// Pending Mod+Left-drag on a tiled window: once the pointer moves past the
+// click-still threshold, the tiled window rips into floating mode and enters
+// smooth move drag without conflicting with Mod+Double-Click fullscreen.
+Mod_Left_Rip :: struct {
+	active:  bool,
+	window:  int,
+	press_x: int,
+	press_y: int,
+	tile_x:  int,
+	tile_y:  int,
+	tile_w:  int,
+	tile_h:  int,
+}
+
+mod_left_rip: Mod_Left_Rip
+
+tiling_now_ms :: proc "contextless" () -> u64 {
+	#if build_target.OS == .Freestanding || build_target.OS == .Modus {
+		return system.time()
+	} else {
+		return 0
+	}
+}
 
 // Well-known Act_Names hashes sent by the unlock window to choose the session
 // layout mode (i3 tiling vs floating desktop) before unlocking.
@@ -186,8 +226,24 @@ tiling_shell_reset :: proc "contextless" () {
 	tiling_initial_unlock_done = false
 	tiling_suppress_initial_console = false
 	mod_right_drag = {}
+	mod_double_click = {}
+	mod_left_rip = {}
 	tiling_bar_hits = {}
 	tiling_tab_count = 0
+}
+
+// tiling_window_gone clears any active Mod-drag or double-click tracking that
+// references a window that just closed.
+tiling_window_gone :: proc "contextless" (index: int) {
+	if mod_right_drag.window == index {
+		mod_right_drag = {}
+	}
+	if mod_double_click.window == index {
+		mod_double_click = {}
+	}
+	if mod_left_rip.active && mod_left_rip.window == index {
+		mod_left_rip = {}
+	}
 }
 
 tiling_notify_window_opened :: proc "contextless" (index: int) {
@@ -735,6 +791,191 @@ tiling_floating_resize_by :: proc "contextless" (client: ^Client, dw, dh: int) {
 	}
 }
 
+// tiling_mod_double_click_take records a Mod+Left press and reports whether it
+// completes a double-click on the same window within TILING_DOUBLE_CLICK_MS
+// and TILING_DOUBLE_CLICK_PX.
+tiling_mod_double_click_take :: proc "contextless" (state: ^Mod_Double_Click, now_ms: u64, x, y: int, window: int) -> bool {
+	if state == nil {
+		return false
+	}
+	is_double := state.armed &&
+		state.window == window &&
+		now_ms >= state.time_ms &&
+		now_ms - state.time_ms <= TILING_DOUBLE_CLICK_MS &&
+		abs(x - state.x) <= TILING_DOUBLE_CLICK_PX &&
+		abs(y - state.y) <= TILING_DOUBLE_CLICK_PX
+	if is_double {
+		state^ = {}
+		return true
+	}
+	state^ = {
+		armed   = true,
+		time_ms = now_ms,
+		x       = x,
+		y       = y,
+		window  = window,
+	}
+	return false
+}
+
+// tiling_toggle_fullscreen_window toggles fullscreen for a tiled or floating
+// window, saving and restoring prior floating geometry across the toggle.
+tiling_toggle_fullscreen_window :: proc "contextless" (index: int) -> bool {
+	if !tiling_shell_ready || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created {
+		return false
+	}
+	client := &clients[index]
+	m := &tiling_controller_state.manager
+	ws := m.active_workspace
+	if !tiling_valid_workspace(ws) {
+		return false
+	}
+	was_fs := m.workspaces[ws].fullscreen_window == index
+	is_floating := !tiling_window_is_tiled(index)
+	if !was_fs && is_floating {
+		client.fs_saved_valid = true
+		client.fs_saved_x = client.x
+		client.fs_saved_y = client.y
+		client.fs_saved_width = client.width
+		client.fs_saved_height = client.height
+	}
+	cmds: Layout_Command_List
+	if !tiling_controller_toggle_fullscreen(&tiling_controller_state, index, &cmds) {
+		return false
+	}
+	layout_commands_apply(&cmds)
+	if was_fs && !tiling_window_is_tiled(index) && client.fs_saved_valid {
+		saved_x := client.fs_saved_x
+		saved_y := client.fs_saved_y
+		saved_w := client.fs_saved_width
+		saved_h := client.fs_saved_height
+		client.fs_saved_valid = false
+		client.tiling_rect = {}
+		if window_waits_for_answer(client) {
+			client.saved_width = saved_w
+			client.saved_height = saved_h
+			client.restore_size_due = true
+		}
+		window_place_and_size_take(client, saved_x, saved_y, saved_w, saved_h)
+	}
+	raise_client(index)
+	damage_whole_screen()
+	return true
+}
+
+// tiling_rip_tiled_to_floating detaches a tiled window from the BSP tree
+// (reflowing remaining tiled windows immediately) and enters smooth floating
+// move drag under (cur_x, cur_y), preserving proportional grab offset.
+tiling_rip_tiled_to_floating :: proc "contextless" (
+	client_index: int,
+	press_x, press_y: int,
+	cur_x, cur_y: int,
+	tile_x, tile_y, tile_w, tile_h: int,
+) -> bool {
+	if !tiling_shell_ready || client_index < 0 || client_index >= CLIENT_CAPACITY || !clients[client_index].created {
+		return false
+	}
+	if !tiling_window_is_tiled(client_index) {
+		return false
+	}
+	client := &clients[client_index]
+	m := &tiling_controller_state.manager
+	ws := m.window_workspace[client_index]
+	if tiling_valid_workspace(ws) && m.workspaces[ws].fullscreen_window == client_index {
+		m.workspaces[ws].fullscreen_window = TILING_NO_WINDOW
+	}
+	cmds: Layout_Command_List
+	if !tiling_controller_toggle_floating(&tiling_controller_state, client_index, &cmds) {
+		return false
+	}
+	layout_commands_apply(&cmds)
+	client.tiling_rect = {}
+	client.maximized = false
+	client.snap_zone = .Floating
+
+	outer_w, outer_h := window_outer_size(client)
+	src_w := tile_w > 0 ? tile_w : max(1, outer_w)
+	src_h := tile_h > 0 ? tile_h : max(1, outer_h)
+	rel_x := clamp(press_x - tile_x, 0, max(0, src_w - 1))
+	rel_y := clamp(press_y - tile_y, 0, max(0, src_h - 1))
+	hold_x := clamp(rel_x * outer_w / max(1, src_w), 0, max(0, outer_w - 1))
+	hold_y := clamp(rel_y * outer_h / max(1, src_h), 0, max(0, outer_h - 1))
+
+	if tiling_session_is_i3() || client.decoration == .Client {
+		clamped := tiling_floating_clamp_rect(cur_x - hold_x, cur_y - hold_y, outer_w, outer_h, tiling_work_rect())
+		client.x, client.y = clamped.x, clamped.y
+	} else {
+		client.x, client.y = bar.dragged_window_place(cur_x, cur_y, hold_x, hold_y, window_frame_of(client), desktop_work_box())
+	}
+
+	dragging = client_index
+	drag_x, drag_y = hold_x, hold_y
+	drag_press_x, drag_press_y = press_x, press_y
+	raise_client(client_index)
+	damage_whole_screen()
+	return true
+}
+
+// tiling_mod_left_press handles Mod+Left press on a window:
+// - Double-click (<= 350 ms, <= 6 px) toggles fullscreen.
+// - Single press on a floating window begins smooth move drag immediately.
+// - Single press on a tiled window arms rip-to-floating once pointer moves.
+tiling_mod_left_press :: proc "contextless" (client_index, position, x, y: int, now_ms: u64) -> bool {
+	if !tiling_shell_ready || client_index < 0 || client_index >= CLIENT_CAPACITY || !clients[client_index].created {
+		return false
+	}
+	if tiling_active_modifier() == .Super {
+		tiling_super_chord_used = true
+	}
+	if position >= 0 && position < order_count {
+		raise(position)
+	}
+	if tiling_mod_double_click_take(&mod_double_click, now_ms, x, y, client_index) {
+		mod_left_rip = {}
+		_ = tiling_toggle_fullscreen_window(client_index)
+		return true
+	}
+	if !tiling_window_is_tiled(client_index) {
+		mod_left_rip = {}
+		dragging = client_index
+		drag_x, drag_y = x - clients[client_index].x, y - clients[client_index].y
+		drag_press_x, drag_press_y = x, y
+		return true
+	}
+	win_x, win_y, _, _, content_w, content_h, border, title_h := window_content_box(&clients[client_index])
+	mod_left_rip = {
+		active  = true,
+		window  = client_index,
+		press_x = x,
+		press_y = y,
+		tile_x  = win_x,
+		tile_y  = win_y,
+		tile_w  = content_w + 2 * border,
+		tile_h  = content_h + title_h + border,
+	}
+	return true
+}
+
+// tiling_mod_left_rip_move updates an armed tiled Mod+Left-drag rip.
+// Returns true while the rip gesture owns pointer events.
+tiling_mod_left_rip_move :: proc "contextless" (x, y: int, left_held: bool) -> bool {
+	if !mod_left_rip.active {
+		return false
+	}
+	win := mod_left_rip.window
+	if !left_held || win < 0 || win >= CLIENT_CAPACITY || !clients[win].created || !tiling_window_is_tiled(win) {
+		mod_left_rip = {}
+		return false
+	}
+	if bar.press_still(mod_left_rip.press_x, mod_left_rip.press_y, x, y) {
+		return true
+	}
+	rip := mod_left_rip
+	mod_left_rip = {}
+	_ = tiling_rip_tiled_to_floating(rip.window, rip.press_x, rip.press_y, x, y, rip.tile_x, rip.tile_y, rip.tile_w, rip.tile_h)
+	return true
+}
+
 // tiling_mod_right_drag_begin starts a Mod+Right-drag resize on the window at (x, y).
 tiling_mod_right_drag_begin :: proc "contextless" (client_index: int, x, y: int) {
 	if client_index < 0 || client_index >= CLIENT_CAPACITY || !clients[client_index].created {
@@ -1009,9 +1250,7 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 		case 'f', 'F':
 			if !shift {
 				if front, ok := front_window_shown(); ok {
-					if tiling_controller_toggle_fullscreen(&tiling_controller_state, front, &cmds) {
-						layout_commands_apply(&cmds)
-					}
+					_ = tiling_toggle_fullscreen_window(front)
 				}
 				handled = true
 			}
@@ -1030,6 +1269,12 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			tiling_super_chord_used = true
 		}
 		tiling_kept_key = code
+		focused_sid: u64
+		if front, ok := front_window_shown(); ok {
+			focused_sid = clients[front].window_serial
+		}
+		ipc_planes_notify_hotkey(code, focused_sid)
+		ipc_planes_publish_current_wm_state()
 		return true
 	}
 	return false
@@ -1327,4 +1572,209 @@ tiling_chrome_press :: proc "contextless" (x, y: int) -> bool {
 		}
 	}
 	return false
+}
+
+// ============================================================================
+// 4-Plane Desktop IPC Bridge wiring (compositor <-> wm / session_bus)
+// ============================================================================
+
+@(private = "file")
+ipc_planes_event_serial: u32
+
+@(private = "file")
+ipc_planes_next_serial :: proc "contextless" () -> u32 {
+	ipc_planes_event_serial += 1
+	if ipc_planes_event_serial == 0 {
+		ipc_planes_event_serial = 1
+	}
+	return ipc_planes_event_serial
+}
+
+@(private = "file")
+ipc_planes_find_client_by_surface :: proc "contextless" (surface_id: u64) -> int {
+	if surface_id == 0 {
+		return -1
+	}
+	for &c, idx in clients {
+		if c.created && c.window_serial == surface_id {
+			return idx
+		}
+	}
+	return -1
+}
+
+ipc_planes_publish_current_wm_state :: proc "contextless" () {
+	if !ipc_planes_bus_connected() || !tiling_shell_ready {
+		return
+	}
+	m := &tiling_controller_state.manager
+	ws := clamp(m.active_workspace, 0, TILING_WORKSPACE_COUNT - 1)
+	mask: u16
+	for i in 0 ..< TILING_WORKSPACE_COUNT {
+		if tiling_workspace_occupied(m, i) {
+			mask |= u16(1) << u16(i)
+		}
+	}
+	mode_word: bus.Wm_Layout_Mode
+	switch m.workspaces[ws].mode {
+	case .Floating:
+		mode_word = .Floating
+	case .Tiling:
+		mode_word = .Tiling
+	case .Tabbed:
+		mode_word = .Tabbed
+	case .Stacked:
+		mode_word = .Stacked
+	}
+	snap := bus.Wm_State_Snapshot {
+		active_workspace = u8(ws),
+		mode             = mode_word,
+		occupied_mask    = mask,
+		modifier_is_alt  = tiling_active_modifier() == .Alt,
+	}
+	if front, ok := front_window_shown(); ok {
+		_ = bus.wm_state_snapshot_set_title(&snap, system.name_of(clients[front].title[:]))
+	}
+	_ = ipc_planes_publish_wm_state(&snap)
+}
+
+ipc_planes_notify_surface_mapped :: proc "contextless" (index: int) {
+	if index < 0 || index >= CLIENT_CAPACITY || !clients[index].created {
+		return
+	}
+	if ipc_planes_wm_connected() {
+		c := &clients[index]
+		work := tiling_work_rect()
+		_ = ipc_planes_publish_surface_event({
+			kind       = .Surface_Mapped,
+			surface_id = c.window_serial,
+			arg0       = i32(work.width > 0 ? work.width : c.width),
+			arg1       = i32(work.height > 0 ? work.height : c.height),
+			serial     = ipc_planes_next_serial(),
+		})
+	}
+	ipc_planes_publish_current_wm_state()
+}
+
+ipc_planes_notify_surface_unmapped :: proc "contextless" (surface_id: u64) {
+	if surface_id == 0 {
+		return
+	}
+	if ipc_planes_wm_connected() {
+		_ = ipc_planes_publish_surface_event({
+			kind       = .Surface_Unmapped,
+			surface_id = surface_id,
+			serial     = ipc_planes_next_serial(),
+		})
+	}
+	ipc_planes_publish_current_wm_state()
+}
+
+ipc_planes_notify_focus_changed :: proc "contextless" (index: int) {
+	if index < 0 || index >= CLIENT_CAPACITY || !clients[index].created {
+		return
+	}
+	if ipc_planes_wm_connected() {
+		_ = ipc_planes_publish_surface_event({
+			kind       = .Client_Request,
+			binding_id = 5,
+			surface_id = clients[index].window_serial,
+			serial     = ipc_planes_next_serial(),
+		})
+	}
+	ipc_planes_publish_current_wm_state()
+}
+
+ipc_planes_notify_hotkey :: proc "contextless" (binding_id: u32, surface_id: u64) {
+	if !ipc_planes_wm_connected() {
+		return
+	}
+	_ = ipc_planes_publish_surface_event({
+		kind       = .Hotkey,
+		binding_id = binding_id,
+		surface_id = surface_id,
+		serial     = ipc_planes_next_serial(),
+	})
+}
+
+// ipc_planes_apply_wm_commands translates validated Layout_Tx_Command records
+// from the standalone wm process into compositor Layout_Command operations.
+ipc_planes_apply_wm_commands :: proc "contextless" (batch: []wmp.Layout_Tx_Command) {
+	if len(batch) == 0 {
+		return
+	}
+	cmds: Layout_Command_List
+	for cmd in batch {
+		switch cmd.op {
+		case .None, .Begin_Tx:
+		case .Set_Visibility:
+			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 {
+				_ = layout_command_push(&cmds, {
+					kind    = .Set_Window_Visibility,
+					window  = idx,
+					visible = cmd.visible,
+				})
+			}
+		case .Set_Geometry:
+			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 && cmd.width > 0 && cmd.height > 0 {
+				clients[idx].tiling_refit_due = false
+				if clients[idx].width != int(cmd.width) || clients[idx].height != int(cmd.height) || clients[idx].x != int(cmd.x) || clients[idx].y != int(cmd.y) {
+					_ = layout_command_push(&cmds, {
+						kind   = .Set_Window_Rect,
+						window = idx,
+						rect   = {int(cmd.x), int(cmd.y), int(cmd.width), int(cmd.height)},
+					})
+				}
+			}
+		case .Set_Decoration:
+			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 {
+				if cmd.decoration == .Client {
+					tiling_client_apply_csd(&clients[idx])
+				} else {
+					clients[idx].decoration = .Server
+					damage_window(&clients[idx])
+				}
+			}
+		case .Set_Focus:
+			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 {
+				_ = layout_command_push(&cmds, {
+					kind   = .Set_Focus,
+					window = idx,
+				})
+			}
+		case .Commit_Tx:
+			if cmds.count > 0 {
+				layout_commands_apply(&cmds)
+				cmds.count = 0
+			}
+		}
+	}
+	if cmds.count > 0 {
+		layout_commands_apply(&cmds)
+	}
+}
+
+// ipc_planes_step drains inbound Layout_Tx_Command batches from wm and
+// session_bus events once per compositor loop turn.
+ipc_planes_step :: proc "contextless" () {
+	if ipc_planes_wm_connected() {
+		wm_batch: [32]wmp.Layout_Tx_Command
+		n := ipc_planes_poll_wm_commands(wm_batch[:])
+		if n > 0 {
+			ipc_planes_apply_wm_commands(wm_batch[:n])
+		}
+	}
+	if ipc_planes_bus_connected() {
+		bus_batch: [16]ring.Record
+		n := ipc_planes_poll_bus_events(bus_batch[:])
+		for i in 0 ..< n {
+			rec := bus_batch[i]
+			if rec.kind == u32(bus.Bus_Command.Launcher_Spawn) {
+				unpacked := system.name_unpack({rec.values[0], rec.values[1], rec.values[2], rec.values[3]})
+				if name := system.name_of(unpacked[:]); len(name) > 0 {
+					desktop_launch_module(name)
+				}
+			}
+		}
+	}
 }

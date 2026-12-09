@@ -668,10 +668,7 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 				target = front
 			}
 			if target >= 0 {
-				cmds: Layout_Command_List
-				if tiling_controller_toggle_fullscreen(&tiling_controller_state, target, &cmds) {
-					layout_commands_apply(&cmds)
-				}
+				_ = tiling_toggle_fullscreen_window(target)
 			}
 		case .Window_Maximize:
 			if index, window_there := taskbar_menu_window_take(); window_there {

@@ -36,8 +36,16 @@ LIST_PAGE_ROWS :: 64
 list_rows: [LIST_PAGE_ROWS]storage.Listed
 list_names: [LIST_PAGE_ROWS * note_list.NAME_BYTES]u8
 // The read memory and the write memory of the bytes of the notes
-// (store_work): two arenas that the budget of notes pays, which each grow
-// in place to the bytes of one note.
+// (store_work): static inline tier for notes up to STORE_INLINE_BYTES so
+// saves and loads never fail under arena/budget pressure, plus two arenas
+// that grow in place for larger notes.
+STORE_INLINE_BYTES :: storage.WHOLE_PIECE_BYTES
+read_inline: [STORE_INLINE_BYTES]u8
+write_inline: [STORE_INLINE_BYTES]u8
+read_uses_inline: bool
+read_inline_used: int
+write_uses_inline: bool
+write_inline_used: int
 read_arena: system.Arena
 write_arena: system.Arena
 read_hold: store_work.Read_Hold
@@ -53,6 +61,13 @@ read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u8, ok:
 		}
 		system.event_wait(&read_released_event, seen)
 	}
+	if minimum <= STORE_INLINE_BYTES {
+		read_uses_inline = true
+		read_inline_used = max(minimum, 0)
+		return read_inline[:read_inline_used], true
+	}
+	read_uses_inline = false
+	read_inline_used = 0
 	bytes, status := system.arena_extend_to(&read_arena, u64(minimum))
 	if status != .Succeeded {
 		return nil, false
@@ -63,12 +78,22 @@ read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u8, ok:
 // read_memory gives the bytes that the read memory holds: the window
 // thread reads a result there while the result holds it.
 read_memory :: proc "contextless" () -> []u8 {
+	if read_uses_inline {
+		return read_inline[:read_inline_used]
+	}
 	return read_arena.base[:read_arena.used_bytes]
 }
 
 // write_memory gives the write memory, at least `count` bytes: the window
 // thread alone calls it, with no Write in flight.
 write_memory :: proc "contextless" (count: int) -> (bytes: []u8, ok: bool) {
+	if count <= STORE_INLINE_BYTES {
+		write_uses_inline = true
+		write_inline_used = max(count, 0)
+		return write_inline[:write_inline_used], true
+	}
+	write_uses_inline = false
+	write_inline_used = 0
 	whole, status := system.arena_extend_to(&write_arena, u64(count))
 	if status != .Succeeded {
 		return nil, false
@@ -185,7 +210,12 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 	case .Write:
 		// The window writes nothing in the write memory until this result
 		// (store_work.Write_Gate).
-		text := write_arena.base[:min(u64(request.byte_count), write_arena.used_bytes)]
+		text: []u8
+		if write_uses_inline {
+			text = write_inline[:min(max(request.byte_count, 0), write_inline_used)]
+		} else {
+			text = write_arena.base[:min(u64(request.byte_count), write_arena.used_bytes)]
+		}
 		generation, status := storage.write_whole(&store_client, storage.ROOT, name, text, &error)
 		if status != .Ok || generation < 0 {
 			result.status = store_failed(.Write, status, &error)

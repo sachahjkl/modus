@@ -1,13 +1,14 @@
-// Content-addressed AST code editor (src/md/features/codebase_ast.md).
+// Structured Formula AST code editor (src/md/features/codebase_ast.md).
 //
-// Displays and edits binary codebase syntax tree AST definitions with Unison-style
-// alpha-normalized BLAKE3 content hashes and a Dion-style projected cursor.
+// Displays and edits Formula AST modules (proc, struct, enum, const, parameters,
+// fields, variants, typed variable bindings, and statements) with BLAKE3
+// structural hashes, inline type editing with Formula presets, structural
+// creation/deletion/reordering, and Ctrl+Z/Ctrl+Y undo/redo.
 // All storage I/O runs off the window thread via interface.Background_Work,
-// and all AST projection and C preview lowering run only on edits or toggles,
+// and all AST projection and source rendering run only on edits or toggles,
 // never inside draw().
 #module code
 
-#import "modus:ast_codebase"
 #import "modus:contract/value_kinds"
 #import "modus:display"
 #import "modus:graphics"
@@ -17,18 +18,19 @@ box_layout :: #import "modus:layout"
 #import "modus:system"
 #import "modus:text_model"
 
-// Window surface limits (resizable from 480x320 up to 1280x960, 880x600 default).
-WIDTH :: 880
-HEIGHT :: 600
+// Plan value: window surface limits supporting any tiled layout up to 1440p.
+WIDTH :: 960
+HEIGHT :: 640
 LEAST_WIDTH :: 480
 LEAST_HEIGHT :: 320
-LARGEST_WIDTH :: 1280
-LARGEST_HEIGHT :: 960
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 
 // Plan value: layout chrome dimensions in logical pixels.
-SIDEBAR_WIDTH :: 232
+SIDEBAR_WIDTH :: 248
 DIVIDER_WIDTH :: 1
-HEADER_HEIGHT :: 36
+HEADER_HEIGHT :: 34
+TOOLBAR_HEIGHT :: 32
 STATUS_HEIGHT :: 24
 SIDEBAR_HEADING_HEIGHT :: 28
 SIDEBAR_ROW_HEIGHT :: graphics.CELL_HEIGHT + 10
@@ -40,23 +42,22 @@ CARET_WIDTH :: 2
 // PS/2 Set 1 scan code for F2 (immediately precedes display.KEY_F3 = 0x3D).
 KEY_F2 :: 0x3C
 
-// Plan value: private store object name for the binary codebase syntax tree codebase.
+// Plan value: private store object name for the binary Formula AST module.
 CODEBASE_OBJECT_NAME :: "codebase.ast"
 
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
-// Plan value: capacity of the in-memory codebase syntax tree snapshot ring for instant
-// Ctrl+Z undo and Ctrl+Y redo.
-HISTORY_CAPACITY :: 32
-HISTORY_SLOT_BYTES :: 8192
-
-// Plan value: maximum transfer size of one encoded codebase syntax tree store object.
+// Plan value: maximum transfer size of one encoded Formula AST store object.
 STORE_BUFFER_BYTES :: 65536
 
-// Plan value: emitted C preview buffer and precomputed line span index.
-C_PREVIEW_BYTES :: 32768
-C_PREVIEW_MAX_LINES :: 512
+// Plan value: rendered Formula source preview buffer and precomputed line span index.
+SOURCE_PREVIEW_BYTES :: 32768
+SOURCE_PREVIEW_MAX_LINES :: 512
+SOURCE_LINE_HIGHLIGHT_LIMIT :: 256
+
+// Plan value: maximum clickable toolbar buttons or preset chips in one strip.
+MAX_TOOLBAR_BUTTONS :: 12
 
 // Window draw-table memory (2048 records, 32 KiB text table per double frame).
 window_memory: interface.Window_Memory(2048, 32768)
@@ -65,28 +66,28 @@ tokens: box_layout.Element_Tokens
 
 // Closed set of status-band problem messages obeying docs/WRITING.md.
 Window_Problem :: enum u8 {
-	None           = 0,
-	No_Store       = 1,
-	Not_Kept       = 2,
-	Full           = 3,
-	Rename_Refused = 4,
-	Corrupt_Store  = 5,
+	None          = 0,
+	No_Store      = 1,
+	Not_Kept      = 2,
+	Full          = 3,
+	Edit_Refused  = 4,
+	Corrupt_Store = 5,
 }
 
 @(rodata)
 window_problem_texts := [Window_Problem]string {
-	.None           = "",
-	.No_Store       = "No store: changes are not kept after this window stops.",
-	.Not_Kept       = "The store refused the codebase: changes are not kept.",
-	.Full           = "The codebase reached its capacity limit.",
-	.Rename_Refused = "That name cannot be used: enter a unique identifier starting with a letter.",
-	.Corrupt_Store  = "The stored codebase could not be read: loaded the sample codebase.",
+	.None          = "",
+	.No_Store      = "No store: changes are not kept after this window stops.",
+	.Not_Kept      = "The store refused the module: changes are not kept.",
+	.Full          = "The module reached its capacity limit.",
+	.Edit_Refused  = "That value cannot be used here: check the syntax and uniqueness.",
+	.Corrupt_Store = "The stored module could not be read: loaded the sample module.",
 }
 
 // Closed set of main pane display modes.
 View_Mode :: enum u8 {
-	Ast_Editor = 0,
-	Emitted_C  = 1,
+	Ast_Editor     = 0,
+	Formula_Source = 1,
 }
 
 // Closed set of background store jobs.
@@ -106,40 +107,56 @@ Store_Outcome :: enum u8 {
 	Refused  = 5,
 }
 
+// Closed set of toolbar button actions.
+Toolbar_Action :: enum u8 {
+	None          = 0,
+	Add_Proc      = 1,
+	Add_Struct    = 2,
+	Add_Enum      = 3,
+	Add_Const     = 4,
+	Add_Param     = 5,
+	Add_Field     = 6,
+	Pick_Stmt     = 7,
+	Undo          = 8,
+	Toggle_Source = 9,
+	Type_Preset   = 10,
+}
+
+Toolbar_Button :: struct {
+	area:   interface.Area,
+	action: Toolbar_Action,
+	param:  int,
+}
+
 Line_Span :: struct {
 	start: u32,
 	len:   u32,
 }
 
 // Static application state (kept in module memory, never on a stack).
-codebase: ast_codebase.Codebase
-editor: ast_codebase.Ast_Editor
+module_ast: Formula_Module
+editor: Formula_Editor
+history: Undo_History
 view_mode: View_Mode = .Ast_Editor
 problem_shown: Window_Problem = .None
 top_line: int = 0
 visible_lines: int = 1
 sidebar_first_row: int = 0
 
-// Precomputed C preview lines and per-line syntax carry states (updated only
-// on edit or Ctrl+E, never in draw()).
-C_LINE_HIGHLIGHT_LIMIT :: 256
-c_preview_buf: [C_PREVIEW_BYTES]u8
-c_preview_len: int = 0
-c_preview_lines: [C_PREVIEW_MAX_LINES]Line_Span
-c_preview_carries: [C_PREVIEW_MAX_LINES]text_model.Syntax_Carry
-c_preview_line_count: int = 0
-
-// Instant Undo/Redo codebase syntax tree snapshot history.
-history_blobs: [HISTORY_CAPACITY][HISTORY_SLOT_BYTES]u8
-history_lens: [HISTORY_CAPACITY]int
-history_count: int = 0
-history_cursor: int = -1
+// Precomputed rendered Formula source lines (updated only on edit or Ctrl+E, never in draw()).
+source_preview_buf: [SOURCE_PREVIEW_BYTES]u8
+source_preview_len: int = 0
+source_preview_lines: [SOURCE_PREVIEW_MAX_LINES]Line_Span
+source_preview_carries: [SOURCE_PREVIEW_MAX_LINES]text_model.Syntax_Carry
+source_preview_line_count: int = 0
 
 // Cached hit-test geometry from the last frame.
 sidebar_rows_area: interface.Area
 code_view_area: interface.Area
 code_text_left: int = 0
 code_text_top: int = 0
+toolbar_buttons: [MAX_TOOLBAR_BUTTONS]Toolbar_Button
+toolbar_button_count: int = 0
 pointer_buttons_before: u32 = 0
 
 // Background store worker state (all storage calls run off the window thread).
@@ -156,7 +173,6 @@ store_read_len: int = 0
 store_write_buf: [STORE_BUFFER_BYTES]u8
 store_write_len: int = 0
 commit_dirty: bool = false
-new_def_serial: int = 1
 
 store_read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u8, ok: bool) {
 	_ = data
@@ -216,7 +232,7 @@ schedule_store_write :: proc "contextless" () {
 		commit_dirty = true
 		return
 	}
-	written, err := ast_codebase.codebase_encode(&codebase, store_write_buf[:])
+	written, err := formula_encode(&module_ast, store_write_buf[:])
 	if err != .Ok {
 		problem_shown = .Full
 		commit_dirty = false
@@ -229,144 +245,52 @@ schedule_store_write :: proc "contextless" () {
 	_ = interface.background_work_ask(&store_work, store_worker_job, nil)
 }
 
-// refresh_c_preview lowers the AST to freestanding C, slices line offsets, and
-// precomputes per-line Syntax_Carry states once after an edit or mode toggle
-// so draw() stays strictly O(visible cells).
-refresh_c_preview :: proc "contextless" () {
-	c_preview_line_count = 0
-	written, ok := ast_codebase.ast_emit_c(&codebase, c_preview_buf[:])
+// refresh_source_preview renders Formula source and precomputes per-line syntax
+// carries once after an edit or mode toggle so draw() stays strictly O(visible cells).
+refresh_source_preview :: proc "contextless" () {
+	source_preview_line_count = 0
+	written, ok := formula_emit_module(&module_ast, source_preview_buf[:])
 	if !ok {
-		c_preview_len = 0
+		source_preview_len = 0
 		return
 	}
-	c_preview_len = written
+	source_preview_len = written
 	line_start := 0
 	carry := text_model.Syntax_Carry(0)
-	for i in 0 ..< c_preview_len {
-		if c_preview_buf[i] == '\n' {
-			if c_preview_line_count < C_PREVIEW_MAX_LINES {
+	for i in 0 ..< source_preview_len {
+		if source_preview_buf[i] == '\n' {
+			if source_preview_line_count < SOURCE_PREVIEW_MAX_LINES {
 				span := Line_Span{start = u32(line_start), len = u32(i - line_start)}
-				c_preview_lines[c_preview_line_count] = span
-				c_preview_carries[c_preview_line_count] = carry
-				line_bytes := c_preview_buf[span.start:span.start + span.len]
+				source_preview_lines[source_preview_line_count] = span
+				source_preview_carries[source_preview_line_count] = carry
+				line_bytes := source_preview_buf[span.start:span.start + span.len]
 				carry = text_model.syntax_highlight_row(.C, line_bytes, carry, true, nil) & ~text_model.SYNTAX_CARRY_STRING
-				c_preview_line_count += 1
+				source_preview_line_count += 1
 			}
 			line_start = i + 1
 		}
 	}
-	if line_start < c_preview_len && c_preview_line_count < C_PREVIEW_MAX_LINES {
-		span := Line_Span{start = u32(line_start), len = u32(c_preview_len - line_start)}
-		c_preview_lines[c_preview_line_count] = span
-		c_preview_carries[c_preview_line_count] = carry
-		c_preview_line_count += 1
+	if line_start < source_preview_len && source_preview_line_count < SOURCE_PREVIEW_MAX_LINES {
+		span := Line_Span{start = u32(line_start), len = u32(source_preview_len - line_start)}
+		source_preview_lines[source_preview_line_count] = span
+		source_preview_carries[source_preview_line_count] = carry
+		source_preview_line_count += 1
 	}
-}
-
-history_reset_with_current :: proc "contextless" () {
-	written, err := ast_codebase.codebase_encode(&codebase, history_blobs[0][:])
-	if err != .Ok {
-		history_count = 0
-		history_cursor = -1
-		return
-	}
-	history_lens[0] = written
-	history_count = 1
-	history_cursor = 0
-}
-
-history_push_current :: proc "contextless" () {
-	slot := history_cursor + 1
-	if slot >= HISTORY_CAPACITY {
-		// Drop the oldest snapshot so recent history stays bounded.
-		for i in 1 ..< HISTORY_CAPACITY {
-			history_blobs[i - 1] = history_blobs[i]
-			history_lens[i - 1] = history_lens[i]
-		}
-		slot = HISTORY_CAPACITY - 1
-	}
-	written, err := ast_codebase.codebase_encode(&codebase, history_blobs[slot][:])
-	if err != .Ok {
-		return
-	}
-	history_lens[slot] = written
-	history_cursor = slot
-	history_count = slot + 1
-}
-
-apply_history_slot :: proc "contextless" (slot: int) -> bool {
-	if slot < 0 || slot >= history_count {
-		return false
-	}
-	prev_def := editor.active_def
-	if ast_codebase.codebase_decode(history_blobs[slot][:history_lens[slot]], &codebase) != .Ok {
-		return false
-	}
-	history_cursor = slot
-	target_def := clamp(prev_def, 0, max(int(codebase.def_count) - 1, 0))
-	ast_codebase.ast_editor_init(&editor, &codebase, target_def)
-	if view_mode == .Emitted_C {
-		refresh_c_preview()
-	}
-	schedule_store_write()
-	return true
 }
 
 mark_edited :: proc "contextless" () {
-	if problem_shown == .Rename_Refused || problem_shown == .Full {
+	if problem_shown == .Edit_Refused || problem_shown == .Full {
 		problem_shown = store_available ? .None : .No_Store
 	}
-	history_push_current()
-	if view_mode == .Emitted_C {
-		refresh_c_preview()
+	history_push(&history, &module_ast, editor.active_decl)
+	if view_mode == .Formula_Source {
+		refresh_source_preview()
 	}
 	schedule_store_write()
 }
 
-add_new_definition :: proc "contextless" () {
-	if editor.inline_active {
-		_ = ast_codebase.ast_editor_commit_inline(&editor, &codebase)
-	}
-	name_buf: [24]u8
-	def_name := ""
-	for attempt := 0; attempt < 256; attempt += 1 {
-		candidate := system.format(name_buf[:], "fn_", u64(new_def_serial))
-		new_def_serial += 1
-		if _, exists := ast_codebase.codebase_find_name(&codebase, candidate); !exists {
-			def_name = candidate
-			break
-		}
-	}
-	if len(def_name) == 0 {
-		problem_shown = .Full
-		return
-	}
-	px, ok_px := ast_codebase.param_make("x", .Int)
-	hole_id, ok_h := ast_codebase.ast_add_hole(&codebase, .Int)
-	ret_id, ok_r := ast_codebase.ast_add_return(&codebase, hole_id)
-	if !ok_px || !ok_h || !ok_r {
-		problem_shown = .Full
-		return
-	}
-	stmts := [1]ast_codebase.Node_Id{ret_id}
-	body_id, ok_b := ast_codebase.ast_add_block(&codebase, stmts[:])
-	if !ok_b {
-		problem_shown = .Full
-		return
-	}
-	params := [1]ast_codebase.Param{px}
-	new_idx, ok_def := ast_codebase.codebase_add_definition(&codebase, def_name, params[:], .Int, body_id)
-	if !ok_def {
-		problem_shown = .Full
-		return
-	}
-	_ = ast_codebase.ast_editor_select_def(&editor, &codebase, new_idx)
-	top_line = 0
-	mark_edited()
-}
-
 scroll_to_cursor :: proc "contextless" () {
-	total := view_mode == .Emitted_C ? c_preview_line_count : editor.line_count
+	total := view_mode == .Formula_Source ? source_preview_line_count : editor.line_count
 	if view_mode == .Ast_Editor {
 		if editor.cursor_line < top_line {
 			top_line = editor.cursor_line
@@ -378,6 +302,20 @@ scroll_to_cursor :: proc "contextless" () {
 	top_line = clamp(top_line, 0, max(total - visible_lines, 0))
 }
 
+toggle_view_mode :: proc "contextless" () {
+	if editor.mode == .Inline_Text {
+		_ = editor_commit_inline(&editor, &module_ast)
+	}
+	editor.mode = .Navigate
+	if view_mode == .Ast_Editor {
+		view_mode = .Formula_Source
+		refresh_source_preview()
+	} else {
+		view_mode = .Ast_Editor
+	}
+	top_line = 0
+}
+
 key_run :: proc "contextless" (press: interface.Key_Press) {
 	control := press.modifiers & display.MODIFIER_CONTROL != 0
 	shift := press.modifiers & display.MODIFIER_SHIFT != 0
@@ -386,14 +324,14 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	if control {
 		switch press.code {
 		case display.KEY_UP:
-			if editor.active_def > 0 {
-				_ = ast_codebase.ast_editor_select_def(&editor, &codebase, editor.active_def - 1)
+			if editor.active_decl > 0 {
+				_ = editor_select_decl(&editor, &module_ast, editor.active_decl - 1)
 				top_line = 0
 			}
 			return
 		case display.KEY_DOWN:
-			if editor.active_def + 1 < int(codebase.def_count) {
-				_ = ast_codebase.ast_editor_select_def(&editor, &codebase, editor.active_def + 1)
+			if editor.active_decl + 1 < int(module_ast.decl_count) {
+				_ = editor_select_decl(&editor, &module_ast, editor.active_decl + 1)
 				top_line = 0
 			}
 			return
@@ -401,57 +339,66 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		switch press.character {
 		case 'n', 'N':
 			view_mode = .Ast_Editor
-			add_new_definition()
+			editor.mode = .Pick_Add_Decl
 		case 'r', 'R':
 			view_mode = .Ast_Editor
-			_ = ast_codebase.ast_editor_action(&editor, &codebase, .Begin_Rename)
+			_ = editor_begin_rename(&editor, &module_ast)
 		case 'e', 'E':
-			if editor.inline_active {
-				_ = ast_codebase.ast_editor_commit_inline(&editor, &codebase)
-			}
-			if view_mode == .Ast_Editor {
-				view_mode = .Emitted_C
-				refresh_c_preview()
-			} else {
-				view_mode = .Ast_Editor
-			}
-			top_line = 0
+			toggle_view_mode()
 		case 'z', 'Z':
-			if history_cursor > 0 {
-				_ = apply_history_slot(history_cursor - 1)
+			if editor_undo(&history, &module_ast, &editor) {
+				if view_mode == .Formula_Source {
+					refresh_source_preview()
+				}
+				schedule_store_write()
 			}
 		case 'y', 'Y':
-			if history_cursor + 1 < history_count {
-				_ = apply_history_slot(history_cursor + 1)
+			if editor_redo(&history, &module_ast, &editor) {
+				if view_mode == .Formula_Source {
+					refresh_source_preview()
+				}
+				schedule_store_write()
 			}
 		}
 		return
 	}
 
 	if alt {
+		if editor.mode == .Inline_Text && is_type_slot(editor.inline_slot) {
+			if press.character >= '1' && press.character <= '8' {
+				if editor_apply_type_preset(&editor, &module_ast, int(press.character - '1')) {
+					mark_edited()
+				}
+				return
+			}
+		}
 		switch press.code {
 		case display.KEY_UP:
-			if view_mode == .Ast_Editor {
-				_ = ast_codebase.ast_editor_action(&editor, &codebase, .Expand_Selection)
-				scroll_to_cursor()
+			if view_mode == .Ast_Editor && editor.mode == .Navigate {
+				if editor_move_focused(&editor, &module_ast, -1) {
+					mark_edited()
+					scroll_to_cursor()
+				}
 			}
 			return
 		case display.KEY_DOWN:
-			if view_mode == .Ast_Editor {
-				_ = ast_codebase.ast_editor_action(&editor, &codebase, .Shrink_Selection)
-				scroll_to_cursor()
+			if view_mode == .Ast_Editor && editor.mode == .Navigate {
+				if editor_move_focused(&editor, &module_ast, 1) {
+					mark_edited()
+					scroll_to_cursor()
+				}
 			}
 			return
 		}
 	}
 
-	// Emitted C preview mode scrolls with Up/Down/Page Up/Page Down/Esc.
-	if view_mode == .Emitted_C {
+	// Formula source preview scrolls with Up/Down/Esc.
+	if view_mode == .Formula_Source {
 		switch press.code {
 		case display.KEY_UP:
 			top_line = max(top_line - 1, 0)
 		case display.KEY_DOWN:
-			top_line = min(top_line + 1, max(c_preview_line_count - visible_lines, 0))
+			top_line = min(top_line + 1, max(source_preview_line_count - visible_lines, 0))
 		case display.KEY_ESCAPE:
 			view_mode = .Ast_Editor
 			top_line = 0
@@ -459,52 +406,156 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		return
 	}
 
-	switch press.code {
-	case KEY_F2:
-		_ = ast_codebase.ast_editor_action(&editor, &codebase, .Begin_Rename)
-	case display.KEY_LEFT:
-		_ = ast_codebase.ast_editor_action(&editor, &codebase, .Left)
-	case display.KEY_RIGHT:
-		_ = ast_codebase.ast_editor_action(&editor, &codebase, .Right)
-	case display.KEY_UP:
-		_ = ast_codebase.ast_editor_action(&editor, &codebase, .Up)
-	case display.KEY_DOWN:
-		_ = ast_codebase.ast_editor_action(&editor, &codebase, .Down)
-	case display.KEY_TAB:
-		_ = ast_codebase.ast_editor_action(&editor, &codebase, shift ? .Prev_Hole : .Next_Hole)
-	case display.KEY_ENTER:
-		was_rename := editor.inline_active && (editor.inline_target == .Def_Name || editor.inline_target == .Param_Name || editor.inline_target == .Let_Name)
-		renamed_def := editor.inline_def
-		was_def_rename := editor.inline_active && editor.inline_target == .Def_Name
-		if editor.inline_active {
-			if ast_codebase.ast_editor_commit_inline(&editor, &codebase) {
-				if was_def_rename {
-					dname := ast_codebase.codebase_def_display_name(&codebase, renamed_def)
+	// Inline text editing mode.
+	if editor.mode == .Inline_Text {
+		switch press.code {
+		case display.KEY_ENTER:
+			was_decl_rename := editor.inline_slot == .Decl_Name
+			if editor_commit_inline(&editor, &module_ast) {
+				if was_decl_rename && editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) {
+					dname := decl_name_str(&module_ast.decls[editor.active_decl])
 					system.log_fact(.Info, Definition_Renamed{name = value_kinds.text_field(dname, NAME_FIELD_BYTES)})
 				}
-				if was_rename || editor.last_hash_changed {
-					mark_edited()
-				}
+				mark_edited()
 			} else {
-				problem_shown = .Rename_Refused
+				problem_shown = .Edit_Refused
 			}
-		} else if ast_codebase.ast_editor_action(&editor, &codebase, .Insert_Stmt) {
+		case display.KEY_ESCAPE:
+			editor_cancel_inline(&editor, &module_ast)
+		case display.KEY_BACKSPACE:
+			_ = editor_inline_backspace(&editor, &module_ast)
+		case display.KEY_TAB:
+			if is_type_slot(editor.inline_slot) {
+				_ = editor_cycle_type_preset(&editor, &module_ast)
+			}
+		case:
+			if press.character >= 0x20 && press.character <= 0x7E {
+				_ = editor_inline_type_char(&editor, &module_ast, u8(press.character))
+			}
+		}
+		scroll_to_cursor()
+		return
+	}
+
+	// Declaration creation picker.
+	if editor.mode == .Pick_Add_Decl {
+		if press.code == display.KEY_ESCAPE {
+			editor.mode = .Navigate
+			return
+		}
+		added := false
+		switch press.character {
+		case '1', 'p', 'P':
+			added = editor_add_decl(&editor, &module_ast, .Proc)
+		case '2', 's', 'S':
+			added = editor_add_decl(&editor, &module_ast, .Struct)
+		case '3', 'e', 'E':
+			added = editor_add_decl(&editor, &module_ast, .Enum)
+		case '4', 'c', 'C':
+			added = editor_add_decl(&editor, &module_ast, .Const)
+		case:
+			editor.mode = .Navigate
+			return
+		}
+		if added {
+			top_line = 0
+			mark_edited()
+		} else {
+			problem_shown = .Full
+		}
+		return
+	}
+
+	// Statement insertion picker.
+	if editor.mode == .Pick_Add_Stmt {
+		if press.code == display.KEY_ESCAPE {
+			editor.mode = .Navigate
+			return
+		}
+		inserted := false
+		switch press.character {
+		case '1', 'r', 'R':
+			inserted = editor_insert_stmt_in_active(&editor, &module_ast, .Return)
+		case '2', 'v', 'V':
+			inserted = editor_insert_stmt_in_active(&editor, &module_ast, .Var_Decl)
+		case '3', 'a', 'A':
+			inserted = editor_insert_stmt_in_active(&editor, &module_ast, .Assign)
+		case '4', 'i', 'I':
+			inserted = editor_insert_stmt_in_active(&editor, &module_ast, .If)
+		case '5', 'f', 'F':
+			inserted = editor_insert_stmt_in_active(&editor, &module_ast, .For)
+		case '6', 'c', 'C':
+			inserted = editor_insert_stmt_in_active(&editor, &module_ast, .Call)
+		case:
+			editor.mode = .Navigate
+			return
+		}
+		if inserted {
+			mark_edited()
+			scroll_to_cursor()
+		} else {
+			problem_shown = .Full
+		}
+		return
+	}
+
+	// Navigate mode.
+	switch press.code {
+	case KEY_F2:
+		_ = editor_begin_rename(&editor, &module_ast)
+	case display.KEY_LEFT:
+		editor_move_left(&editor)
+	case display.KEY_RIGHT:
+		editor_move_right(&editor)
+	case display.KEY_UP:
+		editor_move_vertical(&editor, -1)
+	case display.KEY_DOWN:
+		editor_move_vertical(&editor, 1)
+	case display.KEY_TAB:
+		if shift {
+			editor_move_left(&editor)
+		} else {
+			editor_move_right(&editor)
+		}
+	case display.KEY_ENTER:
+		_ = editor_begin_inline_for_focused(&editor, &module_ast)
+	case display.KEY_BACKSPACE:
+		if editor_delete_focused(&editor, &module_ast) {
 			mark_edited()
 		}
-	case display.KEY_ESCAPE:
-		_ = ast_codebase.ast_editor_action(&editor, &codebase, .Cancel_Inline)
-	case display.KEY_BACKSPACE:
-		if ast_codebase.ast_editor_action(&editor, &codebase, .Backspace) {
-			if !editor.inline_active {
+	case:
+		switch press.character {
+		case 'r':
+			_ = editor_begin_rename(&editor, &module_ast)
+		case 't':
+			_ = editor_begin_type_edit(&editor, &module_ast)
+		case 'e':
+			_ = editor_begin_inline_for_focused(&editor, &module_ast)
+		case 'a', 'n':
+			editor.mode = .Pick_Add_Decl
+		case 'p':
+			if editor_add_param_to_active(&editor, &module_ast) {
 				mark_edited()
 			}
-		}
-	case:
-		if press.character >= 0x20 && press.character <= 0x7E {
-			if ast_codebase.ast_editor_type_char(&editor, &codebase, press.character) {
-				if !editor.inline_active || editor.last_hash_changed {
-					mark_edited()
-				}
+		case 'f':
+			if editor_add_field_to_active(&editor, &module_ast) {
+				mark_edited()
+			}
+		case 's', 'i':
+			if editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) && module_ast.decls[editor.active_decl].kind == .Proc {
+				editor.mode = .Pick_Add_Stmt
+			}
+		case 'd':
+			if editor_delete_focused(&editor, &module_ast) {
+				mark_edited()
+			}
+		case 'J':
+			if editor_move_focused(&editor, &module_ast, 1) {
+				mark_edited()
+			}
+		case 'K':
+			if editor_move_focused(&editor, &module_ast, -1) {
+				mark_edited()
 			}
 		}
 	}
@@ -515,6 +566,74 @@ inside :: proc "contextless" (area: interface.Area, x, y: int) -> bool {
 	return x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height
 }
 
+run_toolbar_action :: proc "contextless" (action: Toolbar_Action, param: int) {
+	switch action {
+	case .None:
+	case .Add_Proc:
+		view_mode = .Ast_Editor
+		if editor_add_decl(&editor, &module_ast, .Proc) {
+			top_line = 0
+			mark_edited()
+		} else {
+			problem_shown = .Full
+		}
+	case .Add_Struct:
+		view_mode = .Ast_Editor
+		if editor_add_decl(&editor, &module_ast, .Struct) {
+			top_line = 0
+			mark_edited()
+		} else {
+			problem_shown = .Full
+		}
+	case .Add_Enum:
+		view_mode = .Ast_Editor
+		if editor_add_decl(&editor, &module_ast, .Enum) {
+			top_line = 0
+			mark_edited()
+		} else {
+			problem_shown = .Full
+		}
+	case .Add_Const:
+		view_mode = .Ast_Editor
+		if editor_add_decl(&editor, &module_ast, .Const) {
+			top_line = 0
+			mark_edited()
+		} else {
+			problem_shown = .Full
+		}
+	case .Add_Param:
+		view_mode = .Ast_Editor
+		if editor_add_param_to_active(&editor, &module_ast) {
+			mark_edited()
+		} else {
+			problem_shown = .Full
+		}
+	case .Add_Field:
+		view_mode = .Ast_Editor
+		if editor_add_field_to_active(&editor, &module_ast) {
+			mark_edited()
+		} else {
+			problem_shown = .Full
+		}
+	case .Pick_Stmt:
+		view_mode = .Ast_Editor
+		editor.mode = .Pick_Add_Stmt
+	case .Undo:
+		if editor_undo(&history, &module_ast, &editor) {
+			if view_mode == .Formula_Source {
+				refresh_source_preview()
+			}
+			schedule_store_write()
+		}
+	case .Toggle_Source:
+		toggle_view_mode()
+	case .Type_Preset:
+		if editor_apply_type_preset(&editor, &module_ast, param) {
+			mark_edited()
+		}
+	}
+}
+
 pointer_event :: proc "contextless" (event: display.Event) {
 	left := event.buttons & display.BUTTON_LEFT != 0
 	pressed := left && pointer_buttons_before & display.BUTTON_LEFT == 0
@@ -522,10 +641,16 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	if !pressed {
 		return
 	}
+	for i in 0 ..< toolbar_button_count {
+		if inside(toolbar_buttons[i].area, event.x, event.y) {
+			run_toolbar_action(toolbar_buttons[i].action, toolbar_buttons[i].param)
+			return
+		}
+	}
 	if inside(sidebar_rows_area, event.x, event.y) {
 		row := sidebar_first_row + (event.y - sidebar_rows_area.y) / SIDEBAR_ROW_HEIGHT
-		if row >= 0 && row < int(codebase.def_count) {
-			_ = ast_codebase.ast_editor_select_def(&editor, &codebase, row)
+		if row >= 0 && row < int(module_ast.decl_count) {
+			_ = editor_select_decl(&editor, &module_ast, row)
 			view_mode = .Ast_Editor
 			top_line = 0
 		}
@@ -534,7 +659,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	if view_mode == .Ast_Editor && inside(code_view_area, event.x, event.y) {
 		line := top_line + (event.y - code_text_top) / graphics.CELL_HEIGHT
 		col := event.x < code_text_left ? 0 : (event.x - code_text_left) / graphics.CELL_WIDTH
-		_ = ast_codebase.ast_editor_click_at(&editor, &codebase, line, col)
+		_ = editor_click_at(&editor, &module_ast, line, col)
 	}
 }
 
@@ -550,21 +675,20 @@ handle_store_completion :: proc "contextless" () {
 		problem_shown = .No_Store
 		system.log_fact(.Info, No_Store{})
 	case .Absent:
-		// Fresh store: persist the initial sample codebase.
 		schedule_store_write()
 	case .Loaded:
-		if ast_codebase.codebase_decode(store_read_buf[:store_read_len], &codebase) == .Ok && codebase.def_count > 0 {
-			ast_codebase.ast_editor_init(&editor, &codebase, 0)
-			history_reset_with_current()
-			if view_mode == .Emitted_C {
-				refresh_c_preview()
+		if formula_decode(store_read_buf[:store_read_len], &module_ast) == .Ok && module_ast.decl_count > 0 {
+			editor_init(&editor, &module_ast, 0)
+			history_reset(&history, &module_ast, editor.active_decl)
+			if view_mode == .Formula_Source {
+				refresh_source_preview()
 			}
 			problem_shown = .None
-			system.log_fact(.Info, Codebase_Restored{definitions = u64(codebase.def_count), bytes = u64(store_read_len)})
+			system.log_fact(.Info, Codebase_Restored{definitions = u64(module_ast.decl_count), bytes = u64(store_read_len)})
 		} else {
-			_ = ast_codebase.codebase_seed_sample(&codebase)
-			ast_codebase.ast_editor_init(&editor, &codebase, 0)
-			history_reset_with_current()
+			module_seed_sample(&module_ast)
+			editor_init(&editor, &module_ast, 0)
+			history_reset(&history, &module_ast, editor.active_decl)
 			problem_shown = .Corrupt_Store
 		}
 	case .Written:
@@ -585,7 +709,7 @@ handle_store_completion :: proc "contextless" () {
 // --- Box layout & rendering (strictly O(visible lines), zero AST walks) ---
 
 Window_Boxes :: struct {
-	sidebar, divider, right_col, header, code_area, scroll_bar, status, status_left, status_right: box_layout.Box_Index,
+	sidebar, divider, right_col, header, toolbar, code_area, scroll_bar, status, status_left, status_right: box_layout.Box_Index,
 }
 
 area_of :: proc "contextless" (index: box_layout.Box_Index) -> interface.Area {
@@ -601,13 +725,13 @@ layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.D
 	h := i32(clamp(window.height, 0, box_layout.LENGTH_LIMIT))
 	_ = box_layout.tree_begin(&box_tree, w, h, {label = "code", child_axis = .Y})
 
-	// Main horizontal split: DEFINITIONS sidebar | divider | header + editor.
 	_, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X, overflow = {.X = .Clip, .Y = .Clip}})
 	boxes.sidebar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(SIDEBAR_WIDTH), .Y = box_layout.fill()}})
 	boxes.divider, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(DIVIDER_WIDTH), .Y = box_layout.fill()}})
 
 	boxes.right_col, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .Y})
 	boxes.header, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(HEADER_HEIGHT)}})
+	boxes.toolbar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(TOOLBAR_HEIGHT)}})
 	_, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}, child_axis = .X})
 	boxes.code_area, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.fill()}})
 	boxes.scroll_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(interface.SCROLL_BAR_THICKNESS), .Y = box_layout.fill()}})
@@ -631,40 +755,43 @@ draw_sidebar :: proc "contextless" (table: ^interface.Draw_Table, area: interfac
 	defer interface.draw_clip_pop(table)
 
 	left := area.x + SIDEBAR_PADDING
-	interface.draw_text(table, left, area.y + (SIDEBAR_HEADING_HEIGHT - graphics.CELL_HEIGHT) / 2, "DEFINITIONS", tokens.text_dim, interface.FONT_INTERFACE_BOLD)
+	interface.draw_text(table, left, area.y + (SIDEBAR_HEADING_HEIGHT - graphics.CELL_HEIGHT) / 2, "DECLARATIONS", tokens.text_dim, interface.FONT_INTERFACE_BOLD)
 
 	sidebar_rows_area = {area.x, area.y + SIDEBAR_HEADING_HEIGHT, area.width, max(area.height - SIDEBAR_HEADING_HEIGHT, 0)}
 	row_room := max(sidebar_rows_area.height / SIDEBAR_ROW_HEIGHT, 1)
-	total := int(codebase.def_count)
-	if editor.active_def < sidebar_first_row {
-		sidebar_first_row = max(editor.active_def, 0)
-	}
-	if editor.active_def >= sidebar_first_row + row_room {
-		sidebar_first_row = editor.active_def - row_room + 1
+	total := int(module_ast.decl_count)
+	if editor.active_decl >= 0 {
+		if editor.active_decl < sidebar_first_row {
+			sidebar_first_row = editor.active_decl
+		}
+		if editor.active_decl >= sidebar_first_row + row_room {
+			sidebar_first_row = editor.active_decl - row_room + 1
+		}
 	}
 	sidebar_first_row = clamp(sidebar_first_row, 0, max(total - row_room, 0))
 
 	hash_col_w := 8 * graphics.CELL_WIDTH
-	name_room := max(area.width - 2 * SIDEBAR_PADDING - hash_col_w - 8, 24)
+	kind_col_w := 7 * graphics.CELL_WIDTH
+	name_room := max(area.width - 2 * SIDEBAR_PADDING - hash_col_w - kind_col_w - 8, 24)
 
 	for row in sidebar_first_row ..< min(total, sidebar_first_row + row_room) {
 		y := sidebar_rows_area.y + (row - sidebar_first_row) * SIDEBAR_ROW_HEIGHT
-		is_active := row == editor.active_def
+		is_active := row == editor.active_decl
 		if is_active {
 			interface.draw_rectangle(table, area.x, y, area.width, SIDEBAR_ROW_HEIGHT, tokens.surface_chosen)
 		}
 		text_y := y + (SIDEBAR_ROW_HEIGHT - graphics.CELL_HEIGHT) / 2
+		kind_color := is_active ? tokens.text_on_chosen : tokens.expected
 		name_color := is_active ? tokens.text_on_chosen : tokens.text
 		hash_color := is_active ? tokens.text_on_chosen : tokens.text_dim
 
-		dname := ast_codebase.codebase_def_display_name(&codebase, row)
-		if len(dname) == 0 {
-			dname = "unnamed"
-		}
-		interface.draw_text(table, left, text_y, interface.text_fit(table, {}, dname, name_room), name_color)
+		d := &module_ast.decls[row]
+		interface.draw_text(table, left, text_y, decl_kind_tag(d.kind), kind_color)
+		dname := decl_name_str(d)
+		interface.draw_text(table, left + kind_col_w, text_y, interface.text_fit(table, {}, dname, name_room), name_color)
 
 		hex_buf: [16]u8
-		badge := ast_codebase.hash_hex_prefix(codebase.defs[row].hash, hex_buf[:], 8)
+		badge := hash_hex_prefix(d.hash, hex_buf[:], 8)
 		badge_x := area.x + area.width - SIDEBAR_PADDING - hash_col_w
 		interface.draw_text(table, badge_x, text_y, badge, hash_color)
 	}
@@ -677,20 +804,93 @@ draw_header :: proc "contextless" (table: ^interface.Draw_Table, area: interface
 	defer interface.draw_clip_pop(table)
 
 	text_y := area.y + (area.height - graphics.CELL_HEIGHT) / 2
-	mode_tag := view_mode == .Emitted_C ? "EMITTED C" : "AST EDITOR"
-	interface.draw_text(table, area.x + CODE_PADDING, text_y, mode_tag, tokens.text_dim, interface.FONT_INTERFACE_BOLD)
+	crumb_buf: [160]u8
+	crumb := view_mode == .Formula_Source ? "FORMULA SOURCE" : editor_format_breadcrumb(&editor, &module_ast, crumb_buf[:])
 
-	if editor.active_def >= 0 && editor.active_def < int(codebase.def_count) {
-		def := &codebase.defs[editor.active_def]
-		dname := ast_codebase.codebase_def_display_name(&codebase, editor.active_def)
+	hash_reserve := 0
+	if editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) {
+		d := &module_ast.decls[editor.active_decl]
 		hex_buf: [24]u8
-		hex16 := ast_codebase.hash_hex_prefix(def.hash, hex_buf[:], 16)
-		hdr_buf: [128]u8
-		hdr := system.format(hdr_buf[:], dname, "  blake3:", hex16)
+		hex16 := hash_hex_prefix(d.hash, hex_buf[:], 16)
+		hdr_buf: [64]u8
+		hdr := system.format(hdr_buf[:], "blake3:", hex16)
 		hdr_w := interface.text_measured_width(table, {}, hdr)
-		hx := max(area.x + CODE_PADDING + 116, area.x + area.width - CODE_PADDING - hdr_w)
-		interface.draw_text(table, hx, text_y, interface.text_fit(table, {}, hdr, area.x + area.width - hx - CODE_PADDING), tokens.expected)
+		hx := area.x + area.width - CODE_PADDING - hdr_w
+		if hx > area.x + CODE_PADDING + 140 {
+			interface.draw_text(table, hx, text_y, hdr, tokens.text_dim)
+			hash_reserve = hdr_w + 16
+		}
 	}
+
+	crumb_room := max(area.width - 2 * CODE_PADDING - hash_reserve, 40)
+	interface.draw_text(table, area.x + CODE_PADDING, text_y, interface.text_fit(table, {}, crumb, crumb_room), tokens.text_strong, interface.FONT_INTERFACE_BOLD)
+}
+
+@(private = "file")
+push_toolbar_chip :: proc "contextless" (table: ^interface.Draw_Table, x: ^int, area: interface.Area, label: string, action: Toolbar_Action, param: int, accent: bool) {
+	if toolbar_button_count >= MAX_TOOLBAR_BUTTONS {
+		return
+	}
+	w := interface.text_measured_width(table, {}, label) + 14
+	if x^ + w > area.x + area.width - CODE_PADDING {
+		return
+	}
+	chip_h := graphics.CELL_HEIGHT + 6
+	chip_y := area.y + (area.height - chip_h) / 2
+	chip_area := interface.Area{x^, chip_y, w, chip_h}
+	bg := accent ? tokens.surface_chosen : tokens.surface_recess
+	fg := accent ? tokens.text_on_chosen : tokens.text
+	interface.draw_rectangle(table, chip_area.x, chip_area.y, chip_area.width, chip_area.height, bg)
+	interface.draw_text(table, chip_area.x + 7, chip_area.y + 3, label, fg)
+	toolbar_buttons[toolbar_button_count] = Toolbar_Button{area = chip_area, action = action, param = param}
+	toolbar_button_count += 1
+	x^ += w + 6
+}
+
+draw_toolbar :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area) {
+	interface.draw_rectangle(table, area.x, area.y, area.width, area.height, tokens.surface_background)
+	interface.draw_rectangle(table, area.x, area.y + area.height - 1, area.width, 1, tokens.divider)
+	interface.draw_clip_push(table, area.x, area.y, area.width, area.height)
+	defer interface.draw_clip_pop(table)
+
+	toolbar_button_count = 0
+	x := area.x + CODE_PADDING
+
+	if editor.mode == .Inline_Text && is_type_slot(editor.inline_slot) {
+		lbl := "Type:"
+		interface.draw_text(table, x, area.y + (area.height - graphics.CELL_HEIGHT) / 2, lbl, tokens.expected, interface.FONT_INTERFACE_BOLD)
+		x += interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, lbl) + 8
+		cur := editor_inline_text(&editor)
+		for i in 0 ..< TYPE_PRESET_COUNT {
+			pbuf: [24]u8
+			plbl := system.format(pbuf[:], u64(i + 1), ":", TYPE_PRESETS[i])
+			push_toolbar_chip(table, &x, area, plbl, .Type_Preset, i, cur == TYPE_PRESETS[i])
+		}
+		return
+	}
+
+	push_toolbar_chip(table, &x, area, "+ proc", .Add_Proc, 0, false)
+	push_toolbar_chip(table, &x, area, "+ struct", .Add_Struct, 0, false)
+	push_toolbar_chip(table, &x, area, "+ enum", .Add_Enum, 0, false)
+	push_toolbar_chip(table, &x, area, "+ const", .Add_Const, 0, false)
+
+	if editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) {
+		switch module_ast.decls[editor.active_decl].kind {
+		case .Proc:
+			push_toolbar_chip(table, &x, area, "+ param", .Add_Param, 0, false)
+			push_toolbar_chip(table, &x, area, "+ stmt", .Pick_Stmt, 0, editor.mode == .Pick_Add_Stmt)
+		case .Struct:
+			push_toolbar_chip(table, &x, area, "+ field", .Add_Field, 0, false)
+		case .Enum:
+			push_toolbar_chip(table, &x, area, "+ variant", .Add_Field, 0, false)
+		case .Const:
+		}
+	}
+
+	if history_can_undo(&history) {
+		push_toolbar_chip(table, &x, area, "Undo", .Undo, 0, false)
+	}
+	push_toolbar_chip(table, &x, area, view_mode == .Formula_Source ? "AST View" : "Source", .Toggle_Source, 0, view_mode == .Formula_Source)
 }
 
 token_draw_color :: proc "contextless" (class: graphics.Code_Class) -> graphics.Color {
@@ -704,7 +904,12 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 	end_line := min(top_line + visible_lines, editor.line_count)
 	for line_idx in top_line ..< end_line {
 		y := code_text_top + (line_idx - top_line) * graphics.CELL_HEIGHT
-		// Line number gutter.
+		if line_idx == editor.cursor_line && editor.cursor_token >= 0 {
+			// Subtle active-line band with left accent indicator.
+			interface.draw_rectangle(table, area.x, y, area.width, graphics.CELL_HEIGHT, tokens.surface_card)
+			interface.draw_rectangle(table, area.x, y, 3, graphics.CELL_HEIGHT, tokens.surface_chosen)
+		}
+
 		num_buf: [12]u8
 		num_str := system.format(num_buf[:], u64(line_idx + 1))
 		interface.draw_text(table, area.x + CODE_PADDING, y, num_str, tokens.text_dim)
@@ -716,24 +921,15 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 			tok := &editor.tokens[tok_idx]
 			tx := code_text_left + int(tok.col_start) * graphics.CELL_WIDTH
 			tw := max(int(tok.col_end - tok.col_start), 1) * graphics.CELL_WIDTH
-			txt := ast_codebase.token_text(tok)
+			txt := token_text(tok)
 
 			is_cursor := tok_idx == editor.cursor_token
-			if tok.slot == .Hole {
-				// Crisp `?` hole pill highlight.
-				bg := is_cursor ? tokens.surface_chosen : tokens.surface_recess
-				fg := is_cursor ? tokens.text_on_chosen : tokens.warning
-				interface.draw_rectangle(table, tx - 2, y, tw + 4, graphics.CELL_HEIGHT, bg)
-				interface.draw_text(table, tx, y, txt, fg, interface.FONT_BOLD)
-			} else if is_cursor {
-				interface.draw_rectangle(table, tx - 1, y, tw + 2, graphics.CELL_HEIGHT, tokens.surface_chosen)
+			if is_cursor {
+				interface.draw_rectangle(table, tx - 2, y, tw + 4, graphics.CELL_HEIGHT, tokens.surface_chosen)
 				interface.draw_text(table, tx, y, txt, tokens.text_on_chosen)
-				if editor.inline_active {
+				if editor.mode == .Inline_Text {
 					interface.draw_rectangle(table, tx + tw, y, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
 				}
-			} else if tok.in_selection {
-				interface.draw_rectangle(table, tx, y, tw, graphics.CELL_HEIGHT, tokens.surface_recess)
-				interface.draw_text(table, tx, y, txt, token_draw_color(tok.code_class))
 			} else {
 				interface.draw_text(table, tx, y, txt, token_draw_color(tok.code_class))
 			}
@@ -741,24 +937,24 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 	}
 }
 
-draw_c_preview_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area) {
+draw_source_preview_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area) {
 	room := max(area.width - LINE_NUM_WIDTH - 2 * CODE_PADDING, 16)
-	max_cols := min(room / graphics.CELL_WIDTH, C_LINE_HIGHLIGHT_LIMIT)
-	end_line := min(top_line + visible_lines, c_preview_line_count)
-	classes: [C_LINE_HIGHLIGHT_LIMIT]graphics.Code_Class
+	max_cols := min(room / graphics.CELL_WIDTH, SOURCE_LINE_HIGHLIGHT_LIMIT)
+	end_line := min(top_line + visible_lines, source_preview_line_count)
+	classes: [SOURCE_LINE_HIGHLIGHT_LIMIT]graphics.Code_Class
 	for line_idx in top_line ..< end_line {
 		y := code_text_top + (line_idx - top_line) * graphics.CELL_HEIGHT
 		num_buf: [12]u8
 		num_str := system.format(num_buf[:], u64(line_idx + 1))
 		interface.draw_text(table, area.x + CODE_PADDING, y, num_str, tokens.text_dim)
 
-		span := c_preview_lines[line_idx]
-		line_bytes := c_preview_buf[span.start:span.start + span.len]
+		span := source_preview_lines[line_idx]
+		line_bytes := source_preview_buf[span.start:span.start + span.len]
 		vis_len := min(len(line_bytes), max_cols)
 		if vis_len <= 0 {
 			continue
 		}
-		_ = text_model.syntax_highlight_row(.C, line_bytes[:vis_len], c_preview_carries[line_idx], true, classes[:vis_len])
+		_ = text_model.syntax_highlight_row(.C, line_bytes[:vis_len], source_preview_carries[line_idx], true, classes[:vis_len])
 		run_start := 0
 		for run_start < vis_len {
 			run_class := classes[run_start]
@@ -779,7 +975,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 
 	right_buf: [96]u8
 	store_state := store_available ? (interface.background_work_busy(&store_work) ? "committing" : "kept") : "memory only"
-	right_status := system.format(right_buf[:], u64(codebase.def_count), " defs, ", u64(codebase.node_count), " nodes, ", store_state)
+	right_status := system.format(right_buf[:], u64(module_ast.decl_count), " decls, ", store_state)
 
 	boxes := layout_build(window, table, right_status)
 
@@ -790,6 +986,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 	interface.draw_rectangle(table, divider.x, divider.y, divider.width, divider.height, tokens.divider)
 
 	draw_header(table, area_of(boxes.header))
+	draw_toolbar(table, area_of(boxes.toolbar))
 
 	code_area := area_of(boxes.code_area)
 	code_view_area = code_area
@@ -800,7 +997,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 		visible_lines = lines_now
 		scroll_to_cursor()
 	}
-	total_lines := view_mode == .Emitted_C ? c_preview_line_count : editor.line_count
+	total_lines := view_mode == .Formula_Source ? source_preview_line_count : editor.line_count
 	top_line = clamp(top_line, 0, max(total_lines - visible_lines, 0))
 	scrolled := interface.scroll_bar(&frame, area_of(boxes.scroll_bar), interface.identity("code scroll bar"), .Vertical, {total = max(total_lines, 1), visible = visible_lines, first = top_line}, {}, "", code_area)
 	if scrolled.changed {
@@ -808,23 +1005,23 @@ draw :: proc "contextless" (window: ^display.Window) {
 	}
 
 	interface.draw_clip_push(table, code_area.x, code_area.y, code_area.width, code_area.height)
-	if view_mode == .Emitted_C {
-		draw_c_preview_lines(table, code_area)
+	if view_mode == .Formula_Source {
+		draw_source_preview_lines(table, code_area)
 	} else {
 		draw_ast_lines(table, code_area)
 	}
 	interface.draw_clip_pop(table)
 
-	// Bottom status band.
+	// Bottom status band with problem message or context-sensitive inline key hints.
 	status_area := area_of(boxes.status)
 	interface.draw_rectangle(table, status_area.x, status_area.y, status_area.width, status_area.height, tokens.surface_card)
 	interface.draw_rectangle(table, status_area.x, status_area.y, status_area.width, 1, tokens.divider)
 	status_left := area_of(boxes.status_left)
 	left_msg := window_problem_texts[problem_shown]
 	left_color := problem_shown == .None ? tokens.text_dim : tokens.failed
-	if left_msg == "" && editor.inline_active {
-		left_msg = "Editing inline: press Enter to confirm or Esc to cancel."
-		left_color = tokens.expected
+	if left_msg == "" {
+		left_msg = editor_key_hints(&editor, &module_ast)
+		left_color = editor.mode != .Navigate ? tokens.expected : tokens.text_dim
 	}
 	if left_msg != "" {
 		interface.draw_text(table, status_left.x, status_left.y, interface.text_fit(table, {}, left_msg, status_left.width), left_color)
@@ -848,10 +1045,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		largest_height = LARGEST_HEIGHT,
 	})
 
-	// Seed immediately so the first frame presents real AST content with zero stall.
-	_ = ast_codebase.codebase_seed_sample(&codebase)
-	ast_codebase.ast_editor_init(&editor, &codebase, 0)
-	history_reset_with_current()
+	// Seed immediately so the first frame presents real Formula AST content with zero stall.
+	module_seed_sample(&module_ast)
+	editor_init(&editor, &module_ast, 0)
+	history_reset(&history, &module_ast, editor.active_decl)
 
 	store_ctx = ctx
 	if interface.background_work_start(&store_work) == .Succeeded {
@@ -869,7 +1066,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		draw(&window)
 		if first_frame {
 			first_frame = false
-			system.log_fact(.Info, Window_Ready{definitions = u64(codebase.def_count)})
+			system.log_fact(.Info, Window_Ready{definitions = u64(module_ast.decl_count)})
 		}
 
 		wait: system.Wait

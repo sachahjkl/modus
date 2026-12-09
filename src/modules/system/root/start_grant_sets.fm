@@ -151,14 +151,17 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "monitor", scope = .Session, grants = {.Inspect, .Serve, .Store}, terms = {on_demand = true}},
 	// The typed desktop session bus (modus.bus.v1): pub/sub topics, action
 	// registry, and launcher dispatch (src/md/features/desktop_architecture.md).
+	// Started on desktop boot with dedicated IPC rings to compositor, wm, and shell.
 	{name = "session_bus", scope = .Session, grants = {.Serve}, terms = {on_demand = true}},
 	// The swappable Lex-driven tiling window manager (modus.wm.v1,
 	// src/md/features/desktop_architecture.md): owns workspaces, layout
 	// geometry, focus, and publishes wm.state.v1 on session_bus.
+	// Started on desktop boot with dedicated IPC rings to compositor, shell, and session_bus.
 	{name = "wm", scope = .Session, grants = {.Serve}, terms = {on_demand = true}},
 	// The Layer-Shell desktop chrome (modus.layer.v1,
 	// src/md/features/desktop_architecture.md): top bar, global Command
 	// Palette, data-driven context menus, and notifications.
+	// Started on desktop boot with dedicated IPC rings to compositor, wm, and session_bus.
 	{name = "shell", scope = .Session, grants = {.Serve}, terms = {on_demand = true}},
 	// The debugger service (docs/TOOLS.md, "The debugger"):
 	// - **Serve**: its exports are the commands of the debugger.

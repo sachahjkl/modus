@@ -165,6 +165,63 @@ COMPOSITOR_GRANT_GPU_RING :: 4 // Optional VirtIO-GPU client ring when gpu_devic
 // Slot 12 avoids powerbox.DISPLAY_PICKER_RING_SLOT (10) and
 // powerbox.DISPLAY_PICKER_REGION_SLOT (11), which share the compositor context.
 COMPOSITOR_GRANT_GPU_PROCESS :: 12 // Optional gpu_device process handle (Read) so scanout waits end on stop.
+// 4-plane desktop IPC ring context slots (src/md/features/desktop_architecture.md):
+//   - compositor <-> wm          (modus:contract/wm_protocol)
+//   - compositor <-> session_bus (modus:contract/session_bus)
+//   - wm         <-> session_bus (modus:contract/session_bus)
+//   - shell      <-> session_bus (modus:contract/session_bus)
+//   - shell      <-> wm          (modus:contract/wm_protocol)
+COMPOSITOR_GRANT_WM_RING  :: 6
+COMPOSITOR_GRANT_BUS_RING :: 13
+
+BUS_GRANT_COMPOSITOR_RING :: 1
+BUS_GRANT_WM_RING         :: 2
+BUS_GRANT_SHELL_RING      :: 3
+
+WM_GRANT_COMPOSITOR_RING  :: 6
+WM_GRANT_SHELL_RING       :: 11
+WM_GRANT_BUS_RING         :: 13
+
+SHELL_GRANT_WM_RING       :: 6
+SHELL_GRANT_BUS_RING      :: 13
+
+// Shared 4-plane desktop IPC ring memory objects allocated lazily on desktop boot.
+plane_wm_ring_memory:             system.Handle
+plane_shell_wm_ring_memory:       system.Handle
+plane_bus_compositor_ring_memory: system.Handle
+plane_bus_wm_ring_memory:         system.Handle
+plane_bus_shell_ring_memory:      system.Handle
+
+// desktop_planes_rings_ensure allocates the 4-plane IPC rings once for the
+// desktop session so compositor, session_bus, wm, and shell share live rings
+// regardless of start order.
+desktop_planes_rings_ensure :: proc "contextless" () {
+	if plane_wm_ring_memory == 0 {
+		if mem, st := system.memory_create(ring.PAGE_COUNT); st == .Succeeded {
+			plane_wm_ring_memory = mem
+		}
+	}
+	if plane_shell_wm_ring_memory == 0 {
+		if mem, st := system.memory_create(ring.PAGE_COUNT); st == .Succeeded {
+			plane_shell_wm_ring_memory = mem
+		}
+	}
+	if plane_bus_compositor_ring_memory == 0 {
+		if mem, st := system.memory_create(ring.PAGE_COUNT); st == .Succeeded {
+			plane_bus_compositor_ring_memory = mem
+		}
+	}
+	if plane_bus_wm_ring_memory == 0 {
+		if mem, st := system.memory_create(ring.PAGE_COUNT); st == .Succeeded {
+			plane_bus_wm_ring_memory = mem
+		}
+	}
+	if plane_bus_shell_ring_memory == 0 {
+		if mem, st := system.memory_create(ring.PAGE_COUNT); st == .Succeeded {
+			plane_bus_shell_ring_memory = mem
+		}
+	}
+}
 // The values 0 to 3 of the context of the compositor: the screen.
 COMPOSITOR_VALUE_WIDTH :: 0
 COMPOSITOR_VALUE_HEIGHT :: 1
@@ -1204,6 +1261,13 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 		if gpu_device_started != nil && gpu_device_started.process != 0 {
 			system.grant_put(&context_grants, COMPOSITOR_GRANT_GPU_PROCESS, {gpu_device_started.process, {.Read}})
 		}
+	}
+	desktop_planes_rings_ensure()
+	if plane_wm_ring_memory != 0 {
+		system.grant_put(&context_grants, COMPOSITOR_GRANT_WM_RING, {plane_wm_ring_memory, {.Read, .Write}})
+	}
+	if plane_bus_compositor_ring_memory != 0 {
+		system.grant_put(&context_grants, COMPOSITOR_GRANT_BUS_RING, {plane_bus_compositor_ring_memory, {.Read, .Write}})
 	}
 	display_picker_grants_put(&context_grants) // powerbox_picker.odin
 	display_name := role_holder_name(.Display)
@@ -2371,7 +2435,7 @@ renderer_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started,
 		fresh_bytes_forget(view)
 		return .Budget_Or_Capacity_Exhausted
 	}
-	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, ready = &view.ready)
+	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, from_budget = terminal_budget.from_budget, ready = &view.ready)
 	if status != .Succeeded {
 		fresh_bytes_forget(view)
 		if load_error.stage != u32(module.Load_Stage.None) {
@@ -2498,7 +2562,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
 		return .Budget_Or_Capacity_Exhausted
 	}
-	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, ready = &view.ready)
+	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, from_budget = terminal_budget.from_budget, ready = &view.ready)
 	if status != .Succeeded {
 		if store_conn != nil {
 			disconnect(store_conn)

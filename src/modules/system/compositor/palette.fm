@@ -545,6 +545,19 @@ PALETTE_MODE_HEADER_HEIGHT :: 32
 PALETTE_APP_ROW_HEIGHT :: 40
 PALETTE_APP_VISIBLE_ROWS :: 7
 PALETTE_APP_CAPACITY :: len(PALETTE_APP_METADATA)
+PALETTE_MIN_WIDTH :: 420
+PALETTE_MIN_HEIGHT :: 280
+PALETTE_WORK_MARGIN :: 40
+PALETTE_RESIZE_REACH :: 8
+
+Palette_Resize_Drag :: struct {
+	active:  bool,
+	edges:   bar.Resize_Edges,
+	start_x: int,
+	start_y: int,
+	start_w: int,
+	start_h: int,
+}
 
 Palette_App_Row :: struct {
 	meta_index: int,
@@ -561,6 +574,116 @@ palette_app_first: int
 palette_app_pressed: int = -1
 palette_tab_apps_rect: interface.Area
 palette_tab_commands_rect: interface.Area
+// Persistent user-chosen launcher/palette card dimensions across opens.
+palette_custom_width: int = palette.PANEL_WIDTH
+palette_custom_height: int = palette.PANEL_HEIGHT
+palette_resize_drag: Palette_Resize_Drag
+
+// palette_size_bounds returns the clamped [min_w..max_w] x [min_h..max_h] bounds
+// for the launcher/palette card inside the active work area.
+palette_size_bounds :: proc "contextless" () -> (min_w, max_w, min_h, max_h: int) {
+	work := tiling_work_rect()
+	if work.width <= 0 || work.height <= 0 {
+		work = {0, 0, max(desktop_width, palette.PANEL_WIDTH + PALETTE_WORK_MARGIN), max(desktop_height, palette.PANEL_HEIGHT + PALETTE_WORK_MARGIN)}
+	}
+	max_w = max(1, work.width - PALETTE_WORK_MARGIN)
+	max_h = max(1, work.height - PALETTE_WORK_MARGIN)
+	min_w = min(PALETTE_MIN_WIDTH, max_w)
+	min_h = min(PALETTE_MIN_HEIGHT, max_h)
+	return
+}
+
+// palette_size returns the active launcher/palette card dimensions clamped to
+// the current work area bounds.
+palette_size :: proc "contextless" () -> (w, h: int) {
+	min_w, max_w, min_h, max_h := palette_size_bounds()
+	w = clamp(palette_custom_width, min_w, max_w)
+	h = clamp(palette_custom_height, min_h, max_h)
+	return
+}
+
+// palette_app_visible_rows computes how many app rows fit in the current card height.
+palette_app_visible_rows :: proc "contextless" () -> int {
+	_, h := palette_size()
+	footer_top := h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
+	detail_top := footer_top - palette.DETAIL_HEIGHT
+	list_top_rel := palette.LIST_TOP + 4
+	avail := max(PALETTE_APP_ROW_HEIGHT, detail_top - list_top_rel - palette.LIST_GAP)
+	return max(1, avail / PALETTE_APP_ROW_HEIGHT)
+}
+
+// palette_commands_visible_rows computes how many command rows fit in the current card height.
+palette_commands_visible_rows :: proc "contextless" () -> int {
+	w, h := palette_size()
+	if w == palette.PANEL_WIDTH && h == palette.PANEL_HEIGHT {
+		return palette.LIST_ROWS
+	}
+	footer_top := h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
+	detail_top := footer_top - palette.DETAIL_HEIGHT
+	avail := max(palette.ROW_HEIGHT, detail_top - palette.LIST_TOP - palette.LIST_GAP)
+	return max(1, avail / palette.ROW_HEIGHT)
+}
+
+// palette_size_set updates and remembers the user's chosen palette dimensions.
+palette_size_set :: proc "contextless" (w, h: int) {
+	min_w, max_w, min_h, max_h := palette_size_bounds()
+	next_w := clamp(w, min_w, max_w)
+	next_h := clamp(h, min_h, max_h)
+	if next_w == palette_custom_width && next_h == palette_custom_height {
+		return
+	}
+	was_open := palette_is_open()
+	if was_open {
+		damage_palette()
+	}
+	palette_custom_width = next_w
+	palette_custom_height = next_h
+	palette_app_follow_choice()
+	if was_open {
+		damage_palette()
+		damage_whole_screen()
+		palette_refresh()
+	}
+}
+
+// palette_resize_edges_at reports which resize edges/corners of the palette card
+// hold (px, py), or {} if (px, py) is outside the resize hit band.
+palette_resize_edges_at :: proc "contextless" (left, top, w, h, px, py: int) -> bar.Resize_Edges {
+	card_top := top - PALETTE_MODE_HEADER_HEIGHT
+	card_h := h + PALETTE_MODE_HEADER_HEIGHT
+	if px < left - 2 || px >= left + w + 2 || py < card_top - 2 || py >= card_top + card_h + 2 {
+		return {}
+	}
+	edges: bar.Resize_Edges
+	if px < left + PALETTE_RESIZE_REACH {
+		edges += {.Left}
+	} else if px >= left + w - PALETTE_RESIZE_REACH {
+		edges += {.Right}
+	}
+	if py < card_top + PALETTE_RESIZE_REACH {
+		edges += {.Top}
+	} else if py >= card_top + card_h - PALETTE_RESIZE_REACH {
+		edges += {.Bottom}
+	}
+	if edges == {} && px >= left + w - 14 && py >= top + h - 14 {
+		edges = {.Right, .Bottom}
+	}
+	return edges
+}
+
+// palette_resize_grip_draw draws a subtle bottom-right resize grip on the card.
+@(private = "file")
+palette_resize_grip_draw :: proc "contextless" (table: ^interface.Draw_Table, left, top, w, h: int) {
+	gx := left + w - 11
+	gy := top + h - 11
+	c := graphics.colors.dim
+	interface.draw_rectangle(table, gx + 6, gy + 2, 2, 2, c)
+	interface.draw_rectangle(table, gx + 3, gy + 5, 2, 2, c)
+	interface.draw_rectangle(table, gx + 6, gy + 5, 2, 2, c)
+	interface.draw_rectangle(table, gx + 0, gy + 8, 2, 2, c)
+	interface.draw_rectangle(table, gx + 3, gy + 8, 2, 2, c)
+	interface.draw_rectangle(table, gx + 6, gy + 8, 2, 2, c)
+}
 
 // palette_app_metadata returns rich launcher metadata for a known desktop module.
 palette_app_metadata :: proc "contextless" (module_name: string) -> (meta: App_Metadata, ok: bool) {
@@ -653,12 +776,13 @@ palette_app_follow_choice :: proc "contextless" () {
 		palette_app_first = 0
 		return
 	}
+	visible := palette_app_visible_rows()
 	if palette_app_choice < palette_app_first {
 		palette_app_first = palette_app_choice
-	} else if palette_app_choice >= palette_app_first + PALETTE_APP_VISIBLE_ROWS {
-		palette_app_first = palette_app_choice - PALETTE_APP_VISIBLE_ROWS + 1
+	} else if palette_app_choice >= palette_app_first + visible {
+		palette_app_first = palette_app_choice - visible + 1
 	}
-	max_first := max(0, palette_apps_filtered_count - PALETTE_APP_VISIBLE_ROWS)
+	max_first := max(0, palette_apps_filtered_count - visible)
 	palette_app_first = clamp(palette_app_first, 0, max_first)
 }
 
@@ -807,10 +931,9 @@ palette_app_icon_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y:
 
 // palette_mode_header_draw draws the [Apps | Commands] tab switcher above the input band.
 @(private = "file")
-palette_mode_header_draw :: proc "contextless" (table: ^interface.Draw_Table, left, top: int) {
+palette_mode_header_draw :: proc "contextless" (table: ^interface.Draw_Table, left, top, hw: int) {
 	hx := left
 	hy := top - PALETTE_MODE_HEADER_HEIGHT
-	hw := palette.PANEL_WIDTH
 	hh := PALETTE_MODE_HEADER_HEIGHT
 	border_top, _ := graphics.card_border_colors(graphics.colors.kernel, graphics.appearance)
 	interface.draw_rectangle(table, hx, hy, hw, hh, border_top)
@@ -855,24 +978,25 @@ palette_mode_header_draw :: proc "contextless" (table: ^interface.Draw_Table, le
 
 // palette_apps_draw renders the rich App Launcher view inside the palette card.
 @(private = "file")
-palette_apps_draw :: proc "contextless" (frame: ^interface.Frame, left, top: int) {
+palette_apps_draw :: proc "contextless" (frame: ^interface.Frame, left, top, panel_w, panel_h: int) {
 	table := frame.table
 	sel_start, sel_end, _ := line_editor.line_selection_range(&palette_panel.line)
-	interface.text_input_line(frame, {left, top, palette.PANEL_WIDTH, palette.INPUT_BAND_HEIGHT}, palette.typed_text(&palette_panel), palette_panel.line.caret, palette.INPUT_SIZE, "search apps...", selection_start = sel_start, selection_end = sel_end)
+	interface.text_input_line(frame, {left, top, panel_w, palette.INPUT_BAND_HEIGHT}, palette.typed_text(&palette_panel), palette_panel.line.caret, palette.INPUT_SIZE, "search apps...", selection_start = sel_start, selection_end = sel_end)
 	if len(palette.typed_text(&palette_panel)) < 16 {
-		interface.draw_text_right(table, left + palette.PANEL_WIDTH - palette.TEXT_MARGIN, top + (palette.INPUT_BAND_HEIGHT - interface.LINE) / 2, "enter: launch", graphics.colors.dim, interface.FONT_INTERFACE)
+		interface.draw_text_right(table, left + panel_w - palette.TEXT_MARGIN, top + (palette.INPUT_BAND_HEIGHT - interface.LINE) / 2, "enter: launch", graphics.colors.dim, interface.FONT_INTERFACE)
 	}
 
 	body_top := top + palette.INPUT_BAND_HEIGHT
-	body_height := palette.PANEL_HEIGHT - palette.INPUT_BAND_HEIGHT
+	body_height := panel_h - palette.INPUT_BAND_HEIGHT
 	border_top, border_bottom := graphics.card_border_colors(graphics.colors.kernel, graphics.appearance)
-	interface.draw_vertical_gradient(table, left, body_top, palette.PANEL_WIDTH, body_height, border_top, border_bottom)
-	interface.draw_vertical_gradient(table, left + palette.BORDER, body_top, palette.PANEL_WIDTH - 2 * palette.BORDER, body_height - palette.BORDER, graphics.colors.card_top, graphics.colors.card_bottom)
+	interface.draw_vertical_gradient(table, left, body_top, panel_w, body_height, border_top, border_bottom)
+	interface.draw_vertical_gradient(table, left + palette.BORDER, body_top, panel_w - 2 * palette.BORDER, body_height - palette.BORDER, graphics.colors.card_top, graphics.colors.card_bottom)
 
-	text_room := palette.PANEL_WIDTH - 2 * palette.TEXT_MARGIN
+	text_room := panel_w - 2 * palette.TEXT_MARGIN
+	visible_rows := palette_app_visible_rows()
 	list_top := top + palette.LIST_TOP + 4
-	has_scroll := palette_apps_filtered_count > PALETTE_APP_VISIBLE_ROWS
-	row_right := left + palette.PANEL_WIDTH - palette.BORDER - (has_scroll ? 10 : 0)
+	has_scroll := palette_apps_filtered_count > visible_rows
+	row_right := left + panel_w - palette.BORDER - (has_scroll ? 10 : 0)
 
 	if palette_apps_filtered_count == 0 {
 		empty: interface.Text_Builder
@@ -881,7 +1005,7 @@ palette_apps_draw :: proc "contextless" (frame: ^interface.Frame, left, top: int
 		interface.text_put(&empty, "\"")
 		interface.draw_text(table, left + palette.TEXT_MARGIN, list_top + 8, interface.text_fit(table, interface.FONT_INTERFACE, interface.text_of(&empty), text_room), graphics.colors.dim, interface.FONT_INTERFACE)
 	} else {
-		shown := min(PALETTE_APP_VISIBLE_ROWS, palette_apps_filtered_count - palette_app_first)
+		shown := min(visible_rows, palette_apps_filtered_count - palette_app_first)
 		for slot in 0 ..< shown {
 			idx := palette_app_first + slot
 			row := palette_apps_filtered[idx]
@@ -925,14 +1049,17 @@ palette_apps_draw :: proc "contextless" (frame: ^interface.Frame, left, top: int
 		}
 		if has_scroll {
 			track_x := row_right + 2
-			track_h := PALETTE_APP_VISIBLE_ROWS * PALETTE_APP_ROW_HEIGHT
+			track_h := visible_rows * PALETTE_APP_ROW_HEIGHT
 			interface.draw_rectangle(table, track_x, list_top, 6, track_h, graphics.colors.recess)
-			thumb_h := max(24, track_h * PALETTE_APP_VISIBLE_ROWS / palette_apps_filtered_count)
-			max_first := max(1, palette_apps_filtered_count - PALETTE_APP_VISIBLE_ROWS)
+			thumb_h := max(24, track_h * visible_rows / palette_apps_filtered_count)
+			max_first := max(1, palette_apps_filtered_count - visible_rows)
 			thumb_y := list_top + (track_h - thumb_h) * palette_app_first / max_first
 			interface.draw_rectangle(table, track_x, thumb_y, 6, thumb_h, graphics.colors.dim)
 		}
 	}
+
+	footer_top := top + panel_h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
+	detail_top := footer_top - palette.DETAIL_HEIGHT
 
 	// Detail line: chosen app module name and description.
 	if palette_app_choice >= 0 && palette_app_choice < palette_apps_filtered_count {
@@ -941,19 +1068,108 @@ palette_apps_draw :: proc "contextless" (frame: ^interface.Frame, left, top: int
 		interface.text_put(&detail, meta.module_name)
 		interface.text_put(&detail, " — ")
 		interface.text_put(&detail, meta.description)
-		caption_top := interface.text_top_on_baseline(table, interface.FONT_INTERFACE, top + palette.DETAIL_TOP + 4, interface.FONT_CAPTION)
+		caption_top := interface.text_top_on_baseline(table, interface.FONT_INTERFACE, detail_top + 4, interface.FONT_CAPTION)
 		interface.draw_text(table, left + palette.TEXT_MARGIN, caption_top, interface.text_fit(table, interface.FONT_CAPTION, interface.text_of(&detail), text_room), graphics.colors.dim, interface.FONT_CAPTION)
 	}
 
 	// Footer: count on left, shortcuts on right.
 	keys :: "tab: commands   enter: launch   esc: close"
-	interface.draw_text_right(table, left + palette.PANEL_WIDTH - palette.TEXT_MARGIN, top + palette.FOOTER_TOP + 4, keys, graphics.colors.dim, interface.FONT_INTERFACE)
+	interface.draw_text_right(table, left + panel_w - palette.TEXT_MARGIN - 12, footer_top + 4, keys, graphics.colors.dim, interface.FONT_INTERFACE)
 	count: interface.Text_Builder
 	interface.text_put_number(&count, u64(palette_apps_filtered_count))
 	interface.text_put(&count, " of ")
 	interface.text_put_number(&count, u64(palette_apps_total_count))
-	after := interface.draw_text(table, left + palette.TEXT_MARGIN, top + palette.FOOTER_TOP + 4, interface.text_of(&count), graphics.colors.text)
-	interface.draw_text(table, after + 8, top + palette.FOOTER_TOP + 4, "apps", graphics.colors.dim, interface.FONT_INTERFACE)
+	after := interface.draw_text(table, left + palette.TEXT_MARGIN, footer_top + 4, interface.text_of(&count), graphics.colors.text)
+	interface.draw_text(table, after + 8, footer_top + 4, "apps", graphics.colors.dim, interface.FONT_INTERFACE)
+	palette_resize_grip_draw(table, left, top, panel_w, panel_h)
+}
+
+// palette_commands_draw_sized renders Commands Search mode at custom (panel_w, panel_h)
+// with dynamically computed visible row count.
+@(private = "file")
+palette_commands_draw_sized :: proc "contextless" (frame: ^interface.Frame, left, top, panel_w, panel_h: int) {
+	table := frame.table
+	panel := &palette_panel
+	sel_start, sel_end, _ := line_editor.line_selection_range(&panel.line)
+	interface.text_input_line(frame, {left, top, panel_w, palette.INPUT_BAND_HEIGHT}, palette.typed_text(panel), panel.line.caret, palette.INPUT_SIZE, palette.PLACEHOLDER, selection_start = sel_start, selection_end = sel_end)
+
+	body_top := top + palette.INPUT_BAND_HEIGHT
+	body_height := panel_h - palette.INPUT_BAND_HEIGHT
+	border_top, border_bottom := graphics.card_border_colors(graphics.colors.kernel, graphics.appearance)
+	interface.draw_vertical_gradient(table, left, body_top, panel_w, body_height, border_top, border_bottom)
+	interface.draw_vertical_gradient(table, left + palette.BORDER, body_top, panel_w - 2 * palette.BORDER, body_height - palette.BORDER, graphics.colors.card_top, graphics.colors.card_bottom)
+
+	visible_rows := palette_commands_visible_rows()
+	list := panel.list
+	list_x := left + palette.BORDER
+	list_y := top + palette.LIST_TOP
+	if list != nil && list.row_count > 0 {
+		first := clamp(panel.first_row, 0, max(0, list.row_count - visible_rows))
+		if panel.choice >= 0 && panel.choice < first {
+			first = panel.choice
+		} else if panel.choice >= first + visible_rows {
+			first = clamp(panel.choice - visible_rows + 1, 0, max(0, list.row_count - visible_rows))
+		}
+		panel.first_row = first
+		has_scroll := list.row_count > visible_rows
+		row_right := left + panel_w - palette.BORDER - (has_scroll ? 10 : 0)
+		shown := min(visible_rows, list.row_count - first)
+		for slot in 0 ..< shown {
+			row := list.rows[first + slot]
+			ry := list_y + slot * palette.ROW_HEIGHT
+			if row.kind != .Entry || int(row.entry) >= list.entry_count {
+				continue
+			}
+			entry := &list.entries[row.entry]
+			chosen := first + slot == panel.choice
+			if chosen {
+				interface.draw_rectangle(table, list_x, ry, row_right - list_x, palette.ROW_HEIGHT, graphics.colors.chosen)
+			}
+			name := palette.entry_name(entry)
+			words := palette.entry_words(entry)
+			fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.text)
+			dim_fg := chosen ? graphics.COLOR_WHITE : graphics.Color(graphics.colors.dim)
+			if entry.kind == .Module {
+				if meta, ok := palette_app_metadata(name); ok {
+					palette_app_icon_draw(table, list_x + interface.LIST_ROW_ICON_X - 2, ry + (palette.ROW_HEIGHT - 16) / 2, meta.icon_kind, meta.accent, chosen)
+				}
+			}
+			right_w := interface.text_measured_width(table, interface.FONT_INTERFACE, words)
+			interface.draw_text_right(table, row_right - interface.LIST_ROW_RIGHT_MARGIN, ry + 4, words, dim_fg, interface.FONT_INTERFACE)
+			name_x := list_x + interface.LIST_ROW_NAME_X
+			name_room := max(0, row_right - interface.LIST_ROW_RIGHT_MARGIN - right_w - 12 - name_x)
+			interface.draw_text(table, name_x, ry + 4, interface.text_fit(table, interface.FONT_INTERFACE, name, name_room), fg, interface.FONT_INTERFACE)
+		}
+		if has_scroll {
+			track_x := row_right + 2
+			track_h := visible_rows * palette.ROW_HEIGHT
+			interface.draw_rectangle(table, track_x, list_y, 6, track_h, graphics.colors.recess)
+			thumb_h := max(24, track_h * visible_rows / list.row_count)
+			max_first := max(1, list.row_count - visible_rows)
+			thumb_y := list_y + (track_h - thumb_h) * first / max_first
+			interface.draw_rectangle(table, track_x, thumb_y, 6, thumb_h, graphics.colors.dim)
+		}
+	}
+
+	footer_top := top + panel_h - palette.BOTTOM_MARGIN - palette.FOOTER_HEIGHT
+	detail_top := footer_top - palette.DETAIL_HEIGHT
+	text_room := panel_w - 2 * palette.TEXT_MARGIN
+	if picked := palette.chosen_entry(panel); picked != nil && list != nil {
+		about: interface.Text_Builder
+		palette.entry_about(&about, list, picked)
+		caption_top := interface.text_top_on_baseline(table, interface.FONT_INTERFACE, detail_top + 4, interface.FONT_CAPTION)
+		interface.draw_text(table, left + palette.TEXT_MARGIN, caption_top, interface.text_fit(table, interface.FONT_CAPTION, interface.text_of(&about), text_room), graphics.colors.dim, interface.FONT_CAPTION)
+	}
+	interface.draw_text_right(table, left + panel_w - palette.TEXT_MARGIN - 12, footer_top + 4, "tab: apps   enter: run   esc: close", graphics.colors.dim, interface.FONT_INTERFACE)
+	if list != nil {
+		count: interface.Text_Builder
+		interface.text_put_number(&count, u64(list.matched_count))
+		interface.text_put(&count, " of ")
+		interface.text_put_number(&count, u64(list.entry_count))
+		after := interface.draw_text(table, left + palette.TEXT_MARGIN, footer_top + 4, interface.text_of(&count), graphics.colors.text)
+		interface.draw_text(table, after + 8, footer_top + 4, "entries", graphics.colors.dim, interface.FONT_INTERFACE)
+	}
+	palette_resize_grip_draw(table, left, top, panel_w, panel_h)
 }
 
 // palette_commands_overlay_apps draws rich app icons and muted descriptions
@@ -1011,12 +1227,22 @@ palette_is_open :: proc "contextless" () -> bool {
 }
 
 palette_place :: proc "contextless" () -> (x, y: int) {
-	return palette.panel_place(desktop_width)
+	w, h := palette_size()
+	work := tiling_work_rect()
+	if work.width <= 0 || work.height <= 0 {
+		return max(desktop_width - w, 0) / 2, palette.PANEL_TOP
+	}
+	x = work.x + max(work.width - w, 0) / 2
+	min_y := work.y + PALETTE_MODE_HEADER_HEIGHT
+	max_y := max(min_y, work.y + work.height - h)
+	y = clamp(palette.PANEL_TOP, min_y, max_y)
+	return
 }
 
 damage_palette :: proc "contextless" () {
 	x, y := palette_place()
-	damage_add(x, y - PALETTE_MODE_HEADER_HEIGHT, palette.PANEL_WIDTH, palette.PANEL_HEIGHT + PALETTE_MODE_HEADER_HEIGHT)
+	w, h := palette_size()
+	damage_add(x, y - PALETTE_MODE_HEADER_HEIGHT, w, h + PALETTE_MODE_HEADER_HEIGHT)
 }
 
 // palette_entries_refresh asks the ranking thread for a new list: the
@@ -1721,9 +1947,9 @@ palette_act :: proc "contextless" (action: palette.Action, key: palette.Key, cha
 				case .Choose_Next:
 					palette_app_choice = palette_app_choice + 1 < palette_apps_filtered_count ? palette_app_choice + 1 : 0
 				case .Choose_Page_Before:
-					palette_app_choice = max(0, palette_app_choice - (PALETTE_APP_VISIBLE_ROWS - 1))
+					palette_app_choice = max(0, palette_app_choice - max(1, palette_app_visible_rows() - 1))
 				case .Choose_Page_After:
-					palette_app_choice = min(palette_apps_filtered_count - 1, palette_app_choice + (PALETTE_APP_VISIBLE_ROWS - 1))
+					palette_app_choice = min(palette_apps_filtered_count - 1, palette_app_choice + max(1, palette_app_visible_rows() - 1))
 				case .None, .Open, .Close, .Edit, .Run, .Confirm, .Back, .Field_Edit, .Field_Next, .Field_Previous, .Candidate_Previous, .Candidate_Next, .Submit, .Submit_All, .Open_In_Console, .Go_To, .Value_Previous, .Value_Next, .Copy, .Cut, .Paste:
 				}
 				palette_app_follow_choice()
@@ -2124,6 +2350,7 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: int) {
 	panel := &palette_panel
 	left, top := palette_place()
+	panel_w, panel_h := palette_size()
 	given := &palette_input
 	given.pointer_x, given.pointer_y = pointer_x, pointer_y
 	given.pointer_known = true
@@ -2134,9 +2361,52 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 	given.pressed ||= pressed
 	given.released ||= released
 	given.button_held = buttons & display.BUTTON_LEFT != 0
+
+	// Active edge/corner resize drag on the palette card.
+	if palette_resize_drag.active {
+		if released || buttons & display.BUTTON_LEFT == 0 {
+			palette_resize_drag = {}
+			interface.input_clear(given)
+			return
+		}
+		dx := pointer_x - palette_resize_drag.start_x
+		dy := pointer_y - palette_resize_drag.start_y
+		next_w := palette_resize_drag.start_w
+		next_h := palette_resize_drag.start_h
+		if .Right in palette_resize_drag.edges {
+			next_w += dx
+		} else if .Left in palette_resize_drag.edges {
+			next_w -= dx
+		}
+		if .Bottom in palette_resize_drag.edges {
+			next_h += dy
+		} else if .Top in palette_resize_drag.edges {
+			next_h -= dy
+		}
+		palette_size_set(next_w, next_h)
+		interface.input_clear(given)
+		return
+	}
+
+	// Start edge/corner resize drag when pressing on any border or corner of the card.
+	if pressed {
+		if edges := palette_resize_edges_at(left, top, panel_w, panel_h, pointer_x, pointer_y); edges != {} {
+			palette_resize_drag = {
+				active  = true,
+				edges   = edges,
+				start_x = pointer_x,
+				start_y = pointer_y,
+				start_w = panel_w,
+				start_h = panel_h,
+			}
+			interface.input_clear(given)
+			return
+		}
+	}
+
 	// Mode switcher header bar above the input band: clicking Apps or Commands
 	// switches modes live without closing the panel.
-	if pointer_x >= left && pointer_x < left + palette.PANEL_WIDTH && pointer_y >= top - PALETTE_MODE_HEADER_HEIGHT && pointer_y < top {
+	if pointer_x >= left && pointer_x < left + panel_w && pointer_y >= top - PALETTE_MODE_HEADER_HEIGHT && pointer_y < top {
 		if pressed {
 			if interface.area_contains(palette_tab_apps_rect, pointer_x, pointer_y) {
 				interface.input_clear(given)
@@ -2153,29 +2423,30 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 		return
 	}
 	if palette_mode == .Apps {
-		if pressed && (pointer_x < left || pointer_x >= left + palette.PANEL_WIDTH || pointer_y < top - PALETTE_MODE_HEADER_HEIGHT || pointer_y >= top + palette.PANEL_HEIGHT) {
+		if pressed && (pointer_x < left || pointer_x >= left + panel_w || pointer_y < top - PALETTE_MODE_HEADER_HEIGHT || pointer_y >= top + panel_h) {
 			interface.input_clear(given)
 			palette_close("a press of the pointer outside it")
 			return
 		}
+		visible_rows := palette_app_visible_rows()
 		app_changed := false
-		if wheel != 0 && palette_apps_filtered_count > PALETTE_APP_VISIBLE_ROWS {
-			max_first := palette_apps_filtered_count - PALETTE_APP_VISIBLE_ROWS
-			next_first := clamp(palette_app_first - wheel, 0, max_first)
+		if wheel != 0 && palette_apps_filtered_count > visible_rows {
+			max_first := palette_apps_filtered_count - visible_rows
+			next_first := clamp(palette_app_first + wheel, 0, max_first)
 			if next_first != palette_app_first {
 				palette_app_first = next_first
 				if palette_app_choice < palette_app_first {
 					palette_app_choice = palette_app_first
-				} else if palette_app_choice >= palette_app_first + PALETTE_APP_VISIBLE_ROWS {
-					palette_app_choice = palette_app_first + PALETTE_APP_VISIBLE_ROWS - 1
+				} else if palette_app_choice >= palette_app_first + visible_rows {
+					palette_app_choice = palette_app_first + visible_rows - 1
 				}
 				app_changed = true
 			}
 		}
 		list_top := top + palette.LIST_TOP + 4
-		list_bottom := list_top + PALETTE_APP_VISIBLE_ROWS * PALETTE_APP_ROW_HEIGHT
+		list_bottom := list_top + visible_rows * PALETTE_APP_ROW_HEIGHT
 		hit_row := -1
-		if pointer_x >= left + palette.BORDER && pointer_x < left + palette.PANEL_WIDTH - palette.BORDER && pointer_y >= list_top && pointer_y < list_bottom {
+		if pointer_x >= left + palette.BORDER && pointer_x < left + panel_w - palette.BORDER && pointer_y >= list_top && pointer_y < list_bottom {
 			candidate_row := palette_app_first + (pointer_y - list_top) / PALETTE_APP_ROW_HEIGHT
 			if candidate_row >= 0 && candidate_row < palette_apps_filtered_count {
 				hit_row = candidate_row
@@ -2200,6 +2471,56 @@ palette_pointer :: proc "contextless" (moved, pressed, released: bool, wheel: in
 		}
 		interface.input_clear(given)
 		if app_changed {
+			palette_refresh()
+		}
+		return
+	}
+	// Custom-sized Commands Search mode uses dynamic row count & card bounds.
+	if panel.state == .Search && !panel.form.active && (panel_w != palette.PANEL_WIDTH || panel_h != palette.PANEL_HEIGHT) {
+		if pressed && (pointer_x < left || pointer_x >= left + panel_w || pointer_y < top - PALETTE_MODE_HEADER_HEIGHT || pointer_y >= top + panel_h) {
+			interface.input_clear(given)
+			palette_close("a press of the pointer outside it")
+			return
+		}
+		visible_rows := palette_commands_visible_rows()
+		changed := false
+		list := panel.list
+		if wheel != 0 && list != nil && list.row_count > visible_rows {
+			max_first := list.row_count - visible_rows
+			next_first := clamp(panel.first_row + wheel, 0, max_first)
+			if next_first != panel.first_row {
+				panel.first_row = next_first
+				changed = true
+			}
+		}
+		list_top := top + palette.LIST_TOP
+		list_bottom := list_top + visible_rows * palette.ROW_HEIGHT
+		row := palette.NO_ROW
+		if list != nil && pointer_x >= left + palette.BORDER && pointer_x < left + panel_w - palette.BORDER && pointer_y >= list_top && pointer_y < list_bottom {
+			cand := panel.first_row + (pointer_y - list_top) / palette.ROW_HEIGHT
+			if cand >= 0 && cand < list.row_count {
+				row = cand
+			}
+		}
+		if moved && palette.choice_set(panel, row) {
+			palette_choice_log()
+			changed = true
+		}
+		if pressed {
+			panel.pressed_row = palette.row_is_entry(panel, row) ? row : palette.NO_ROW
+		}
+		if released {
+			pressed_row := panel.pressed_row
+			panel.pressed_row = palette.NO_ROW
+			if pressed_row != palette.NO_ROW && pressed_row == row {
+				palette.choice_set(panel, row)
+				interface.input_clear(given)
+				palette_act(.Run, .Other, 0, "")
+				return
+			}
+		}
+		interface.input_clear(given)
+		if changed {
 			palette_refresh()
 		}
 		return
@@ -2329,6 +2650,7 @@ palette_refresh :: proc "contextless" () {
 	// what the chosen entry acts on.
 	palette_panel.go_to_offered = palette_act_window(palette.chosen_entry(&palette_panel)) >= 0
 	left, top := palette_place()
+	panel_w, panel_h := palette_size()
 	// The frame reads the pointer for the scroll bar of the panel, and the
 	// clock for a held arrow button. When the scroll bar moved the view,
 	// the rows of that frame are those of the view before: a second frame
@@ -2336,17 +2658,25 @@ palette_refresh :: proc "contextless" () {
 	// it moves nothing more.
 	if palette_mode == .Apps {
 		built := interface.frame_begin(&palette_now, &palette_interface_state, &palette_input, palette_now_ms())
-		palette_mode_header_draw(built.table, left, top)
-		palette_apps_draw(&built, left, top)
+		palette_mode_header_draw(built.table, left, top, panel_w)
+		palette_apps_draw(&built, left, top, panel_w, panel_h)
+		interface.frame_end(&built)
+		palette_element_places_drawn = built.element_places
+		interface.input_clear(&palette_input)
+	} else if palette_panel.state == .Search && !palette_panel.form.active && (panel_w != palette.PANEL_WIDTH || panel_h != palette.PANEL_HEIGHT) {
+		built := interface.frame_begin(&palette_now, &palette_interface_state, &palette_input, palette_now_ms())
+		palette_mode_header_draw(built.table, left, top, panel_w)
+		palette_commands_draw_sized(&built, left, top, panel_w, panel_h)
 		interface.frame_end(&built)
 		palette_element_places_drawn = built.element_places
 		interface.input_clear(&palette_input)
 	} else {
 		for _ in 0 ..< 2 {
 			built := interface.frame_begin(&palette_now, &palette_interface_state, &palette_input, palette_now_ms())
-			palette_mode_header_draw(built.table, left, top)
+			palette_mode_header_draw(built.table, left, top, palette.PANEL_WIDTH)
 			palette.panel_draw(&built, &palette_panel, left, top)
 			palette_commands_overlay_apps(built.table, left, top)
+			palette_resize_grip_draw(built.table, left, top, palette.PANEL_WIDTH, palette.PANEL_HEIGHT)
 			interface.frame_end(&built)
 			palette_element_places_drawn = built.element_places
 			interface.input_clear(&palette_input)
@@ -2526,6 +2856,7 @@ palette_close :: proc "contextless" (cause: string) {
 	palette_adoptions, palette_adoptions_same = 0, 0
 	palette_tab_waits = false
 	palette_app_pressed = -1
+	palette_resize_drag = {}
 	palette.panel_drawn(&palette_panel)
 	// The list of an empty typed part, ready for the next open.
 	palette_entries_refresh()

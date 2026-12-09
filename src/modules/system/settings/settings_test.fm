@@ -603,6 +603,36 @@ settings_names_are_complete_words_and_menu_has_title :: proc(t: ^testing.T) {
 	interface.context_menu_close(&settings_context_menu)
 }
 
+@(private = "file")
+settings_resize_coalescing_and_width_cache :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&layout_tree_lock)
+	defer sync.spin_lock_release(&layout_tree_lock)
+
+	// Coalescing a burst of Resized events keeps only the latest size.
+	batch: Resize_Batch
+	testing.expect(t, !batch.pending, "fresh batch has no pending resize")
+	resize_batch_record(&batch, 900, 620)
+	resize_batch_record(&batch, 1280, 720)
+	resize_batch_record(&batch, 1920, 1080)
+	testing.expect(t, batch.pending, "batch records pending resize")
+	testing.expect_value(t, batch.width, 1920)
+	testing.expect_value(t, batch.height, 1080)
+
+	// Invariant text width cache populates and returns consistent widths across calls.
+	text_width_cache = {}
+	table: interface.Draw_Table
+	first := text_width_cache_get(&table)
+	testing.expect(t, first.valid, "text width cache is populated")
+	testing.expect(t, first.language_up_width > 0, "cached Up button width is positive")
+	testing.expect(t, first.language_remove_width > 0, "cached Remove button width is positive")
+	testing.expect(t, first.scale_stop_sample_width > 0, "cached scale sample width is positive")
+	for index in 0 ..< len(common_languages) {
+		testing.expect(t, first.common_language_widths[index] > 0, "cached language width is positive")
+	}
+	second := text_width_cache_get(&table)
+	testing.expect(t, second == first, "subsequent call reuses the cached width table")
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -617,5 +647,6 @@ run_settings_tests :: proc() -> int {
 	discovered_module_settings_and_layout(&t)
 	discovered_queue_sync_and_instance_clamp(&t)
 	settings_names_are_complete_words_and_menu_has_title(&t)
+	settings_resize_coalescing_and_width_cache(&t)
 	return t.failed
 }

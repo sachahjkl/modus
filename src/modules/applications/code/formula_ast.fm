@@ -1,0 +1,1576 @@
+// Structured Formula AST document model, emitter, BLAKE3 hasher, and binary
+// codec for the code editor.
+//
+// All storage lives in fixed-capacity arrays (zero heap allocation, pure
+// freestanding Formula) so the editor runs in-OS with deterministic memory.
+#module code
+
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+
+// Format property: maximum byte length of an identifier in a Formula AST record.
+IDENT_LIMIT :: 48
+
+// Format property: maximum byte length of a type annotation string (e.g. "[]u8", "^Node").
+TYPE_LIMIT :: 48
+
+// Format property: maximum byte length of a single expression or statement body.
+EXPR_LIMIT :: 96
+
+// Plan value: fixed per-module declaration capacity for the in-OS editor budget.
+MAX_DECLS :: 32
+
+// Plan value: fixed per-declaration parameter capacity.
+MAX_PARAMS :: 12
+
+// Plan value: fixed per-struct field capacity.
+MAX_FIELDS :: 16
+
+// Plan value: fixed per-enum variant capacity.
+MAX_VARIANTS :: 16
+
+// Plan value: fixed per-procedure statement capacity.
+MAX_STMTS :: 32
+
+// Format property: binary snapshot header magic and version.
+FORMULA_CODEC_MAGIC :: "MODFMAST"
+FORMULA_CODEC_VERSION :: u32(1)
+FORMULA_CODEC_HEADER_BYTES :: 16
+
+// Domain separation tag fed before every declaration BLAKE3 hash.
+DECL_HASH_DOMAIN :: "modus.formula.ast.v1\x00"
+
+// Plan value: number of built-in quick Formula type presets.
+TYPE_PRESET_COUNT :: 8
+
+@(rodata)
+TYPE_PRESETS := [TYPE_PRESET_COUNT]string {
+	"int",
+	"u64",
+	"u32",
+	"u8",
+	"f64",
+	"bool",
+	"string",
+	"[]u8",
+}
+
+// Closed set of top-level Formula declaration kinds.
+Decl_Kind :: enum u8 {
+	Proc   = 0,
+	Struct = 1,
+	Enum   = 2,
+	Const  = 3,
+}
+
+// Closed set of procedure body statement kinds.
+Stmt_Kind :: enum u8 {
+	Return   = 0,
+	Var_Decl = 1,
+	Assign   = 2,
+	If       = 3,
+	For      = 4,
+	Call     = 5,
+}
+
+// Closed set of binary codec outcomes.
+Codec_Error :: enum u8 {
+	Ok             = 0,
+	Buffer_Too_Small = 1,
+	Bad_Magic      = 2,
+	Bad_Version    = 3,
+	Truncated      = 4,
+	Trailing_Bytes = 5,
+	Bad_Data       = 6,
+}
+
+// One named, typed member: a procedure parameter, struct field, or enum variant.
+Member :: struct {
+	name:      [IDENT_LIMIT]u8,
+	name_len:  u8,
+	type_text: [TYPE_LIMIT]u8,
+	type_len:  u8,
+}
+
+// One structured statement inside a procedure body.
+Stmt :: struct {
+	kind:          Stmt_Kind,
+	target:        [IDENT_LIMIT]u8,
+	target_len:    u8,
+	type_text:     [TYPE_LIMIT]u8,
+	type_len:      u8,
+	expr:          [EXPR_LIMIT]u8,
+	expr_len:      u8,
+	body_expr:     [EXPR_LIMIT]u8,
+	body_expr_len: u8,
+}
+
+// One top-level Formula declaration.
+Decl :: struct {
+	kind:             Decl_Kind,
+	name:             [IDENT_LIMIT]u8,
+	name_len:         u8,
+	hash:             [32]u8,
+	// Proc fields.
+	params:           [MAX_PARAMS]Member,
+	param_count:      u8,
+	return_type:      [TYPE_LIMIT]u8,
+	return_type_len:  u8,
+	stmts:            [MAX_STMTS]Stmt,
+	stmt_count:       u16,
+	// Struct fields.
+	fields:           [MAX_FIELDS]Member,
+	field_count:      u8,
+	// Enum fields.
+	backing_type:     [TYPE_LIMIT]u8,
+	backing_type_len: u8,
+	variants:         [MAX_VARIANTS]Member,
+	variant_count:    u8,
+	// Const fields.
+	const_type:       [TYPE_LIMIT]u8,
+	const_type_len:   u8,
+	const_value:      [EXPR_LIMIT]u8,
+	const_value_len:  u8,
+}
+
+// Complete fixed-capacity Formula module AST. Keep in module static memory.
+Formula_Module :: struct {
+	module_name:     [IDENT_LIMIT]u8,
+	module_name_len: u8,
+	decls:           [MAX_DECLS]Decl,
+	decl_count:      u16,
+}
+
+// --- Text accessors and validation ---
+
+module_name_str :: proc "contextless" (mod: ^Formula_Module) -> string {
+	return string(mod.module_name[:mod.module_name_len])
+}
+
+decl_name_str :: proc "contextless" (decl: ^Decl) -> string {
+	return string(decl.name[:decl.name_len])
+}
+
+decl_return_type_str :: proc "contextless" (decl: ^Decl) -> string {
+	return string(decl.return_type[:decl.return_type_len])
+}
+
+decl_backing_type_str :: proc "contextless" (decl: ^Decl) -> string {
+	return string(decl.backing_type[:decl.backing_type_len])
+}
+
+decl_const_type_str :: proc "contextless" (decl: ^Decl) -> string {
+	return string(decl.const_type[:decl.const_type_len])
+}
+
+decl_const_value_str :: proc "contextless" (decl: ^Decl) -> string {
+	return string(decl.const_value[:decl.const_value_len])
+}
+
+member_name_str :: proc "contextless" (m: ^Member) -> string {
+	return string(m.name[:m.name_len])
+}
+
+member_type_str :: proc "contextless" (m: ^Member) -> string {
+	return string(m.type_text[:m.type_len])
+}
+
+stmt_target_str :: proc "contextless" (s: ^Stmt) -> string {
+	return string(s.target[:s.target_len])
+}
+
+stmt_type_str :: proc "contextless" (s: ^Stmt) -> string {
+	return string(s.type_text[:s.type_len])
+}
+
+stmt_expr_str :: proc "contextless" (s: ^Stmt) -> string {
+	return string(s.expr[:s.expr_len])
+}
+
+stmt_body_str :: proc "contextless" (s: ^Stmt) -> string {
+	return string(s.body_expr[:s.body_expr_len])
+}
+
+decl_kind_tag :: proc "contextless" (kind: Decl_Kind) -> string {
+	switch kind {
+	case .Proc:
+		return "proc"
+	case .Struct:
+		return "struct"
+	case .Enum:
+		return "enum"
+	case .Const:
+		return "const"
+	}
+	return "proc"
+}
+
+stmt_kind_tag :: proc "contextless" (kind: Stmt_Kind) -> string {
+	switch kind {
+	case .Return:
+		return "return"
+	case .Var_Decl:
+		return "var"
+	case .Assign:
+		return "assign"
+	case .If:
+		return "if"
+	case .For:
+		return "for"
+	case .Call:
+		return "call"
+	}
+	return "return"
+}
+
+// ident_valid reports whether s is a non-empty ASCII identifier within IDENT_LIMIT.
+ident_valid :: proc "contextless" (s: string) -> bool {
+	if len(s) == 0 || len(s) > IDENT_LIMIT {
+		return false
+	}
+	first := s[0]
+	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_') {
+		return false
+	}
+	for i in 1 ..< len(s) {
+		ch := s[i]
+		ok := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// type_text_valid reports whether s is a syntactically clean Formula type annotation
+// (letters, digits, '_', '[', ']', '^', '.', '$', '(', ')', ',', ' ').
+// When allow_empty is true, an empty string is accepted (e.g. void return type or untyped var).
+type_text_valid :: proc "contextless" (s: string, allow_empty: bool) -> bool {
+	if len(s) == 0 {
+		return allow_empty
+	}
+	if len(s) > TYPE_LIMIT {
+		return false
+	}
+	has_ident_char := false
+	for i in 0 ..< len(s) {
+		ch := s[i]
+		is_alpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+		is_digit := ch >= '0' && ch <= '9'
+		is_type_punct := ch == '[' || ch == ']' || ch == '^' || ch == '.' || ch == '$' || ch == '(' || ch == ')' || ch == ',' || ch == ' '
+		if !is_alpha && !is_digit && !is_type_punct {
+			return false
+		}
+		if is_alpha {
+			has_ident_char = true
+		}
+	}
+	return has_ident_char
+}
+
+// expr_text_valid reports whether s fits EXPR_LIMIT and contains only printable ASCII.
+expr_text_valid :: proc "contextless" (s: string, allow_empty: bool) -> bool {
+	if len(s) == 0 {
+		return allow_empty
+	}
+	if len(s) > EXPR_LIMIT {
+		return false
+	}
+	for i in 0 ..< len(s) {
+		if s[i] < 0x20 || s[i] > 0x7E {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+copy_ident :: proc "contextless" (dst: ^[IDENT_LIMIT]u8, dst_len: ^u8, src: string) {
+	dst^ = {}
+	n := min(len(src), IDENT_LIMIT)
+	copy(dst[:n], src[:n])
+	dst_len^ = u8(n)
+}
+
+@(private = "file")
+copy_type :: proc "contextless" (dst: ^[TYPE_LIMIT]u8, dst_len: ^u8, src: string) {
+	dst^ = {}
+	n := min(len(src), TYPE_LIMIT)
+	copy(dst[:n], src[:n])
+	dst_len^ = u8(n)
+}
+
+@(private = "file")
+copy_expr :: proc "contextless" (dst: ^[EXPR_LIMIT]u8, dst_len: ^u8, src: string) {
+	dst^ = {}
+	n := min(len(src), EXPR_LIMIT)
+	copy(dst[:n], src[:n])
+	dst_len^ = u8(n)
+}
+
+// --- BLAKE3 structural hashing ---
+
+@(private = "file")
+hash_feed_len_bytes :: proc "contextless" (h: ^blake3.Hasher, data: string) {
+	len_buf: [2]u8
+	byte_order.write_u16_little_endian(len_buf[:], 0, u16(len(data)))
+	blake3.hasher_update(h, len_buf[:])
+	if len(data) > 0 {
+		blake3.hasher_update(h, transmute([]u8)data)
+	}
+}
+
+// decl_recompute_hash computes a deterministic 32-byte BLAKE3 digest of a
+// declaration's canonical structure (excluding its own display name so renaming
+// preserves content identity).
+decl_recompute_hash :: proc "contextless" (decl: ^Decl) {
+	h := blake3.hasher_make()
+	domain := DECL_HASH_DOMAIN
+	blake3.hasher_update(&h, transmute([]u8)domain)
+	tag := [1]u8{u8(decl.kind)}
+	blake3.hasher_update(&h, tag[:])
+
+	switch decl.kind {
+	case .Proc:
+		cnt := [1]u8{decl.param_count}
+		blake3.hasher_update(&h, cnt[:])
+		for i in 0 ..< int(decl.param_count) {
+			hash_feed_len_bytes(&h, member_type_str(&decl.params[i]))
+		}
+		hash_feed_len_bytes(&h, decl_return_type_str(decl))
+		scnt: [2]u8
+		byte_order.write_u16_little_endian(scnt[:], 0, decl.stmt_count)
+		blake3.hasher_update(&h, scnt[:])
+		for i in 0 ..< int(decl.stmt_count) {
+			s := &decl.stmts[i]
+			sk := [1]u8{u8(s.kind)}
+			blake3.hasher_update(&h, sk[:])
+			hash_feed_len_bytes(&h, stmt_target_str(s))
+			hash_feed_len_bytes(&h, stmt_type_str(s))
+			hash_feed_len_bytes(&h, stmt_expr_str(s))
+			hash_feed_len_bytes(&h, stmt_body_str(s))
+		}
+	case .Struct:
+		cnt := [1]u8{decl.field_count}
+		blake3.hasher_update(&h, cnt[:])
+		for i in 0 ..< int(decl.field_count) {
+			hash_feed_len_bytes(&h, member_name_str(&decl.fields[i]))
+			hash_feed_len_bytes(&h, member_type_str(&decl.fields[i]))
+		}
+	case .Enum:
+		hash_feed_len_bytes(&h, decl_backing_type_str(decl))
+		cnt := [1]u8{decl.variant_count}
+		blake3.hasher_update(&h, cnt[:])
+		for i in 0 ..< int(decl.variant_count) {
+			hash_feed_len_bytes(&h, member_name_str(&decl.variants[i]))
+			hash_feed_len_bytes(&h, member_type_str(&decl.variants[i]))
+		}
+	case .Const:
+		hash_feed_len_bytes(&h, decl_const_type_str(decl))
+		hash_feed_len_bytes(&h, decl_const_value_str(decl))
+	}
+
+	decl.hash = blake3.hasher_finish(&h)
+}
+
+// hash_hex_prefix formats the first `hex_chars` lowercase hex digits of `digest`.
+hash_hex_prefix :: proc "contextless" (digest: [32]u8, out: []u8, hex_chars: int) -> string {
+	@(rodata)
+	HEX := "0123456789abcdef"
+	n := min(hex_chars, min(len(out), 64))
+	for i in 0 ..< n {
+		b := digest[i / 2]
+		nib := (i & 1) == 0 ? (b >> 4) : (b & 0x0F)
+		out[i] = HEX[nib]
+	}
+	return string(out[:n])
+}
+
+// --- Module seeding and declaration lookup ---
+
+module_find_decl :: proc "contextless" (mod: ^Formula_Module, name: string) -> (index: int, found: bool) {
+	for i in 0 ..< int(mod.decl_count) {
+		if decl_name_str(&mod.decls[i]) == name {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+module_init :: proc "contextless" (mod: ^Formula_Module, name: string) -> bool {
+	if !ident_valid(name) {
+		return false
+	}
+	mod^ = {}
+	copy_ident(&mod.module_name, &mod.module_name_len, name)
+	return true
+}
+
+// module_seed_sample initializes a Formula module showcasing proc, struct, enum,
+// const, typed bindings, and control-flow statements.
+module_seed_sample :: proc "contextless" (mod: ^Formula_Module) {
+	_ = module_init(mod, "demo")
+
+	// 1. proc compute_sum(items: []u8, limit: u64) -> u64
+	if d, ok := module_add_decl(mod, .Proc, "compute_sum"); ok {
+		_ = decl_set_return_type(mod, d, "u64")
+		_ = decl_add_param(mod, d, "items", "[]u8")
+		_ = decl_add_param(mod, d, "limit", "u64")
+		// Replace the default stub statement with a realistic procedure body.
+		mod.decls[d].stmt_count = 0
+		if s, sok := decl_insert_stmt(mod, d, -1, .Var_Decl); sok {
+			_ = decl_set_stmt_target(mod, d, s, "total")
+			_ = decl_set_stmt_type(mod, d, s, "u64")
+			_ = decl_set_stmt_expr(mod, d, s, "0")
+		}
+		if s, sok := decl_insert_stmt(mod, d, int(mod.decls[d].stmt_count) - 1, .For); sok {
+			_ = decl_set_stmt_target(mod, d, s, "i")
+			_ = decl_set_stmt_expr(mod, d, s, "0 ..< int(limit)")
+			_ = decl_set_stmt_body(mod, d, s, "total += u64(items[i])")
+		}
+		if s, sok := decl_insert_stmt(mod, d, int(mod.decls[d].stmt_count) - 1, .If); sok {
+			_ = decl_set_stmt_expr(mod, d, s, "total > limit")
+			_ = decl_set_stmt_body(mod, d, s, "return limit")
+		}
+		if s, sok := decl_insert_stmt(mod, d, int(mod.decls[d].stmt_count) - 1, .Return); sok {
+			_ = decl_set_stmt_expr(mod, d, s, "total")
+		}
+		decl_recompute_hash(&mod.decls[d])
+	}
+
+	// 2. struct Point { x: f64, y: f64, label: string }
+	if d, ok := module_add_decl(mod, .Struct, "Point"); ok {
+		mod.decls[d].field_count = 0
+		_ = decl_add_field(mod, d, "x", "f64")
+		_ = decl_add_field(mod, d, "y", "f64")
+		_ = decl_add_field(mod, d, "label", "string")
+		decl_recompute_hash(&mod.decls[d])
+	}
+
+	// 3. enum Status :: enum u8 { Idle = 0, Active = 1, Done = 2 }
+	if d, ok := module_add_decl(mod, .Enum, "Status"); ok {
+		_ = decl_set_enum_backing_type(mod, d, "u8")
+		mod.decls[d].variant_count = 0
+		_ = decl_add_variant(mod, d, "Idle", "0")
+		_ = decl_add_variant(mod, d, "Active", "1")
+		_ = decl_add_variant(mod, d, "Done", "2")
+		decl_recompute_hash(&mod.decls[d])
+	}
+
+	// 4. const MAX_ITEMS : u64 : 1024
+	if d, ok := module_add_decl(mod, .Const, "MAX_ITEMS"); ok {
+		_ = decl_set_const_type(mod, d, "u64")
+		_ = decl_set_const_value(mod, d, "1024")
+		decl_recompute_hash(&mod.decls[d])
+	}
+}
+
+// --- Top-level declaration operations ---
+
+module_add_decl :: proc "contextless" (mod: ^Formula_Module, kind: Decl_Kind, name: string) -> (index: int, ok: bool) {
+	if !ident_valid(name) || int(mod.decl_count) >= MAX_DECLS {
+		return -1, false
+	}
+	if _, exists := module_find_decl(mod, name); exists {
+		return -1, false
+	}
+	idx := int(mod.decl_count)
+	d := &mod.decls[idx]
+	d^ = {}
+	d.kind = kind
+	copy_ident(&d.name, &d.name_len, name)
+
+	switch kind {
+	case .Proc:
+		copy_type(&d.return_type, &d.return_type_len, "int")
+		d.stmt_count = 1
+		d.stmts[0].kind = .Return
+		copy_expr(&d.stmts[0].expr, &d.stmts[0].expr_len, "0")
+	case .Struct:
+		d.field_count = 1
+		copy_ident(&d.fields[0].name, &d.fields[0].name_len, "value")
+		copy_type(&d.fields[0].type_text, &d.fields[0].type_len, "int")
+	case .Enum:
+		copy_type(&d.backing_type, &d.backing_type_len, "u8")
+		d.variant_count = 1
+		copy_ident(&d.variants[0].name, &d.variants[0].name_len, "None")
+		copy_type(&d.variants[0].type_text, &d.variants[0].type_len, "0")
+	case .Const:
+		copy_type(&d.const_type, &d.const_type_len, "int")
+		copy_expr(&d.const_value, &d.const_value_len, "0")
+	}
+
+	decl_recompute_hash(d)
+	mod.decl_count += 1
+	return idx, true
+}
+
+module_delete_decl :: proc "contextless" (mod: ^Formula_Module, decl_idx: int) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return false
+	}
+	last := int(mod.decl_count) - 1
+	for i in decl_idx ..< last {
+		mod.decls[i] = mod.decls[i + 1]
+	}
+	mod.decls[last] = {}
+	mod.decl_count -= 1
+	return true
+}
+
+module_move_decl :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, delta: int) -> (new_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || (delta != -1 && delta != 1) {
+		return decl_idx, false
+	}
+	target := decl_idx + delta
+	if target < 0 || target >= int(mod.decl_count) {
+		return decl_idx, false
+	}
+	tmp := mod.decls[decl_idx]
+	mod.decls[decl_idx] = mod.decls[target]
+	mod.decls[target] = tmp
+	return target, true
+}
+
+module_rename_decl :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, new_name: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !ident_valid(new_name) {
+		return false
+	}
+	if existing, exists := module_find_decl(mod, new_name); exists && existing != decl_idx {
+		return false
+	}
+	copy_ident(&mod.decls[decl_idx].name, &mod.decls[decl_idx].name_len, new_name)
+	return true
+}
+
+// --- Proc parameter & return type operations ---
+
+decl_add_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, name: string, type_text: string) -> (param_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return -1, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || int(d.param_count) >= MAX_PARAMS {
+		return -1, false
+	}
+	if !ident_valid(name) || !type_text_valid(type_text, false) {
+		return -1, false
+	}
+	for i in 0 ..< int(d.param_count) {
+		if member_name_str(&d.params[i]) == name {
+			return -1, false
+		}
+	}
+	idx := int(d.param_count)
+	copy_ident(&d.params[idx].name, &d.params[idx].name_len, name)
+	copy_type(&d.params[idx].type_text, &d.params[idx].type_len, type_text)
+	d.param_count += 1
+	decl_recompute_hash(d)
+	return idx, true
+}
+
+decl_delete_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, param_idx: int) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || param_idx < 0 || param_idx >= int(d.param_count) {
+		return false
+	}
+	last := int(d.param_count) - 1
+	for i in param_idx ..< last {
+		d.params[i] = d.params[i + 1]
+	}
+	d.params[last] = {}
+	d.param_count -= 1
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_move_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, param_idx: int, delta: int) -> (new_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || (delta != -1 && delta != 1) {
+		return param_idx, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || param_idx < 0 || param_idx >= int(d.param_count) {
+		return param_idx, false
+	}
+	target := param_idx + delta
+	if target < 0 || target >= int(d.param_count) {
+		return param_idx, false
+	}
+	tmp := d.params[param_idx]
+	d.params[param_idx] = d.params[target]
+	d.params[target] = tmp
+	decl_recompute_hash(d)
+	return target, true
+}
+
+decl_rename_param :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, param_idx: int, new_name: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !ident_valid(new_name) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || param_idx < 0 || param_idx >= int(d.param_count) {
+		return false
+	}
+	for i in 0 ..< int(d.param_count) {
+		if i != param_idx && member_name_str(&d.params[i]) == new_name {
+			return false
+		}
+	}
+	copy_ident(&d.params[param_idx].name, &d.params[param_idx].name_len, new_name)
+	return true
+}
+
+decl_set_param_type :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, param_idx: int, type_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !type_text_valid(type_text, false) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || param_idx < 0 || param_idx >= int(d.param_count) {
+		return false
+	}
+	copy_type(&d.params[param_idx].type_text, &d.params[param_idx].type_len, type_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_set_return_type :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, type_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !type_text_valid(type_text, true) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc {
+		return false
+	}
+	copy_type(&d.return_type, &d.return_type_len, type_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+// --- Struct field operations ---
+
+decl_add_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, name: string, type_text: string) -> (field_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return -1, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Struct || int(d.field_count) >= MAX_FIELDS {
+		return -1, false
+	}
+	if !ident_valid(name) || !type_text_valid(type_text, false) {
+		return -1, false
+	}
+	for i in 0 ..< int(d.field_count) {
+		if member_name_str(&d.fields[i]) == name {
+			return -1, false
+		}
+	}
+	idx := int(d.field_count)
+	copy_ident(&d.fields[idx].name, &d.fields[idx].name_len, name)
+	copy_type(&d.fields[idx].type_text, &d.fields[idx].type_len, type_text)
+	d.field_count += 1
+	decl_recompute_hash(d)
+	return idx, true
+}
+
+decl_delete_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, field_idx: int) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Struct || field_idx < 0 || field_idx >= int(d.field_count) {
+		return false
+	}
+	last := int(d.field_count) - 1
+	for i in field_idx ..< last {
+		d.fields[i] = d.fields[i + 1]
+	}
+	d.fields[last] = {}
+	d.field_count -= 1
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_move_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, field_idx: int, delta: int) -> (new_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || (delta != -1 && delta != 1) {
+		return field_idx, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Struct || field_idx < 0 || field_idx >= int(d.field_count) {
+		return field_idx, false
+	}
+	target := field_idx + delta
+	if target < 0 || target >= int(d.field_count) {
+		return field_idx, false
+	}
+	tmp := d.fields[field_idx]
+	d.fields[field_idx] = d.fields[target]
+	d.fields[target] = tmp
+	decl_recompute_hash(d)
+	return target, true
+}
+
+decl_rename_field :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, field_idx: int, new_name: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !ident_valid(new_name) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Struct || field_idx < 0 || field_idx >= int(d.field_count) {
+		return false
+	}
+	for i in 0 ..< int(d.field_count) {
+		if i != field_idx && member_name_str(&d.fields[i]) == new_name {
+			return false
+		}
+	}
+	copy_ident(&d.fields[field_idx].name, &d.fields[field_idx].name_len, new_name)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_set_field_type :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, field_idx: int, type_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !type_text_valid(type_text, false) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Struct || field_idx < 0 || field_idx >= int(d.field_count) {
+		return false
+	}
+	copy_type(&d.fields[field_idx].type_text, &d.fields[field_idx].type_len, type_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+// --- Enum variant and backing type operations ---
+
+decl_set_enum_backing_type :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, type_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !type_text_valid(type_text, true) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Enum {
+		return false
+	}
+	copy_type(&d.backing_type, &d.backing_type_len, type_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_add_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, name: string, value_text: string) -> (var_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return -1, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Enum || int(d.variant_count) >= MAX_VARIANTS {
+		return -1, false
+	}
+	if !ident_valid(name) || len(value_text) > TYPE_LIMIT || !expr_text_valid(value_text, true) {
+		return -1, false
+	}
+	for i in 0 ..< int(d.variant_count) {
+		if member_name_str(&d.variants[i]) == name {
+			return -1, false
+		}
+	}
+	idx := int(d.variant_count)
+	copy_ident(&d.variants[idx].name, &d.variants[idx].name_len, name)
+	copy_type(&d.variants[idx].type_text, &d.variants[idx].type_len, value_text)
+	d.variant_count += 1
+	decl_recompute_hash(d)
+	return idx, true
+}
+
+decl_delete_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, var_idx: int) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Enum || var_idx < 0 || var_idx >= int(d.variant_count) {
+		return false
+	}
+	last := int(d.variant_count) - 1
+	for i in var_idx ..< last {
+		d.variants[i] = d.variants[i + 1]
+	}
+	d.variants[last] = {}
+	d.variant_count -= 1
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_move_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, var_idx: int, delta: int) -> (new_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || (delta != -1 && delta != 1) {
+		return var_idx, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Enum || var_idx < 0 || var_idx >= int(d.variant_count) {
+		return var_idx, false
+	}
+	target := var_idx + delta
+	if target < 0 || target >= int(d.variant_count) {
+		return var_idx, false
+	}
+	tmp := d.variants[var_idx]
+	d.variants[var_idx] = d.variants[target]
+	d.variants[target] = tmp
+	decl_recompute_hash(d)
+	return target, true
+}
+
+decl_rename_variant :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, var_idx: int, new_name: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !ident_valid(new_name) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Enum || var_idx < 0 || var_idx >= int(d.variant_count) {
+		return false
+	}
+	for i in 0 ..< int(d.variant_count) {
+		if i != var_idx && member_name_str(&d.variants[i]) == new_name {
+			return false
+		}
+	}
+	copy_ident(&d.variants[var_idx].name, &d.variants[var_idx].name_len, new_name)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_set_variant_value :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, var_idx: int, value_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || len(value_text) > TYPE_LIMIT || !expr_text_valid(value_text, true) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Enum || var_idx < 0 || var_idx >= int(d.variant_count) {
+		return false
+	}
+	copy_type(&d.variants[var_idx].type_text, &d.variants[var_idx].type_len, value_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+// --- Const operations ---
+
+decl_set_const_type :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, type_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !type_text_valid(type_text, true) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Const {
+		return false
+	}
+	copy_type(&d.const_type, &d.const_type_len, type_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_set_const_value :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, value_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !expr_text_valid(value_text, false) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Const {
+		return false
+	}
+	copy_expr(&d.const_value, &d.const_value_len, value_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+// --- Procedure statement operations ---
+
+// decl_insert_stmt inserts a new statement of `kind` after `after_idx` (pass -1 to insert at 0).
+decl_insert_stmt :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, after_idx: int, kind: Stmt_Kind) -> (stmt_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return -1, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || int(d.stmt_count) >= MAX_STMTS {
+		return -1, false
+	}
+	insert_at := clamp(after_idx + 1, 0, int(d.stmt_count))
+	for i := int(d.stmt_count); i > insert_at; i -= 1 {
+		d.stmts[i] = d.stmts[i - 1]
+	}
+	s := &d.stmts[insert_at]
+	s^ = {}
+	s.kind = kind
+	switch kind {
+	case .Return:
+		copy_expr(&s.expr, &s.expr_len, "0")
+	case .Var_Decl:
+		copy_ident(&s.target, &s.target_len, "val")
+		copy_type(&s.type_text, &s.type_len, "int")
+		copy_expr(&s.expr, &s.expr_len, "0")
+	case .Assign:
+		copy_ident(&s.target, &s.target_len, "val")
+		copy_expr(&s.expr, &s.expr_len, "0")
+	case .If:
+		copy_expr(&s.expr, &s.expr_len, "true")
+		copy_expr(&s.body_expr, &s.body_expr_len, "return 0")
+	case .For:
+		copy_ident(&s.target, &s.target_len, "i")
+		copy_expr(&s.expr, &s.expr_len, "0 ..< 10")
+		copy_expr(&s.body_expr, &s.body_expr_len, "val += i")
+	case .Call:
+		copy_ident(&s.target, &s.target_len, "work")
+		copy_expr(&s.expr, &s.expr_len, "")
+	}
+	d.stmt_count += 1
+	decl_recompute_hash(d)
+	return insert_at, true
+}
+
+decl_delete_stmt :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stmt_idx: int) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || stmt_idx < 0 || stmt_idx >= int(d.stmt_count) {
+		return false
+	}
+	last := int(d.stmt_count) - 1
+	for i in stmt_idx ..< last {
+		d.stmts[i] = d.stmts[i + 1]
+	}
+	d.stmts[last] = {}
+	d.stmt_count -= 1
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_move_stmt :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stmt_idx: int, delta: int) -> (new_idx: int, ok: bool) {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || (delta != -1 && delta != 1) {
+		return stmt_idx, false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || stmt_idx < 0 || stmt_idx >= int(d.stmt_count) {
+		return stmt_idx, false
+	}
+	target := stmt_idx + delta
+	if target < 0 || target >= int(d.stmt_count) {
+		return stmt_idx, false
+	}
+	tmp := d.stmts[stmt_idx]
+	d.stmts[stmt_idx] = d.stmts[target]
+	d.stmts[target] = tmp
+	decl_recompute_hash(d)
+	return target, true
+}
+
+decl_set_stmt_target :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stmt_idx: int, target: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !ident_valid(target) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || stmt_idx < 0 || stmt_idx >= int(d.stmt_count) {
+		return false
+	}
+	s := &d.stmts[stmt_idx]
+	if s.kind == .Return || s.kind == .If {
+		return false
+	}
+	copy_ident(&s.target, &s.target_len, target)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_set_stmt_type :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stmt_idx: int, type_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !type_text_valid(type_text, true) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || stmt_idx < 0 || stmt_idx >= int(d.stmt_count) {
+		return false
+	}
+	s := &d.stmts[stmt_idx]
+	if s.kind != .Var_Decl {
+		return false
+	}
+	copy_type(&s.type_text, &s.type_len, type_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_set_stmt_expr :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stmt_idx: int, expr_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || stmt_idx < 0 || stmt_idx >= int(d.stmt_count) {
+		return false
+	}
+	s := &d.stmts[stmt_idx]
+	allow_empty := s.kind == .Call || s.kind == .Return
+	if !expr_text_valid(expr_text, allow_empty) {
+		return false
+	}
+	copy_expr(&s.expr, &s.expr_len, expr_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+decl_set_stmt_body :: proc "contextless" (mod: ^Formula_Module, decl_idx: int, stmt_idx: int, body_text: string) -> bool {
+	if decl_idx < 0 || decl_idx >= int(mod.decl_count) || !expr_text_valid(body_text, true) {
+		return false
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind != .Proc || stmt_idx < 0 || stmt_idx >= int(d.stmt_count) {
+		return false
+	}
+	s := &d.stmts[stmt_idx]
+	if s.kind != .If && s.kind != .For {
+		return false
+	}
+	copy_expr(&s.body_expr, &s.body_expr_len, body_text)
+	decl_recompute_hash(d)
+	return true
+}
+
+// --- Formula source emission ---
+
+@(private = "file")
+Source_Writer :: struct {
+	buf:      []u8,
+	pos:      int,
+	overflow: bool,
+}
+
+@(private = "file")
+sw_put :: proc "contextless" (w: ^Source_Writer, s: string) {
+	if w.overflow || len(s) == 0 {
+		return
+	}
+	if w.pos + len(s) > len(w.buf) {
+		w.overflow = true
+		return
+	}
+	copy(w.buf[w.pos:w.pos + len(s)], s)
+	w.pos += len(s)
+}
+
+@(private = "file")
+emit_stmt_source :: proc "contextless" (w: ^Source_Writer, s: ^Stmt) {
+	switch s.kind {
+	case .Return:
+		sw_put(w, "    return")
+		if s.expr_len > 0 {
+			sw_put(w, " ")
+			sw_put(w, stmt_expr_str(s))
+		}
+		sw_put(w, "\n")
+	case .Var_Decl:
+		sw_put(w, "    ")
+		sw_put(w, stmt_target_str(s))
+		if s.type_len > 0 {
+			sw_put(w, ": ")
+			sw_put(w, stmt_type_str(s))
+			sw_put(w, " = ")
+		} else {
+			sw_put(w, " := ")
+		}
+		sw_put(w, stmt_expr_str(s))
+		sw_put(w, "\n")
+	case .Assign:
+		sw_put(w, "    ")
+		sw_put(w, stmt_target_str(s))
+		sw_put(w, " = ")
+		sw_put(w, stmt_expr_str(s))
+		sw_put(w, "\n")
+	case .If:
+		sw_put(w, "    if ")
+		sw_put(w, stmt_expr_str(s))
+		sw_put(w, " {\n")
+		if s.body_expr_len > 0 {
+			sw_put(w, "        ")
+			sw_put(w, stmt_body_str(s))
+			sw_put(w, "\n")
+		}
+		sw_put(w, "    }\n")
+	case .For:
+		sw_put(w, "    for ")
+		sw_put(w, stmt_target_str(s))
+		sw_put(w, " in ")
+		sw_put(w, stmt_expr_str(s))
+		sw_put(w, " {\n")
+		if s.body_expr_len > 0 {
+			sw_put(w, "        ")
+			sw_put(w, stmt_body_str(s))
+			sw_put(w, "\n")
+		}
+		sw_put(w, "    }\n")
+	case .Call:
+		sw_put(w, "    ")
+		sw_put(w, stmt_target_str(s))
+		sw_put(w, "(")
+		sw_put(w, stmt_expr_str(s))
+		sw_put(w, ")\n")
+	}
+}
+
+@(private = "file")
+emit_decl_source :: proc "contextless" (w: ^Source_Writer, d: ^Decl) {
+	switch d.kind {
+	case .Proc:
+		sw_put(w, decl_name_str(d))
+		sw_put(w, " :: proc(")
+		for i in 0 ..< int(d.param_count) {
+			if i > 0 {
+				sw_put(w, ", ")
+			}
+			sw_put(w, member_name_str(&d.params[i]))
+			sw_put(w, ": ")
+			sw_put(w, member_type_str(&d.params[i]))
+		}
+		sw_put(w, ")")
+		if d.return_type_len > 0 {
+			sw_put(w, " -> ")
+			sw_put(w, decl_return_type_str(d))
+		}
+		sw_put(w, " {\n")
+		for i in 0 ..< int(d.stmt_count) {
+			emit_stmt_source(w, &d.stmts[i])
+		}
+		sw_put(w, "}\n")
+	case .Struct:
+		sw_put(w, decl_name_str(d))
+		sw_put(w, " :: struct {\n")
+		for i in 0 ..< int(d.field_count) {
+			sw_put(w, "    ")
+			sw_put(w, member_name_str(&d.fields[i]))
+			sw_put(w, ": ")
+			sw_put(w, member_type_str(&d.fields[i]))
+			sw_put(w, ",\n")
+		}
+		sw_put(w, "}\n")
+	case .Enum:
+		sw_put(w, decl_name_str(d))
+		sw_put(w, " :: enum")
+		if d.backing_type_len > 0 {
+			sw_put(w, " ")
+			sw_put(w, decl_backing_type_str(d))
+		}
+		sw_put(w, " {\n")
+		for i in 0 ..< int(d.variant_count) {
+			sw_put(w, "    ")
+			sw_put(w, member_name_str(&d.variants[i]))
+			if d.variants[i].type_len > 0 {
+				sw_put(w, " = ")
+				sw_put(w, member_type_str(&d.variants[i]))
+			}
+			sw_put(w, ",\n")
+		}
+		sw_put(w, "}\n")
+	case .Const:
+		sw_put(w, decl_name_str(d))
+		if d.const_type_len > 0 {
+			sw_put(w, " : ")
+			sw_put(w, decl_const_type_str(d))
+			sw_put(w, " : ")
+		} else {
+			sw_put(w, " :: ")
+		}
+		sw_put(w, decl_const_value_str(d))
+		sw_put(w, "\n")
+	}
+}
+
+// formula_emit_module renders the entire Formula_Module to valid Formula source text.
+formula_emit_module :: proc "contextless" (mod: ^Formula_Module, out: []u8) -> (written: int, ok: bool) {
+	if len(out) == 0 {
+		return 0, false
+	}
+	w := Source_Writer{buf = out}
+	sw_put(&w, "#module ")
+	sw_put(&w, module_name_str(mod))
+	sw_put(&w, "\n")
+	for i in 0 ..< int(mod.decl_count) {
+		sw_put(&w, "\n")
+		emit_decl_source(&w, &mod.decls[i])
+	}
+	if w.overflow {
+		return 0, false
+	}
+	return w.pos, true
+}
+
+// --- Canonical binary codec for store persistence and Undo/Redo snapshots ---
+
+@(private = "file")
+Bin_Writer :: struct {
+	buf:      []u8,
+	pos:      int,
+	overflow: bool,
+}
+
+@(private = "file")
+bw_u8 :: proc "contextless" (w: ^Bin_Writer, v: u8) {
+	if w.overflow || w.pos + 1 > len(w.buf) {
+		w.overflow = true
+		return
+	}
+	w.buf[w.pos] = v
+	w.pos += 1
+}
+
+@(private = "file")
+bw_u16 :: proc "contextless" (w: ^Bin_Writer, v: u16) {
+	if w.overflow || w.pos + 2 > len(w.buf) {
+		w.overflow = true
+		return
+	}
+	byte_order.write_u16_little_endian(w.buf, w.pos, v)
+	w.pos += 2
+}
+
+@(private = "file")
+bw_u32 :: proc "contextless" (w: ^Bin_Writer, v: u32) {
+	if w.overflow || w.pos + 4 > len(w.buf) {
+		w.overflow = true
+		return
+	}
+	byte_order.write_u32_little_endian(w.buf, w.pos, v)
+	w.pos += 4
+}
+
+@(private = "file")
+bw_str :: proc "contextless" (w: ^Bin_Writer, s: string) {
+	bw_u8(w, u8(len(s)))
+	if w.overflow || w.pos + len(s) > len(w.buf) {
+		w.overflow = true
+		return
+	}
+	if len(s) > 0 {
+		copy(w.buf[w.pos:w.pos + len(s)], s)
+		w.pos += len(s)
+	}
+}
+
+formula_encode :: proc "contextless" (mod: ^Formula_Module, out: []u8) -> (written: int, err: Codec_Error) {
+	if len(out) < FORMULA_CODEC_HEADER_BYTES {
+		return 0, .Buffer_Too_Small
+	}
+	w := Bin_Writer{buf = out}
+	copy(w.buf[0:8], FORMULA_CODEC_MAGIC)
+	w.pos = 8
+	bw_u32(&w, FORMULA_CODEC_VERSION)
+	bw_u16(&w, mod.decl_count)
+	bw_u16(&w, 0) // Reserved flags.
+	bw_str(&w, module_name_str(mod))
+
+	for i in 0 ..< int(mod.decl_count) {
+		d := &mod.decls[i]
+		bw_u8(&w, u8(d.kind))
+		bw_str(&w, decl_name_str(d))
+		switch d.kind {
+		case .Proc:
+			bw_u8(&w, d.param_count)
+			for p in 0 ..< int(d.param_count) {
+				bw_str(&w, member_name_str(&d.params[p]))
+				bw_str(&w, member_type_str(&d.params[p]))
+			}
+			bw_str(&w, decl_return_type_str(d))
+			bw_u16(&w, d.stmt_count)
+			for s_idx in 0 ..< int(d.stmt_count) {
+				s := &d.stmts[s_idx]
+				bw_u8(&w, u8(s.kind))
+				bw_str(&w, stmt_target_str(s))
+				bw_str(&w, stmt_type_str(s))
+				bw_str(&w, stmt_expr_str(s))
+				bw_str(&w, stmt_body_str(s))
+			}
+		case .Struct:
+			bw_u8(&w, d.field_count)
+			for f in 0 ..< int(d.field_count) {
+				bw_str(&w, member_name_str(&d.fields[f]))
+				bw_str(&w, member_type_str(&d.fields[f]))
+			}
+		case .Enum:
+			bw_str(&w, decl_backing_type_str(d))
+			bw_u8(&w, d.variant_count)
+			for v in 0 ..< int(d.variant_count) {
+				bw_str(&w, member_name_str(&d.variants[v]))
+				bw_str(&w, member_type_str(&d.variants[v]))
+			}
+		case .Const:
+			bw_str(&w, decl_const_type_str(d))
+			bw_str(&w, decl_const_value_str(d))
+		}
+	}
+	if w.overflow {
+		return 0, .Buffer_Too_Small
+	}
+	return w.pos, .Ok
+}
+
+@(private = "file")
+Bin_Reader :: struct {
+	buf: []u8,
+	pos: int,
+}
+
+@(private = "file")
+br_u8 :: proc "contextless" (r: ^Bin_Reader) -> (v: u8, ok: bool) {
+	if r.pos + 1 > len(r.buf) {
+		return 0, false
+	}
+	v = r.buf[r.pos]
+	r.pos += 1
+	return v, true
+}
+
+@(private = "file")
+br_u16 :: proc "contextless" (r: ^Bin_Reader) -> (v: u16, ok: bool) {
+	if r.pos + 2 > len(r.buf) {
+		return 0, false
+	}
+	v = byte_order.read_u16_little_endian(r.buf, r.pos)
+	r.pos += 2
+	return v, true
+}
+
+@(private = "file")
+br_u32 :: proc "contextless" (r: ^Bin_Reader) -> (v: u32, ok: bool) {
+	if r.pos + 4 > len(r.buf) {
+		return 0, false
+	}
+	v = byte_order.read_u32_little_endian(r.buf, r.pos)
+	r.pos += 4
+	return v, true
+}
+
+@(private = "file")
+br_str :: proc "contextless" (r: ^Bin_Reader, limit: int) -> (s: string, ok: bool) {
+	slen, len_ok := br_u8(r)
+	if !len_ok || int(slen) > limit || r.pos + int(slen) > len(r.buf) {
+		return "", false
+	}
+	s = string(r.buf[r.pos:r.pos + int(slen)])
+	r.pos += int(slen)
+	return s, true
+}
+
+@(private = "file")
+decl_kind_from_byte :: proc "contextless" (b: u8) -> (kind: Decl_Kind, ok: bool) {
+	switch b {
+	case u8(Decl_Kind.Proc):
+		return .Proc, true
+	case u8(Decl_Kind.Struct):
+		return .Struct, true
+	case u8(Decl_Kind.Enum):
+		return .Enum, true
+	case u8(Decl_Kind.Const):
+		return .Const, true
+	}
+	return .Proc, false
+}
+
+@(private = "file")
+stmt_kind_from_byte :: proc "contextless" (b: u8) -> (kind: Stmt_Kind, ok: bool) {
+	switch b {
+	case u8(Stmt_Kind.Return):
+		return .Return, true
+	case u8(Stmt_Kind.Var_Decl):
+		return .Var_Decl, true
+	case u8(Stmt_Kind.Assign):
+		return .Assign, true
+	case u8(Stmt_Kind.If):
+		return .If, true
+	case u8(Stmt_Kind.For):
+		return .For, true
+	case u8(Stmt_Kind.Call):
+		return .Call, true
+	}
+	return .Return, false
+}
+
+formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec_Error {
+	if out == nil || len(data) < FORMULA_CODEC_HEADER_BYTES {
+		return .Truncated
+	}
+	if string(data[0:8]) != FORMULA_CODEC_MAGIC {
+		return .Bad_Magic
+	}
+	r := Bin_Reader{buf = data, pos = 8}
+	ver, ver_ok := br_u32(&r)
+	if !ver_ok {
+		return .Truncated
+	}
+	if ver != FORMULA_CODEC_VERSION {
+		return .Bad_Version
+	}
+	decl_count, dc_ok := br_u16(&r)
+	flags, fl_ok := br_u16(&r)
+	if !dc_ok || !fl_ok {
+		return .Truncated
+	}
+	if flags != 0 || int(decl_count) > MAX_DECLS {
+		return .Bad_Data
+	}
+	mname, mn_ok := br_str(&r, IDENT_LIMIT)
+	if !mn_ok {
+		return .Truncated
+	}
+	if !ident_valid(mname) {
+		return .Bad_Data
+	}
+
+	out^ = {}
+	copy_ident(&out.module_name, &out.module_name_len, mname)
+	out.decl_count = decl_count
+
+	for i in 0 ..< int(decl_count) {
+		d := &out.decls[i]
+		kb, kb_ok := br_u8(&r)
+		if !kb_ok {
+			return .Truncated
+		}
+		kind, kind_ok := decl_kind_from_byte(kb)
+		if !kind_ok {
+			return .Bad_Data
+		}
+		d.kind = kind
+		dname, dn_ok := br_str(&r, IDENT_LIMIT)
+		if !dn_ok {
+			return .Truncated
+		}
+		if !ident_valid(dname) {
+			return .Bad_Data
+		}
+		copy_ident(&d.name, &d.name_len, dname)
+
+		switch kind {
+		case .Proc:
+			pc, pc_ok := br_u8(&r)
+			if !pc_ok {
+				return .Truncated
+			}
+			if int(pc) > MAX_PARAMS {
+				return .Bad_Data
+			}
+			d.param_count = pc
+			for p in 0 ..< int(pc) {
+				pn, pn_ok := br_str(&r, IDENT_LIMIT)
+				pt, pt_ok := br_str(&r, TYPE_LIMIT)
+				if !pn_ok || !pt_ok {
+					return .Truncated
+				}
+				if !ident_valid(pn) || !type_text_valid(pt, false) {
+					return .Bad_Data
+				}
+				copy_ident(&d.params[p].name, &d.params[p].name_len, pn)
+				copy_type(&d.params[p].type_text, &d.params[p].type_len, pt)
+			}
+			rt, rt_ok := br_str(&r, TYPE_LIMIT)
+			if !rt_ok {
+				return .Truncated
+			}
+			if !type_text_valid(rt, true) {
+				return .Bad_Data
+			}
+			copy_type(&d.return_type, &d.return_type_len, rt)
+			sc, sc_ok := br_u16(&r)
+			if !sc_ok {
+				return .Truncated
+			}
+			if int(sc) > MAX_STMTS {
+				return .Bad_Data
+			}
+			d.stmt_count = sc
+			for s_idx in 0 ..< int(sc) {
+				sb, sb_ok := br_u8(&r)
+				if !sb_ok {
+					return .Truncated
+				}
+				sk, sk_ok := stmt_kind_from_byte(sb)
+				if !sk_ok {
+					return .Bad_Data
+				}
+				st, st_ok := br_str(&r, IDENT_LIMIT)
+				sty, sty_ok := br_str(&r, TYPE_LIMIT)
+				se, se_ok := br_str(&r, EXPR_LIMIT)
+				sbo, sbo_ok := br_str(&r, EXPR_LIMIT)
+				if !st_ok || !sty_ok || !se_ok || !sbo_ok {
+					return .Truncated
+				}
+				if !type_text_valid(sty, true) || !expr_text_valid(se, true) || !expr_text_valid(sbo, true) {
+					return .Bad_Data
+				}
+				s := &d.stmts[s_idx]
+				s.kind = sk
+				copy_ident(&s.target, &s.target_len, st)
+				copy_type(&s.type_text, &s.type_len, sty)
+				copy_expr(&s.expr, &s.expr_len, se)
+				copy_expr(&s.body_expr, &s.body_expr_len, sbo)
+			}
+		case .Struct:
+			fc, fc_ok := br_u8(&r)
+			if !fc_ok {
+				return .Truncated
+			}
+			if int(fc) > MAX_FIELDS {
+				return .Bad_Data
+			}
+			d.field_count = fc
+			for f in 0 ..< int(fc) {
+				fn, fn_ok := br_str(&r, IDENT_LIMIT)
+				ft, ft_ok := br_str(&r, TYPE_LIMIT)
+				if !fn_ok || !ft_ok {
+					return .Truncated
+				}
+				if !ident_valid(fn) || !type_text_valid(ft, false) {
+					return .Bad_Data
+				}
+				copy_ident(&d.fields[f].name, &d.fields[f].name_len, fn)
+				copy_type(&d.fields[f].type_text, &d.fields[f].type_len, ft)
+			}
+		case .Enum:
+			bt, bt_ok := br_str(&r, TYPE_LIMIT)
+			if !bt_ok {
+				return .Truncated
+			}
+			if !type_text_valid(bt, true) {
+				return .Bad_Data
+			}
+			copy_type(&d.backing_type, &d.backing_type_len, bt)
+			vc, vc_ok := br_u8(&r)
+			if !vc_ok {
+				return .Truncated
+			}
+			if int(vc) > MAX_VARIANTS {
+				return .Bad_Data
+			}
+			d.variant_count = vc
+			for v in 0 ..< int(vc) {
+				vn, vn_ok := br_str(&r, IDENT_LIMIT)
+				vv, vv_ok := br_str(&r, TYPE_LIMIT)
+				if !vn_ok || !vv_ok {
+					return .Truncated
+				}
+				if !ident_valid(vn) || !expr_text_valid(vv, true) {
+					return .Bad_Data
+				}
+				copy_ident(&d.variants[v].name, &d.variants[v].name_len, vn)
+				copy_type(&d.variants[v].type_text, &d.variants[v].type_len, vv)
+			}
+		case .Const:
+			ct, ct_ok := br_str(&r, TYPE_LIMIT)
+			cv, cv_ok := br_str(&r, EXPR_LIMIT)
+			if !ct_ok || !cv_ok {
+				return .Truncated
+			}
+			if !type_text_valid(ct, true) || !expr_text_valid(cv, false) {
+				return .Bad_Data
+			}
+			copy_type(&d.const_type, &d.const_type_len, ct)
+			copy_expr(&d.const_value, &d.const_value_len, cv)
+		}
+		decl_recompute_hash(d)
+	}
+
+	if r.pos != len(r.buf) {
+		return .Trailing_Bytes
+	}
+	return .Ok
+}

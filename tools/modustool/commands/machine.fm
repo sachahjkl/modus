@@ -800,9 +800,12 @@ build_desktop_scenario_volume :: proc(
 		}
 	}
 
-	start_rows := [6]Start_Row_Spec{
+	start_rows := [9]Start_Row_Spec{
 		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
 		{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
+		{name = "session_bus", restart_count = 3, restart_window_seconds = 60},
+		{name = "wm", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
+		{name = "shell", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
 		{name = "date"},
 		{name = "console", needs_screen = true, usable_needed = true},
 		{name = "settings"},

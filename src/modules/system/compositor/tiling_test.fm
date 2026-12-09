@@ -2,6 +2,7 @@
 #module compositor
 
 _ft :: #import "std:testing"
+#import "internal:compositor/palette"
 #import "modus:contract/draw_record"
 #import "modus:contract/ring"
 #import "modus:contract/settings"
@@ -1014,6 +1015,290 @@ palette_dual_mode_apps_launcher_and_metadata :: proc(t: ^testing.T) {
 	tiling_super_held = false
 }
 
+@(test)
+tiling_alt_left_drag_rips_tiled_window_to_floating :: proc(t: ^testing.T) {
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_screen := screen
+	saved_ready, saved_i3 := tiling_shell_ready, tiling_session_i3
+	saved_mod, saved_vm := tiling_modifier_setting, tiling_in_vm
+	saved_clients := clients
+	saved_order := order
+	saved_order_count := order_count
+	saved_dragging := dragging
+	saved_drag_x, saved_drag_y := drag_x, drag_y
+	saved_px, saved_py := pointer_x, pointer_y
+	saved_buttons := buttons
+	defer {
+		desktop_width, desktop_height = saved_w, saved_h
+		screen = saved_screen
+		tiling_shell_ready, tiling_session_i3 = saved_ready, saved_i3
+		tiling_modifier_setting, tiling_in_vm = saved_mod, saved_vm
+		clients = saved_clients
+		order = saved_order
+		order_count = saved_order_count
+		dragging = saved_dragging
+		drag_x, drag_y = saved_drag_x, saved_drag_y
+		pointer_x, pointer_y = saved_px, saved_py
+		buttons = saved_buttons
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 720
+	screen.width, screen.height = 1280, 720
+	clients = {}
+	order = {}
+	order_count = 0
+	dragging = -1
+	tiling_shell_reset()
+	tiling_shell_init()
+	tiling_session_i3 = true
+	tiling_in_vm = true
+	tiling_modifier_set(.Alt)
+
+	// Open two tiled windows side by side on workspace 0.
+	ring_buf0, ring_buf1: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	r0, r0_ok := ring.open(&ring_buf0[0], ring.PAGE_COUNT)
+	r1_ring, r1_ok := ring.open(&ring_buf1[0], ring.PAGE_COUNT)
+	testing.expect(t, r0_ok && r1_ok)
+	clients[0] = {created = true, resizable = true, ring = r0, width = 500, height = 400, wanted_width = 500, wanted_height = 400, workspace_index = 0}
+	copy(clients[0].title[:], transmute([]u8)string("left-tile"))
+	order[0] = 0
+	order_count = 1
+	tiling_notify_window_opened(0)
+
+	clients[1] = {created = true, resizable = true, ring = r1_ring, width = 500, height = 400, wanted_width = 500, wanted_height = 400, workspace_index = 0}
+	copy(clients[1].title[:], transmute([]u8)string("right-tile"))
+	order[1] = 1
+	order_count = 2
+	tiling_notify_window_opened(1)
+
+	testing.expect(t, tiling_window_is_tiled(0))
+	testing.expect(t, tiling_window_is_tiled(1))
+	left_before_w := clients[0].tiling_rect.width
+	testing.expect(t, left_before_w > 0 && left_before_w < 700)
+
+	// Start Alt+Left press near the horizontal center of right tile (window 1).
+	tiling_mod_track_key(TILING_KEY_LEFT_ALT, true, display.MODIFIER_ALT)
+	r1 := clients[1].tiling_rect
+	press_x := r1.x + r1.width / 2
+	press_y := r1.y + r1.height / 2
+	testing.expect(t, tiling_mod_left_press(1, 1, press_x, press_y, 1000))
+	// Still tiled before pointer moves past threshold (preserves double-click).
+	testing.expect(t, tiling_window_is_tiled(1))
+	testing.expect(t, mod_left_rip.active)
+
+	// Move pointer by (-60, +30) with Left held -> rips window 1 into floating drag!
+	cur_x := press_x - 60
+	cur_y := press_y + 30
+	testing.expect(t, tiling_mod_left_rip_move(cur_x, cur_y, true))
+	testing.expect(t, !tiling_window_is_tiled(1))
+	testing.expect(t, tiling_controller_state.manager.floating[1])
+	testing.expect_value(t, dragging, 1)
+
+	// Remaining tiled window 0 immediately reflows to fill the full work width!
+	work := tiling_work_rect()
+	testing.expect(t, clients[0].tiling_rect.width > left_before_w + 400)
+	testing.expect_value(t, clients[0].tiling_rect.width, work.width - 2 * TILING_GAP_OUTER)
+
+	// Proportional grab offset keeps pointer near center of ripped floating window.
+	outer_w, outer_h := window_outer_size(&clients[1])
+	testing.expect(t, abs(drag_x - outer_w / 2) <= 2)
+	testing.expect(t, abs(drag_y - outer_h / 2) <= 2)
+	testing.expect(t, clients[1].x >= work.x && clients[1].x + outer_w <= work.x + work.width)
+	testing.expect(t, clients[1].y >= work.y && clients[1].y + outer_h <= work.y + work.height)
+}
+
+@(test)
+tiling_alt_double_click_toggles_fullscreen_and_restores_floating :: proc(t: ^testing.T) {
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_screen := screen
+	saved_ready, saved_i3 := tiling_shell_ready, tiling_session_i3
+	saved_mod, saved_vm := tiling_modifier_setting, tiling_in_vm
+	saved_clients := clients
+	saved_order := order
+	saved_order_count := order_count
+	saved_dragging := dragging
+	defer {
+		desktop_width, desktop_height = saved_w, saved_h
+		screen = saved_screen
+		tiling_shell_ready, tiling_session_i3 = saved_ready, saved_i3
+		tiling_modifier_setting, tiling_in_vm = saved_mod, saved_vm
+		clients = saved_clients
+		order = saved_order
+		order_count = saved_order_count
+		dragging = saved_dragging
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 720
+	screen.width, screen.height = 1280, 720
+	clients = {}
+	order = {}
+	order_count = 0
+	dragging = -1
+	tiling_shell_reset()
+	tiling_shell_init()
+	tiling_session_i3 = true
+	tiling_in_vm = true
+	tiling_modifier_set(.Alt)
+
+	// 1. Timing and distance checks for Mod+Double-Click detector.
+	dc: Mod_Double_Click
+	testing.expect(t, !tiling_mod_double_click_take(&dc, 1000, 300, 300, 0))
+	testing.expect(t, !tiling_mod_double_click_take(&dc, 1400, 300, 300, 0)) // > 350 ms -> re-arms
+	testing.expect(t, !tiling_mod_double_click_take(&dc, 1500, 310, 300, 0)) // > 6 px -> re-arms
+	testing.expect(t, tiling_mod_double_click_take(&dc, 1750, 315, 304, 0))  // <= 350 ms & <= 6 px -> triggers!
+	testing.expect(t, !dc.armed)
+
+	// 2. Floating window: Alt+Double-Click enters fullscreen, second Alt+Double-Click restores geometry.
+	ring_buf0: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	r0, r0_ok := ring.open(&ring_buf0[0], ring.PAGE_COUNT)
+	testing.expect(t, r0_ok)
+	clients[0] = {
+		created       = true,
+		resizable     = true,
+		ring          = r0,
+		x             = 210,
+		y             = 140,
+		width         = 520,
+		height        = 340,
+		wanted_width  = 520,
+		wanted_height = 340,
+		size_limits   = {least_width = 200, least_height = 150, largest_width = 1920, largest_height = 1080},
+		workspace_index = 0,
+	}
+	copy(clients[0].title[:], transmute([]u8)string("float-win"))
+	order[0] = 0
+	order_count = 1
+	tiling_controller_state.manager.floating[0] = true
+	tiling_notify_window_opened(0)
+	testing.expect(t, !tiling_window_is_tiled(0))
+
+	tiling_mod_track_key(TILING_KEY_LEFT_ALT, true, display.MODIFIER_ALT)
+	work := tiling_work_rect()
+
+	// First double-click -> fullscreen.
+	testing.expect(t, tiling_mod_left_press(0, 0, 300, 220, 2000))
+	dragging = -1
+	testing.expect(t, tiling_mod_left_press(0, 0, 302, 221, 2200))
+	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].fullscreen_window, 0)
+	testing.expect_value(t, clients[0].x, work.x)
+	testing.expect_value(t, clients[0].y, work.y)
+	testing.expect(t, clients[0].fs_saved_valid)
+	testing.expect_value(t, clients[0].fs_saved_x, 210)
+	testing.expect_value(t, clients[0].fs_saved_y, 140)
+	testing.expect_value(t, clients[0].fs_saved_width, 520)
+	testing.expect_value(t, clients[0].fs_saved_height, 340)
+
+	// Simulate resize completion at fullscreen size, then second double-click -> restores prior geometry.
+	clients[0].resize_asked = false
+	clients[0].width = work.width - 2 * BORDER
+	clients[0].height = work.height - TILING_TAB_HEIGHT - BORDER
+	testing.expect(t, tiling_mod_left_press(0, 0, 300, 220, 3000))
+	dragging = -1
+	testing.expect(t, tiling_mod_left_press(0, 0, 301, 222, 3180))
+	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].fullscreen_window, TILING_NO_WINDOW)
+	testing.expect(t, !clients[0].fs_saved_valid)
+	testing.expect_value(t, clients[0].x, 210)
+	testing.expect_value(t, clients[0].y, 140)
+	testing.expect_value(t, clients[0].resize_asked_width, 520)
+	testing.expect_value(t, clients[0].resize_asked_height, 340)
+}
+
+@(test)
+palette_drag_resize_clamping_rows_and_persistence :: proc(t: ^testing.T) {
+	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_mode := palette_mode
+	saved_now := palette_now
+	saved_before := palette_before
+	saved_pw, saved_ph := palette_custom_width, palette_custom_height
+	saved_px, saved_py := pointer_x, pointer_y
+	saved_buttons := buttons
+	defer {
+		palette_close("")
+		palette_custom_width = saved_pw
+		palette_custom_height = saved_ph
+		palette_resize_drag = {}
+		palette_mode = saved_mode
+		palette_now = saved_now
+		palette_before = saved_before
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_feat
+		desktop_width, desktop_height = saved_w, saved_h
+		pointer_x, pointer_y = saved_px, saved_py
+		buttons = saved_buttons
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 800
+	text_now := ([^]u8)(&palette_text_words_now[0])[:len(palette_text_words_now) * 4]
+	text_before := ([^]u8)(&palette_text_words_before[0])[:len(palette_text_words_before) * 4]
+	palette_now = {records = palette_records_now[:], text = text_now}
+	palette_before = {records = palette_records_before[:], text = text_before}
+	palette_panel.list = &palette_lists[0]
+	palette_custom_width = palette.PANEL_WIDTH
+	palette_custom_height = palette.PANEL_HEIGHT
+
+	tiling_shell_reset()
+	tiling_shell_init()
+	tiling_session_i3 = true
+	desktop_features_ready = true
+
+	palette_open_mode(.Apps)
+	testing.expect(t, palette_is_open())
+	rows_default := palette_app_visible_rows()
+	left, top := palette_place()
+	w0, h0 := palette_size()
+	testing.expect_value(t, w0, palette.PANEL_WIDTH)
+	testing.expect_value(t, h0, palette.PANEL_HEIGHT)
+
+	// 1. Grab bottom-right corner and drag (+180, +160) -> card grows & visible rows increase.
+	pointer_x = left + w0 - 2
+	pointer_y = top + h0 - 2
+	buttons = display.BUTTON_LEFT
+	palette_pointer(false, true, false, 0)
+	testing.expect(t, palette_resize_drag.active)
+	testing.expect(t, .Right in palette_resize_drag.edges && .Bottom in palette_resize_drag.edges)
+
+	pointer_x += 180
+	pointer_y += 160
+	palette_pointer(true, false, false, 0)
+	w1, h1 := palette_size()
+	testing.expect_value(t, w1, w0 + 180)
+	testing.expect_value(t, h1, h0 + 160)
+	testing.expect(t, palette_app_visible_rows() > rows_default)
+
+	// Release drag.
+	buttons = 0
+	palette_pointer(false, false, true, 0)
+	testing.expect(t, !palette_resize_drag.active)
+
+	// 2. Clamping: extreme small and extreme large sizes clamp to [420..work.width-40] x [280..work.height-40].
+	work := tiling_work_rect()
+	palette_size_set(100, 100)
+	wc_min, hc_min := palette_size()
+	testing.expect_value(t, wc_min, PALETTE_MIN_WIDTH)
+	testing.expect_value(t, hc_min, PALETTE_MIN_HEIGHT)
+
+	palette_size_set(5000, 5000)
+	wc_max, hc_max := palette_size()
+	testing.expect_value(t, wc_max, work.width - PALETTE_WORK_MARGIN)
+	testing.expect_value(t, hc_max, work.height - PALETTE_WORK_MARGIN)
+
+	// 3. Persistence across close + reopen: set a custom size, close, reopen, verify size persists.
+	palette_size_set(820, 560)
+	palette_close("test")
+	testing.expect(t, !palette_is_open())
+	palette_open_mode(.Apps)
+	testing.expect(t, palette_is_open())
+	wp, hp := palette_size()
+	testing.expect_value(t, wp, 820)
+	testing.expect_value(t, hp, 560)
+	testing.expect(t, palette_now.record_count > 0)
+	testing.expect(t, !palette_now.full)
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -1032,5 +1317,8 @@ run_tiling_test :: proc() -> int {
 	tiling_vm_alt_modifier_azerty_workspaces_and_palette(&state)
 	tiling_context_menu_capabilities_and_open_console(&state)
 	palette_dual_mode_apps_launcher_and_metadata(&state)
+	tiling_alt_left_drag_rips_tiled_window_to_floating(&state)
+	tiling_alt_double_click_toggles_fullscreen_and_restores_floating(&state)
+	palette_drag_resize_clamping_rows_and_persistence(&state)
 	return state.failed
 }

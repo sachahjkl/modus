@@ -555,7 +555,11 @@ surface_budget_give :: proc "contextless" (window: ^Window, screen_width, screen
 		return 0, .Argument_Refused
 	}
 	budget: system.Handle
-	budget, status = system.budget_create({pages = pages}, error = error)
+	// Elastic child budget (reserved = 0, limit = pages): avoids reserving
+	// pages up front before the compositor validates the request, while still
+	// capping the surface allocation to surface_budget_pages under the process
+	// ceiling.
+	budget, status = system.budget_create({pages = 0, limit_pages = pages}, error = error)
 	if status != .Succeeded {
 		return 0, status
 	}

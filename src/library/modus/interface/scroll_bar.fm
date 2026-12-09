@@ -233,6 +233,13 @@ scroll_bar :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Id
 		input.wheel = 0
 		result.wheel_taken = true
 	}
+	// Clear stale capture if the button is no longer held and no release edge
+	// arrived (e.g. after an overlay or external release consumed the event).
+	if state.pressed == element && !input.button_held && !input.released {
+		state.pressed = 0
+		state.scroll_bar_part = .None
+		state.scroll_bar_repeat_at = 0
+	}
 	held := state.pressed == element ? state.scroll_bar_part : Scroll_Bar_Part.None
 	if held != .None {
 		frame.scroll_bar_held_drawn = true

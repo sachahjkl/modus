@@ -1588,6 +1588,55 @@ button_width :: proc "contextless" (table: ^interface.Draw_Table, label: string,
 	return max(interface.text_measured_width(table, interface.FONT_INTERFACE, label) + 2 * BUTTON_LABEL_PADDING, least_width)
 }
 
+// Text_Width_Cache holds invariant text and button widths for the active
+// interface font and scale so live resize frames do not re-measure static
+// labels on every layout pass.
+Text_Width_Cache :: struct {
+	valid:                    bool,
+	interface_font:           ^display.Interface_Font,
+	font:                     settings.Font,
+	scale:                    scale_factor.Scale,
+	grid_fit:                 settings.Grid_Fit,
+	scale_stop_sample_width:  int,
+	scale_label_sample_width: int,
+	language_up_width:        int,
+	language_remove_width:    int,
+	language_add_width:       int,
+	common_language_widths:   [len(common_languages)]int,
+}
+
+text_width_cache: Text_Width_Cache
+
+text_width_cache_get :: proc "contextless" (table: ^interface.Draw_Table) -> ^Text_Width_Cache {
+	iface_font := table != nil ? table.interface_font : nil
+	choice := page != nil ? settings.choice_default() : settings.choice_default()
+	if page != nil {
+		choice, _ = settings.read(page)
+	}
+	if !text_width_cache.valid ||
+	   text_width_cache.interface_font != iface_font ||
+	   text_width_cache.font != choice.font ||
+	   text_width_cache.scale != choice.scale ||
+	   text_width_cache.grid_fit != choice.grid_fit {
+		text_width_cache = {
+			valid                    = true,
+			interface_font           = iface_font,
+			font                     = choice.font,
+			scale                    = choice.scale,
+			grid_fit                 = choice.grid_fit,
+			scale_stop_sample_width  = interface.text_measured_width(table, interface.FONT_INTERFACE, SCALE_STOP_SAMPLE),
+			scale_label_sample_width = interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, SCALE_LABEL_SAMPLE),
+			language_up_width        = button_width(table, LANGUAGE_UP),
+			language_remove_width    = button_width(table, LANGUAGE_REMOVE),
+			language_add_width       = interface.text_measured_width(table, {}, LANGUAGE_ADD),
+		}
+		for language, index in common_languages {
+			text_width_cache.common_language_widths[index] = button_width(table, language.name)
+		}
+	}
+	return &text_width_cache
+}
+
 // Row_Flow places boxes of known widths in lines of BUTTON_HEIGHT across a
 // width: a box that does not fit in the rest of its line starts the next
 // line. A box wider than a whole line keeps the width of the line.
@@ -1692,6 +1741,7 @@ section_matches_filter :: proc "contextless" (section: Section, category: Naviga
 // each setting, then the room under the last one.
 section_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_Boxes, table: ^interface.Draw_Table, texts: ^Frame_Texts, section: Section, room: int, tokens: layout.Element_Tokens) {
 	gap := int(tokens.gap)
+	widths := text_width_cache_get(table)
 	boxes.cards[section] = builder_open(builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, padding = {.X = tokens.margin, .Y = 0}, gap = SETTING_GAP})
 	builder_add(builder, line_box(int(tokens.title) - SETTING_GAP))
 	for setting in settings_of_section(section) {
@@ -1703,8 +1753,8 @@ section_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_Bo
 			// narrow for three digits leaves the scale in force beside a
 			// track of bare stops.
 			builder_open(builder, {size = {.X = layout.fill(), .Y = layout.px(SEGMENTED_HEIGHT)}, child_axis = .X, gap = i32(gap)})
-			if scale_stop_width(room) < interface.text_measured_width(table, interface.FONT_INTERFACE, SCALE_STOP_SAMPLE) + 2 * SCALE_STOP_LABEL_PADDING {
-				boxes.scale_value = builder_add(builder, fixed_box(interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, SCALE_LABEL_SAMPLE), SEGMENTED_HEIGHT))
+			if scale_stop_width(room) < widths.scale_stop_sample_width + 2 * SCALE_STOP_LABEL_PADDING {
+				boxes.scale_value = builder_add(builder, fixed_box(widths.scale_label_sample_width, SEGMENTED_HEIGHT))
 			}
 			boxes.scale_track = builder_add(builder, line_box(SEGMENTED_HEIGHT))
 			builder_close(builder)
@@ -1734,16 +1784,16 @@ section_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_Bo
 			builder_open(builder, {size = {.X = layout.fill(), .Y = layout.px(BUTTON_HEIGHT)}, child_axis = .X, gap = i32(gap)})
 			line.text = builder_add(builder, line_box(BUTTON_HEIGHT))
 			if index > 0 {
-				line.up = builder_add(builder, fixed_box(button_width(table, LANGUAGE_UP), BUTTON_HEIGHT))
+				line.up = builder_add(builder, fixed_box(widths.language_up_width, BUTTON_HEIGHT))
 			}
-			line.remove = builder_add(builder, fixed_box(button_width(table, LANGUAGE_REMOVE), BUTTON_HEIGHT))
+			line.remove = builder_add(builder, fixed_box(widths.language_remove_width, BUTTON_HEIGHT))
 			builder_close(builder)
 		}
 		flow := flow_begin(builder, room, gap)
-		boxes.add_title = flow_add(&flow, interface.text_measured_width(table, {}, LANGUAGE_ADD))
-		for language, index in common_languages {
+		boxes.add_title = flow_add(&flow, widths.language_add_width)
+		for _, index in common_languages {
 			if texts.can_add[index] {
-				boxes.add_buttons[index] = flow_add(&flow, button_width(table, language.name))
+				boxes.add_buttons[index] = flow_add(&flow, widths.common_language_widths[index])
 			}
 		}
 		flow_end(&flow)
@@ -1823,20 +1873,31 @@ settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: 
 	return boxes, true
 }
 
+// Predict whether the next layout pass needs a scroll bar from the last frame
+// so steady-state scrolling and live resize solve the tree once instead of twice.
+settings_layout_had_scroll_bar: bool
+
 // settings_layout builds and solves the layout tree of the window at a
 // size, with the first line of the content that the view shows. A content
-// taller than the view gets the scroll bar: the tree is built again with
-// the bar, whose width can wrap more lines.
+// taller than the view gets the scroll bar: when the predicted bar state
+// differs from what the content needs, the tree is rebuilt once with the
+// matching bar state.
 settings_layout :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Frame_Texts, width, height, scroll: int, tokens: layout.Element_Tokens, discovered: ^Discovered_Set = nil, category: Navigation_Category = .All, query := "") -> (boxes: Settings_Boxes, ok: bool) {
 	if width <= 0 || height <= 0 || width > layout.LENGTH_LIMIT || height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	boxes, ok = settings_tree_build(table, texts, width, height, 0, false, tokens, discovered, category, query)
+	predicted := settings_layout_had_scroll_bar
+	boxes, ok = settings_tree_build(table, texts, width, height, predicted ? scroll : 0, predicted, tokens, discovered, category, query)
 	if !ok {
 		return {}, false
 	}
-	if boxes.content_height > int(area_of(&layout_tree, boxes.view).height) {
-		boxes, ok = settings_tree_build(table, texts, width, height, scroll, true, tokens, discovered, category, query)
+	needs_scroll_bar := boxes.content_height > int(area_of(&layout_tree, boxes.view).height)
+	if needs_scroll_bar != predicted {
+		boxes, ok = settings_tree_build(table, texts, width, height, needs_scroll_bar ? scroll : 0, needs_scroll_bar, tokens, discovered, category, query)
+		if !ok {
+			return {}, false
+		}
+		settings_layout_had_scroll_bar = needs_scroll_bar
 	}
 	return boxes, ok
 }
@@ -2432,6 +2493,65 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 // more unless the focus is past the view again.
 DRAWS_AGAIN_MOST :: 3
 
+// Resize_Batch coalesces a burst of queued Resized events down to the single
+// latest logical size so live drags never trigger intermediate allocations or
+// decline cascades while a surface resize is already in flight.
+Resize_Batch :: struct {
+	pending: bool,
+	width:   int,
+	height:  int,
+}
+
+resize_batch_record :: proc "contextless" (batch: ^Resize_Batch, width, height: int) {
+	batch.pending = true
+	batch.width = width
+	batch.height = height
+}
+
+// settings_window_events drains queued display events, coalesces queued
+// Resized events to a single surface_resize call, and skips wasted frames while
+// a surface resize is waiting for Surface_Answer.
+settings_window_events :: proc "contextless" (drawing: ^interface.Window_Drawing, window: ^display.Window) -> bool {
+	came := drawing.late && display.canvas_free(window)
+	resize_batch: Resize_Batch
+	for interface.input_has_room(&drawing.input) {
+		event := display.next_event(window) or_break
+		if event.kind == .Resized {
+			if window.resizable {
+				resize_batch_record(&resize_batch, event.width, event.height)
+			}
+			continue
+		}
+		interface.input_add(&drawing.input, event)
+		came = true
+		if event.kind == .Presentation || event.kind == .Surface_Answer {
+			interface.draw_whole_window_next(drawing)
+		}
+		if event.kind == .Go_To {
+			_, _ = interface.focus_by_act_name(&drawing.state, event.act)
+		}
+		if event.kind == .Copy_Asked {
+			drawing.input.copy_asked = true
+			drawing.input.copy_action = event.copy_action
+		}
+		if event.kind == .Pasted {
+			if drawing.input.paste.kind == .Pasted {
+				display.paste_refuse(window, drawing.input.paste)
+			}
+			drawing.input.paste, drawing.input.paste_window = event, window
+		}
+	}
+	if resize_batch.pending && window.resizable {
+		_ = display.surface_resize(window, resize_batch.width, resize_batch.height)
+	}
+	// While a resize or rescale is awaiting Surface_Answer, present() drops the
+	// frame; defer drawing until Surface_Answer installs the new surface.
+	if !display.rescale_draws(&window.rescale) {
+		return false
+	}
+	return came
+}
+
 // draw_with_bar draws a frame and redraws immediately when navigation,
 // scrolling, or focus-following moved the view.
 draw_with_bar :: proc "contextless" (window: ^display.Window) {
@@ -2532,12 +2652,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.wait_word(&wait, &discovered_dirty, discovered_seen)
 		deadline := interface.window_element_places_deadline(&window_memory.drawing, appearance_edge_step(&wait))
 		system.wait_end(&wait, deadline)
-		interface.window_element_places_flush(&window_memory.drawing, &window)
+		if display.rescale_draws(&window.rescale) {
+			interface.window_element_places_flush(&window_memory.drawing, &window)
+		}
 		system.service_run(&service)
 		dirty_now := intrinsics.atomic_load_explicit(&discovered_dirty, .Acquire)
 		discovered_changed := dirty_now != discovered_seen
 		discovered_seen = dirty_now
-		if interface.window_events(&window_memory.drawing, &window) || discovered_changed {
+		if settings_window_events(&window_memory.drawing, &window) || (discovered_changed && display.rescale_draws(&window.rescale)) {
 			draw_with_bar(&window)
 		}
 	}

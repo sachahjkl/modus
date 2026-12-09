@@ -103,9 +103,13 @@ WIDTH :: 889
 #assert(WIDTH == LIST_WIDTH + MARGIN + COLUMNS * CELL_WIDTH + SCROLL_GAP + SCROLL_WIDTH)
 HEIGHT :: 576
 #assert(HEIGHT == ROWS * CELL_HEIGHT + 2 * MARGIN + CELL_HEIGHT + 8)
+LEAST_WIDTH :: 600
+LEAST_HEIGHT :: 360
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 // The tool counts the module, its fixed layout tree, its stack and its window
 // at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
 // layout_refresh solves the layout tree for width x height using the element
 // tokens of the appearance in force and records last_boxes.
@@ -933,6 +937,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !ok {
 		system.stop(.Failed)
 	}
+	_, _ = display.resizable_set(&window, {least_width = LEAST_WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT})
 	if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	}
@@ -980,6 +985,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.wait_end(&wait, deadline)
 		changed |= step_due && system.time() >= step_time
 		changed |= system.service_run(&service) > 0
+		resize_pending := false
+		resize_w, resize_h := 0, 0
 		for event in interface.window_next_event(&window_memory.drawing, &window, .Every_Event) {
 			switch event.kind {
 			case .Presentation:
@@ -992,6 +999,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				focus_kept := focused_link
 				page_rebuild()
 				focused_link = clamp(focus_kept, 0, page_link_count)
+				changed = true
+			case .Resized:
+				resize_pending = true
+				resize_w, resize_h = event.width, event.height
+			case .Surface_Answer:
+				interface.draw_whole_window_next(&window_memory.drawing)
+				_, _ = layout_refresh(window.width, window.height)
 				changed = true
 			case .Key:
 				if !event.pressed {
@@ -1038,9 +1052,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					}
 				}
 				pressed = down
-			case .None, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Surface_Answer, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed, .Close_Asked:
+			case .None, .Go_To, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed, .Close_Asked:
 				// next_event never gives None, and this window does nothing for the other events.
 			}
+		}
+		if resize_pending {
+			_ = display.surface_resize(&window, resize_w, resize_h)
 		}
 	}
 }

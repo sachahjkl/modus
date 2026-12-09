@@ -30,8 +30,8 @@ box_layout :: #import "modus:layout"
 // display.resizable_set without evaluating imports.
 LEAST_WIDTH :: 720
 LEAST_HEIGHT :: 440
-LARGEST_WIDTH :: 1280
-LARGEST_HEIGHT :: 960
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 #assert(LEAST_WIDTH == core.LEAST_WIDTH)
 #assert(LEAST_HEIGHT == core.LEAST_HEIGHT)
 #assert(LARGEST_WIDTH == core.LARGEST_WIDTH)
@@ -57,6 +57,7 @@ sidebar_stores_first: int
 sidebar_path_first: int
 sidebar_versions_first: int
 list_first_row: int
+list_last_selected: int = -1
 inspector_first_row: int
 
 // Closed set of actions in the files right-click menu and Ctrl+K palette.
@@ -186,6 +187,7 @@ action_activate_entry :: proc "contextless" (index: int) {
 	}
 	if entry.kind == .Tree {
 		list_first_row = 0
+		list_last_selected = -1
 		inspector_first_row = 0
 		ui_request = {kind = .Enter_Tree, index = index}
 		dispatch_request(&ui_request)
@@ -304,6 +306,7 @@ prompt_submit :: proc "contextless" () {
 		ui_request = {kind = .Apply_Filter}
 		ui_request.text_len = copy(ui_request.text[:], submitted)
 		list_first_row = 0
+		list_last_selected = -1
 		dispatch_request(&ui_request)
 	case .New_Object:
 		ui_request = {kind = .Create_Object}
@@ -416,6 +419,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	case display.KEY_BACKSPACE:
 		if snap.path_depth > 0 {
 			list_first_row = 0
+			list_last_selected = -1
 			ui_request = {kind = .Navigate_Up}
 			dispatch_request(&ui_request)
 		}
@@ -490,6 +494,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 
 	if row := core.hit_test_sidebar_row(last_layout.sidebar_stores, sidebar_stores_first, snap.store_count, px, py); row >= 0 {
 		list_first_row = 0
+		list_last_selected = -1
 		ui_request = {kind = .Select_Store, index = row}
 		dispatch_request(&ui_request)
 		return
@@ -497,6 +502,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	// Sidebar path rows: row 0 is root, row i is depth i.
 	if row := core.hit_test_sidebar_row(last_layout.sidebar_path, sidebar_path_first, snap.path_depth + 1, px, py); row >= 0 {
 		list_first_row = 0
+		list_last_selected = -1
 		ui_request = {kind = .Navigate_Depth, index = row}
 		dispatch_request(&ui_request)
 		return
@@ -622,12 +628,15 @@ draw_entries_list :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Win
 
 	body := lay.list_body
 	visible := max(int(body.height) / core.PANE_ROW_HEIGHT, 1)
-	if snap.selected_entry >= 0 {
-		if snap.selected_entry < list_first_row {
-			list_first_row = snap.selected_entry
-		}
-		if snap.selected_entry >= list_first_row + visible {
-			list_first_row = snap.selected_entry - visible + 1
+	if snap.selected_entry != list_last_selected {
+		list_last_selected = snap.selected_entry
+		if snap.selected_entry >= 0 {
+			if snap.selected_entry < list_first_row {
+				list_first_row = snap.selected_entry
+			}
+			if snap.selected_entry >= list_first_row + visible {
+				list_first_row = snap.selected_entry - visible + 1
+			}
 		}
 	}
 	list_first_row = clamp(list_first_row, 0, max(snap.filtered_count - visible, 0))
@@ -950,7 +959,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_event(&wait, &res_event, res_seen)
-		system.wait_end(&wait, system.WAIT_FOREVER)
+		repeat_at := window_memory.drawing.state.scroll_bar_repeat_at
+		system.wait_end(&wait, repeat_at != 0 ? repeat_at : system.WAIT_FOREVER)
 
 		for event in display.next_event(&window) {
 			switch event.kind {

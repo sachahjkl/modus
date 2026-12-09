@@ -580,7 +580,7 @@ tablet_device_open :: proc "contextless" (ctx: ^system.Context) {
 tablet_record :: proc "contextless" (event: tablet.Tablet_Event) -> ring.Record {
 	// Linux evdev REL_WHEEL is positive away from the user; display wheel is
 	// WHEEL_TOWARD_THE_END toward the user.
-	wheel := -i64(event.wheel) * display.WHEEL_TOWARD_THE_END
+	wheel := tablet.tablet_wheel_toward_end(event.wheel) * display.WHEEL_TOWARD_THE_END
 	return {
 		kind = u32(display.Input.Pointer_Absolute),
 		values = {

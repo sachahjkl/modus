@@ -1,0 +1,312 @@
+#module code
+
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+
+@(private = "file")
+test_mod: Formula_Module
+@(private = "file")
+test_mod_dec: Formula_Module
+@(private = "file")
+test_ed: Formula_Editor
+@(private = "file")
+test_hist: Undo_History
+@(private = "file")
+test_src_buf: [16384]u8
+@(private = "file")
+test_bin_buf: [16384]u8
+
+@(private = "file")
+zero_obj :: proc(ptr: ^$T) {
+	memory.bytes_zero(([^]u8)(ptr)[:size_of(T)])
+}
+
+@(private = "file")
+emit_str :: proc(t: ^testing.T, mod: ^Formula_Module) -> string {
+	n, ok := formula_emit_module(mod, test_src_buf[:])
+	testing.expect(t, ok)
+	return string(test_src_buf[:n])
+}
+
+@(private = "file")
+test_window_surface_limits :: proc(t: ^testing.T) {
+	testing.expect(t, LARGEST_WIDTH >= 2560)
+	testing.expect(t, LARGEST_HEIGHT >= 1440)
+	testing.expect(t, LEAST_WIDTH <= WIDTH && WIDTH <= LARGEST_WIDTH)
+	testing.expect(t, LEAST_HEIGHT <= HEIGHT && HEIGHT <= LARGEST_HEIGHT)
+	testing.expect_value(t, int(MODULE_BUDGET.window_width), LARGEST_WIDTH)
+	testing.expect_value(t, int(MODULE_BUDGET.window_height), LARGEST_HEIGHT)
+}
+
+@(private = "file")
+test_inline_type_editing_and_presets :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Focus param 0 ("items: []u8") and edit its type via preset index 1 ("u64").
+	testing.expect(t, editor_focus_slot(&test_ed, .Param_Type, 0))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.mode, Edit_Mode.Inline_Text)
+	testing.expect(t, is_type_slot(test_ed.inline_slot))
+	testing.expect(t, editor_apply_type_preset(&test_ed, &test_mod, 1)) // "u64"
+	testing.expect_value(t, test_ed.mode, Edit_Mode.Navigate)
+	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[0]), "u64")
+
+	// Edit param 1 ("limit: u64") to an arbitrary user type "^Packet_Header" via inline typing.
+	testing.expect(t, editor_focus_slot(&test_ed, .Param_Type, 1))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	// Clear existing "u64".
+	for _ in 0 ..< 3 {
+		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	}
+	custom := "^Packet_Header"
+	for i in 0 ..< len(custom) {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, custom[i]))
+	}
+	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
+	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[1]), "^Packet_Header")
+
+	// Edit proc return type via Tab preset cycling ("u64" -> "u32").
+	testing.expect(t, editor_focus_slot(&test_ed, .Return_Type, 0))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	testing.expect(t, editor_cycle_type_preset(&test_ed, &test_mod)) // u64 (1) -> u32 (2)
+	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
+	testing.expect_value(t, decl_return_type_str(&test_mod.decls[0]), "u32")
+
+	// Edit typed variable binding inside proc body (stmt 0: "total: u64 = 0") -> "f64" (preset 4).
+	testing.expect(t, editor_focus_slot(&test_ed, .Stmt_Type, 0))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	testing.expect(t, editor_apply_type_preset(&test_ed, &test_mod, 4)) // "f64"
+	testing.expect_value(t, stmt_type_str(&test_mod.decls[0].stmts[0]), "f64")
+
+	// Switch to struct Point (decl 1) and click directly on field 0's type token.
+	testing.expect(t, editor_select_decl(&test_ed, &test_mod, 1))
+	// Line 1 is "    x: f64,". Find its Field_Type token column and click it.
+	testing.expect(t, editor_focus_slot(&test_ed, .Field_Type, 0))
+	ftok := editor_focused_token(&test_ed)
+	testing.expect(t, ftok != nil)
+	click_line := test_ed.cursor_line
+	click_col := int(ftok.col_start)
+	// Move focus away first, then click the type token to verify direct inline type entry.
+	testing.expect(t, editor_focus_slot(&test_ed, .Decl_Name, 0))
+	testing.expect(t, editor_click_at(&test_ed, &test_mod, click_line, click_col))
+	testing.expect_value(t, test_ed.mode, Edit_Mode.Inline_Text)
+	testing.expect_value(t, test_ed.inline_slot, Focus_Slot.Field_Type)
+	testing.expect(t, editor_apply_type_preset(&test_ed, &test_mod, 7)) // "[]u8"
+	testing.expect_value(t, member_type_str(&test_mod.decls[1].fields[0]), "[]u8")
+
+	// Verify rendered Formula source accurately reflects all updated types.
+	src := emit_str(t, &test_mod)
+	testing.expect(t, strings.contains(src, "compute_sum :: proc(items: u64, limit: ^Packet_Header) -> u32 {"))
+	testing.expect(t, strings.contains(src, "total: f64 = 0"))
+	testing.expect(t, strings.contains(src, "x: []u8,"))
+}
+
+@(private = "file")
+test_structural_decl_member_stmt_and_undo :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	zero_obj(&test_hist)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+	history_reset(&test_hist, &test_mod, test_ed.active_decl)
+
+	initial_count := int(test_mod.decl_count)
+	testing.expect_value(t, initial_count, 4)
+
+	// 1. Add new proc, struct, enum, const declarations.
+	testing.expect(t, editor_add_decl(&test_ed, &test_mod, .Proc))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	new_proc_idx := test_ed.active_decl
+	testing.expect_value(t, int(test_mod.decl_count), initial_count + 1)
+
+	testing.expect(t, editor_add_decl(&test_ed, &test_mod, .Struct))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	new_struct_idx := test_ed.active_decl
+	testing.expect_value(t, int(test_mod.decl_count), initial_count + 2)
+
+	testing.expect(t, editor_add_decl(&test_ed, &test_mod, .Enum))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, int(test_mod.decl_count), initial_count + 3)
+
+	testing.expect(t, editor_add_decl(&test_ed, &test_mod, .Const))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, int(test_mod.decl_count), initial_count + 4)
+
+	// 2. Reorder the newly added const up by 1.
+	const_name_buf: [IDENT_LIMIT]u8
+	cname := decl_name_str(&test_mod.decls[test_ed.active_decl])
+	copy(const_name_buf[:len(cname)], cname)
+	cname_saved := string(const_name_buf[:len(cname)])
+
+	testing.expect(t, editor_focus_slot(&test_ed, .Decl_Name, 0))
+	testing.expect(t, editor_move_focused(&test_ed, &test_mod, -1))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, decl_name_str(&test_mod.decls[test_ed.active_decl]), cname_saved)
+	testing.expect_value(t, test_ed.active_decl, initial_count + 2)
+
+	// 3. Delete that const declaration, then Undo and verify it comes back!
+	testing.expect(t, editor_delete_focused(&test_ed, &test_mod))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, int(test_mod.decl_count), initial_count + 3)
+
+	testing.expect(t, editor_undo(&test_hist, &test_mod, &test_ed))
+	testing.expect_value(t, int(test_mod.decl_count), initial_count + 4)
+	testing.expect_value(t, decl_name_str(&test_mod.decls[initial_count + 2]), cname_saved)
+
+	// Redo deletes it again.
+	testing.expect(t, editor_redo(&test_hist, &test_mod, &test_ed))
+	testing.expect_value(t, int(test_mod.decl_count), initial_count + 3)
+
+	// 4. Add/rename/retype/reorder/delete parameters on new_proc_idx.
+	testing.expect(t, editor_select_decl(&test_ed, &test_mod, new_proc_idx))
+	testing.expect(t, editor_add_param_to_active(&test_ed, &test_mod))
+	testing.expect(t, editor_add_param_to_active(&test_ed, &test_mod))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, int(test_mod.decls[new_proc_idx].param_count), 2)
+
+	testing.expect(t, decl_rename_param(&test_mod, new_proc_idx, 0, "alpha"))
+	testing.expect(t, decl_set_param_type(&test_mod, new_proc_idx, 0, "u32"))
+	testing.expect(t, decl_rename_param(&test_mod, new_proc_idx, 1, "beta"))
+	testing.expect(t, decl_set_param_type(&test_mod, new_proc_idx, 1, "bool"))
+	editor_project(&test_ed, &test_mod)
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+
+	// Reorder param 1 ("beta") up to index 0.
+	testing.expect(t, editor_focus_slot(&test_ed, .Param_Name, 1))
+	testing.expect(t, editor_move_focused(&test_ed, &test_mod, -1))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, member_name_str(&test_mod.decls[new_proc_idx].params[0]), "beta")
+	testing.expect_value(t, member_name_str(&test_mod.decls[new_proc_idx].params[1]), "alpha")
+
+	// Delete param 0 ("beta").
+	testing.expect(t, editor_delete_focused(&test_ed, &test_mod))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, int(test_mod.decls[new_proc_idx].param_count), 1)
+	testing.expect_value(t, member_name_str(&test_mod.decls[new_proc_idx].params[0]), "alpha")
+
+	// 5. Insert statements (var, assign, if, for, call, return), edit, reorder, delete + Undo.
+	testing.expect(t, editor_insert_stmt_in_active(&test_ed, &test_mod, .Var_Decl))
+	testing.expect(t, editor_insert_stmt_in_active(&test_ed, &test_mod, .Assign))
+	testing.expect(t, editor_insert_stmt_in_active(&test_ed, &test_mod, .If))
+	testing.expect(t, editor_insert_stmt_in_active(&test_ed, &test_mod, .For))
+	testing.expect(t, editor_insert_stmt_in_active(&test_ed, &test_mod, .Call))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	// Started with 1 default return stmt + 5 inserted = 6 statements.
+	testing.expect_value(t, int(test_mod.decls[new_proc_idx].stmt_count), 6)
+
+	// Edit the Call statement's target and args.
+	call_idx := int(test_mod.decls[new_proc_idx].stmt_count) - 1
+	testing.expect(t, decl_set_stmt_target(&test_mod, new_proc_idx, call_idx, "emit_metric"))
+	testing.expect(t, decl_set_stmt_expr(&test_mod, new_proc_idx, call_idx, "alpha"))
+	editor_project(&test_ed, &test_mod)
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+
+	src := emit_str(t, &test_mod)
+	testing.expect(t, strings.contains(src, "alpha: u32"))
+	testing.expect(t, strings.contains(src, "emit_metric(alpha)"))
+
+	// Delete the Call statement, then Ctrl+Z undo restores it.
+	testing.expect(t, editor_focus_slot(&test_ed, .Stmt_Target, u16(call_idx)))
+	testing.expect(t, editor_delete_focused(&test_ed, &test_mod))
+	history_push(&test_hist, &test_mod, test_ed.active_decl)
+	testing.expect_value(t, int(test_mod.decls[new_proc_idx].stmt_count), 5)
+
+	testing.expect(t, editor_undo(&test_hist, &test_mod, &test_ed))
+	testing.expect_value(t, int(test_mod.decls[new_proc_idx].stmt_count), 6)
+	src_restored := emit_str(t, &test_mod)
+	testing.expect(t, strings.contains(src_restored, "emit_metric(alpha)"))
+
+	// 6. Struct field add/retype/reorder/delete.
+	testing.expect(t, editor_select_decl(&test_ed, &test_mod, new_struct_idx))
+	testing.expect(t, editor_add_field_to_active(&test_ed, &test_mod))
+	testing.expect_value(t, int(test_mod.decls[new_struct_idx].field_count), 2)
+	testing.expect(t, decl_rename_field(&test_mod, new_struct_idx, 1, "payload"))
+	testing.expect(t, decl_set_field_type(&test_mod, new_struct_idx, 1, "[]u8"))
+	editor_project(&test_ed, &test_mod)
+	src_struct := emit_str(t, &test_mod)
+	testing.expect(t, strings.contains(src_struct, "payload: []u8,"))
+}
+
+@(private = "file")
+test_breadcrumb_and_hints :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	buf: [128]u8
+	testing.expect(t, editor_focus_slot(&test_ed, .Param_Type, 0))
+	crumb := editor_format_breadcrumb(&test_ed, &test_mod, buf[:])
+	testing.expect_value(t, crumb, "demo > compute_sum > param: items")
+
+	hints := editor_key_hints(&test_ed, &test_mod)
+	testing.expect(t, strings.contains(hints, "[t] Edit type"))
+	testing.expect(t, strings.contains(hints, "[Ctrl+Z] Undo"))
+
+	testing.expect(t, editor_focus_slot(&test_ed, .Stmt_Expr, 1))
+	crumb2 := editor_format_breadcrumb(&test_ed, &test_mod, buf[:])
+	testing.expect_value(t, crumb2, "demo > compute_sum > stmt 2: for")
+}
+
+@(private = "file")
+test_codec_roundtrip_and_refusals :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_mod_dec)
+	module_seed_sample(&test_mod)
+
+	// Refusal: too-small encode buffer.
+	_, err_small := formula_encode(&test_mod, test_bin_buf[:4])
+	testing.expect_value(t, err_small, Codec_Error.Buffer_Too_Small)
+
+	// Valid encode + decode round-trip.
+	written, err_enc := formula_encode(&test_mod, test_bin_buf[:])
+	testing.expect_value(t, err_enc, Codec_Error.Ok)
+	testing.expect(t, written > FORMULA_CODEC_HEADER_BYTES)
+
+	err_dec := formula_decode(test_bin_buf[:written], &test_mod_dec)
+	testing.expect_value(t, err_dec, Codec_Error.Ok)
+	testing.expect_value(t, test_mod_dec.decl_count, test_mod.decl_count)
+	for i in 0 ..< int(test_mod.decl_count) {
+		testing.expect_value(t, decl_name_str(&test_mod_dec.decls[i]), decl_name_str(&test_mod.decls[i]))
+		testing.expect_value(t, test_mod_dec.decls[i].hash, test_mod.decls[i].hash)
+	}
+
+	// Refusal: nil target, truncated buffer, trailing byte, bad magic, bad version.
+	testing.expect_value(t, formula_decode(test_bin_buf[:written], nil), Codec_Error.Truncated)
+	testing.expect_value(t, formula_decode(test_bin_buf[:0], &test_mod_dec), Codec_Error.Truncated)
+	testing.expect_value(t, formula_decode(test_bin_buf[:written - 1], &test_mod_dec), Codec_Error.Truncated)
+	test_bin_buf[written] = 0xAA
+	testing.expect_value(t, formula_decode(test_bin_buf[:written + 1], &test_mod_dec), Codec_Error.Trailing_Bytes)
+
+	test_bin_buf[0] = 'X'
+	testing.expect_value(t, formula_decode(test_bin_buf[:written], &test_mod_dec), Codec_Error.Bad_Magic)
+	test_bin_buf[0] = 'M'
+	test_bin_buf[8] = 99
+	testing.expect_value(t, formula_decode(test_bin_buf[:written], &test_mod_dec), Codec_Error.Bad_Version)
+
+	// Refusal: invalid identifiers, invalid types, out-of-bounds indices.
+	testing.expect(t, !ident_valid(""))
+	testing.expect(t, !ident_valid("9bad"))
+	testing.expect(t, !ident_valid("bad-name"))
+	testing.expect(t, !type_text_valid("", false))
+	testing.expect(t, !type_text_valid("12345", false))
+	testing.expect(t, !type_text_valid("u64;drop", false))
+	testing.expect(t, !module_delete_decl(&test_mod, -1))
+	testing.expect(t, !module_delete_decl(&test_mod, int(test_mod.decl_count)))
+	_, move_ok := module_move_decl(&test_mod, 0, -1)
+	testing.expect(t, !move_ok)
+}
+
+run_formula_ast_tests :: proc() -> int {
+	t: testing.T
+	test_window_surface_limits(&t)
+	test_inline_type_editing_and_presets(&t)
+	test_structural_decl_member_stmt_and_undo(&t)
+	test_breadcrumb_and_hints(&t)
+	test_codec_roundtrip_and_refusals(&t)
+	return t.failed
+}

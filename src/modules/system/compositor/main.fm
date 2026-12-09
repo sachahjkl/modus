@@ -182,10 +182,10 @@ CLIENT_CAPACITY :: bar.WINDOW_CAPACITY // The windows of the desktop at one time
 // 2 each), the powerbox picker (2), the plan difference reading stage (1),
 // the settings page (1), the palette (6: published, completions ring, commands
 // room, table change count), the GPU scanout completions (2), the display
-// choices event (2), and for each client 2 for its ring and 2 more while its
-// window waits for room in its completions. So each word fits, and no wait is
-// refused.
-COMPOSITOR_WAIT_FIXED_WORDS :: 2 + 2 + 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY) + 2 + 1 + 1 + 6 + 2 + 2
+// choices event (2), the 4-plane ipc_planes rings (4: wm + session_bus), and
+// for each client 2 for its ring and 2 more while its window waits for room in
+// its completions. So each word fits, and no wait is refused.
+COMPOSITOR_WAIT_FIXED_WORDS :: 2 + 2 + 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY) + 2 + 1 + 1 + 6 + 2 + 2 + 4
 COMPOSITOR_WAIT_WORDS :: COMPOSITOR_WAIT_FIXED_WORDS + 4 * CLIENT_CAPACITY
 #assert(COMPOSITOR_WAIT_WORDS <= op.WORD_WAIT_MOST)
 // The pages of its wait room (op.wait_room_pages): the page that names the
@@ -360,6 +360,10 @@ Client :: struct {
 	// second toggle gives them back.
 	saved_x, saved_y: int,
 	saved_width, saved_height: int,
+	// Saved floating geometry before entering fullscreen via Mod+F or Mod+Double-Click.
+	fs_saved_valid:  bool,
+	fs_saved_x, fs_saved_y: int,
+	fs_saved_width, fs_saved_height: int,
 	// A restore came while a request of the window waited for its answer:
 	// the saved size is asked when that request ends.
 	restore_size_due: bool,
@@ -870,6 +874,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// Map the wiring ring with Receive_Handles before wide-grant act wirings arrive.
 	system.wiring_ring_open()
 	powerbox_picker_open_ring(ctx) // powerbox_picker.odin
+	_ = ipc_planes_init(ctx) // ipc_planes.fm: optional 4-plane wm + session_bus rings.
 	// The same test as the root service makes before it starts this
 	// process: the two never disagree on a screen. With no framebuffer and
 	// a size, the frame is a screen of memory (screen_of_memory.odin).
@@ -1004,6 +1009,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			system.wait_word(&wait, &display.settings_page.change_count, settings_seen)
 		}
 		palette_wait(&wait) // palette.odin
+		ipc_planes_wait(&wait) // ipc_planes.fm
 		deadline = gpu_scanout_wait(&wait, deadline) // gpu_scanout.odin
 		if display_choices_wait(&wait) { // display_choices.odin
 			deadline = 0
@@ -1312,6 +1318,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		window_close_turn(system.time()) // After the records of the windows: an answer of this turn goes before its bound.
 		windows_at_scale_check() // After the records of the windows: the line of a change of the scale.
 		palette_turn() // A list of the ranking thread, an answer of the palette provider.
+		ipc_planes_step() // tiling_shell.fm: apply wm Layout_Tx_Command batches & bus events.
 		// The calls read the place of the pointer after the input records,
 		// and the state of the screen after each Present that a process
 		// sent before the call: a caller that reads "nothing waits" then
@@ -1546,6 +1553,7 @@ window_leave :: proc "contextless" (index: int) {
 			resize_outline_damage()
 			resizing = -1
 		}
+		tiling_window_gone(index) // tiling_shell.fm
 		bar.live_resize_cancel(&client.live_resize)
 		keyboard_window_gone(index) // keyboard_desktop.odin
 		pointer_lock_window_closed(index) // pointer_lock.odin
@@ -1555,6 +1563,7 @@ window_leave :: proc "contextless" (index: int) {
 		surface_memory_end(&client.resize_pictures, &client.resize_memory)
 		desktop_window_closed(index) // desktop_features.odin
 		tiling_notify_window_closed(index) // tiling_shell.fm
+		ipc_planes_notify_surface_unmapped(client.window_serial) // tiling_shell.fm
 		if client.created {
 			window_grants_window_closed(system.name_of(client.title[:])) // powerbox_dialog.odin
 		}
@@ -1736,6 +1745,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	windows_menu_rows_build() // start_menu.odin
 	if !tiling_consume_initial_console_suppress(client) {
 		tiling_notify_window_opened(index) // tiling_shell.fm
+		ipc_planes_notify_surface_mapped(index) // tiling_shell.fm
 	}
 }
 
@@ -1782,6 +1792,7 @@ raise :: proc "contextless" (position: int) -> bool {
 	}
 	if at == order_count - 1 {
 		tiling_notify_focus_changed(index)
+		ipc_planes_notify_focus_changed(index)
 		return true
 	}
 	pointer_lock_release(.Focus_Lost)
@@ -1793,6 +1804,7 @@ raise :: proc "contextless" (position: int) -> bool {
 	palette_entries_refresh() // Another window is in front.
 	taskbar_preview_dismiss()
 	tiling_notify_focus_changed(index)
+	ipc_planes_notify_focus_changed(index)
 	return true
 }
 
@@ -1910,6 +1922,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		}
 		return
 	}
+	if tiling_mod_left_rip_move(pointer_x, pointer_y, buttons & display.BUTTON_LEFT != 0) {
+		return
+	}
 	if resizing >= 0 {
 		resize_pointer_moved(buttons & display.BUTTON_LEFT != 0) // window_resize.odin
 		return
@@ -2020,18 +2035,12 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if desktop_magnifier_bar_press(pointer_x, pointer_y) {
 			return
 		}
-		// Mod+Left-drag anywhere inside a floating window moves it smoothly.
+		// Mod+Left-drag moves a floating window (or rips a tiled window into
+		// floating mode), while Mod+Left Double-Click toggles fullscreen.
 		if tiling_mod_held() {
 			if position := window_position_at(pointer_x, pointer_y); position >= 0 {
 				client_index := order[position]
-				if !tiling_window_is_tiled(client_index) {
-					raise(position)
-					dragging = client_index
-					drag_x, drag_y = pointer_x - clients[client_index].x, pointer_y - clients[client_index].y
-					drag_press_x, drag_press_y = pointer_x, pointer_y
-					if tiling_active_modifier() == .Super {
-						tiling_super_chord_used = true
-					}
+				if tiling_mod_left_press(client_index, position, pointer_x, pointer_y, tiling_now_ms()) {
 					return
 				}
 			}
@@ -2965,6 +2974,9 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	// size lags behind the live drag target (slow client or declined size),
 	// disappearing as soon as the window catches up even if screen clamping
 	// shifted client.x/client.y.
+	if tiling_mod_left_rip_move(pointer_x, pointer_y, buttons & display.BUTTON_LEFT != 0) {
+		return
+	}
 	if resizing >= 0 {
 		resizing_client := &clients[resizing]
 		if resizing_client.live_resize.target_width != resizing_client.width || resizing_client.live_resize.target_height != resizing_client.height {

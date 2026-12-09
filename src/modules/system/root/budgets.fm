@@ -587,7 +587,20 @@ budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = prin
 	is_strict := policy.has_strict && policy.strict
 	paying, profile := paying_budget_of(name, principal, is_strict)
 	holds, _ := system.budget_read(paying)
-	bounds, _ := system.budget_read_pages(paying)
+	bounds, bounds_status := system.budget_read_pages(paying)
+	parent_limit := bounds.limit
+	if bounds_status != .Succeeded || parent_limit == 0 {
+		if paying == 0 {
+			parent_limit = max(holds.pages, machine_at_start.pages)
+		} else if paying == apps_budget && apps_budget_limit != 0 {
+			parent_limit = apps_budget_limit
+		} else {
+			parent_limit = holds.pages
+		}
+	}
+	if profile == .App && paying == 0 && apps_budget_limit != 0 {
+		parent_limit = min(parent_limit, apps_budget_limit)
+	}
 	reserved := paying == 0 ? system.start_list_reserved_pages(&start_list_reserves, name) : 0
 	payable := holds.pages - min(holds.pages, reserved)
 	if floor.pages > payable {
@@ -611,7 +624,7 @@ budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = prin
 		floor.pages,
 		planned_limit,
 		default_elastic_limit,
-		bounds.limit,
+		parent_limit,
 		is_strict,
 	)
 	exception_processor, has_exception := processor_of(name)
@@ -642,9 +655,13 @@ disk_processes_budget_get :: proc "contextless" (name: string, floor_pages: u64)
 	}
 	parent := apps_budget
 	parent_holds, _ := system.budget_read(parent)
-	parent_bounds, _ := system.budget_read_pages(parent)
+	parent_bounds, parent_bounds_status := system.budget_read_pages(parent)
+	parent_limit := parent_bounds.limit
+	if parent_bounds_status != .Succeeded || parent_limit == 0 {
+		parent_limit = apps_budget_limit != 0 ? apps_budget_limit : parent_holds.pages
+	}
 	shared, shared_processor := disk_processes_class_budget()
-	limit := min(shared.pages, parent_bounds.limit)
+	limit := min(shared.pages, parent_limit)
 	if floor_pages > limit {
 		system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor_pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(limit, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field("the disk processes", 24)})
 		return 0, .Budget_Or_Capacity_Exhausted
@@ -693,8 +710,12 @@ disk_budget_of :: proc "contextless" (file: []u8, name: string, disk_processes: 
 		return {}, false
 	}
 	holds, _ := system.budget_read(disk_processes)
-	bounds, _ := system.budget_read_pages(disk_processes)
-	cap_pages := min(largest.pages, bounds.limit)
+	bounds, bounds_status := system.budget_read_pages(disk_processes)
+	parent_limit := bounds.limit
+	if bounds_status != .Succeeded || parent_limit == 0 {
+		parent_limit = holds.pages
+	}
+	cap_pages := min(largest.pages, parent_limit)
 	payable := min(holds.pages, cap_pages)
 	if floor.pages > payable {
 		system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor.pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(payable, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field("the disk processes", 24)})

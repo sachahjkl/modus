@@ -129,8 +129,8 @@ WIDTH :: 752
 HEIGHT :: 560
 LEAST_HEIGHT :: 320
 #assert(LEAST_HEIGHT >= TOP_BAND_HEIGHT + 4 * graphics.CELL_HEIGHT + STATUS_HEIGHT + interface.ACTION_BAR_ROW_HEIGHT)
-LARGEST_WIDTH :: 1280
-LARGEST_HEIGHT :: 960
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 // The tool counts the module, its load, its stacks and its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = WIDTH, window_least_height = LEAST_HEIGHT}
 CARET_WIDTH :: 2
