@@ -460,15 +460,150 @@ test_goto_definition_and_nav_stack :: proc(t: ^testing.T) {
 	tok := editor_focused_token(&test_ed)
 	testing.expect(t, tok != nil && tok.slot == .Decl_Name && int(tok.decl_index) == 1)
 
-	// Alt+Left jumps back to decl 0's Param_Type slot 0.
+	// Ctrl+[ jumps back to decl 0's Param_Type slot 0.
 	testing.expect(t, editor_nav_back(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.active_decl, 0)
 	back_tok := editor_focused_token(&test_ed)
 	testing.expect(t, back_tok != nil && back_tok.slot == .Param_Type && back_tok.slot_index == 0)
 
-	// Alt+Right jumps forward to decl 1 (Point) again.
+	// Ctrl+] jumps forward to decl 1 (Point) again.
 	testing.expect(t, editor_nav_forward(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.active_decl, 1)
+}
+
+@(private = "file")
+test_inline_caret_insert_delete_and_movement :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Begin inline rename on decl 0 ("compute_sum", len 11).
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Decl_Name, 0))
+	testing.expect(t, editor_begin_rename(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.mode, Edit_Mode.Inline_Text)
+	testing.expect_value(t, editor_inline_text(&test_ed), "compute_sum")
+	testing.expect_value(t, test_ed.inline_cursor, 11)
+
+	// At end of buffer, Right and Delete are refused.
+	testing.expect(t, !editor_inline_move_right(&test_ed))
+	testing.expect(t, !editor_inline_delete(&test_ed, &test_mod))
+
+	// Home moves caret to 0; Left and Backspace are refused at 0.
+	testing.expect(t, editor_inline_move_home(&test_ed))
+	testing.expect_value(t, test_ed.inline_cursor, 0)
+	testing.expect(t, !editor_inline_move_left(&test_ed))
+	testing.expect(t, !editor_inline_backspace(&test_ed, &test_mod))
+
+	// Insert "fast_" at start (caret advances to 5).
+	for ch in "fast_" {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
+	}
+	testing.expect_value(t, editor_inline_text(&test_ed), "fast_compute_sum")
+	testing.expect_value(t, test_ed.inline_cursor, 5)
+
+	// Delete removes 'c' at index 5 -> "fast_ompute_sum", caret stays at 5.
+	testing.expect(t, editor_inline_delete(&test_ed, &test_mod))
+	testing.expect_value(t, editor_inline_text(&test_ed), "fast_ompute_sum")
+	testing.expect_value(t, test_ed.inline_cursor, 5)
+
+	// Backspace removes '_' before index 5 -> "fastompute_sum", caret moves to 4.
+	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	testing.expect_value(t, editor_inline_text(&test_ed), "fastompute_sum")
+	testing.expect_value(t, test_ed.inline_cursor, 4)
+
+	// End moves caret to end (14), Left 3 moves to 11 (before "sum"), insert "total_".
+	testing.expect(t, editor_inline_move_end(&test_ed))
+	testing.expect_value(t, test_ed.inline_cursor, 14)
+	for _ in 0 ..< 3 {
+		testing.expect(t, editor_inline_move_left(&test_ed))
+	}
+	testing.expect_value(t, test_ed.inline_cursor, 11)
+	testing.expect(t, editor_inline_move_right(&test_ed))
+	testing.expect_value(t, test_ed.inline_cursor, 12)
+	testing.expect(t, editor_inline_move_left(&test_ed))
+	testing.expect_value(t, test_ed.inline_cursor, 11)
+
+	for ch in "total_" {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
+	}
+	testing.expect_value(t, editor_inline_text(&test_ed), "fastompute_total_sum")
+	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
+	testing.expect_value(t, decl_name_str(&test_mod.decls[0]), "fastompute_total_sum")
+	testing.expect_value(t, test_ed.inline_cursor, 0)
+}
+
+@(private = "file")
+test_ctrl_up_down_declaration_jump :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Whole-module view: start inside decl 0's body (stmt 1).
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Stmt_Expr, 1))
+	testing.expect(t, !test_ed.lines[test_ed.cursor_line].is_decl_header)
+
+	// Ctrl+Up from inside decl 0 jumps up to decl 0's header.
+	testing.expect(t, editor_jump_decl_header(&test_ed, &test_mod, -1))
+	testing.expect(t, test_ed.lines[test_ed.cursor_line].is_decl_header)
+	testing.expect_value(t, test_ed.active_decl, 0)
+	testing.expect_value(t, test_ed.cursor_line, int(test_ed.decl_first_line[0]))
+
+	// Another Ctrl+Up at the first declaration header returns false.
+	testing.expect(t, !editor_jump_decl_header(&test_ed, &test_mod, -1))
+
+	// Ctrl+Down walks through decls 1, 2, 3 headers in order.
+	for expected in 1 ..< int(test_mod.decl_count) {
+		testing.expect(t, editor_jump_decl_header(&test_ed, &test_mod, 1))
+		testing.expect(t, test_ed.lines[test_ed.cursor_line].is_decl_header)
+		testing.expect_value(t, test_ed.active_decl, expected)
+		testing.expect_value(t, test_ed.cursor_line, int(test_ed.decl_first_line[expected]))
+	}
+	// Past the last declaration header returns false.
+	testing.expect(t, !editor_jump_decl_header(&test_ed, &test_mod, 1))
+
+	// Single-declaration Focus mode: Ctrl+Up jumps to decl 2, Ctrl+Down back to decl 3.
+	editor_toggle_whole_module_view(&test_ed, &test_mod)
+	testing.expect(t, !test_ed.whole_module_view)
+	testing.expect(t, editor_jump_decl_header(&test_ed, &test_mod, -1))
+	testing.expect_value(t, test_ed.active_decl, 2)
+	testing.expect(t, test_ed.lines[test_ed.cursor_line].is_decl_header)
+	testing.expect(t, editor_jump_decl_header(&test_ed, &test_mod, 1))
+	testing.expect_value(t, test_ed.active_decl, 3)
+}
+
+@(private = "file")
+test_command_palette_filtering :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	editor_palette_begin(&test_ed, &test_mod)
+	editor_palette_push_item(&test_ed, "demo", .Module, 0)
+	editor_palette_push_item(&test_ed, "+ New module", .Command, u8(Palette_Command.New_Module))
+	editor_palette_push_item(&test_ed, "Toggle Formula Source preview", .Command, u8(Palette_Command.Toggle_Source))
+	editor_palette_finish(&test_ed)
+
+	testing.expect_value(t, test_ed.mode, Edit_Mode.Palette)
+	testing.expect_value(t, test_ed.picker_count, int(test_mod.decl_count) + 3)
+	testing.expect_value(t, test_ed.picker_filtered_count, int(test_mod.decl_count) + 3)
+
+	// Live filter for "Source" matches "Toggle Formula Source preview".
+	for ch in "Source" {
+		testing.expect(t, editor_picker_type_char(&test_ed, u8(ch)))
+	}
+	testing.expect(t, test_ed.picker_filtered_count >= 1)
+	top := &test_ed.picker_items[test_ed.picker_filtered[0]]
+	testing.expect_value(t, picker_item_label(top), "Toggle Formula Source preview")
+	testing.expect_value(t, top.badge, Picker_Kind_Badge.Command)
+
+	// Backspacing restores all matches.
+	for _ in 0 ..< 6 {
+		testing.expect(t, editor_picker_backspace(&test_ed))
+	}
+	testing.expect_value(t, test_ed.picker_filtered_count, int(test_mod.decl_count) + 3)
 }
 
 run_formula_ast_tests :: proc() -> int {
@@ -482,5 +617,8 @@ run_formula_ast_tests :: proc() -> int {
 	test_dynamic_type_picker_and_wrappers(&t)
 	test_mid_block_stmt_insertion_and_diagnostics(&t)
 	test_goto_definition_and_nav_stack(&t)
+	test_inline_caret_insert_delete_and_movement(&t)
+	test_ctrl_up_down_declaration_jump(&t)
+	test_command_palette_filtering(&t)
 	return t.failed
 }

@@ -697,6 +697,7 @@ handle_pasted :: proc "contextless" (window: ^display.Window, event: display.Eve
 	if editor.mode == .Navigate && editor_begin_inline_for_focused(&editor, &module_ast) {
 		editor.inline_buf = {}
 		editor.inline_len = 0
+		editor.inline_cursor = 0
 		for ch in pasted {
 			_ = editor_inline_type_char(&editor, &module_ast, ch)
 		}
@@ -706,6 +707,85 @@ handle_pasted :: proc "contextless" (window: ^display.Window, event: display.Eve
 			editor_cancel_inline(&editor, &module_ast)
 			problem_shown = .Edit_Refused
 		}
+	}
+}
+
+// --- Ctrl+P Command & Jump Palette ---
+
+open_command_palette :: proc "contextless" () {
+	editor_palette_begin(&editor, &module_ast)
+	for i in 0 ..< stored_module_count {
+		editor_palette_push_item(&editor, stored_module_name(i), .Module, u8(i))
+	}
+	editor_palette_push_item(&editor, "+ New module", .Command, u8(Palette_Command.New_Module))
+	editor_palette_push_item(&editor, "Toggle Whole / Single view", .Command, u8(Palette_Command.Toggle_Focus))
+	editor_palette_push_item(&editor, "Toggle Formula Source preview", .Command, u8(Palette_Command.Toggle_Source))
+	editor_palette_push_item(&editor, "Save module", .Command, u8(Palette_Command.Save))
+	editor_palette_push_item(&editor, "Undo", .Command, u8(Palette_Command.Undo))
+	editor_palette_push_item(&editor, "Redo", .Command, u8(Palette_Command.Redo))
+	editor_palette_push_item(&editor, "+ Proc", .Command, u8(Palette_Command.Add_Proc))
+	editor_palette_push_item(&editor, "+ Struct", .Command, u8(Palette_Command.Add_Struct))
+	editor_palette_push_item(&editor, "+ Enum", .Command, u8(Palette_Command.Add_Enum))
+	editor_palette_push_item(&editor, "+ Const", .Command, u8(Palette_Command.Add_Const))
+	if editor.active_decl >= 0 && editor.active_decl < int(module_ast.decl_count) {
+		switch module_ast.decls[editor.active_decl].kind {
+		case .Proc:
+			editor_palette_push_item(&editor, "+ Param", .Command, u8(Palette_Command.Add_Param))
+			editor_palette_push_item(&editor, "+ Statement", .Command, u8(Palette_Command.Pick_Stmt))
+		case .Struct:
+			editor_palette_push_item(&editor, "+ Field", .Command, u8(Palette_Command.Add_Field))
+		case .Enum:
+			editor_palette_push_item(&editor, "+ Variant", .Command, u8(Palette_Command.Add_Field))
+		case .Const:
+		}
+	}
+	editor_palette_finish(&editor)
+}
+
+confirm_command_palette :: proc "contextless" () {
+	if editor.picker_filtered_count <= 0 || editor.picker_selected >= editor.picker_filtered_count {
+		editor.mode = .Navigate
+		return
+	}
+	item := editor.picker_items[editor.picker_filtered[editor.picker_selected]]
+	editor.mode = .Navigate
+	switch item.badge {
+	case .Proc, .Struct, .Enum, .Const:
+		view_mode = .Ast_Editor
+		_ = editor_select_decl(&editor, &module_ast, int(item.tag))
+		scroll_to_decl(int(item.tag))
+	case .Module:
+		request_load_module(int(item.tag))
+	case .Command:
+		switch Palette_Command(item.tag) {
+		case .New_Module:
+			create_new_module()
+		case .Toggle_Focus:
+			run_toolbar_action(.Toggle_Focus, 0)
+		case .Toggle_Source:
+			run_toolbar_action(.Toggle_Source, 0)
+		case .Save:
+			run_toolbar_action(.Save, 0)
+		case .Undo:
+			run_toolbar_action(.Undo, 0)
+		case .Redo:
+			run_toolbar_action(.Redo, 0)
+		case .Add_Proc:
+			run_toolbar_action(.Add_Proc, 0)
+		case .Add_Struct:
+			run_toolbar_action(.Add_Struct, 0)
+		case .Add_Enum:
+			run_toolbar_action(.Add_Enum, 0)
+		case .Add_Const:
+			run_toolbar_action(.Add_Const, 0)
+		case .Add_Param:
+			run_toolbar_action(.Add_Param, 0)
+		case .Add_Field:
+			run_toolbar_action(.Add_Field, 0)
+		case .Pick_Stmt:
+			run_toolbar_action(.Pick_Stmt, 0)
+		}
+	case .None, .Builtin, .Stmt, .Decl:
 	}
 }
 
@@ -733,19 +813,53 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	if control {
 		switch press.code {
 		case display.KEY_UP:
-			if editor.active_decl > 0 {
-				_ = editor_select_decl(&editor, &module_ast, editor.active_decl - 1)
-				scroll_to_decl(editor.active_decl)
+			if view_mode == .Ast_Editor {
+				if editor_jump_decl_header(&editor, &module_ast, -1) {
+					scroll_to_cursor()
+				}
 			}
 			return
 		case display.KEY_DOWN:
-			if editor.active_decl + 1 < int(module_ast.decl_count) {
-				_ = editor_select_decl(&editor, &module_ast, editor.active_decl + 1)
-				scroll_to_decl(editor.active_decl)
+			if view_mode == .Ast_Editor {
+				if editor_jump_decl_header(&editor, &module_ast, 1) {
+					scroll_to_cursor()
+				}
+			}
+			return
+		case display.KEY_LEFT:
+			if alt && view_mode == .Ast_Editor && editor.mode == .Navigate {
+				if editor_nav_back(&editor, &module_ast) {
+					scroll_to_cursor()
+				}
+			}
+			return
+		case display.KEY_RIGHT:
+			if alt && view_mode == .Ast_Editor && editor.mode == .Navigate {
+				if editor_nav_forward(&editor, &module_ast) {
+					scroll_to_cursor()
+				}
 			}
 			return
 		}
 		switch press.character {
+		case 'p', 'P':
+			if editor.mode == .Palette {
+				editor.mode = .Navigate
+			} else {
+				open_command_palette()
+			}
+		case '[':
+			if view_mode == .Ast_Editor && editor.mode == .Navigate {
+				if editor_nav_back(&editor, &module_ast) {
+					scroll_to_cursor()
+				}
+			}
+		case ']':
+			if view_mode == .Ast_Editor && editor.mode == .Navigate {
+				if editor_nav_forward(&editor, &module_ast) {
+					scroll_to_cursor()
+				}
+			}
 		case 's', 'S':
 			schedule_store_write()
 		case 'n', 'N':
@@ -795,20 +909,6 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			return
 		}
 		switch press.code {
-		case display.KEY_LEFT:
-			if view_mode == .Ast_Editor && editor.mode == .Navigate {
-				if editor_nav_back(&editor, &module_ast) {
-					scroll_to_cursor()
-				}
-			}
-			return
-		case display.KEY_RIGHT:
-			if view_mode == .Ast_Editor && editor.mode == .Navigate {
-				if editor_nav_forward(&editor, &module_ast) {
-					scroll_to_cursor()
-				}
-			}
-			return
 		case display.KEY_UP:
 			if view_mode == .Ast_Editor && editor.mode == .Navigate {
 				if editor_move_focused(&editor, &module_ast, -1) {
@@ -826,6 +926,27 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			}
 			return
 		}
+	}
+
+	// Ctrl+P Fuzzy Command & Jump Palette.
+	if editor.mode == .Palette {
+		switch press.code {
+		case display.KEY_ESCAPE:
+			editor.mode = .Navigate
+		case display.KEY_UP:
+			editor_picker_move(&editor, -1)
+		case display.KEY_DOWN:
+			editor_picker_move(&editor, 1)
+		case display.KEY_BACKSPACE:
+			_ = editor_picker_backspace(&editor)
+		case display.KEY_ENTER:
+			confirm_command_palette()
+		case:
+			if press.character >= 0x20 && press.character <= 0x7E {
+				_ = editor_picker_type_char(&editor, u8(press.character))
+			}
+		}
+		return
 	}
 
 	// Formula source preview scrolls with Up/Down/Esc.
@@ -862,6 +983,16 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			editor_cancel_inline(&editor, &module_ast)
 		case display.KEY_BACKSPACE:
 			_ = editor_inline_backspace(&editor, &module_ast)
+		case display.KEY_DELETE:
+			_ = editor_inline_delete(&editor, &module_ast)
+		case display.KEY_LEFT:
+			_ = editor_inline_move_left(&editor)
+		case display.KEY_RIGHT:
+			_ = editor_inline_move_right(&editor)
+		case display.KEY_HOME:
+			_ = editor_inline_move_home(&editor)
+		case display.KEY_END:
+			_ = editor_inline_move_end(&editor)
 		case display.KEY_UP:
 			if on_type {
 				editor_picker_move(&editor, -1)
@@ -1121,6 +1252,9 @@ run_toolbar_item_id :: proc "contextless" (id: u32) {
 }
 
 is_picker_open :: proc "contextless" () -> bool {
+	if editor.mode == .Palette {
+		return true
+	}
 	if view_mode != .Ast_Editor {
 		return false
 	}
@@ -1189,7 +1323,9 @@ pointer_event :: proc "contextless" (event: display.Event) {
 			if inside(picker_row_areas[r], event.x, event.y) {
 				editor.picker_selected = picker_row_indices[r]
 				editor.picker_navigated = true
-				if editor.mode == .Inline_Text && is_type_slot(editor.inline_slot) {
+				if editor.mode == .Palette {
+					confirm_command_palette()
+				} else if editor.mode == .Inline_Text && is_type_slot(editor.inline_slot) {
 					if editor_type_picker_confirm(&editor, &module_ast) {
 						mark_edited()
 					}
@@ -1207,6 +1343,10 @@ pointer_event :: proc "contextless" (event: display.Event) {
 				return
 			}
 		}
+		return
+	}
+	if editor.mode == .Palette {
+		editor.mode = .Navigate
 		return
 	}
 
@@ -1426,10 +1566,46 @@ picker_item_icon :: proc "contextless" (item: ^Picker_Item) -> (icon: rune, colo
 	switch item.badge {
 	case .Builtin:
 		return lucide.TYPE, graphics.colors.link
+	case .Proc:
+		return lucide.BRACES, graphics.colors.process
 	case .Struct:
 		return lucide.BOX, graphics.colors.memory
 	case .Enum:
 		return lucide.LIST, graphics.colors.warning
+	case .Const:
+		return lucide.HASH, graphics.colors.resource
+	case .Module:
+		return lucide.FILE_CODE, graphics.colors.chosen
+	case .Command:
+		switch Palette_Command(item.tag) {
+		case .New_Module:
+			return lucide.PLUS, graphics.colors.process
+		case .Toggle_Focus:
+			return lucide.MAXIMIZE_2, graphics.colors.chosen
+		case .Toggle_Source:
+			return lucide.CODE_2, graphics.colors.chosen
+		case .Save:
+			return lucide.SAVE, graphics.colors.process
+		case .Undo:
+			return lucide.UNDO_2, graphics.colors.dim
+		case .Redo:
+			return lucide.REDO_2, graphics.colors.dim
+		case .Add_Proc:
+			return lucide.BRACES, graphics.colors.process
+		case .Add_Struct:
+			return lucide.BOX, graphics.colors.memory
+		case .Add_Enum:
+			return lucide.LIST, graphics.colors.warning
+		case .Add_Const:
+			return lucide.HASH, graphics.colors.resource
+		case .Add_Param:
+			return lucide.PLUS, graphics.colors.process
+		case .Add_Field:
+			return lucide.PLUS, graphics.colors.memory
+		case .Pick_Stmt:
+			return lucide.CORNER_DOWN_RIGHT, graphics.colors.process
+		}
+		return lucide.SEARCH, graphics.colors.dim
 	case .Stmt:
 		return lucide.CORNER_DOWN_RIGHT, graphics.colors.process
 	case .Decl:
@@ -1813,7 +1989,8 @@ draw_ast_lines :: proc "contextless" (table: ^interface.Draw_Table, area: interf
 				interface.draw_rectangle(table, tx - 2, y, tw + 4, graphics.CELL_HEIGHT, tokens.surface_chosen)
 				interface.draw_text(table, tx, y, txt, tokens.text_on_chosen)
 				if editor.mode == .Inline_Text {
-					interface.draw_rectangle(table, tx + tw, y, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
+					caret_col := clamp(editor.inline_cursor, 0, editor.inline_len)
+					interface.draw_rectangle(table, tx + caret_col * graphics.CELL_WIDTH, y, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
 				}
 			} else {
 				interface.draw_text(table, tx, y, txt, token_draw_color(tok.code_class))
@@ -1897,12 +2074,15 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 	}
 
 	vis_rows := max(min(editor.picker_filtered_count, PICKER_MAX_VISIBLE_ROWS), 1)
-	card_w := PICKER_WIDTH
+	card_w := editor.mode == .Palette ? min(420, max(window.width - 24, PICKER_WIDTH)) : PICKER_WIDTH
 	card_h := PICKER_HEADER_HEIGHT + PICKER_FILTER_HEIGHT + vis_rows * PICKER_ROW_HEIGHT + 10
 
 	px := clamp(anchor_x, 8, max(8, window.width - card_w - 8))
 	py := anchor_y
-	if py + card_h > window.height - STATUS_HEIGHT - 6 {
+	if editor.mode == .Palette {
+		px = max(8, (window.width - card_w) / 2)
+		py = HEADER_HEIGHT + TOOLBAR_HEIGHT + 12
+	} else if py + card_h > window.height - STATUS_HEIGHT - 6 {
 		py = max(HEADER_HEIGHT + TOOLBAR_HEIGHT + 4, anchor_y - graphics.CELL_HEIGHT - card_h - 6)
 	}
 	picker_card_area = {px, py, card_w, card_h}
@@ -1913,7 +2093,10 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 
 	title := "Select type"
 	title_icon := lucide.TYPE
-	if editor.mode == .Pick_Add_Decl {
+	if editor.mode == .Palette {
+		title = "Command & Jump Palette"
+		title_icon = lucide.SEARCH
+	} else if editor.mode == .Pick_Add_Decl {
 		title = "Add declaration"
 		title_icon = lucide.LAYERS_2
 	} else if editor.mode == .Pick_Add_Stmt {
@@ -1937,7 +2120,8 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 
 	list_y := fy + fh + 4
 	if editor.picker_filtered_count == 0 {
-		interface.draw_text(table, px + 10, list_y + 4, "No match (Enter uses typed text)", graphics.colors.dim)
+		empty_msg := editor.mode == .Palette ? "No matching command or symbol" : "No match (Enter uses typed text)"
+		interface.draw_text(table, px + 10, list_y + 4, empty_msg, graphics.colors.dim)
 		return
 	}
 
@@ -2114,7 +2298,7 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 
 	// Left .Optional: focused diagnostic message or concise contextual shortcut hints.
 	diag_msg_buf: [128]u8
-	opt_text := "F12 Def · t Type · o +Stmt · F2 Rename"
+	opt_text := "Ctrl+P Palette · F12 Def · t Type · o +Stmt · F2 Rename"
 	opt_col := graphics.colors.dim
 	if problem_shown == .None && view_mode == .Ast_Editor && editor.mode == .Navigate {
 		if dmsg, has_d := editor_diagnostic_at_token(&editor, editor.cursor_token, diag_msg_buf[:]); has_d {
@@ -2123,10 +2307,13 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 			opt_col = (tok != nil && tok.diag_severity == .Error) ? graphics.colors.failed : graphics.colors.warning
 		}
 	} else if editor.mode == .Inline_Text {
-		opt_text = is_type_slot(editor.inline_slot) ? "Type to filter · Enter Pick · [/^ Wrap · Esc Cancel" : "Enter Confirm · Esc Cancel"
+		opt_text = is_type_slot(editor.inline_slot) ? "Type to filter · Enter Pick · [/^ Wrap · Esc Cancel" : "Left/Right/Home/End · Enter Confirm · Esc Cancel"
 		opt_col = graphics.colors.link
 	} else if editor.mode == .Pick_Add_Decl || editor.mode == .Pick_Add_Stmt {
 		opt_text = "Type to filter · Up/Down Move · Enter Insert · Esc Cancel"
+		opt_col = graphics.colors.link
+	} else if editor.mode == .Palette {
+		opt_text = "Type to filter · Up/Down Move · Enter Run · Esc Close"
 		opt_col = graphics.colors.link
 	}
 	segs[count] = {

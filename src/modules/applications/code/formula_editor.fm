@@ -23,11 +23,11 @@ MAX_PROJECTED_TOKENS :: 4096
 HISTORY_CAPACITY :: 32
 HISTORY_SLOT_BYTES :: 16384
 
-// Plan value: capacity of the F12 / Alt+Left / Alt+Right navigation stack.
+// Plan value: capacity of the F12 / Ctrl+[ / Ctrl+] navigation stack.
 NAV_STACK_CAPACITY :: 32
 
 // Plan value: maximum entries in any searchable inline popover picker.
-MAX_PICKER_ITEMS :: 64
+MAX_PICKER_ITEMS :: 96
 
 // Plan value: maximum inline diagnostics tracked per projection.
 MAX_DIAGNOSTICS :: 64
@@ -59,9 +59,10 @@ Edit_Mode :: enum u8 {
 	Inline_Text   = 1,
 	Pick_Add_Decl = 2,
 	Pick_Add_Stmt = 3,
+	Palette       = 4,
 }
 
-// Closed set of kind badges shown in searchable inline pickers.
+// Closed set of kind badges shown in searchable inline pickers and Ctrl+P palette.
 Picker_Kind_Badge :: enum u8 {
 	None    = 0,
 	Builtin = 1,
@@ -69,6 +70,27 @@ Picker_Kind_Badge :: enum u8 {
 	Enum    = 3,
 	Stmt    = 4,
 	Decl    = 5,
+	Proc    = 6,
+	Const   = 7,
+	Module  = 8,
+	Command = 9,
+}
+
+// Closed set of command IDs exposed in the Ctrl+P command palette.
+Palette_Command :: enum u8 {
+	New_Module    = 0,
+	Toggle_Focus  = 1,
+	Toggle_Source = 2,
+	Save          = 3,
+	Undo          = 4,
+	Redo          = 5,
+	Add_Proc      = 6,
+	Add_Struct    = 7,
+	Add_Enum      = 8,
+	Add_Const     = 9,
+	Add_Param     = 10,
+	Add_Field     = 11,
+	Pick_Stmt     = 12,
 }
 
 Picker_Item :: struct {
@@ -99,7 +121,7 @@ Editor_Diagnostic :: struct {
 	kind:        Diag_Kind,
 }
 
-// One entry in the F12 / Alt+Left / Alt+Right navigation jump stack.
+// One entry in the F12 / Ctrl+[ / Ctrl+] navigation jump stack.
 Nav_Entry :: struct {
 	decl_index: u16,
 	line:       u16,
@@ -157,6 +179,7 @@ Formula_Editor :: struct {
 	inline_index:          u16,
 	inline_buf:            [EXPR_LIMIT]u8,
 	inline_len:            int,
+	inline_cursor:         int,
 	preset_index:          int,
 	serial:                int,
 	// Searchable inline popover picker state (Type, Stmt, Decl).
@@ -169,7 +192,7 @@ Formula_Editor :: struct {
 	picker_filter_len:     int,
 	picker_insert_above:   bool,
 	picker_navigated:      bool,
-	// F12 / Alt+Left / Alt+Right jump history.
+	// F12 / Ctrl+[ / Ctrl+] jump history.
 	nav_stack:             [NAV_STACK_CAPACITY]Nav_Entry,
 	nav_count:             int,
 	nav_cursor:            int,
@@ -208,6 +231,14 @@ picker_badge_text :: proc "contextless" (badge: Picker_Kind_Badge) -> string {
 		return "stmt"
 	case .Decl:
 		return "decl"
+	case .Proc:
+		return "proc"
+	case .Const:
+		return "const"
+	case .Module:
+		return "module"
+	case .Command:
+		return "cmd"
 	}
 	return ""
 }
@@ -815,6 +846,53 @@ editor_move_vertical :: proc "contextless" (ed: ^Formula_Editor, delta: int) {
 	}
 }
 
+// editor_jump_decl_header jumps cursor_line/cursor_token directly to the
+// previous (delta < 0) or next (delta > 0) declaration header line.
+editor_jump_decl_header :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, delta: int) -> bool {
+	if delta == 0 || mod.decl_count == 0 {
+		return false
+	}
+	step := delta < 0 ? -1 : 1
+	if ed.mode == .Inline_Text {
+		_ = editor_commit_inline(ed, mod)
+	}
+	ed.mode = .Navigate
+
+	if ed.whole_module_view {
+		line := ed.cursor_line + step
+		for line >= 0 && line < ed.line_count {
+			l := &ed.lines[line]
+			if l.is_decl_header {
+				start := int(l.token_start)
+				end := start + int(l.token_count)
+				for i in start ..< end {
+					if ed.tokens[i].interactive {
+						return editor_focus_token(ed, i)
+					}
+				}
+			}
+			line += step
+		}
+		return false
+	}
+
+	if step < 0 && ed.cursor_line > 0 && ed.line_count > 0 && ed.lines[0].is_decl_header {
+		l := &ed.lines[0]
+		start := int(l.token_start)
+		end := start + int(l.token_count)
+		for i in start ..< end {
+			if ed.tokens[i].interactive {
+				return editor_focus_token(ed, i)
+			}
+		}
+	}
+	next_decl := ed.active_decl + step
+	if next_decl < 0 || next_decl >= int(mod.decl_count) {
+		return false
+	}
+	return editor_select_decl(ed, mod, next_decl)
+}
+
 // editor_token_at returns the interactive token index directly under (line, col), or -1.
 editor_token_at :: proc "contextless" (ed: ^Formula_Editor, line: int, col: int) -> int {
 	if line < 0 || line >= ed.line_count {
@@ -1028,6 +1106,7 @@ editor_type_picker_wrap :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	ed.inline_buf = {}
 	copy(ed.inline_buf[:total], base_buf[:total])
 	ed.inline_len = total
+	ed.inline_cursor = total
 	ed.picker_navigated = false
 	picker_refilter(ed, editor_inline_text(ed))
 	editor_project(ed, mod)
@@ -1046,6 +1125,7 @@ editor_type_picker_confirm :: proc "contextless" (ed: ^Formula_Editor, mod: ^For
 			n := min(len(lbl), TYPE_LIMIT)
 			copy(ed.inline_buf[:n], lbl[:n])
 			ed.inline_len = n
+			ed.inline_cursor = n
 		}
 	}
 	return editor_commit_inline(ed, mod)
@@ -1096,8 +1176,43 @@ editor_open_decl_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	picker_refilter(ed, "")
 }
 
+editor_palette_begin :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) {
+	if ed.mode == .Inline_Text {
+		_ = editor_commit_inline(ed, mod)
+	}
+	ed.mode = .Palette
+	ed.picker_count = 0
+	ed.picker_filter = {}
+	ed.picker_filter_len = 0
+	ed.picker_selected = 0
+	ed.picker_navigated = false
+	for i in 0 ..< int(mod.decl_count) {
+		d := &mod.decls[i]
+		badge := Picker_Kind_Badge.Proc
+		switch d.kind {
+		case .Proc:
+			badge = .Proc
+		case .Struct:
+			badge = .Struct
+		case .Enum:
+			badge = .Enum
+		case .Const:
+			badge = .Const
+		}
+		picker_push_item(ed, decl_name_str(d), badge, u8(i))
+	}
+}
+
+editor_palette_push_item :: proc "contextless" (ed: ^Formula_Editor, label: string, badge: Picker_Kind_Badge, tag: u8) {
+	picker_push_item(ed, label, badge, tag)
+}
+
+editor_palette_finish :: proc "contextless" (ed: ^Formula_Editor) {
+	picker_refilter(ed, "")
+}
+
 editor_picker_type_char :: proc "contextless" (ed: ^Formula_Editor, ch: u8) -> bool {
-	if (ed.mode != .Pick_Add_Stmt && ed.mode != .Pick_Add_Decl) || ch < 0x20 || ch > 0x7E {
+	if (ed.mode != .Pick_Add_Stmt && ed.mode != .Pick_Add_Decl && ed.mode != .Palette) || ch < 0x20 || ch > 0x7E {
 		return false
 	}
 	if ed.picker_filter_len >= IDENT_LIMIT {
@@ -1111,7 +1226,7 @@ editor_picker_type_char :: proc "contextless" (ed: ^Formula_Editor, ch: u8) -> b
 }
 
 editor_picker_backspace :: proc "contextless" (ed: ^Formula_Editor) -> bool {
-	if (ed.mode != .Pick_Add_Stmt && ed.mode != .Pick_Add_Decl) || ed.picker_filter_len == 0 {
+	if (ed.mode != .Pick_Add_Stmt && ed.mode != .Pick_Add_Decl && ed.mode != .Palette) || ed.picker_filter_len == 0 {
 		return false
 	}
 	ed.picker_filter_len -= 1
@@ -1290,6 +1405,7 @@ begin_inline_slot :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modu
 	n := min(len(start_text), EXPR_LIMIT)
 	copy(ed.inline_buf[:n], start_text[:n])
 	ed.inline_len = n
+	ed.inline_cursor = n
 	ed.preset_index = 0
 	for i in 0 ..< TYPE_PRESET_COUNT {
 		if TYPE_PRESETS[i] == initial {
@@ -1430,6 +1546,52 @@ editor_begin_inline_for_focused :: proc "contextless" (ed: ^Formula_Editor, mod:
 	return false
 }
 
+@(private = "file")
+inline_sync_type_filter :: proc "contextless" (ed: ^Formula_Editor) {
+	if !is_type_slot(ed.inline_slot) {
+		return
+	}
+	fl := min(ed.inline_len, IDENT_LIMIT)
+	ed.picker_filter = {}
+	copy(ed.picker_filter[:fl], ed.inline_buf[:fl])
+	ed.picker_filter_len = fl
+	ed.picker_selected = 0
+	ed.picker_navigated = false
+	picker_refilter(ed, picker_filter_text(ed))
+}
+
+editor_inline_move_left :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+	if ed.mode != .Inline_Text || ed.inline_cursor <= 0 {
+		return false
+	}
+	ed.inline_cursor -= 1
+	return true
+}
+
+editor_inline_move_right :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+	if ed.mode != .Inline_Text || ed.inline_cursor >= ed.inline_len {
+		return false
+	}
+	ed.inline_cursor += 1
+	return true
+}
+
+editor_inline_move_home :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+	if ed.mode != .Inline_Text {
+		return false
+	}
+	ed.inline_cursor = 0
+	return true
+}
+
+editor_inline_move_end :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+	if ed.mode != .Inline_Text {
+		return false
+	}
+	ed.inline_cursor = ed.inline_len
+	return true
+}
+
 editor_inline_type_char :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, ch: u8) -> bool {
 	if ed.mode != .Inline_Text || ch < 0x20 || ch > 0x7E {
 		return false
@@ -1438,18 +1600,14 @@ editor_inline_type_char :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if ed.inline_len >= limit {
 		return false
 	}
-	ed.inline_buf[ed.inline_len] = ch
-	ed.inline_len += 1
-	if is_type_slot(ed.inline_slot) {
-		// Mirror inline text into the type picker filter for live fuzzy filtering.
-		fl := min(ed.inline_len, IDENT_LIMIT)
-		ed.picker_filter = {}
-		copy(ed.picker_filter[:fl], ed.inline_buf[:fl])
-		ed.picker_filter_len = fl
-		ed.picker_selected = 0
-		ed.picker_navigated = false
-		picker_refilter(ed, picker_filter_text(ed))
+	ed.inline_cursor = clamp(ed.inline_cursor, 0, ed.inline_len)
+	for i := ed.inline_len; i > ed.inline_cursor; i -= 1 {
+		ed.inline_buf[i] = ed.inline_buf[i - 1]
 	}
+	ed.inline_buf[ed.inline_cursor] = ch
+	ed.inline_len += 1
+	ed.inline_cursor += 1
+	inline_sync_type_filter(ed)
 	editor_project(ed, mod)
 	return true
 }
@@ -1458,17 +1616,35 @@ editor_inline_backspace :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if ed.mode != .Inline_Text || ed.inline_len == 0 {
 		return false
 	}
+	ed.inline_cursor = clamp(ed.inline_cursor, 0, ed.inline_len)
+	if ed.inline_cursor <= 0 {
+		return false
+	}
+	for i := ed.inline_cursor - 1; i < ed.inline_len - 1; i += 1 {
+		ed.inline_buf[i] = ed.inline_buf[i + 1]
+	}
 	ed.inline_len -= 1
 	ed.inline_buf[ed.inline_len] = 0
-	if is_type_slot(ed.inline_slot) {
-		fl := min(ed.inline_len, IDENT_LIMIT)
-		ed.picker_filter = {}
-		copy(ed.picker_filter[:fl], ed.inline_buf[:fl])
-		ed.picker_filter_len = fl
-		ed.picker_selected = 0
-		ed.picker_navigated = false
-		picker_refilter(ed, picker_filter_text(ed))
+	ed.inline_cursor -= 1
+	inline_sync_type_filter(ed)
+	editor_project(ed, mod)
+	return true
+}
+
+editor_inline_delete :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
+	if ed.mode != .Inline_Text || ed.inline_len == 0 {
+		return false
 	}
+	ed.inline_cursor = clamp(ed.inline_cursor, 0, ed.inline_len)
+	if ed.inline_cursor >= ed.inline_len {
+		return false
+	}
+	for i := ed.inline_cursor; i < ed.inline_len - 1; i += 1 {
+		ed.inline_buf[i] = ed.inline_buf[i + 1]
+	}
+	ed.inline_len -= 1
+	ed.inline_buf[ed.inline_len] = 0
+	inline_sync_type_filter(ed)
 	editor_project(ed, mod)
 	return true
 }
@@ -1486,6 +1662,7 @@ editor_apply_type_preset :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 	ed.inline_buf = {}
 	copy(ed.inline_buf[:len(preset)], preset)
 	ed.inline_len = len(preset)
+	ed.inline_cursor = len(preset)
 	ed.preset_index = preset_idx
 	return editor_commit_inline(ed, mod)
 }
@@ -1501,6 +1678,7 @@ editor_cycle_type_preset :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 	ed.inline_buf = {}
 	copy(ed.inline_buf[:len(preset)], preset)
 	ed.inline_len = len(preset)
+	ed.inline_cursor = len(preset)
 	editor_project(ed, mod)
 	return true
 }
@@ -1508,6 +1686,7 @@ editor_cycle_type_preset :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formu
 editor_cancel_inline :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) {
 	ed.mode = .Navigate
 	ed.inline_len = 0
+	ed.inline_cursor = 0
 	ed.picker_filter_len = 0
 	editor_project(ed, mod)
 }
@@ -1570,6 +1749,7 @@ editor_commit_inline :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_M
 	}
 	ed.mode = .Navigate
 	ed.inline_len = 0
+	ed.inline_cursor = 0
 	ed.picker_filter_len = 0
 	editor_project(ed, mod)
 	_ = editor_focus_decl_slot(ed, ed.active_decl, ed.inline_slot, ed.inline_index)
@@ -1886,6 +2066,8 @@ editor_key_hints :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 		return "Add declaration: type to filter, [Up/Down+Enter] Add, [Esc] Cancel"
 	case .Pick_Add_Stmt:
 		return "Insert statement: type to filter (var/assign/if/for/return/call/defer), [Enter] Insert, [Esc] Cancel"
+	case .Palette:
+		return "Command palette: type to filter, [Up/Down+Enter] Run, [Esc] Close"
 	case .Navigate:
 	}
 
@@ -1912,7 +2094,7 @@ editor_key_hints :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modul
 	case .Param_Name, .Param_Type:
 		return "[t] Edit type  [F12] Def  [F2] Rename  [p] +Param  [Del] Delete  [Ctrl+Z] Undo"
 	case .Return_Type, .Enum_Backing_Type, .Const_Type:
-		return "[t] Edit type  [F12] Def  [K] Hover  [Alt+Left] Back  [Ctrl+Z] Undo"
+		return "[t] Edit type  [F12] Def  [K] Hover  [Ctrl+[] Back  [Ctrl+Z] Undo"
 	case .Field_Name, .Field_Type:
 		return "[t] Edit type  [F12] Def  [F2] Rename  [f] +Field  [Del] Delete  [Ctrl+Z] Undo"
 	case .Variant_Name, .Variant_Value:
