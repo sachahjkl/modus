@@ -218,10 +218,36 @@ param_kind_of_name :: proc "contextless" (name: string) -> (kind: Param_Kind_Ann
 	if len(name) == 0 {
 		return .None, false
 	}
-	for k in Param_Kind_Annot {
-		if k != .None && PARAM_KIND_NAMES[k] == name {
-			return k, true
-		}
+	switch name[0] {
+	case 'B':
+		if name == "Boolean" { return .Boolean, true }
+		if name == "Bytes" { return .Bytes, true }
+	case 'E':
+		if name == "Enum" { return .Enum, true }
+	case 'F':
+		if name == "Function" { return .Function, true }
+		if name == "Follow_Ref" { return .Follow_Ref, true }
+	case 'H':
+		if name == "Hash" { return .Hash, true }
+		if name == "Handle" { return .Handle, true }
+	case 'I':
+		if name == "Integer" { return .Integer, true }
+	case 'L':
+		if name == "List" { return .List, true }
+		if name == "Lexicon" { return .Lexicon, true }
+	case 'M':
+		if name == "Module_Ref" { return .Module_Ref, true }
+	case 'P':
+		if name == "Plan" { return .Plan, true }
+	case 'R':
+		if name == "Record" { return .Record, true }
+		if name == "Recipe_Ref" { return .Recipe_Ref, true }
+	case 'S':
+		if name == "Store_Ref" { return .Store_Ref, true }
+	case 'T':
+		if name == "Text" { return .Text, true }
+		if name == "Tree_Ref" { return .Tree_Ref, true }
+		if name == "Table" { return .Table, true }
 	}
 	return .None, false
 }
@@ -236,16 +262,23 @@ param_kind_of_byte :: #force_inline proc "contextless" (b: u8) -> (Param_Kind_An
 // integer_unit_of_name resolves the 9 closed unit suffixes of Lex literals and
 // Integer[Unit] parameter annotations.
 integer_unit_of_name :: proc "contextless" (name: string) -> (unit: value_kinds.Integer_Unit, ok: bool) {
-	switch name {
-	case "bytes":  return value_kinds.size_in(.Bytes), true
-	case "KiB":    return value_kinds.size_in(.Kibibytes), true
-	case "MiB":    return value_kinds.size_in(.Mebibytes), true
-	case "pages":  return value_kinds.size_in(.Pages), true
-	case "blocks": return value_kinds.size_in(.Blocks), true
-	case "ns":     return value_kinds.time_in(.Nanoseconds), true
-	case "us":     return value_kinds.time_in(.Microseconds), true
-	case "ms":     return value_kinds.time_in(.Milliseconds), true
-	case "s":      return value_kinds.time_in(.Seconds), true
+	switch len(name) {
+	case 1:
+		if name[0] == 's' { return value_kinds.time_in(.Seconds), true }
+	case 2:
+		switch name[0] {
+		case 'n': if name[1] == 's' { return value_kinds.time_in(.Nanoseconds), true }
+		case 'u': if name[1] == 's' { return value_kinds.time_in(.Microseconds), true }
+		case 'm': if name[1] == 's' { return value_kinds.time_in(.Milliseconds), true }
+		}
+	case 3:
+		if name == "KiB" { return value_kinds.size_in(.Kibibytes), true }
+		if name == "MiB" { return value_kinds.size_in(.Mebibytes), true }
+	case 5:
+		if name == "bytes" { return value_kinds.size_in(.Bytes), true }
+		if name == "pages" { return value_kinds.size_in(.Pages), true }
+	case 6:
+		if name == "blocks" { return value_kinds.size_in(.Blocks), true }
 	}
 	return {}, false
 }
@@ -316,27 +349,119 @@ OPERATOR_TEXTS := [Operator]string {
 	.Flag_Set         = "|",
 }
 
+@(private = "file")
+CC_NAME_FIRST :: u8(1 << 0) // a-z, A-Z, _
+@(private = "file")
+CC_DIGIT :: u8(1 << 1) // 0-9
+@(private = "file")
+CC_NAME_CONT :: u8(1 << 2) // a-z, A-Z, _, 0-9, .
+@(private = "file")
+CC_IDENT_CONT :: u8(1 << 3) // a-z, A-Z, _, 0-9 (no .)
+@(private = "file")
+CC_SPACE_ML :: u8(1 << 4) // ' ', '\t', '\r', '\n'
+@(private = "file")
+CC_SPACE_H :: u8(1 << 5) // ' ', '\t'
+
+@(private = "file")
+CC_NF :: CC_NAME_FIRST | CC_NAME_CONT | CC_IDENT_CONT
+@(private = "file")
+CC_DG :: CC_DIGIT | CC_NAME_CONT | CC_IDENT_CONT
+@(private = "file")
+CC_SH :: CC_SPACE_ML | CC_SPACE_H
+
+// 256-byte character classification table for single-load scanner predicates.
+@(rodata, private = "file")
+CHAR_CLASS := [256]u8 {
+	// 0x00..0x0F
+	0, 0, 0, 0, 0, 0, 0, 0, 0, CC_SH, CC_SPACE_ML, 0, 0, CC_SPACE_ML, 0, 0,
+	// 0x10..0x1F
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	// 0x20..0x2F (' ' = 0x20, '.' = 0x2E)
+	CC_SH, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, CC_NAME_CONT, 0,
+	// 0x30..0x3F ('0'..'9' = 0x30..0x39)
+	CC_DG, CC_DG, CC_DG, CC_DG, CC_DG, CC_DG, CC_DG, CC_DG, CC_DG, CC_DG, 0, 0, 0, 0, 0, 0,
+	// 0x40..0x4F ('A'..'O' = 0x41..0x4F)
+	0, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF,
+	// 0x50..0x5F ('P'..'Z' = 0x50..0x5A, '_' = 0x5F)
+	CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, 0, 0, 0, 0, CC_NF,
+	// 0x60..0x6F ('a'..'o' = 0x61..0x6F)
+	0, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF,
+	// 0x70..0x7F ('p'..'z' = 0x70..0x7A)
+	CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, CC_NF, 0, 0, 0, 0, 0,
+	// 0x80..0xFF
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+}
+
+@(private = "file")
+char_is_name_first :: #force_inline proc "contextless" (c: u8) -> bool {
+	return (CHAR_CLASS[c] & CC_NAME_FIRST) != 0
+}
+
+@(private = "file")
+char_is_digit :: #force_inline proc "contextless" (c: u8) -> bool {
+	return (CHAR_CLASS[c] & CC_DIGIT) != 0
+}
+
+@(private = "file")
+char_is_name_cont :: #force_inline proc "contextless" (c: u8) -> bool {
+	return (CHAR_CLASS[c] & CC_NAME_CONT) != 0
+}
+
+@(private = "file")
+char_is_ident_cont :: #force_inline proc "contextless" (c: u8) -> bool {
+	return (CHAR_CLASS[c] & CC_IDENT_CONT) != 0
+}
+
+@(private = "file")
+char_is_space_ml :: #force_inline proc "contextless" (c: u8) -> bool {
+	return (CHAR_CLASS[c] & CC_SPACE_ML) != 0
+}
+
+@(private = "file")
+char_is_space_h :: #force_inline proc "contextless" (c: u8) -> bool {
+	return (CHAR_CLASS[c] & CC_SPACE_H) != 0
+}
+
 @(rodata)
 WORDS_OF_LEX := [?]string{"_", "let", "in", "with", "if", "then", "else", "true", "false", "match"}
 
 name_valid :: proc "contextless" (name: string) -> bool {
-	if len(name) == 0 || word_of_lex(name) {
+	if len(name) == 0 || !char_is_name_first(name[0]) || word_of_lex(name) {
 		return false
 	}
-	for index in 0 ..< len(name) {
-		character := name[index]
-		letter := character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character == '_'
-		if !letter && !(index > 0 && character >= '0' && character <= '9') {
+	for index in 1 ..< len(name) {
+		if !char_is_ident_cont(name[index]) {
 			return false
 		}
 	}
 	return true
 }
 
-word_of_lex :: proc "contextless" (name: string) -> bool {
-	for word in WORDS_OF_LEX {
-		if name == word {
-			return true
+word_of_lex :: #force_inline proc "contextless" (name: string) -> bool {
+	switch len(name) {
+	case 1:
+		return name[0] == '_'
+	case 2:
+		return name[0] == 'i' && (name[1] == 'n' || name[1] == 'f')
+	case 3:
+		return name == "let"
+	case 4:
+		switch name[0] {
+		case 'w': return name == "with"
+		case 't': return name == "then" || name == "true"
+		case 'e': return name == "else"
+		}
+	case 5:
+		switch name[0] {
+		case 'f': return name == "false"
+		case 'm': return name == "match"
 		}
 	}
 	return false
@@ -535,6 +660,11 @@ Parser :: struct {
 	scratch_top:        int,
 	interner:           ^String_Interner,
 	dup:                Dup_Table,
+	dup_controls:       []u8,
+	dup_refs:           []u32,
+	dup_keys:           []u64,
+	dup_nodes:          []Node_Index,
+	dup_initialized:    bool,
 	position:           int,
 	function:           Node_Index,
 	multiline:          bool,
@@ -591,21 +721,15 @@ parse_with_storage :: proc "contextless" (
 		lookup          = lookup,
 		scratch         = storage.scratch_children,
 		interner        = storage.interner,
+		dup_controls    = storage.dup_controls,
+		dup_refs        = storage.dup_refs,
+		dup_keys        = storage.dup_keys,
+		dup_nodes       = storage.dup_nodes,
 		function        = NO_NODE,
 		multiline       = multiline,
 		trailing_commas = trailing_commas,
 		depth_limit     = depth_limit,
 		pipe_call_node  = NO_NODE,
-	}
-	if storage.interner != nil && len(storage.dup_controls) >= hash_table.GROUP_WIDTH && len(storage.dup_keys) > 0 && len(storage.dup_nodes) >= len(storage.dup_keys) {
-		if idx, ok := hash_table.slice_index_init(u32, storage.dup_controls, storage.dup_refs, storage.interner.index.prepared_seed); ok {
-			parser.dup = {
-				index = idx,
-				keys  = storage.dup_keys,
-				nodes = storage.dup_nodes,
-				count = 0,
-			}
-		}
 	}
 	if len(text) > text_bytes_most {
 		tree.root = refuse(&parser, .Text_Too_Long, text_bytes_most, len(text), NO_NODE, u64(len(text)))
@@ -1052,7 +1176,7 @@ place_of_offset :: proc "contextless" (text: string, offset: int) -> Place {
 // ---- Internal node & child builders.
 
 @(private)
-refused :: proc "contextless" (parser: ^Parser) -> bool {
+refused :: #force_inline proc "contextless" (parser: ^Parser) -> bool {
 	return parser.tree.refusal.refusal != .None
 }
 
@@ -1064,7 +1188,7 @@ refusal_keep :: proc "contextless" (parser: ^Parser, refusal: Refusal, offset: i
 }
 
 @(private)
-node_add_raw :: proc "contextless" (parser: ^Parser, node: Ast_Node) -> Node_Index {
+node_add_raw :: #force_inline proc "contextless" (parser: ^Parser, node: Ast_Node) -> Node_Index {
 	tree := parser.tree
 	if tree.node_count >= len(tree.nodes) {
 		refusal_keep(parser, .Nodes_Full, int(node.span_off))
@@ -1083,7 +1207,7 @@ node_add_raw :: proc "contextless" (parser: ^Parser, node: Ast_Node) -> Node_Ind
 }
 
 @(private)
-scratch_push :: proc "contextless" (parser: ^Parser, child: Node_Index) -> bool {
+scratch_push :: #force_inline proc "contextless" (parser: ^Parser, child: Node_Index) -> bool {
 	if child == NO_NODE {
 		return true
 	}
@@ -1148,35 +1272,21 @@ dup_key_of :: proc "contextless" (parent: Node_Index, sym: Sym_Id) -> u64 {
 }
 
 @(private)
-dup_find :: proc "contextless" (parser: ^Parser, parent: Node_Index, name: string) -> (found_node: Node_Index, used_hash: bool) {
-	if parser.interner == nil || parser.dup.index.group_count <= 0 {
-		return NO_NODE, false
-	}
-	sym, sym_ok := intern_lookup(parser.interner, name)
-	if !sym_ok {
-		return NO_NODE, true
-	}
+dup_find_sym :: #force_inline proc "contextless" (parser: ^Parser, parent: Node_Index, sym: Sym_Id) -> (found_node: Node_Index) {
 	key := dup_key_of(parent, sym)
 	h := hash_table.slice_index_hash_word(&parser.dup.index, key)
 	search := hash_table.slice_index_search_begin(&parser.dup.index, h)
 	for ref, _ in hash_table.slice_index_search_next(&parser.dup.index, &search) {
 		if int(ref) < int(parser.dup.count) && parser.dup.keys[ref] == key {
-			return parser.dup.nodes[ref], true
+			return parser.dup.nodes[ref]
 		}
 	}
-	return NO_NODE, true
+	return NO_NODE
 }
 
 @(private)
-dup_insert :: proc "contextless" (parser: ^Parser, parent: Node_Index, name: string, child: Node_Index) -> bool {
-	if parser.interner == nil || parser.dup.index.group_count <= 0 {
-		return false
-	}
+dup_insert_sym :: #force_inline proc "contextless" (parser: ^Parser, parent: Node_Index, sym: Sym_Id, child: Node_Index) -> bool {
 	if int(parser.dup.count) >= len(parser.dup.keys) {
-		return false
-	}
-	sym, sym_ok := intern(parser.interner, name)
-	if !sym_ok {
 		return false
 	}
 	key := dup_key_of(parent, sym)
@@ -1191,6 +1301,50 @@ dup_insert :: proc "contextless" (parser: ^Parser, parent: Node_Index, name: str
 	return true
 }
 
+@(private)
+dup_find :: proc "contextless" (parser: ^Parser, parent: Node_Index, name: string) -> (found_node: Node_Index, used_hash: bool) {
+	if parser.interner == nil || parser.dup.index.group_count <= 0 {
+		return NO_NODE, false
+	}
+	sym, sym_ok := intern_lookup(parser.interner, name)
+	if !sym_ok {
+		return NO_NODE, true
+	}
+	return dup_find_sym(parser, parent, sym), true
+}
+
+@(private)
+dup_insert :: proc "contextless" (parser: ^Parser, parent: Node_Index, name: string, child: Node_Index) -> bool {
+	if parser.interner == nil || parser.dup.index.group_count <= 0 {
+		return false
+	}
+	sym, sym_ok := intern(parser.interner, name)
+	if !sym_ok {
+		return false
+	}
+	return dup_insert_sym(parser, parent, sym, child)
+}
+
+@(private)
+dup_ensure_init :: proc "contextless" (parser: ^Parser) -> bool {
+	if parser.dup_initialized {
+		return parser.dup.index.group_count > 0
+	}
+	parser.dup_initialized = true
+	if parser.interner != nil && len(parser.dup_controls) >= hash_table.GROUP_WIDTH && len(parser.dup_keys) > 0 && len(parser.dup_nodes) >= len(parser.dup_keys) {
+		if idx, ok := hash_table.slice_index_init(u32, parser.dup_controls, parser.dup_refs, parser.interner.index.prepared_seed); ok {
+			parser.dup = {
+				index = idx,
+				keys  = parser.dup_keys,
+				nodes = parser.dup_nodes,
+				count = 0,
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // scratch_child_named searches children already pushed onto scratch[mark:top].
 @(private)
 scratch_child_named :: proc "contextless" (parser: ^Parser, parent: Node_Index, mark: int, kind: Node_Kind, name: string, hashed: ^bool) -> Node_Index {
@@ -1201,7 +1355,7 @@ scratch_child_named :: proc "contextless" (parser: ^Parser, parent: Node_Index, 
 			return found
 		}
 	}
-	if !hashed^ && count >= DUP_HASH_THRESHOLD && parser.interner != nil && parser.dup.index.group_count > 0 {
+	if !hashed^ && count >= DUP_HASH_THRESHOLD && parser.interner != nil && dup_ensure_init(parser) {
 		// Promote this parent to O(1) hash lookup by backfilling the first 16 children.
 		all_ok := true
 		for idx in mark ..< parser.scratch_top {
@@ -1232,20 +1386,78 @@ scratch_child_named :: proc "contextless" (parser: ^Parser, parent: Node_Index, 
 
 // ---- Scanner helpers.
 
-@(private)
-skip_spaces :: proc "contextless" (parser: ^Parser) {
-	parser.position = console_language.space_end(parser.tree.text, parser.position, parser.multiline)
+@(private = "file")
+space_end_fast :: #force_inline proc "contextless" (text: string, start: int, multiline: bool) -> int {
+	pos := start
+	n := len(text)
+	if multiline {
+		for pos < n {
+			c := text[pos]
+			if char_is_space_ml(c) {
+				pos += 1
+			} else if c == '/' && pos + 1 < n && text[pos + 1] == '/' {
+				pos += 2
+				for pos < n && text[pos] != '\n' {
+					pos += 1
+				}
+			} else {
+				break
+			}
+		}
+	} else {
+		for pos < n {
+			c := text[pos]
+			if c == ' ' {
+				pos += 1
+			} else if c == '/' && pos + 1 < n && text[pos + 1] == '/' {
+				pos += 2
+				for pos < n && text[pos] != '\n' {
+					pos += 1
+				}
+			} else {
+				break
+			}
+		}
+	}
+	return pos
+}
+
+@(private = "file")
+scan_number :: #force_inline proc "contextless" (text: string, start: int) -> (end: int, value: i64, fits: bool) {
+	n := len(text)
+	pos := start
+	val := i64(0)
+	fits = true
+	for pos < n && char_is_digit(text[pos]) {
+		d := i64(text[pos] - '0')
+		if fits {
+			if val < 922_337_203_685_477_580 {
+				val = val * 10 + d
+			} else if val == 922_337_203_685_477_580 && d <= 7 {
+				val = val * 10 + d
+			} else {
+				fits = false
+			}
+		}
+		pos += 1
+	}
+	return pos, val, fits
 }
 
 @(private)
-peek :: proc "contextless" (parser: ^Parser) -> u8 {
+skip_spaces :: #force_inline proc "contextless" (parser: ^Parser) {
+	parser.position = space_end_fast(parser.tree.text, parser.position, parser.multiline)
+}
+
+@(private)
+peek :: #force_inline proc "contextless" (parser: ^Parser) -> u8 {
 	skip_spaces(parser)
 	text := parser.tree.text
 	return parser.position < len(text) ? text[parser.position] : 0
 }
 
 @(private)
-accept :: proc "contextless" (parser: ^Parser, character: u8) -> bool {
+accept :: #force_inline proc "contextless" (parser: ^Parser, character: u8) -> bool {
 	if peek(parser) == character {
 		parser.position += 1
 		return true
@@ -1254,15 +1466,24 @@ accept :: proc "contextless" (parser: ^Parser, character: u8) -> bool {
 }
 
 @(private)
-read_name :: proc "contextless" (parser: ^Parser) -> string {
+read_name :: #force_inline proc "contextless" (parser: ^Parser) -> string {
 	skip_spaces(parser)
+	text := parser.tree.text
 	start := parser.position
-	parser.position = console_language.name_end(parser.tree.text, start)
-	return parser.tree.text[start:parser.position]
+	n := len(text)
+	if start >= n || !char_is_name_first(text[start]) {
+		return ""
+	}
+	pos := start + 1
+	for pos < n && char_is_name_cont(text[pos]) {
+		pos += 1
+	}
+	parser.position = pos
+	return text[start:pos]
 }
 
 @(private)
-equal_accept :: proc "contextless" (parser: ^Parser) -> bool {
+equal_accept :: #force_inline proc "contextless" (parser: ^Parser) -> bool {
 	text := parser.tree.text
 	if peek(parser) != '=' || parser.position + 1 < len(text) && (text[parser.position + 1] == '=' || text[parser.position + 1] == '>') {
 		return false
@@ -1272,23 +1493,39 @@ equal_accept :: proc "contextless" (parser: ^Parser) -> bool {
 }
 
 @(private)
-word_ahead :: proc "contextless" (parser: ^Parser, word: string) -> (end: int, found: bool) {
-	token := console_language.token_next(parser.tree.text, parser.position, parser.multiline)
-	if console_language.word_is(parser.tree.text, token, word) {
-		return token.end, true
+word_ahead :: #force_inline proc "contextless" (parser: ^Parser, word: string) -> (end: int, found: bool) {
+	text := parser.tree.text
+	pos := space_end_fast(text, parser.position, parser.multiline)
+	wlen := len(word)
+	if pos + wlen > len(text) || text[pos] != word[0] {
+		return parser.position, false
 	}
-	return parser.position, false
+	if text[pos:pos + wlen] != word {
+		return parser.position, false
+	}
+	after := pos + wlen
+	if after < len(text) && char_is_name_cont(text[after]) {
+		return parser.position, false
+	}
+	return after, true
 }
 
 @(private)
-named_ahead :: proc "contextless" (parser: ^Parser) -> bool {
+named_ahead :: #force_inline proc "contextless" (parser: ^Parser) -> bool {
 	text := parser.tree.text
-	name := console_language.token_next(text, parser.position, parser.multiline)
-	if name.kind != .Name {
+	pos := space_end_fast(text, parser.position, parser.multiline)
+	if pos >= len(text) || !char_is_name_first(text[pos]) {
 		return false
 	}
-	equal := console_language.token_next(text, name.end, parser.multiline)
-	return equal.kind == .Operator && text[equal.start] == '=' && !(equal.end < len(text) && text[equal.end] == '=')
+	if text[pos] == 'b' && console_language.hash_starts(text, pos) {
+		return false
+	}
+	end := pos + 1
+	for end < len(text) && char_is_name_cont(text[end]) {
+		end += 1
+	}
+	eq := space_end_fast(text, end, parser.multiline)
+	return eq < len(text) && text[eq] == '=' && (eq + 1 >= len(text) || (text[eq + 1] != '=' && text[eq + 1] != '>'))
 }
 
 // decode_text_escapes validates and decodes backslash escape sequences inside
@@ -1421,7 +1658,7 @@ pipeline_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 		}
 	}
 
-	left := or_read(parser)
+	left := expr_read(parser, PREC_OR)
 	for !refused(parser) {
 		skip_spaces(parser)
 		if parser.position >= len(text) || text[parser.position] != '|' {
@@ -1455,55 +1692,136 @@ pipeline_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 	return left
 }
 
-@(private)
-or_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := and_read(parser)
-	text := parser.tree.text
-	for !refused(parser) {
-		if peek(parser) != '|' || parser.position + 1 >= len(text) || text[parser.position + 1] != '|' {
-			return left
-		}
-		op_start := parser.position
-		parser.position += 2
-		saved_direct := parser.in_direct_pipe_arg
-		parser.in_direct_pipe_arg = false
-		right := and_read(parser)
-		parser.in_direct_pipe_arg = saved_direct
-		binary := node_add_raw(parser, {
-			kind     = .Binary,
-			sub      = u8(Operator.Logical_Or),
-			aux      = 2,
-			span_off = u32(op_start),
-			a        = u32(left),
-			b        = u32(right),
-		})
-		if binary == NO_NODE {
-			return left
-		}
-		left = binary
-	}
-	return left
-}
+@(private = "file")
+PREC_OR :: u8(1)
+@(private = "file")
+PREC_AND :: u8(2)
+@(private = "file")
+PREC_CMP :: u8(3)
+@(private = "file")
+PREC_COALESCE :: u8(4)
+@(private = "file")
+PREC_WITH :: u8(5)
+@(private = "file")
+PREC_SUM :: u8(6)
+@(private = "file")
+PREC_TERM :: u8(7)
+@(private = "file")
+PREC_SET :: u8(8)
 
+// expr_read parses binary expressions by precedence climbing (replacing 8
+// nested recursive-descent levels with one loop and a single space skip).
 @(private)
-and_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := comparison_read(parser)
+expr_read :: proc "contextless" (parser: ^Parser, min_prec: u8) -> Node_Index {
+	left := factor_read(parser)
 	text := parser.tree.text
+	n := len(text)
+	seen_cmp := false
 	for !refused(parser) {
-		if peek(parser) != '&' || parser.position + 1 >= len(text) || text[parser.position + 1] != '&' {
+		skip_spaces(parser)
+		pos := parser.position
+		if pos >= n {
 			return left
 		}
-		op_start := parser.position
-		parser.position += 2
+		ch := text[pos]
+		op := Operator.None
+		prec := u8(0)
+		op_len := 0
+		next_min := u8(0)
+		switch ch {
+		case '|':
+			if pos + 1 < n {
+				c2 := text[pos + 1]
+				if c2 == '|' {
+					op, prec, op_len, next_min = .Logical_Or, PREC_OR, 2, PREC_OR + 1
+				} else if c2 == '>' {
+					return left
+				} else {
+					op, prec, op_len, next_min = .Flag_Set, PREC_SET, 1, PREC_SET + 1
+				}
+			} else {
+				op, prec, op_len, next_min = .Flag_Set, PREC_SET, 1, PREC_SET + 1
+			}
+		case '&':
+			if pos + 1 < n && text[pos + 1] == '&' {
+				op, prec, op_len, next_min = .Logical_And, PREC_AND, 2, PREC_AND + 1
+			} else {
+				return left
+			}
+		case '=':
+			if pos + 1 < n && (text[pos + 1] == '=' || text[pos + 1] == '>') {
+				return left
+			}
+			op, prec, op_len, next_min = .Equal, PREC_CMP, 1, PREC_CMP + 1
+		case '!':
+			if pos + 1 < n && text[pos + 1] == '=' {
+				op, prec, op_len, next_min = .Not_Equal, PREC_CMP, 2, PREC_CMP + 1
+			} else {
+				return left
+			}
+		case '<':
+			if pos + 1 < n && text[pos + 1] == '=' {
+				op, prec, op_len, next_min = .Less_Or_Equal, PREC_CMP, 2, PREC_CMP + 1
+			} else {
+				op, prec, op_len, next_min = .Less, PREC_CMP, 1, PREC_CMP + 1
+			}
+		case '>':
+			if pos + 1 < n && text[pos + 1] == '=' {
+				op, prec, op_len, next_min = .Greater_Or_Equal, PREC_CMP, 2, PREC_CMP + 1
+			} else {
+				op, prec, op_len, next_min = .Greater, PREC_CMP, 1, PREC_CMP + 1
+			}
+		case '?':
+			if pos + 1 < n && text[pos + 1] == '?' {
+				op, prec, op_len, next_min = .Coalesce, PREC_COALESCE, 2, PREC_COALESCE
+			} else {
+				return left
+			}
+		case 'w':
+			if pos + 4 <= n && text[pos:pos + 4] == "with" && (pos + 4 >= n || !char_is_name_cont(text[pos + 4])) {
+				op, prec, op_len, next_min = .With, PREC_WITH, 4, PREC_WITH + 1
+			} else {
+				return left
+			}
+		case '+':
+			if pos + 1 < n && text[pos + 1] == '+' {
+				op, prec, op_len, next_min = .List_Concat, PREC_SUM, 2, PREC_SUM + 1
+			} else {
+				op, prec, op_len, next_min = .Add, PREC_SUM, 1, PREC_SUM + 1
+			}
+		case '-':
+			if pos + 1 < n && text[pos + 1] == '>' {
+				return left
+			}
+			op, prec, op_len, next_min = .Subtract, PREC_SUM, 1, PREC_SUM + 1
+		case '*':
+			op, prec, op_len, next_min = .Multiply, PREC_TERM, 1, PREC_TERM + 1
+		case '/':
+			op, prec, op_len, next_min = .Divide, PREC_TERM, 1, PREC_TERM + 1
+		case '%':
+			op, prec, op_len, next_min = .Remainder, PREC_TERM, 1, PREC_TERM + 1
+		case:
+			return left
+		}
+		if prec < min_prec {
+			return left
+		}
+		if prec == PREC_CMP {
+			if seen_cmp {
+				return left
+			}
+			seen_cmp = true
+		}
+		parser.position = pos + op_len
 		saved_direct := parser.in_direct_pipe_arg
 		parser.in_direct_pipe_arg = false
-		right := comparison_read(parser)
+		right := expr_read(parser, next_min)
 		parser.in_direct_pipe_arg = saved_direct
 		binary := node_add_raw(parser, {
 			kind     = .Binary,
-			sub      = u8(Operator.Logical_And),
-			aux      = 2,
-			span_off = u32(op_start),
+			sub      = u8(op),
+			aux      = u16(op_len),
+			span_off = u32(pos),
 			a        = u32(left),
 			b        = u32(right),
 		})
@@ -1549,222 +1867,6 @@ pipe_stage_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 		a        = 0,
 		b        = u32(tok.end),
 	})
-}
-
-@(private)
-comparison_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := coalesce_read(parser)
-	if refused(parser) {
-		return left
-	}
-	text := parser.tree.text
-	character := peek(parser)
-	op_start := parser.position
-	operator := Operator.None
-	op_len := 0
-	second := op_start + 1 < len(text) ? text[op_start + 1] : 0
-	switch character {
-	case '=':
-		if second != '=' && second != '>' {
-			operator, op_len = .Equal, 1
-		}
-	case '!':
-		if second == '=' {
-			operator, op_len = .Not_Equal, 2
-		}
-	case '<':
-		if second == '=' {
-			operator, op_len = .Less_Or_Equal, 2
-		} else {
-			operator, op_len = .Less, 1
-		}
-	case '>':
-		if second == '=' {
-			operator, op_len = .Greater_Or_Equal, 2
-		} else {
-			operator, op_len = .Greater, 1
-		}
-	}
-	if operator == .None {
-		return left
-	}
-	parser.position = op_start + op_len
-	saved_direct := parser.in_direct_pipe_arg
-	parser.in_direct_pipe_arg = false
-	right := coalesce_read(parser)
-	parser.in_direct_pipe_arg = saved_direct
-	return node_add_raw(parser, {
-		kind     = .Binary,
-		sub      = u8(operator),
-		aux      = u16(op_len),
-		span_off = u32(op_start),
-		a        = u32(left),
-		b        = u32(right),
-	})
-}
-
-// Right-associative safe field fallback (`a.b ?? c.d ?? 8080`).
-@(private)
-coalesce_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := with_read(parser)
-	if refused(parser) {
-		return left
-	}
-	text := parser.tree.text
-	if peek(parser) != '?' || parser.position + 1 >= len(text) || text[parser.position + 1] != '?' {
-		return left
-	}
-	op_start := parser.position
-	parser.position += 2
-	saved_direct := parser.in_direct_pipe_arg
-	parser.in_direct_pipe_arg = false
-	right := coalesce_read(parser)
-	parser.in_direct_pipe_arg = saved_direct
-	return node_add_raw(parser, {
-		kind     = .Binary,
-		sub      = u8(Operator.Coalesce),
-		aux      = 2,
-		span_off = u32(op_start),
-		a        = u32(left),
-		b        = u32(right),
-	})
-}
-
-@(private)
-with_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := sum_read(parser)
-	for !refused(parser) {
-		end, found := word_ahead(parser, "with")
-		if !found {
-			return left
-		}
-		skip_spaces(parser)
-		op_start := parser.position
-		parser.position = end
-		saved_direct := parser.in_direct_pipe_arg
-		parser.in_direct_pipe_arg = false
-		right := sum_read(parser)
-		parser.in_direct_pipe_arg = saved_direct
-		binary := node_add_raw(parser, {
-			kind     = .Binary,
-			sub      = u8(Operator.With),
-			aux      = u16(end - op_start),
-			span_off = u32(op_start),
-			a        = u32(left),
-			b        = u32(right),
-		})
-		if binary == NO_NODE {
-			return left
-		}
-		left = binary
-	}
-	return left
-}
-
-@(private)
-sum_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := term_read(parser)
-	text := parser.tree.text
-	for !refused(parser) {
-		operator: Operator
-		op_len := 1
-		switch peek(parser) {
-		case '+':
-			if parser.position + 1 < len(text) && text[parser.position + 1] == '+' {
-				operator = .List_Concat
-				op_len = 2
-			} else {
-				operator = .Add
-			}
-		case '-':
-			if console_language.token_next(text, parser.position, parser.multiline).kind == .Arrow {
-				return left
-			}
-			operator = .Subtract
-		case:
-			return left
-		}
-		op_start := parser.position
-		parser.position += op_len
-		saved_direct := parser.in_direct_pipe_arg
-		parser.in_direct_pipe_arg = false
-		right := term_read(parser)
-		parser.in_direct_pipe_arg = saved_direct
-		binary := node_add_raw(parser, {
-			kind     = .Binary,
-			sub      = u8(operator),
-			aux      = u16(op_len),
-			span_off = u32(op_start),
-			a        = u32(left),
-			b        = u32(right),
-		})
-		if binary == NO_NODE {
-			return left
-		}
-		left = binary
-	}
-	return left
-}
-
-@(private)
-term_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := set_read(parser)
-	for !refused(parser) {
-		operator: Operator
-		switch peek(parser) {
-		case '*':
-			operator = .Multiply
-		case '/':
-			operator = .Divide
-		case '%':
-			operator = .Remainder
-		case:
-			return left
-		}
-		left = binary_read(parser, operator, left, set_read)
-	}
-	return left
-}
-
-// set_read reads a flag set, `.read | .write`: one level above "*", so a
-// set binds before any other binary operator. A "|" that ">" or "|"
-// follows is the pipe or the logical or, which the levels below read.
-@(private)
-set_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := factor_read(parser)
-	text := parser.tree.text
-	for !refused(parser) {
-		if peek(parser) != '|' {
-			return left
-		}
-		if parser.position + 1 < len(text) && (text[parser.position + 1] == '>' || text[parser.position + 1] == '|') {
-			return left
-		}
-		left = binary_read(parser, .Flag_Set, left, factor_read)
-	}
-	return left
-}
-
-@(private)
-binary_read :: proc "contextless" (parser: ^Parser, operator: Operator, left: Node_Index, right_read: proc "contextless" (parser: ^Parser) -> Node_Index) -> Node_Index {
-	op_start := parser.position
-	parser.position += 1
-	saved_direct := parser.in_direct_pipe_arg
-	parser.in_direct_pipe_arg = false
-	right := right_read(parser)
-	parser.in_direct_pipe_arg = saved_direct
-	binary := node_add_raw(parser, {
-		kind     = .Binary,
-		sub      = u8(operator),
-		aux      = 1,
-		span_off = u32(op_start),
-		a        = u32(left),
-		b        = u32(right),
-	})
-	if binary == NO_NODE {
-		return left
-	}
-	return binary
 }
 
 @(private)
@@ -1825,10 +1927,9 @@ factor_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 			return refuse(parser, .Close_Parenthesis_Missing, parser.position, parser.position, inner)
 		}
 		node, allows_postfix = inner, true
-	case console_language.digit(character):
-		end := console_language.number_end(text, start)
+	case char_is_digit(character):
+		end, value, fits := scan_number(text, start)
 		parser.position = end
-		value, fits := console_language.number_value(text, start, end)
 		if !fits {
 			return refuse(parser, .Number_Too_Large, start, end, NO_NODE)
 		}
@@ -1837,12 +1938,12 @@ factor_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 		// starting with `s` is never misread as seconds.
 		unit := value_kinds.Integer_Unit{}
 		u_start := end
-		for u_start < len(text) && (text[u_start] == ' ' || text[u_start] == '\t') {
+		for u_start < len(text) && char_is_space_h(text[u_start]) {
 			u_start += 1
 		}
-		if u_start < len(text) && console_language.name_first(text[u_start]) {
+		if u_start < len(text) && char_is_name_first(text[u_start]) {
 			u_end := u_start + 1
-			for u_end < len(text) && (console_language.name_first(text[u_end]) || console_language.digit(text[u_end])) {
+			for u_end < len(text) && char_is_ident_cont(text[u_end]) {
 				u_end += 1
 			}
 			if u, u_ok := integer_unit_of_name(text[u_start:u_end]); u_ok {
@@ -1872,51 +1973,84 @@ factor_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 		parser.in_direct_pipe_arg = saved_direct
 		return res
 	case character == '.':
-		token := console_language.token_next(text, start, parser.multiline)
-		if token.kind != .Member {
+		if start + 1 >= len(text) || !char_is_name_first(text[start + 1]) {
 			return refuse(parser, .Unexpected, start, len(text), NO_NODE)
 		}
-		parser.position = token.end
-		return node_add_raw(parser, {kind = .Member, span_off = u32(start), a = u32(token.end)})
-	case console_language.hash_starts(text, start):
+		end := start + 2
+		for end < len(text) && char_is_ident_cont(text[end]) {
+			end += 1
+		}
+		parser.position = end
+		return node_add_raw(parser, {kind = .Member, span_off = u32(start), a = u32(end)})
+	case character == 'b' && console_language.hash_starts(text, start):
 		end := console_language.hash_end(text, start)
 		parser.position = end
 		if _, valid := console_language.hash_value(text, start, end); !valid {
 			return refuse(parser, .Hash_Not_Valid, start, end, NO_NODE)
 		}
 		return node_add_raw(parser, {kind = .Hash, span_off = u32(start), a = u32(end)})
-	case console_language.name_first(character):
-		name := read_name(parser)
-		if name == "let" {
-			return let_read(parser, start)
+	case char_is_name_first(character):
+		name_end := start + 1
+		for name_end < len(text) && char_is_name_cont(text[name_end]) {
+			name_end += 1
 		}
-		if name == "if" {
-			return if_read(parser, start)
-		}
-		if name == "match" {
-			return match_read(parser, start)
-		}
-		if name == "true" || name == "false" {
-			return node_add_raw(parser, {
-				kind     = .Boolean,
-				sub      = name == "true" ? 1 : 0,
-				span_off = u32(start),
-				a        = u32(start + len(name)),
-			})
-		}
-		if name == "_" {
-			// Context-aware placeholder refusal when `_` appears inside a
-			// sub-expression or nested call of a piped RHS.
-			if parser.pipe_call_depth > 0 {
-				if parser.in_nested_call {
-					return refuse(parser, .Placeholder_Nested, start, start + 1, NO_NODE)
+		parser.position = name_end
+		name := text[start:name_end]
+		switch len(name) {
+		case 1:
+			if name[0] == '_' {
+				// Context-aware placeholder refusal when `_` appears inside a
+				// sub-expression or nested call of a piped RHS.
+				if parser.pipe_call_depth > 0 {
+					if parser.in_nested_call {
+						return refuse(parser, .Placeholder_Nested, start, start + 1, NO_NODE)
+					}
+					return refuse(parser, .Placeholder_Not_Whole, start, start + 1, NO_NODE)
 				}
-				return refuse(parser, .Placeholder_Not_Whole, start, start + 1, NO_NODE)
+				return refuse(parser, .Word_As_Name, start, start + 1, NO_NODE)
 			}
-			return refuse(parser, .Word_As_Name, start, start + 1, NO_NODE)
-		}
-		if word_of_lex(name) {
-			return refuse(parser, .Word_As_Name, start, start + len(name), NO_NODE)
+		case 2:
+			if name[0] == 'i' {
+				if name[1] == 'f' {
+					return if_read(parser, start)
+				}
+				if name[1] == 'n' {
+					return refuse(parser, .Word_As_Name, start, start + 2, NO_NODE)
+				}
+			}
+		case 3:
+			if name == "let" {
+				return let_read(parser, start)
+			}
+		case 4:
+			switch name[0] {
+			case 't':
+				if name == "true" {
+					return node_add_raw(parser, {kind = .Boolean, sub = 1, span_off = u32(start), a = u32(start + 4)})
+				}
+				if name == "then" {
+					return refuse(parser, .Word_As_Name, start, start + 4, NO_NODE)
+				}
+			case 'e':
+				if name == "else" {
+					return refuse(parser, .Word_As_Name, start, start + 4, NO_NODE)
+				}
+			case 'w':
+				if name == "with" {
+					return refuse(parser, .Word_As_Name, start, start + 4, NO_NODE)
+				}
+			}
+		case 5:
+			switch name[0] {
+			case 'f':
+				if name == "false" {
+					return node_add_raw(parser, {kind = .Boolean, sub = 0, span_off = u32(start), a = u32(start + 5)})
+				}
+			case 'm':
+				if name == "match" {
+					return match_read(parser, start)
+				}
+			}
 		}
 		if accept(parser, '(') {
 			open_pos := parser.position - 1
@@ -2126,16 +2260,19 @@ postfix_read :: proc "contextless" (parser: ^Parser, base: Node_Index) -> Node_I
 	current := base
 	for !refused(parser) && peek(parser) == '.' {
 		dot_start := parser.position
-		token := console_language.token_next(text, dot_start, parser.multiline)
-		if token.kind != .Member {
+		if dot_start + 1 >= len(text) || !char_is_name_first(text[dot_start + 1]) {
 			break
 		}
-		parser.position = token.end
+		end := dot_start + 2
+		for end < len(text) && char_is_ident_cont(text[end]) {
+			end += 1
+		}
+		parser.position = end
 		selected := node_add_raw(parser, {
 			kind     = .Field_Select,
-			span_off = u32(token.start + 1),
+			span_off = u32(dot_start + 1),
 			a        = u32(current),
-			b        = u32(token.end),
+			b        = u32(end),
 		})
 		if selected == NO_NODE {
 			return current
@@ -2191,17 +2328,21 @@ if_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 // placeholder_whole_ahead checks if the next token is `_` followed directly by
 // `,` or `)` (a whole-argument placeholder).
 @(private)
-placeholder_whole_ahead :: proc "contextless" (parser: ^Parser) -> (start, end: int, whole: bool) {
+placeholder_whole_ahead :: #force_inline proc "contextless" (parser: ^Parser) -> (start, end: int, whole: bool) {
 	text := parser.tree.text
-	tok := console_language.token_next(text, parser.position, parser.multiline)
-	if !console_language.word_is(text, tok, "_") {
+	pos := space_end_fast(text, parser.position, parser.multiline)
+	if pos >= len(text) || text[pos] != '_' {
 		return 0, 0, false
 	}
-	next := console_language.token_next(text, tok.end, parser.multiline)
-	if next.kind == .Operator && (text[next.start] == ',' || text[next.start] == ')') {
-		return tok.start, tok.end, true
+	after := pos + 1
+	if after < len(text) && char_is_name_cont(text[after]) {
+		return 0, 0, false
 	}
-	return tok.start, tok.end, false
+	next := space_end_fast(text, after, parser.multiline)
+	if next < len(text) && (text[next] == ',' || text[next] == ')') {
+		return pos, after, true
+	}
+	return pos, after, false
 }
 
 // call_read reads the arguments of a call after `(`. When `in_pipe_rhs` is true,
@@ -2360,15 +2501,22 @@ named_argument_read :: proc "contextless" (parser: ^Parser, call: Node_Index, ma
 // is_record_comp_ahead reports whether `{` opens a record comprehension
 // `{ for pat in iter [if cond]: key = val }` rather than a field named `for`.
 @(private)
-is_record_comp_ahead :: proc "contextless" (parser: ^Parser) -> bool {
+is_record_comp_ahead :: #force_inline proc "contextless" (parser: ^Parser) -> bool {
 	text := parser.tree.text
-	first := console_language.token_next(text, parser.position, parser.multiline)
-	if !console_language.word_is(text, first, "for") {
+	pos := space_end_fast(text, parser.position, parser.multiline)
+	if pos + 3 > len(text) || text[pos] != 'f' || text[pos + 1] != 'o' || text[pos + 2] != 'r' {
 		return false
 	}
-	second := console_language.token_next(text, first.end, parser.multiline)
-	if second.kind == .Operator && (text[second.start] == '=' || text[second.start] == ',' || text[second.start] == '}') {
+	after := pos + 3
+	if after < len(text) && char_is_name_cont(text[after]) {
 		return false
+	}
+	next := space_end_fast(text, after, parser.multiline)
+	if next < len(text) {
+		c := text[next]
+		if (c == '=' && !(next + 1 < len(text) && text[next + 1] == '>')) || c == ',' || c == '}' {
+			return false
+		}
 	}
 	return true
 }
@@ -2442,7 +2590,7 @@ record_comp_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Ind
 			scratch_push(parser, refuse(parser, .Comp_Colon_Missing, parser.position, parser.position, NO_NODE))
 		} else {
 			// Parse key up to `=` (stop before comparison `=`).
-			key_node := coalesce_read(parser)
+			key_node := expr_read(parser, PREC_COALESCE)
 			scratch_push(parser, key_node)
 			if !refused(parser) {
 				if !equal_accept(parser) {
@@ -2483,14 +2631,16 @@ dotted_field_path_valid :: proc "contextless" (name: string) -> (has_dot: bool, 
 				has_dot = true
 			}
 			seg := name[seg_start:i]
-			if len(seg) == 0 {
+			if len(seg) == 0 || !char_is_name_first(seg[0]) {
 				return has_dot, seg_start, i, false
 			}
 			if word_of_lex(seg) {
 				return has_dot, seg_start, i, false
 			}
-			if !name_valid(seg) {
-				return has_dot, seg_start, i, false
+			for j in 1 ..< len(seg) {
+				if !char_is_ident_cont(seg[j]) {
+					return has_dot, seg_start, i, false
+				}
 			}
 			seg_start = i + 1
 		}
@@ -2524,24 +2674,58 @@ literal_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 	for {
 		skip_spaces(parser)
 		field_start := parser.position
-		if console_language.token_next(text, field_start, parser.multiline).kind != .Name {
+		if field_start >= len(text) || !char_is_name_first(text[field_start]) || (text[field_start] == 'b' && console_language.hash_starts(text, field_start)) {
 			scratch_push(parser, refuse(parser, .Literal_Name_Missing, field_start, field_start, NO_NODE))
 			break
 		}
-		name := read_name(parser)
-		is_dotted, bad_s, bad_e, path_ok := dotted_field_path_valid(name)
-		if !path_ok {
-			if bad_e > bad_s && word_of_lex(name[bad_s:bad_e]) {
-				scratch_push(parser, refuse(parser, .Word_As_Name, field_start + bad_s, field_start + bad_e, NO_NODE))
+		field_end := field_start + 1
+		seen_dot := false
+		for field_end < len(text) {
+			ch := text[field_end]
+			if char_is_ident_cont(ch) {
+				field_end += 1
+			} else if ch == '.' {
+				seen_dot = true
+				field_end += 1
 			} else {
-				scratch_push(parser, refuse(parser, .Literal_Name_Missing, field_start, field_start + len(name), NO_NODE))
+				break
 			}
+		}
+		parser.position = field_end
+		name := text[field_start:field_end]
+		is_dotted := false
+		if seen_dot {
+			bad_s, bad_e: int
+			path_ok: bool
+			is_dotted, bad_s, bad_e, path_ok = dotted_field_path_valid(name)
+			if !path_ok {
+				if bad_e > bad_s && word_of_lex(name[bad_s:bad_e]) {
+					scratch_push(parser, refuse(parser, .Word_As_Name, field_start + bad_s, field_start + bad_e, NO_NODE))
+				} else {
+					scratch_push(parser, refuse(parser, .Literal_Name_Missing, field_start, field_start + len(name), NO_NODE))
+				}
+				break
+			}
+		} else if word_of_lex(name) {
+			scratch_push(parser, refuse(parser, .Word_As_Name, field_start, field_start + len(name), NO_NODE))
 			break
 		}
 		if is_dotted {
 			has_path = true
 		}
-		if scratch_child_named(parser, literal, mark, .Literal_Field, name, &hashed) != NO_NODE {
+		field_sym := NO_SYM
+		if hashed {
+			if sym, sym_ok := intern(parser.interner, name); sym_ok {
+				field_sym = sym
+				if dup_find_sym(parser, literal, sym) != NO_NODE {
+					scratch_push(parser, refuse(parser, .Literal_Field_Twice, field_start, field_start + len(name), NO_NODE))
+					break
+				}
+			} else if scratch_child_named(parser, literal, mark, .Literal_Field, name, &hashed) != NO_NODE {
+				scratch_push(parser, refuse(parser, .Literal_Field_Twice, field_start, field_start + len(name), NO_NODE))
+				break
+			}
+		} else if scratch_child_named(parser, literal, mark, .Literal_Field, name, &hashed) != NO_NODE {
 			scratch_push(parser, refuse(parser, .Literal_Field_Twice, field_start, field_start + len(name), NO_NODE))
 			break
 		}
@@ -2574,7 +2758,11 @@ literal_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 				break
 			}
 			if hashed {
-				dup_insert(parser, literal, name, field)
+				if field_sym != NO_SYM {
+					dup_insert_sym(parser, literal, field_sym, field)
+				} else {
+					dup_insert(parser, literal, name, field)
+				}
 			}
 			val = pipeline_read(parser)
 			if fn := node_at(parser.tree, field); fn != nil {
@@ -2594,7 +2782,11 @@ literal_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 				break
 			}
 			if hashed {
-				dup_insert(parser, literal, name, field)
+				if field_sym != NO_SYM {
+					dup_insert_sym(parser, literal, field_sym, field)
+				} else {
+					dup_insert(parser, literal, name, field)
+				}
 			}
 			scratch_push(parser, field)
 		} else {
@@ -3148,7 +3340,7 @@ match_arm_bind_add :: proc "contextless" (parser: ^Parser, arm: Node_Index, bind
 	}
 	// Promote past inline capacity to O(1) parser.dup keyed by arm, or fall back
 	// to exact AST scan so duplicate checks are never silently dropped.
-	if parser.interner != nil && parser.dup.index.group_count > 0 {
+	if parser.interner != nil && dup_ensure_init(parser) {
 		all_ok := true
 		for i in 0 ..< binds.count {
 			if !dup_insert(parser, arm, binds.names[i], arm) {

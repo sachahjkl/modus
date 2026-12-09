@@ -86,6 +86,25 @@ hash_four_bytes :: #force_inline proc "contextless" (word: u32) -> u32 {
 }
 
 @(private)
+read_u16_le_ptr :: #force_inline proc "contextless" (bytes: [^]u8, offset: int) -> u16 {
+	#if build_target.ENDIAN == .Little {
+		return intrinsics.unaligned_load((^u16)(&bytes[offset]))
+	} else {
+		return u16(bytes[offset]) | (u16(bytes[offset + 1]) << 8)
+	}
+}
+
+@(private)
+write_u16_le_ptr :: #force_inline proc "contextless" (bytes: [^]u8, offset: int, value: u16) {
+	#if build_target.ENDIAN == .Little {
+		intrinsics.unaligned_store((^u16)(&bytes[offset]), value)
+	} else {
+		bytes[offset] = u8(value)
+		bytes[offset + 1] = u8(value >> 8)
+	}
+}
+
+@(private)
 read_u32_unaligned :: #force_inline proc "contextless" (bytes: [^]u8, offset: int) -> u32 {
 	return intrinsics.unaligned_load((^u32)(&bytes[offset]))
 }
@@ -93,6 +112,11 @@ read_u32_unaligned :: #force_inline proc "contextless" (bytes: [^]u8, offset: in
 @(private)
 read_u64_unaligned :: #force_inline proc "contextless" (bytes: [^]u8, offset: int) -> u64 {
 	return intrinsics.unaligned_load((^u64)(&bytes[offset]))
+}
+
+@(private)
+write_u64_unaligned :: #force_inline proc "contextless" (bytes: [^]u8, offset: int, value: u64) {
+	intrinsics.unaligned_store((^u64)(&bytes[offset]), value)
 }
 
 @(private)
@@ -131,7 +155,7 @@ copy_bytes_without_overlap :: #force_inline proc "contextless" (destination: [^]
 // compress_block compresses source into destination in standard LZ4 raw block
 // format using the caller-supplied hash_table. The hash table is zeroed on
 // entry so output is deterministic regardless of prior scratch contents.
-compress_block :: proc "contextless" (source: []u8, destination: []u8, hash_table: ^Hash_Table) -> (written: int, refusal: Refusal) {
+compress_block :: proc "contextless" (source: []u8, destination: []u8, hash_table: ^Hash_Table) -> (written: int, refusal: Refusal) #no_bounds_check {
 	if hash_table == nil {
 		return 0, .Hash_Table_Nil
 	}
@@ -158,15 +182,14 @@ compress_block :: proc "contextless" (source: []u8, destination: []u8, hash_tabl
 
 		encode_loop: for {
 			forward_position := position
-			search_step := 1
 			step_counter := 1 << ACCELERATION_STEP_SHIFT
 			candidate := -1
 
 			for {
 				position = forward_position
+				search_step := step_counter >> ACCELERATION_STEP_SHIFT
 				forward_position += search_step
 				step_counter += 1
-				search_step = step_counter >> ACCELERATION_STEP_SHIFT
 
 				if position > search_limit {
 					break encode_loop
@@ -196,39 +219,73 @@ compress_block :: proc "contextless" (source: []u8, destination: []u8, hash_tabl
 
 			// Extend the match forward up to match_limit using 8-byte comparisons.
 			match_length := MINIMUM_MATCH_LENGTH
+			found_mismatch := false
 			#if build_target.ENDIAN == .Little {
 				for position + match_length + 8 <= match_limit {
 					difference := read_u64_unaligned(source_pointer, position + match_length) ~ read_u64_unaligned(source_pointer, candidate + match_length)
 					if difference != 0 {
 						match_length += int(intrinsics.count_trailing_zeros(difference) >> 3)
+						found_mismatch = true
 						break
 					}
 					match_length += 8
 				}
 			}
-			for position + match_length < match_limit && source_pointer[position + match_length] == source_pointer[candidate + match_length] {
-				match_length += 1
+			if !found_mismatch {
+				for position + match_length < match_limit && source_pointer[position + match_length] == source_pointer[candidate + match_length] {
+					match_length += 1
+				}
 			}
 
 			match_extra := match_length - MINIMUM_MATCH_LENGTH
-			sequence_bytes := 1 + extension_byte_count(literal_length) + literal_length + 2 + extension_byte_count(match_extra)
-			if output_position + sequence_bytes > destination_length {
-				return 0, .Destination_Too_Small
+			if literal_length < 15 && match_extra < 15 {
+				if output_position + literal_length + 3 > destination_length {
+					return 0, .Destination_Too_Small
+				}
+				destination_pointer[output_position] = (u8(literal_length) << 4) | u8(match_extra)
+				output_position += 1
+				if literal_length > 0 {
+					if literal_length <= 8 && output_position + 8 <= destination_length && anchor + 8 <= source_length {
+						write_u64_unaligned(destination_pointer, output_position, read_u64_unaligned(source_pointer, anchor))
+					} else if output_position + 16 <= destination_length && anchor + 16 <= source_length {
+						write_u64_unaligned(destination_pointer, output_position, read_u64_unaligned(source_pointer, anchor))
+						write_u64_unaligned(destination_pointer, output_position + 8, read_u64_unaligned(source_pointer, anchor + 8))
+					} else {
+						copy_bytes_without_overlap(&destination_pointer[output_position], &source_pointer[anchor], literal_length)
+					}
+					output_position += literal_length
+				}
+				write_u16_le_ptr(destination_pointer, output_position, u16(match_offset))
+				output_position += 2
+			} else {
+				sequence_bytes := 1 + extension_byte_count(literal_length) + literal_length + 2 + extension_byte_count(match_extra)
+				if output_position + sequence_bytes > destination_length {
+					return 0, .Destination_Too_Small
+				}
+
+				literal_nibble := u8(min(literal_length, 15))
+				match_nibble := u8(min(match_extra, 15))
+				destination_pointer[output_position] = (literal_nibble << 4) | match_nibble
+				output_position += 1
+
+				output_position = write_length_extension(destination_pointer, output_position, literal_length)
+				if literal_length > 0 {
+					if literal_length <= 8 && output_position + 8 <= destination_length && anchor + 8 <= source_length {
+						write_u64_unaligned(destination_pointer, output_position, read_u64_unaligned(source_pointer, anchor))
+					} else if literal_length <= 16 && output_position + 16 <= destination_length && anchor + 16 <= source_length {
+						write_u64_unaligned(destination_pointer, output_position, read_u64_unaligned(source_pointer, anchor))
+						write_u64_unaligned(destination_pointer, output_position + 8, read_u64_unaligned(source_pointer, anchor + 8))
+					} else {
+						copy_bytes_without_overlap(&destination_pointer[output_position], &source_pointer[anchor], literal_length)
+					}
+					output_position += literal_length
+				}
+
+				write_u16_le_ptr(destination_pointer, output_position, u16(match_offset))
+				output_position += 2
+
+				output_position = write_length_extension(destination_pointer, output_position, match_extra)
 			}
-
-			literal_nibble := u8(min(literal_length, 15))
-			match_nibble := u8(min(match_extra, 15))
-			destination_pointer[output_position] = (literal_nibble << 4) | match_nibble
-			output_position += 1
-
-			output_position = write_length_extension(destination_pointer, output_position, literal_length)
-			copy_bytes_without_overlap(&destination_pointer[output_position], &source_pointer[anchor], literal_length)
-			output_position += literal_length
-
-			byte_order.write_u16_little_endian(destination, output_position, u16(match_offset))
-			output_position += 2
-
-			output_position = write_length_extension(destination_pointer, output_position, match_extra)
 
 			position += match_length
 			anchor = position
@@ -354,7 +411,7 @@ decompress_block_reference :: proc "contextless" (compressed: []u8, destination:
 // decompress_block decodes a standard LZ4 raw block into destination using
 // 8-byte copies for literals and non-overlapping or repeating matches while
 // enforcing strict bounds checks identical to decompress_block_reference.
-decompress_block :: proc "contextless" (compressed: []u8, destination: []u8) -> (written: int, refusal: Refusal) {
+decompress_block :: proc "contextless" (compressed: []u8, destination: []u8) -> (written: int, refusal: Refusal) #no_bounds_check {
 	input_length := len(compressed)
 	if input_length == 0 {
 		return 0, .None
@@ -393,9 +450,18 @@ decompress_block :: proc "contextless" (compressed: []u8, destination: []u8) -> 
 		if literal_length > destination_length - output_position {
 			return 0, .Destination_Too_Small
 		}
-		copy_bytes_without_overlap(&destination_pointer[output_position], &input_pointer[input_position], literal_length)
-		input_position += literal_length
-		output_position += literal_length
+		if literal_length > 0 {
+			if literal_length <= 8 && input_position + 8 <= input_length && output_position + 8 <= destination_length {
+				write_u64_unaligned(destination_pointer, output_position, read_u64_unaligned(input_pointer, input_position))
+			} else if literal_length <= 16 && input_position + 16 <= input_length && output_position + 16 <= destination_length {
+				write_u64_unaligned(destination_pointer, output_position, read_u64_unaligned(input_pointer, input_position))
+				write_u64_unaligned(destination_pointer, output_position + 8, read_u64_unaligned(input_pointer, input_position + 8))
+			} else {
+				copy_bytes_without_overlap(&destination_pointer[output_position], &input_pointer[input_position], literal_length)
+			}
+			input_position += literal_length
+			output_position += literal_length
+		}
 
 		if input_position == input_length {
 			return output_position, .None
@@ -404,7 +470,7 @@ decompress_block :: proc "contextless" (compressed: []u8, destination: []u8) -> 
 		if input_length - input_position < 2 {
 			return 0, .Truncated
 		}
-		match_offset := int(byte_order.read_u16_little_endian(compressed, input_position))
+		match_offset := int(read_u16_le_ptr(input_pointer, input_position))
 		input_position += 2
 		if match_offset == 0 {
 			return 0, .Zero_Match_Offset
@@ -437,77 +503,111 @@ decompress_block :: proc "contextless" (compressed: []u8, destination: []u8) -> 
 
 		source_index := output_position - match_offset
 		target_index := output_position
-		remaining := match_length
+		match_end := output_position + match_length
 
 		if match_offset >= 8 {
 			// When offset >= 8, each 8-byte store finishes before any subsequent
 			// 8-byte load can read it, even when offset < match_length.
-			for remaining >= 8 {
-				word := intrinsics.unaligned_load((^u64)(&destination_pointer[source_index]))
-				intrinsics.unaligned_store((^u64)(&destination_pointer[target_index]), word)
+			if match_end + 8 <= destination_length {
+				write_u64_unaligned(destination_pointer, target_index, read_u64_unaligned(destination_pointer, source_index))
 				source_index += 8
 				target_index += 8
-				remaining -= 8
-			}
-			for remaining > 0 {
-				destination_pointer[target_index] = destination_pointer[source_index]
-				source_index += 1
-				target_index += 1
-				remaining -= 1
+				for target_index < match_end {
+					write_u64_unaligned(destination_pointer, target_index, read_u64_unaligned(destination_pointer, source_index))
+					source_index += 8
+					target_index += 8
+				}
+			} else {
+				remaining := match_length
+				for remaining >= 8 {
+					write_u64_unaligned(destination_pointer, target_index, read_u64_unaligned(destination_pointer, source_index))
+					source_index += 8
+					target_index += 8
+					remaining -= 8
+				}
+				for remaining > 0 {
+					destination_pointer[target_index] = destination_pointer[source_index]
+					source_index += 1
+					target_index += 1
+					remaining -= 1
+				}
 			}
 		} else if match_offset == 1 {
 			repeated_byte := destination_pointer[source_index]
 			pattern := u64(repeated_byte) * 0x0101_0101_0101_0101
-			for remaining >= 8 {
-				intrinsics.unaligned_store((^u64)(&destination_pointer[target_index]), pattern)
-				target_index += 8
-				remaining -= 8
-			}
-			for remaining > 0 {
-				destination_pointer[target_index] = repeated_byte
-				target_index += 1
-				remaining -= 1
+			if match_end + 8 <= destination_length {
+				for target_index < match_end {
+					write_u64_unaligned(destination_pointer, target_index, pattern)
+					target_index += 8
+				}
+			} else {
+				remaining := match_length
+				for remaining >= 8 {
+					write_u64_unaligned(destination_pointer, target_index, pattern)
+					target_index += 8
+					remaining -= 8
+				}
+				for remaining > 0 {
+					destination_pointer[target_index] = repeated_byte
+					target_index += 1
+					remaining -= 1
+				}
 			}
 		} else if match_offset == 2 {
 			pair := intrinsics.unaligned_load((^u16)(&destination_pointer[source_index]))
 			pattern := u64(pair) * 0x0001_0001_0001_0001
-			for remaining >= 8 {
-				intrinsics.unaligned_store((^u64)(&destination_pointer[target_index]), pattern)
-				source_index += 8
-				target_index += 8
-				remaining -= 8
-			}
-			for remaining > 0 {
-				destination_pointer[target_index] = destination_pointer[source_index]
-				source_index += 1
-				target_index += 1
-				remaining -= 1
+			if match_end + 8 <= destination_length {
+				for target_index < match_end {
+					write_u64_unaligned(destination_pointer, target_index, pattern)
+					target_index += 8
+				}
+			} else {
+				remaining := match_length
+				for remaining >= 8 {
+					write_u64_unaligned(destination_pointer, target_index, pattern)
+					source_index += 8
+					target_index += 8
+					remaining -= 8
+				}
+				for remaining > 0 {
+					destination_pointer[target_index] = destination_pointer[source_index]
+					source_index += 1
+					target_index += 1
+					remaining -= 1
+				}
 			}
 		} else if match_offset == 4 {
 			quad := intrinsics.unaligned_load((^u32)(&destination_pointer[source_index]))
 			pattern := u64(quad) | (u64(quad) << 32)
-			for remaining >= 8 {
-				intrinsics.unaligned_store((^u64)(&destination_pointer[target_index]), pattern)
-				source_index += 8
-				target_index += 8
-				remaining -= 8
-			}
-			for remaining > 0 {
-				destination_pointer[target_index] = destination_pointer[source_index]
-				source_index += 1
-				target_index += 1
-				remaining -= 1
+			if match_end + 8 <= destination_length {
+				for target_index < match_end {
+					write_u64_unaligned(destination_pointer, target_index, pattern)
+					target_index += 8
+				}
+			} else {
+				remaining := match_length
+				for remaining >= 8 {
+					write_u64_unaligned(destination_pointer, target_index, pattern)
+					source_index += 8
+					target_index += 8
+					remaining -= 8
+				}
+				for remaining > 0 {
+					destination_pointer[target_index] = destination_pointer[source_index]
+					source_index += 1
+					target_index += 1
+					remaining -= 1
+				}
 			}
 		} else {
-			for remaining > 0 {
+			for target_index < match_end {
 				destination_pointer[target_index] = destination_pointer[source_index]
 				source_index += 1
 				target_index += 1
-				remaining -= 1
 			}
 		}
 
-		output_position += match_length
+		output_position = match_end
 	}
 
 	return 0, .Truncated

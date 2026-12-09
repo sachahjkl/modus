@@ -134,13 +134,19 @@ compile_tree :: proc "contextless" (eval: ^Evaluation, tree: ^lex_parser.Syntax_
 		comp_desc_start = u32(eval.comp_desc_count),
 	}
 
-	c := Compiler {
-		eval     = eval,
-		tree     = tree,
-		chunk_id = cid,
-		chunk    = chunk,
-		scratch  = &eval.compile_scratch,
-	}
+	c: Compiler = ---
+	c.eval = eval
+	c.tree = tree
+	c.chunk_id = cid
+	c.chunk = chunk
+	c.scratch = &eval.compile_scratch
+	c.local_count = 0
+	c.let_scope_count = 0
+	c.pending_count = 0
+	c.upval_work_used = 0
+	c.scope_count = 0
+	c.failed = false
+	c.fail_pool = false
 
 	root_proto, alloc_ok := alloc_proto(&c, tree.root)
 	if !alloc_ok {
@@ -148,12 +154,13 @@ compile_tree :: proc "contextless" (eval: ^Evaluation, tree: ^lex_parser.Syntax_
 	}
 	chunk.root_proto = root_proto - chunk.proto_start
 
-	compile_proto_body(&c, Pending_Proto{
+	root_item := Pending_Proto {
 		kind             = .Expr_Proto,
 		proto_idx        = root_proto,
 		ast_node         = tree.root,
 		parent_let_scope = -1,
-	})
+	}
+	compile_proto_body(&c, &root_item)
 	if c.failed {
 		return 0, false
 	}
@@ -176,14 +183,17 @@ compiler_fail_pool :: proc "contextless" (c: ^Compiler) {
 }
 
 @(private)
-alloc_proto :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index) -> (proto_idx: u32, ok: bool) {
+alloc_proto :: #force_inline proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index) -> (proto_idx: u32, ok: bool) {
 	if c.eval.proto_count >= len(c.eval.protos) {
 		compiler_fail_pool(c)
 		return 0, false
 	}
 	idx := u32(c.eval.proto_count)
 	c.eval.proto_count += 1
-	c.eval.protos[idx] = {node_idx = node_idx}
+	p := &c.eval.protos[idx]
+	p.param_count = 0
+	p.flags = 0
+	p.node_idx = node_idx
 	return idx, true
 }
 
@@ -434,8 +444,30 @@ enqueue_pending :: proc "contextless" (c: ^Compiler, item: Pending_Proto) -> boo
 	return true
 }
 
+// Fast-path enqueue for 0-parameter expression thunks (avoids zeroing/copying
+// the 32-element params and param_patterns arrays on every record field / let).
 @(private)
-compile_proto_body :: proc "contextless" (c: ^Compiler, item: Pending_Proto) {
+enqueue_expr_proto :: #force_inline proc "contextless" (c: ^Compiler, proto_idx: u32, ast_node: lex_parser.Node_Index, parent_let_scope: i32) -> bool {
+	if c.pending_count >= len(c.scratch.pending) {
+		compiler_fail_pool(c)
+		return false
+	}
+	slot := &c.scratch.pending[c.pending_count]
+	slot.kind = .Expr_Proto
+	slot.proto_idx = proto_idx
+	slot.ast_node = ast_node
+	slot.parent_let_scope = parent_let_scope
+	slot.param_count = 0
+	slot.required_params = 0
+	slot.fn_node = 0
+	slot.fn_open_off = 0
+	slot.fn_arrow_end = 0
+	c.pending_count += 1
+	return true
+}
+
+@(private)
+compile_proto_body :: proc "contextless" (c: ^Compiler, item: ^Pending_Proto) {
 	if c.failed {
 		return
 	}
@@ -454,20 +486,19 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: Pending_Proto) {
 	sc_idx := c.scope_count
 	c.scope_count += 1
 	sc := &c.scopes[sc_idx]
-	param_syms: [lex_parser.ARGUMENT_CAPACITY]lex_parser.Sym_Id
+	sc.proto_idx = item.proto_idx
+	sc.param_count = item.param_count
 	for pi in 0 ..< int(item.param_count) {
-		param_syms[pi] = item.params[pi].name_sym
+		sc.param_syms[pi] = item.params[pi].name_sym
 	}
-	sc^ = {
-		proto_idx         = item.proto_idx,
-		param_count       = item.param_count,
-		param_syms        = param_syms,
-		current_let_scope = -1,
-		upval_start       = c.upval_work_used,
-		reg_top           = u8(item.param_count),
-		max_regs          = u8(max(int(item.param_count), 1)),
-		pending_start     = c.pending_count,
-	}
+	sc.boxed_param_mask = 0
+	sc.current_let_scope = -1
+	sc.next_let_slot = 0
+	sc.upval_start = c.upval_work_used
+	sc.upval_count = 0
+	sc.reg_top = u8(item.param_count)
+	sc.max_regs = u8(max(int(item.param_count), 1))
+	sc.pending_start = c.pending_count
 
 	// Compile any parameter default expressions BEFORE capturing code_start
 	// so their instructions do not sit inside this function's own code slice.
@@ -478,12 +509,13 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: Pending_Proto) {
 			pm := item.params[pi]
 			if pm.has_default {
 				def_node := lex_parser.node_param_default(c.tree, pm.node_idx)
-				compile_proto_body(c, {
+				def_item := Pending_Proto {
 					kind             = .Expr_Proto,
 					proto_idx        = c.chunk.proto_start + pm.default_proto,
 					ast_node         = def_node,
 					parent_let_scope = -1,
-				})
+				}
+				compile_proto_body(c, &def_item)
 			}
 		}
 		sc.param_count = saved_pc
@@ -513,8 +545,7 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: Pending_Proto) {
 	// call-site expr args) while this Fn_Scope is still live on the scope stack!
 	pending_end := c.pending_count
 	for p := sc.pending_start; p < pending_end && !c.failed; p += 1 {
-		child := c.scratch.pending[p]
-		compile_proto_body(c, child)
+		compile_proto_body(c, &c.scratch.pending[p])
 	}
 	c.pending_count = sc.pending_start
 
@@ -528,21 +559,30 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: Pending_Proto) {
 				c.eval.upvals[c.eval.upval_count] = c.scratch.upval_work[sc.upval_start + i]
 				c.eval.upval_count += 1
 			}
-			c.eval.protos[item.proto_idx] = {
-				code_start       = code_start,
-				code_len         = code_len,
-				max_regs         = u16(sc.max_regs),
-				param_count      = sc.param_count,
-				required_params  = item.required_params,
-				let_slot_count   = sc.next_let_slot,
-				boxed_param_mask = sc.boxed_param_mask,
-				upval_start      = uv_off,
-				upval_count      = u16(sc.upval_count),
-				params           = item.params,
-				node_idx         = item.kind == .Function_Body ? item.fn_node : item.ast_node,
-				fn_open_off      = item.fn_open_off,
-				fn_arrow_end     = item.fn_arrow_end,
+			proto_flags := u16(0)
+			for pi in 0 ..< int(sc.param_count) {
+				if item.params[pi].has_default || item.params[pi].kind_annot != .None {
+					proto_flags |= PROTO_FLAG_HAS_PARAM_CHECKS
+					break
+				}
 			}
+			dst_proto := &c.eval.protos[item.proto_idx]
+			dst_proto.code_start = code_start
+			dst_proto.code_len = code_len
+			dst_proto.max_regs = u16(sc.max_regs)
+			dst_proto.param_count = sc.param_count
+			dst_proto.required_params = item.required_params
+			dst_proto.let_slot_count = sc.next_let_slot
+			dst_proto.boxed_param_mask = sc.boxed_param_mask
+			dst_proto.upval_start = uv_off
+			dst_proto.upval_count = u16(sc.upval_count)
+			dst_proto.flags = proto_flags
+			for pi in 0 ..< int(sc.param_count) {
+				dst_proto.params[pi] = item.params[pi]
+			}
+			dst_proto.node_idx = item.kind == .Function_Body ? item.fn_node : item.ast_node
+			dst_proto.fn_open_off = item.fn_open_off
+			dst_proto.fn_arrow_end = item.fn_arrow_end
 		}
 	}
 
@@ -556,13 +596,9 @@ compile_proto_body :: proc "contextless" (c: ^Compiler, item: Pending_Proto) {
 @(private)
 compile_name_load :: proc "contextless" (c: ^Compiler, full_name: string, dst: u8, node_idx: lex_parser.Node_Index) -> (is_lexical: bool) {
 	reserve_reg(c, dst)
-	sym := intern_str(c, full_name)
-	res := resolve_sym_in_scope(c, c.scope_count - 1, sym)
-	if res.kind != .Global {
-		emit_resolve_load(c, res, dst, node_idx)
-		return true
-	}
-	// Check dotted prefix (e.g. `s.width`, `lib.scale`, `r.score`).
+	// Dotted names (e.g. `s.width`, `lib.scale`, `r.score`) can never match a
+	// local binding directly; resolve their head prefix first without interning
+	// the full dotted path.
 	dot := -1
 	for i in 0 ..< len(full_name) {
 		if full_name[i] == '.' {
@@ -570,31 +606,40 @@ compile_name_load :: proc "contextless" (c: ^Compiler, full_name: string, dst: u
 			break
 		}
 	}
-	if dot > 0 && dot + 1 < len(full_name) {
-		prefix_sym := intern_str(c, full_name[:dot])
-		pres := resolve_sym_in_scope(c, c.scope_count - 1, prefix_sym)
-		if pres.kind != .Global {
-			emit_resolve_load(c, pres, dst, node_idx)
-			rest := full_name[dot + 1:]
-			for len(rest) > 0 {
-				next_dot := -1
-				for i in 0 ..< len(rest) {
-					if rest[i] == '.' {
-						next_dot = i
+	if dot >= 0 {
+		if dot > 0 && dot + 1 < len(full_name) {
+			prefix_sym := intern_str(c, full_name[:dot])
+			pres := resolve_sym_in_scope(c, c.scope_count - 1, prefix_sym)
+			if pres.kind != .Global {
+				emit_resolve_load(c, pres, dst, node_idx)
+				rest := full_name[dot + 1:]
+				for len(rest) > 0 {
+					next_dot := -1
+					for i in 0 ..< len(rest) {
+						if rest[i] == '.' {
+							next_dot = i
+							break
+						}
+					}
+					seg := next_dot < 0 ? rest : rest[:next_dot]
+					if len(seg) > 0 {
+						emit_get_field(c, dst, dst, seg, node_idx)
+					}
+					if next_dot < 0 {
 						break
 					}
+					rest = rest[next_dot + 1:]
 				}
-				seg := next_dot < 0 ? rest : rest[:next_dot]
-				if len(seg) > 0 {
-					emit_get_field(c, dst, dst, seg, node_idx)
-				}
-				if next_dot < 0 {
-					break
-				}
-				rest = rest[next_dot + 1:]
+				return true
 			}
-			return true
 		}
+		return false
+	}
+	sym := intern_str(c, full_name)
+	res := resolve_sym_in_scope(c, c.scope_count - 1, sym)
+	if res.kind != .Global {
+		emit_resolve_load(c, res, dst, node_idx)
+		return true
 	}
 	return false
 }
@@ -1270,12 +1315,7 @@ build_record_desc :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node
 		if !p_ok {
 			return 0, lex_parser.NO_NODE, false
 		}
-		enqueue_pending(c, {
-			kind             = .Expr_Proto,
-			proto_idx        = p_idx,
-			ast_node         = val_node,
-			parent_let_scope = parent_ls,
-		})
+		enqueue_expr_proto(c, p_idx, val_node, parent_ls)
 		entries[i] = {
 			sym     = sym,
 			proto   = p_idx - c.chunk.proto_start,

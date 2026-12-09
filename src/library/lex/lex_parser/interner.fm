@@ -85,7 +85,7 @@ intern_lookup :: proc "contextless" (interner: ^String_Interner, text: string) -
 	for ref, _ in hash_table.slice_index_search_next(&interner.index, &search) {
 		if int(ref) <= int(interner.sym_count) {
 			span := interner.spans[ref]
-			if int(span.length) == len(text) && string(interner.bytes[span.offset:span.offset + span.length]) == text {
+			if span.hash == h && int(span.length) == len(text) && string(interner.bytes[span.offset:span.offset + span.length]) == text {
 				return Sym_Id(ref), true
 			}
 		}
@@ -105,7 +105,7 @@ intern :: proc "contextless" (interner: ^String_Interner, text: string) -> (sym:
 	for ref, _ in hash_table.slice_index_search_next(&interner.index, &search) {
 		if int(ref) <= int(interner.sym_count) {
 			span := interner.spans[ref]
-			if int(span.length) == len(text) && string(interner.bytes[span.offset:span.offset + span.length]) == text {
+			if span.hash == h && int(span.length) == len(text) && string(interner.bytes[span.offset:span.offset + span.length]) == text {
 				return Sym_Id(ref), true
 			}
 		}

@@ -309,6 +309,9 @@ Upval_Desc :: struct {
 	index:  u16,
 }
 
+// Flag in Proto.flags when any parameter has a default expression or kind/unit annotation.
+PROTO_FLAG_HAS_PARAM_CHECKS :: u16(1 << 0)
+
 // One compiled bytecode prototype (root expression, function body, let RHS
 // thunk, record field thunk, or call-site argument thunk).
 Proto :: struct {

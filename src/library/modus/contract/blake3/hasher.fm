@@ -54,9 +54,10 @@ hasher_make_derive_key :: proc "contextless" (context_string: string) -> Hasher 
 
 // hasher_make_keyed gives a hasher of keyed_hash(key, input).
 hasher_make_keyed :: proc "contextless" (key: Hash) -> Hasher {
+	k := key
 	key_words: [8]u32
 	for index in 0 ..< 8 {
-		key_words[index] = u32(key[index * 4]) | u32(key[index * 4 + 1]) << 8 | u32(key[index * 4 + 2]) << 16 | u32(key[index * 4 + 3]) << 24
+		key_words[index] = load_u32_le(&k[0], index * 4)
 	}
 	return hasher_with_key(key_words, {.Keyed_Hash})
 }
@@ -67,25 +68,46 @@ hasher_with_key :: proc "contextless" (key: [8]u32, domain_flags: Flags) -> Hash
 }
 
 // hasher_update adds the bytes of input after the bytes that came before.
-hasher_update :: proc "contextless" (hasher: ^Hasher, input: []u8) {
+hasher_update :: proc "contextless" (hasher: ^Hasher, input: []u8) #no_bounds_check {
 	rest := input
 	for len(rest) > 0 {
 		// A whole chunk is closed only when a byte follows it: the last
 		// chunk of the input is the root when it is the only one.
 		if hasher_chunk_length(hasher) == CHUNK_SIZE {
-			value := first_half(hasher_chunk_compress(hasher, {}))
+			value := hasher_chunk_compress(hasher, {})
 			hasher_chunk_value_add(hasher, value)
 			hasher.chunk_counter += 1
 			hasher.chunk_value = hasher.key
 			hasher.block_length = 0
 			hasher.blocks_compressed = 0
 		}
+		// Fast path: compress whole 1 KiB chunks directly from input without
+		// copying into hasher.block. Keep strictly `len(rest) > CHUNK_SIZE`
+		// so the final chunk stays open until finish or more input arrives.
+		if hasher.blocks_compressed == 0 && hasher.block_length == 0 {
+			for len(rest) > CHUNK_SIZE {
+				value := chunk_value_with_key(rest[:CHUNK_SIZE], hasher.chunk_counter, hasher.key, hasher.domain_flags, {})
+				hasher_chunk_value_add(hasher, value)
+				hasher.chunk_counter += 1
+				rest = rest[CHUNK_SIZE:]
+			}
+		}
 		// A whole block is compressed only when a byte follows it: the
 		// last block of a chunk takes the flag of its end.
 		if hasher.block_length == BLOCK_SIZE {
-			hasher.chunk_value = first_half(compress(hasher.chunk_value, block_words(&hasher.block), hasher.chunk_counter, BLOCK_SIZE, hasher_block_flags(hasher)))
+			compress_cv_ptr(&hasher.chunk_value, &hasher.block[0], hasher.chunk_counter, BLOCK_SIZE, hasher_block_flags(hasher))
 			hasher.blocks_compressed += 1
 			hasher.block_length = 0
+		}
+		// Fast path: compress whole 64-byte blocks inside the current chunk
+		// directly from input while leaving at least one byte or the final
+		// block of the chunk buffered.
+		if hasher.block_length == 0 {
+			for len(rest) > BLOCK_SIZE && hasher.blocks_compressed < (CHUNK_SIZE / BLOCK_SIZE) - 1 {
+				compress_cv_ptr(&hasher.chunk_value, raw_data(rest), hasher.chunk_counter, BLOCK_SIZE, hasher_block_flags(hasher))
+				hasher.blocks_compressed += 1
+				rest = rest[BLOCK_SIZE:]
+			}
 		}
 		taken := min(BLOCK_SIZE - hasher.block_length, len(rest))
 		copy(hasher.block[hasher.block_length:][:taken], rest[:taken])
@@ -99,32 +121,41 @@ hasher_update :: proc "contextless" (hasher: ^Hasher, input: []u8) {
 // the hash of the longer input.
 hasher_finish :: proc "contextless" (hasher: ^Hasher) -> Hash {
 	if hasher.stack_length == 0 {
-		return words_to_hash(first_half(hasher_chunk_compress(hasher, {.Root})))
+		return words_to_hash(hasher_chunk_compress(hasher, {.Root}))
 	}
-	value := first_half(hasher_chunk_compress(hasher, {}))
+	value := hasher_chunk_compress(hasher, {})
 	for index := hasher.stack_length - 1; index > 0; index -= 1 {
-		value = first_half(compress(hasher.key, parent_block(hasher.stack[index], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent}))
+		value = compress_cv(hasher.key, parent_block(hasher.stack[index], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent})
 	}
-	return words_to_hash(first_half(compress(hasher.key, parent_block(hasher.stack[0], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent, .Root})))
+	return words_to_hash(compress_cv(hasher.key, parent_block(hasher.stack[0], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent, .Root}))
 }
 
 @(private)
-hasher_chunk_length :: proc "contextless" (hasher: ^Hasher) -> int {
+hasher_chunk_length :: #force_inline proc "contextless" (hasher: ^Hasher) -> int {
 	return hasher.blocks_compressed * BLOCK_SIZE + hasher.block_length
 }
 
 @(private)
-hasher_block_flags :: proc "contextless" (hasher: ^Hasher) -> Flags {
+hasher_block_flags :: #force_inline proc "contextless" (hasher: ^Hasher) -> Flags {
 	return hasher.blocks_compressed == 0 ? hasher.domain_flags + {.Chunk_Start} : hasher.domain_flags
 }
 
 // hasher_chunk_compress compresses the last block of the chunk, with the
 // flag of the end of a chunk and last_flags.
 @(private)
-hasher_chunk_compress :: proc "contextless" (hasher: ^Hasher, last_flags: Flags) -> [16]u32 {
+hasher_chunk_compress :: proc "contextless" (hasher: ^Hasher, last_flags: Flags) -> [8]u32 {
+	flags := hasher_block_flags(hasher) + {.Chunk_End} + last_flags
+	value := hasher.chunk_value
+	if hasher.block_length == BLOCK_SIZE {
+		compress_cv_ptr(&value, &hasher.block[0], hasher.chunk_counter, BLOCK_SIZE, flags)
+		return value
+	}
 	padded: [BLOCK_SIZE]u8
-	copy(padded[:hasher.block_length], hasher.block[:hasher.block_length])
-	return compress(hasher.chunk_value, block_words(&padded), hasher.chunk_counter, u32(hasher.block_length), hasher_block_flags(hasher) + {.Chunk_End} + last_flags)
+	if hasher.block_length > 0 {
+		copy(padded[:hasher.block_length], hasher.block[:hasher.block_length])
+	}
+	compress_cv_ptr(&value, &padded[0], hasher.chunk_counter, u32(hasher.block_length), flags)
+	return value
 }
 
 // hasher_chunk_value_add pushes the chaining value of a whole chunk, and
@@ -136,17 +167,9 @@ hasher_chunk_value_add :: proc "contextless" (hasher: ^Hasher, chunk_value: [8]u
 	total := hasher.chunk_counter + 1
 	for total & 1 == 0 {
 		hasher.stack_length -= 1
-		value = first_half(compress(hasher.key, parent_block(hasher.stack[hasher.stack_length], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent}))
+		value = compress_cv(hasher.key, parent_block(hasher.stack[hasher.stack_length], value), 0, BLOCK_SIZE, hasher.domain_flags + {.Parent})
 		total >>= 1
 	}
 	hasher.stack[hasher.stack_length] = value
 	hasher.stack_length += 1
-}
-
-@(private)
-block_words :: proc "contextless" (bytes: ^[BLOCK_SIZE]u8) -> (block: [16]u32) {
-	for index in 0 ..< 16 {
-		block[index] = u32(bytes[index * 4]) | u32(bytes[index * 4 + 1]) << 8 | u32(bytes[index * 4 + 2]) << 16 | u32(bytes[index * 4 + 3]) << 24
-	}
-	return
 }

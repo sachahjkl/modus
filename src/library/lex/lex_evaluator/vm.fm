@@ -728,7 +728,15 @@ value_to_host :: proc "contextless" (eval: ^Evaluation, v: Value) -> Host_Value 
 
 // unwrap_described returns the underlying value of a described(...) wrapper,
 // or v unchanged when v is not .Described.
-unwrap_described :: proc "contextless" (eval: ^Evaluation, v: Value) -> Value {
+unwrap_described :: #force_inline proc "contextless" (eval: ^Evaluation, v: Value) -> Value {
+	if v.kind != .Described {
+		return v
+	}
+	return unwrap_described_slow(eval, v)
+}
+
+@(private = "file")
+unwrap_described_slow :: proc "contextless" (eval: ^Evaluation, v: Value) -> Value {
 	cur := v
 	for cur.kind == .Described {
 		idx := int(cur.data)
@@ -886,7 +894,7 @@ build_shape_hash_index :: proc "contextless" (eval: ^Evaluation, shape_id: u32) 
 // shape_lookup_sym looks up `sym` in a UTF-8 sorted Record_Shape.
 // <= 16 fields: single-cache-line u32 Sym_Id scan (zero string dereferences).
 // > 16 fields: O(1) Slice_Hash_Index lookup (or UTF-8 binary search fallback).
-shape_lookup_sym :: proc "contextless" (eval: ^Evaluation, shape_id: u32, sym: lex_parser.Sym_Id) -> (field_idx: int, found: bool) {
+shape_lookup_sym :: #force_inline proc "contextless" (eval: ^Evaluation, shape_id: u32, sym: lex_parser.Sym_Id) -> (field_idx: int, found: bool) {
 	if int(shape_id) >= eval.shape_count || sym == lex_parser.NO_SYM {
 		return -1, false
 	}
@@ -904,6 +912,11 @@ shape_lookup_sym :: proc "contextless" (eval: ^Evaluation, shape_id: u32, sym: l
 		}
 		return -1, false
 	}
+	return shape_lookup_sym_large(eval, shape, fields, count, sym)
+}
+
+@(private = "file")
+shape_lookup_sym_large :: proc "contextless" (eval: ^Evaluation, shape: ^Record_Shape, fields: []lex_parser.Sym_Id, count: int, sym: lex_parser.Sym_Id) -> (field_idx: int, found: bool) {
 	if shape.has_index {
 		if eval.profile != nil {
 			eval.profile.shape_hash_lookups += 1
@@ -1388,18 +1401,16 @@ push_bytecode_frame :: proc "contextless" (
 	}
 
 	frame := &eval.frames[eval.frame_count]
-	frame^ = {
-		kind         = .Bytecode,
-		dst_reg      = dst_reg,
-		chunk_id     = chunk_id,
-		proto_id     = proto_id,
-		ip           = proto.code_start,
-		reg_base     = reg_base,
-		let_base     = let_base,
-		env_off      = env_off,
-		env_len      = env_len,
-		return_thunk = return_thunk,
-	}
+	frame.kind = .Bytecode
+	frame.dst_reg = dst_reg
+	frame.chunk_id = chunk_id
+	frame.proto_id = proto_id
+	frame.ip = proto.code_start
+	frame.reg_base = reg_base
+	frame.let_base = let_base
+	frame.env_off = env_off
+	frame.env_len = env_len
+	frame.return_thunk = return_thunk
 
 	// Box any captured parameters into pre-forced Thunks once on entry.
 	if proto.boxed_param_mask != 0 {
@@ -1548,7 +1559,7 @@ thunk_cycle_name :: proc "contextless" (eval: ^Evaluation, th: ^Thunk) -> string
 // vm_return_to_caller pops the top frame, stores `result` into its return_thunk
 // (if any) and into caller's dst_reg (or eval.last_result at target_depth).
 @(private)
-vm_return_to_caller :: proc "contextless" (eval: ^Evaluation, target_depth: int, result: Value) {
+vm_return_to_caller :: #force_inline proc "contextless" (eval: ^Evaluation, target_depth: int, result: Value) {
 	eval.frame_count -= 1
 	popped := &eval.frames[eval.frame_count]
 	eval.reg_top = popped.reg_base
@@ -1569,7 +1580,7 @@ vm_return_to_caller :: proc "contextless" (eval: ^Evaluation, target_depth: int,
 // vm_run is the single flat execution loop of Lex v2. Zero C-stack recursion.
 @(private)
 vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
-	for eval.frame_count > target_depth {
+	outer: for eval.frame_count > target_depth {
 		if refused(eval) {
 			return false
 		}
@@ -1584,219 +1595,318 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 		}
 
 		ip := frame.ip
-		inst := eval.code[ip]
-		node_idx := eval.code_nodes[ip]
-		frame.ip = ip + 1
-		op, op_ok := inst_op(inst)
-		if !op_ok {
-			refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
-			return false
-		}
-
-		if op == .Extra_Arg {
-			eval.extra_arg = inst_ax_val(inst)
-			eval.has_extra_arg = true
-			continue
-		}
-
-		if eval.profile != nil {
-			eval.profile.opcode_counts[op] += 1
-		}
-		if eval.steps >= eval.budget {
-			refuse(eval, {refusal = .Budget_Exceeded, chunk_id = frame.chunk_id, node = node_idx, steps = eval.budget})
-			return false
-		}
-		eval.steps += 1
-		if eval.profile != nil {
-			eval.profile.steps_total += 1
-		}
-
-		extra := eval.extra_arg
-		has_extra := eval.has_extra_arg
-		eval.has_extra_arg = false
-		eval.extra_arg = 0
-
 		reg_base := int(frame.reg_base)
-		a := int(inst_a(inst))
+		steps := eval.steps
 
-		switch op {
-		case .Nop, .Extra_Arg:
-
-		case .Move:
-			b := int(inst_b(inst))
-			eval.reg_stack[reg_base + a] = eval.reg_stack[reg_base + b]
-
-		case .Load_None:
-			eval.reg_stack[reg_base + a] = {}
-
-		case .Load_Bool:
-			eval.reg_stack[reg_base + a] = value_bool(inst_b(inst) != 0)
-
-		case .Load_Int_Imm:
-			eval.reg_stack[reg_base + a] = value_int(i64(inst_sbx(inst)))
-
-		case .Load_Const:
-			ci := has_extra ? extra : u32(inst_bx(inst))
-			chunk := &eval.chunks[frame.chunk_id]
-			ce := eval.consts[int(chunk.const_start) + int(ci)]
-			switch ce.kind {
-			case .Integer:
-				eval.reg_stack[reg_base + a] = value_int_unit(ce.integer, ce.unit)
-			case .Text:
-				eval.reg_stack[reg_base + a] = value_text_source(frame.chunk_id, ce.offset, ce.length)
-			case .Arena_Text:
-				eval.reg_stack[reg_base + a] = value_text_arena(ce.offset, ce.length)
-			case .Sym:
-				eval.reg_stack[reg_base + a] = value_text_sym(lex_parser.Sym_Id(ce.offset))
-			case .Hash:
-				hidx, hok := hash_intern(eval, ce.hash)
-				if !hok {
-					refuse(eval, {refusal = .Imports_Full, chunk_id = frame.chunk_id, node = node_idx})
-					return false
-				}
-				eval.reg_stack[reg_base + a] = {kind = .Hash, meta = hidx}
-			case .Member:
-				eval.reg_stack[reg_base + a] = value_member(lex_parser.Sym_Id(ce.offset), frame.chunk_id, lex_parser.Node_Index(i32(ce.length)))
-			}
-
-		case .Get_Upval:
-			uv_idx := int(inst_bx(inst))
-			tref := eval.env_slots[int(frame.env_off) + uv_idx]
-			if !vm_push_or_load_thunk(eval, frame, tref, u8(a), node_idx) {
+		for {
+			inst := eval.code[ip]
+			ip += 1
+			op, op_ok := inst_op(inst)
+			if !op_ok {
+				frame.ip = ip
+				eval.steps = steps
+				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
 				return false
 			}
 
-		case .Get_Let:
-			slot_idx := int(inst_bx(inst))
-			tref := eval.let_slots[int(frame.let_base) + slot_idx]
-			if !vm_push_or_load_thunk(eval, frame, tref, u8(a), node_idx) {
-				return false
+			if op == .Extra_Arg {
+				eval.extra_arg = inst_ax_val(inst)
+				eval.has_extra_arg = true
+				continue
 			}
 
-		case .Let_Enter:
-			desc_rel := has_extra ? extra : u32(inst_bx(inst))
-			chunk := &eval.chunks[frame.chunk_id]
-			desc := eval.let_descs[int(chunk.let_desc_start) + int(desc_rel)]
-			bc := int(desc.binding_count)
-			if eval.thunk_count + bc > len(eval.thunks) {
-				refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+			if steps >= eval.budget {
+				frame.ip = ip
+				eval.steps = steps
+				refuse(eval, {refusal = .Budget_Exceeded, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], steps = eval.budget})
 				return false
 			}
-			// 1. Allocate all N Thunk_Refs FIRST so mutual recursion resolves!
-			first_thunk := eval.thunk_count
-			for i in 0 ..< bc {
-				tref := Thunk_Ref(first_thunk + i)
-				eval.let_slots[int(frame.let_base) + int(desc.slot_start) + i] = tref
+			steps += 1
+			if eval.profile != nil {
+				eval.profile.opcode_counts[op] += 1
+				eval.profile.steps_total += 1
 			}
-			eval.thunk_count += bc
-			// 2. Wire each thunk's captured upvalues (including sibling let slots).
-			for i in 0 ..< bc {
-				p_rel := eval.let_protos[int(desc.protos_start) + i]
-				b_node := eval.let_nodes[int(desc.nodes_start) + i]
-				eoff, elen, eok := capture_upvals(eval, frame, frame.chunk_id, p_rel, b_node)
-				if !eok {
-					return false
-				}
-				eval.thunks[first_thunk + i] = {
-					state   = .Unforced,
-					site_id = u32(b_node),
-					payload = {code = {chunk_id = frame.chunk_id, proto_id = p_rel, env_off = eoff, env_len = u32(elen)}},
-				}
-				if eval.profile != nil {
-					eval.profile.thunks_created += 1
-				}
+
+			extra := eval.extra_arg
+			has_extra := eval.has_extra_arg
+			if has_extra {
+				eval.has_extra_arg = false
+				eval.extra_arg = 0
 			}
-			// 3. In Console mode, force bindings eagerly from left to right.
-			if eval.mode == .Console && bc > 0 {
-				if eval.frame_count >= len(eval.frames) {
+
+			a := int(inst_a(inst))
+
+			switch op {
+			case .Nop, .Extra_Arg:
+
+			case .Move:
+				b := int(inst_b(inst))
+				eval.reg_stack[reg_base + a] = eval.reg_stack[reg_base + b]
+
+			case .Load_None:
+				eval.reg_stack[reg_base + a] = {}
+
+			case .Load_Bool:
+				eval.reg_stack[reg_base + a] = value_bool(inst_b(inst) != 0)
+
+			case .Load_Int_Imm:
+				eval.reg_stack[reg_base + a] = value_int(i64(inst_sbx(inst)))
+
+			case .Load_Const:
+				ci := has_extra ? extra : u32(inst_bx(inst))
+				chunk := &eval.chunks[frame.chunk_id]
+				ce := eval.consts[int(chunk.const_start) + int(ci)]
+				switch ce.kind {
+				case .Integer:
+					eval.reg_stack[reg_base + a] = value_int_unit(ce.integer, ce.unit)
+				case .Text:
+					eval.reg_stack[reg_base + a] = value_text_source(frame.chunk_id, ce.offset, ce.length)
+				case .Arena_Text:
+					eval.reg_stack[reg_base + a] = value_text_arena(ce.offset, ce.length)
+				case .Sym:
+					eval.reg_stack[reg_base + a] = value_text_sym(lex_parser.Sym_Id(ce.offset))
+				case .Hash:
+					hidx, hok := hash_intern(eval, ce.hash)
+					if !hok {
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Imports_Full, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
+						return false
+					}
+					eval.reg_stack[reg_base + a] = {kind = .Hash, meta = hidx}
+				case .Member:
+					eval.reg_stack[reg_base + a] = value_member(lex_parser.Sym_Id(ce.offset), frame.chunk_id, lex_parser.Node_Index(i32(ce.length)))
+				}
+
+			case .Get_Upval:
+				uv_idx := int(inst_bx(inst))
+				tref := eval.env_slots[int(frame.env_off) + uv_idx]
+				th := &eval.thunks[tref]
+				if th.state == .Forced {
+					if eval.profile != nil {
+						eval.profile.thunks_reused += 1
+					}
+					eval.reg_stack[reg_base + a] = th.payload.value
+				} else {
+					frame.ip = ip
+					eval.steps = steps
+					if !vm_push_or_load_thunk(eval, frame, tref, u8(a), eval.code_nodes[ip - 1]) {
+						return false
+					}
+					continue outer
+				}
+
+			case .Get_Let:
+				slot_idx := int(inst_bx(inst))
+				tref := eval.let_slots[int(frame.let_base) + slot_idx]
+				th := &eval.thunks[tref]
+				if th.state == .Forced {
+					if eval.profile != nil {
+						eval.profile.thunks_reused += 1
+					}
+					eval.reg_stack[reg_base + a] = th.payload.value
+				} else {
+					frame.ip = ip
+					eval.steps = steps
+					if !vm_push_or_load_thunk(eval, frame, tref, u8(a), eval.code_nodes[ip - 1]) {
+						return false
+					}
+					continue outer
+				}
+
+			case .Let_Enter:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				desc_rel := has_extra ? extra : u32(inst_bx(inst))
+				chunk := &eval.chunks[frame.chunk_id]
+				desc := eval.let_descs[int(chunk.let_desc_start) + int(desc_rel)]
+				bc := int(desc.binding_count)
+				if eval.thunk_count + bc > len(eval.thunks) {
 					refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
 					return false
 				}
-				cframe := &eval.frames[eval.frame_count]
-				cframe^ = {
-					kind          = .Console_Let_Force,
-					chunk_id      = frame.chunk_id,
-					reg_base      = eval.reg_top,
-					let_base      = eval.let_slot_top,
-					return_thunk  = NO_THUNK,
-					cont_list_off = u32(first_thunk),
-					cont_count    = u32(bc),
-					cont_index    = 0,
-					cont_node     = node_idx,
+				// 1. Allocate all N Thunk_Refs FIRST so mutual recursion resolves!
+				first_thunk := eval.thunk_count
+				for i in 0 ..< bc {
+					tref := Thunk_Ref(first_thunk + i)
+					eval.let_slots[int(frame.let_base) + int(desc.slot_start) + i] = tref
 				}
-				eval.frame_count += 1
-			}
+				eval.thunk_count += bc
+				// 2. Wire each thunk's captured upvalues (including sibling let slots).
+				for i in 0 ..< bc {
+					p_rel := eval.let_protos[int(desc.protos_start) + i]
+					b_node := eval.let_nodes[int(desc.nodes_start) + i]
+					eoff, elen, eok := capture_upvals(eval, frame, frame.chunk_id, p_rel, b_node)
+					if !eok {
+						return false
+					}
+					eval.thunks[first_thunk + i] = {
+						state   = .Unforced,
+						site_id = u32(b_node),
+						payload = {code = {chunk_id = frame.chunk_id, proto_id = p_rel, env_off = eoff, env_len = u32(elen)}},
+					}
+					if eval.profile != nil {
+						eval.profile.thunks_created += 1
+					}
+				}
+				// 3. In Console mode, force bindings eagerly from left to right.
+				if eval.mode == .Console && bc > 0 {
+					if eval.frame_count >= len(eval.frames) {
+						refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+						return false
+					}
+					cframe := &eval.frames[eval.frame_count]
+					cframe^ = {
+						kind          = .Console_Let_Force,
+						chunk_id      = frame.chunk_id,
+						reg_base      = eval.reg_top,
+						let_base      = eval.let_slot_top,
+						return_thunk  = NO_THUNK,
+						cont_list_off = u32(first_thunk),
+						cont_count    = u32(bc),
+						cont_index    = 0,
+						cont_node     = node_idx,
+					}
+					eval.frame_count += 1
+					continue outer
+				}
 
-		case .Neg:
-			b := int(inst_b(inst))
-			v := unwrap_described(eval, eval.reg_stack[reg_base + b])
-			if v.kind != .Integer {
-				refuse(eval, {refusal = .Negate_Kind, chunk_id = frame.chunk_id, node = node_idx, left_kind = v.kind})
-				return false
-			}
-			iv := value_integer(v)
-			opp, fits := console_language.integer_negate(iv)
-			if !fits {
-				refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left = 0, right = iv})
-				return false
-			}
-			eval.reg_stack[reg_base + a] = value_int_unit(opp, value_unit(v))
-
-		case .Not:
-			v := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			if v.kind != .Boolean {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, left_kind = v.kind})
-				return false
-			}
-			eval.reg_stack[reg_base + a] = value_bool(!value_boolean(v))
-
-		case .List_Concat:
-			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-			res, lok := vm_list_concat(eval, lv, rv, frame.chunk_id, node_idx)
-			if !lok {
-				return false
-			}
-			eval.reg_stack[reg_base + a] = res
-
-		case .Flag_Set:
-			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-			res, sok := vm_flag_set(eval, lv, rv, frame.chunk_id, node_idx)
-			if !sok {
-				return false
-			}
-			eval.reg_stack[reg_base + a] = res
-
-		case .Add:
-			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-			if lv.kind == .Integer && rv.kind == .Integer {
-				lu, ru := value_unit(lv), value_unit(rv)
-				li, ri, out_u, astatus := align_integer_units(value_integer(lv), value_integer(rv), lu, ru)
-				switch astatus {
-				case .Ok:
-				case .Incompatible, .Non_Exact:
-					refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
-					return false
-				case .Overflow:
-					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left = value_integer(lv), right = value_integer(rv)})
+			case .Neg:
+				b := int(inst_b(inst))
+				v := unwrap_described(eval, eval.reg_stack[reg_base + b])
+				if v.kind != .Integer {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Negate_Kind, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], left_kind = v.kind})
 					return false
 				}
-				res, fits := console_language.integer_add(li, ri)
+				iv := value_integer(v)
+				opp, fits := console_language.integer_negate(iv)
 				if !fits {
-					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Subtract, left = 0, right = iv})
 					return false
 				}
-				eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
-			} else if lv.kind == .Text && rv.kind == .Text {
-				lt := value_text(eval, lv)
-				rt := value_text(eval, rv)
-				need := len(lt) + len(rt)
-				if !charge_steps(eval, u32(need / 64), frame.chunk_id, node_idx) {
+				eval.reg_stack[reg_base + a] = value_int_unit(opp, value_unit(v))
+
+			case .Not:
+				v := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+				if v.kind != .Boolean {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], left_kind = v.kind})
 					return false
 				}
-				if eval.mode == .Console && eval.host.values_add != nil {
+				eval.reg_stack[reg_base + a] = value_bool(!value_boolean(v))
+
+			case .List_Concat:
+				frame.ip = ip
+				eval.steps = steps
+				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
+				res, lok := vm_list_concat(eval, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1])
+				if !lok {
+					return false
+				}
+				steps = eval.steps
+				eval.reg_stack[reg_base + a] = res
+
+			case .Flag_Set:
+				frame.ip = ip
+				eval.steps = steps
+				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
+				res, sok := vm_flag_set(eval, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1])
+				if !sok {
+					return false
+				}
+				steps = eval.steps
+				eval.reg_stack[reg_base + a] = res
+
+			case .Add:
+				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
+				if lv.kind == .Integer && rv.kind == .Integer {
+					if lv.flags == 0 && rv.flags == 0 {
+						li := i64(lv.data)
+						ri := i64(rv.data)
+						res := li + ri
+						if ((li ~ res) & (ri ~ res)) < 0 {
+							frame.ip = ip
+							eval.steps = steps
+							refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Add, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+							return false
+						}
+						eval.reg_stack[reg_base + a] = {kind = .Integer, data = u64(res)}
+						continue
+					}
+					node_idx := eval.code_nodes[ip - 1]
+					lu, ru := value_unit(lv), value_unit(rv)
+					li, ri, out_u, astatus := align_integer_units(value_integer(lv), value_integer(rv), lu, ru)
+					switch astatus {
+					case .Ok:
+					case .Incompatible, .Non_Exact:
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
+						return false
+					case .Overflow:
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left = value_integer(lv), right = value_integer(rv)})
+						return false
+					}
+					res, fits := console_language.integer_add(li, ri)
+					if !fits {
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+						return false
+					}
+					eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
+				} else if lv.kind == .Text && rv.kind == .Text {
+					frame.ip = ip
+					eval.steps = steps
+					node_idx := eval.code_nodes[ip - 1]
+					lt := value_text(eval, lv)
+					rt := value_text(eval, rv)
+					need := len(lt) + len(rt)
+					if !charge_steps(eval, u32(need / 64), frame.chunk_id, node_idx) {
+						return false
+					}
+					steps = eval.steps
+					if eval.mode == .Console && eval.host.values_add != nil {
+						sum, sok := eval.host.values_add(eval.host.data, value_to_host(eval, lv), value_to_host(eval, rv))
+						if !sok {
+							refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
+							return false
+						}
+						sv, cvok := host_to_value(eval, sum)
+						if !cvok {
+							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+							return false
+						}
+						eval.reg_stack[reg_base + a] = sv
+					} else {
+						if need == 0 {
+							eval.reg_stack[reg_base + a] = {kind = .Text}
+						} else if need > len(eval.text_arena) - eval.text_used {
+							refuse(eval, {refusal = .Imports_Full, chunk_id = frame.chunk_id, node = node_idx})
+							return false
+						} else {
+							start := eval.text_used
+							copy(eval.text_arena[start:], lt)
+							copy(eval.text_arena[start + len(lt):], rt)
+							eval.text_used += need
+							eval.reg_stack[reg_base + a] = value_text_arena(u32(start), u32(need))
+						}
+					}
+				} else if lv.kind == .Table && rv.kind == .Table && eval.host.values_add != nil {
+					frame.ip = ip
+					eval.steps = steps
+					node_idx := eval.code_nodes[ip - 1]
 					sum, sok := eval.host.values_add(eval.host.data, value_to_host(eval, lv), value_to_host(eval, rv))
 					if !sok {
 						refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
@@ -1809,666 +1919,867 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					}
 					eval.reg_stack[reg_base + a] = sv
 				} else {
-					if need == 0 {
-						eval.reg_stack[reg_base + a] = {kind = .Text}
-					} else if need > len(eval.text_arena) - eval.text_used {
-						refuse(eval, {refusal = .Imports_Full, chunk_id = frame.chunk_id, node = node_idx})
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Add, left_kind = lv.kind, right_kind = rv.kind})
+					return false
+				}
+
+			case .Sub:
+				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
+				if lv.kind != .Integer || rv.kind != .Integer {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Subtract, left_kind = lv.kind, right_kind = rv.kind})
+					return false
+				}
+				if lv.flags == 0 && rv.flags == 0 {
+					li := i64(lv.data)
+					ri := i64(rv.data)
+					res := li - ri
+					if ((li ~ ri) & (li ~ res)) < 0 {
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
 						return false
-					} else {
-						start := eval.text_used
-						copy(eval.text_arena[start:], lt)
-						copy(eval.text_arena[start + len(lt):], rt)
-						eval.text_used += need
-						eval.reg_stack[reg_base + a] = value_text_arena(u32(start), u32(need))
+					}
+					eval.reg_stack[reg_base + a] = {kind = .Integer, data = u64(res)}
+					continue
+				}
+				node_idx := eval.code_nodes[ip - 1]
+				lu, ru := value_unit(lv), value_unit(rv)
+				li, ri, out_u, astatus := align_integer_units(value_integer(lv), value_integer(rv), lu, ru)
+				switch astatus {
+				case .Ok:
+				case .Incompatible, .Non_Exact:
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
+					return false
+				case .Overflow:
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left = value_integer(lv), right = value_integer(rv)})
+					return false
+				}
+				res, fits := console_language.integer_subtract(li, ri)
+				if !fits {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+					return false
+				}
+				eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
+
+			case .Mul:
+				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
+				if lv.kind != .Integer || rv.kind != .Integer {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Multiply, left_kind = lv.kind, right_kind = rv.kind})
+					return false
+				}
+				lu, ru := value_unit(lv), value_unit(rv)
+				if lu.kind != .None && ru.kind != .None {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Multiply, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
+					return false
+				}
+				out_u := lu.kind != .None ? lu : ru
+				li, ri := value_integer(lv), value_integer(rv)
+				res, fits := console_language.integer_multiply(li, ri)
+				if !fits {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Multiply, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+					return false
+				}
+				eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
+
+			case .Div, .Rem:
+				node_idx := eval.code_nodes[ip - 1]
+				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
+				op_kind: lex_parser.Operator = op == .Div ? .Divide : .Remainder
+				if lv.kind != .Integer || rv.kind != .Integer {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = lv.kind, right_kind = rv.kind})
+					return false
+				}
+				lu, ru := value_unit(lv), value_unit(rv)
+				li, ri := value_integer(lv), value_integer(rv)
+				out_u := value_kinds.Integer_Unit{}
+				if lu.kind == .None && ru.kind == .None {
+					out_u = {}
+				} else if lu.kind != .None && ru.kind == .None {
+					out_u = lu
+				} else if lu.kind == .None && ru.kind != .None {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
+					return false
+				} else {
+					ali, ari, common_u, astatus := align_integer_units(li, ri, lu, ru)
+					switch astatus {
+					case .Ok:
+						li, ri = ali, ari
+						out_u = op == .Div ? value_kinds.Integer_Unit{} : common_u
+					case .Incompatible, .Non_Exact:
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
+						return false
+					case .Overflow:
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+						return false
 					}
 				}
-			} else if lv.kind == .Table && rv.kind == .Table && eval.host.values_add != nil {
-				sum, sok := eval.host.values_add(eval.host.data, value_to_host(eval, lv), value_to_host(eval, rv))
-				if !sok {
+				if ri == 0 {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Division_By_Zero, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+					return false
+				}
+				q, rem, fits := console_language.integer_divide(li, ri)
+				if op == .Div {
+					if !fits {
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Divide, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+						return false
+					}
+					eval.reg_stack[reg_base + a] = value_int_unit(q, out_u)
+				} else {
+					eval.reg_stack[reg_base + a] = value_int_unit(ri == -1 ? 0 : rem, out_u)
+				}
+
+			case .Eq, .Neq, .Lt, .Le, .Gt, .Ge:
+				lv := eval.reg_stack[reg_base + int(inst_b(inst))]
+				rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+				if lv.kind == .Integer && rv.kind == .Integer && lv.flags == 0 && rv.flags == 0 {
+					li := i64(lv.data)
+					ri := i64(rv.data)
+					res: bool
+					switch op {
+					case .Eq:  res = li == ri
+					case .Neq: res = li != ri
+					case .Lt:  res = li < ri
+					case .Le:  res = li <= ri
+					case .Gt:  res = li > ri
+					case .Ge:  res = li >= ri
+					case:
+					}
+					eval.reg_stack[reg_base + a] = value_bool(res)
+				} else {
+					frame.ip = ip
+					eval.steps = steps
+					res, cmp_ok := vm_compare(eval, op, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1])
+					if !cmp_ok {
+						return false
+					}
+					steps = eval.steps
+					eval.reg_stack[reg_base + a] = value_bool(res)
+				}
+
+			case .Jmp:
+				if has_extra {
+					ip = extra
+				} else {
+					ip = u32(i64(ip) + i64(inst_sbx(inst)))
+				}
+
+			case .Jmp_If_False:
+				cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if cond.kind != .Boolean {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], left_kind = cond.kind})
+					return false
+				}
+				if !value_boolean(cond) {
+					if has_extra {
+						ip = extra
+					} else {
+						ip = u32(i64(ip) + i64(inst_sbx(inst)))
+					}
+				}
+
+			case .Jmp_If_False_Keep:
+				cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if cond.kind != .Boolean {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Logical_And, left_kind = cond.kind})
+					return false
+				}
+				if !value_boolean(cond) {
+					if has_extra {
+						ip = extra
+					} else {
+						ip = u32(i64(ip) + i64(inst_sbx(inst)))
+					}
+				}
+
+			case .Jmp_If_True_Keep:
+				cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if cond.kind != .Boolean {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Logical_Or, left_kind = cond.kind})
+					return false
+				}
+				if value_boolean(cond) {
+					if has_extra {
+						ip = extra
+					} else {
+						ip = u32(i64(ip) + i64(inst_sbx(inst)))
+					}
+				}
+
+			case .Check_Bool:
+				val := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if val.kind != .Boolean {
+					frame.ip = ip
+					eval.steps = steps
+					op_kind, _ := lex_parser.operator_of_byte(inst_b(inst))
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = op_kind, left_kind = .Boolean, right_kind = val.kind})
+					return false
+				}
+
+			case .Closure:
+				node_idx := eval.code_nodes[ip - 1]
+				p_rel := has_extra ? extra : u32(inst_bx(inst))
+				eoff, elen, eok := capture_upvals(eval, frame, frame.chunk_id, p_rel, node_idx)
+				if !eok {
+					frame.ip = ip
+					eval.steps = steps
+					return false
+				}
+				if eval.closure_count >= len(eval.closures) {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+					return false
+				}
+				cidx := u32(eval.closure_count)
+				eval.closures[cidx] = {
+					chunk_id  = frame.chunk_id,
+					upval_len = elen,
+					proto_id  = p_rel,
+					upval_off = eoff,
+				}
+				eval.closure_count += 1
+				eval.reg_stack[reg_base + a] = {kind = .Function, data = u64(cidx)}
+
+			case .Check_Call:
+				argc := int(inst_b(inst))
+				callee := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if callee.kind != .Function {
+					frame.ip = ip
+					eval.steps = steps
+					node_idx := eval.code_nodes[ip - 1]
+					refuse(eval, {refusal = .Not_A_Function, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left_kind = callee.kind})
+					return false
+				}
+				cl := eval.closures[int(callee.data)]
+				cchunk := &eval.chunks[cl.chunk_id]
+				cproto := &eval.protos[int(cchunk.proto_start) + int(cl.proto_id)]
+				if !fn_arity_accepts_positional(cproto, argc) {
+					frame.ip = ip
+					eval.steps = steps
+					node_idx := eval.code_nodes[ip - 1]
+					refuse(eval, {refusal = .Function_Arguments, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left = i64(argc), right = i64(cproto.param_count)})
+					return false
+				}
+
+			case .Call, .Tail_Call:
+				argc := int(inst_b(inst))
+				callee := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if callee.kind != .Function {
+					frame.ip = ip
+					eval.steps = steps
+					node_idx := eval.code_nodes[ip - 1]
+					refuse(eval, {refusal = .Not_A_Function, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left_kind = callee.kind})
+					return false
+				}
+				cl := eval.closures[int(callee.data)]
+				cchunk := &eval.chunks[cl.chunk_id]
+				cproto := &eval.protos[int(cchunk.proto_start) + int(cl.proto_id)]
+				pcount := int(cproto.param_count)
+				fast_args := (cproto.flags & PROTO_FLAG_HAS_PARAM_CHECKS) == 0 && argc == pcount
+				if !fast_args && !fn_arity_accepts_positional(cproto, argc) {
+					frame.ip = ip
+					eval.steps = steps
+					node_idx := eval.code_nodes[ip - 1]
+					refuse(eval, {refusal = .Function_Arguments, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left = i64(argc), right = i64(cproto.param_count)})
+					return false
+				}
+				eval.call_count += 1
+				if eval.profile != nil {
+					eval.profile.calls_total += 1
+				}
+				if op == .Tail_Call {
+					// O(1) Tail-Call Optimization: reuse active Bytecode frame in-place!
+					if eval.profile != nil {
+						eval.profile.tail_calls_total += 1
+					}
+					if fast_args {
+						need_regs := u32(max(int(cproto.max_regs), pcount))
+						if reg_base + int(need_regs) > len(eval.reg_stack) ||
+						   int(frame.let_base) + int(cproto.let_slot_count) > len(eval.let_slots) {
+							frame.ip = ip
+							eval.steps = steps
+							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
+							return false
+						}
+						src_base := reg_base + a + 1
+						for i in 0 ..< pcount {
+							eval.reg_stack[reg_base + i] = eval.reg_stack[src_base + i]
+						}
+						eval.reg_top = frame.reg_base + need_regs
+						eval.let_slot_top = frame.let_base + u32(cproto.let_slot_count)
+					} else {
+						frame.ip = ip
+						eval.steps = steps
+						node_idx := eval.code_nodes[ip - 1]
+						prepared: [lex_parser.ARGUMENT_CAPACITY]Value
+						raw_args := eval.reg_stack[reg_base + a + 1 : reg_base + a + 1 + argc]
+						if !vm_prepare_fn_args(eval, cl, cproto, raw_args, nil, prepared[:pcount], frame.chunk_id, node_idx, node_text_in_chunk(eval, frame.chunk_id, node_idx)) {
+							return false
+						}
+						steps = eval.steps
+						need_regs := u32(max(int(cproto.max_regs), pcount))
+						if reg_base + int(need_regs) > len(eval.reg_stack) ||
+						   int(frame.let_base) + int(cproto.let_slot_count) > len(eval.let_slots) {
+							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+							return false
+						}
+						for i in 0 ..< pcount {
+							eval.reg_stack[reg_base + i] = prepared[i]
+						}
+						eval.reg_top = frame.reg_base + need_regs
+						eval.let_slot_top = frame.let_base + u32(cproto.let_slot_count)
+					}
+					frame.chunk_id = cl.chunk_id
+					frame.proto_id = cl.proto_id
+					ip = cproto.code_start
+					frame.env_off = cl.upval_off
+					frame.env_len = cl.upval_len
+					if cproto.boxed_param_mask != 0 {
+						for i in 0 ..< pcount {
+							if (cproto.boxed_param_mask & (u16(1) << u16(i))) != 0 {
+								if eval.thunk_count >= len(eval.thunks) {
+									frame.ip = ip
+									eval.steps = steps
+									refuse(eval, {refusal = .Calls_Full, chunk_id = cl.chunk_id, node = eval.code_nodes[ip]})
+									return false
+								}
+								tref := Thunk_Ref(eval.thunk_count)
+								eval.thunk_count += 1
+								eval.thunks[tref] = {state = .Forced, site_id = u32(cproto.node_idx), payload = {value = eval.reg_stack[reg_base + i]}}
+								frame.boxed_params[i] = tref
+							}
+						}
+					}
+				} else {
+					frame.ip = ip
+					eval.steps = steps
+					node_idx := eval.code_nodes[ip - 1]
+					if fast_args {
+						raw_args := eval.reg_stack[reg_base + a + 1 : reg_base + a + 1 + argc]
+						if !push_bytecode_frame(eval, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, raw_args, u8(a), NO_THUNK, node_idx) {
+							return false
+						}
+					} else {
+						prepared: [lex_parser.ARGUMENT_CAPACITY]Value
+						raw_args := eval.reg_stack[reg_base + a + 1 : reg_base + a + 1 + argc]
+						if !vm_prepare_fn_args(eval, cl, cproto, raw_args, nil, prepared[:pcount], frame.chunk_id, node_idx, node_text_in_chunk(eval, frame.chunk_id, node_idx)) {
+							return false
+						}
+						if !push_bytecode_frame(eval, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, prepared[:pcount], u8(a), NO_THUNK, node_idx) {
+							return false
+						}
+					}
+					continue outer
+				}
+
+			case .Call_Builtin:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				bid, bid_ok := builtin_of_byte(inst_b(inst))
+				if !bid_ok {
 					refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
 					return false
 				}
-				sv, cvok := host_to_value(eval, sum)
-				if !cvok {
-					refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+				argc := int(inst_c(inst))
+				args := eval.reg_stack[reg_base + a + 1 : reg_base + a + 1 + argc]
+				if !vm_exec_builtin(eval, frame, bid, args, u8(a), node_idx) {
 					return false
 				}
-				eval.reg_stack[reg_base + a] = sv
-			} else {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = lv.kind, right_kind = rv.kind})
-				return false
-			}
+				continue outer
 
-		case .Sub:
-			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-			if lv.kind != .Integer || rv.kind != .Integer {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = lv.kind, right_kind = rv.kind})
-				return false
-			}
-			lu, ru := value_unit(lv), value_unit(rv)
-			li, ri, out_u, astatus := align_integer_units(value_integer(lv), value_integer(rv), lu, ru)
-			switch astatus {
-			case .Ok:
-			case .Incompatible, .Non_Exact:
-				refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
-				return false
-			case .Overflow:
-				refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left = value_integer(lv), right = value_integer(rv)})
-				return false
-			}
-			res, fits := console_language.integer_subtract(li, ri)
-			if !fits {
-				refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
-				return false
-			}
-			eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
-
-		case .Mul:
-			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-			if lv.kind != .Integer || rv.kind != .Integer {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Multiply, left_kind = lv.kind, right_kind = rv.kind})
-				return false
-			}
-			lu, ru := value_unit(lv), value_unit(rv)
-			if lu.kind != .None && ru.kind != .None {
-				refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = .Multiply, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
-				return false
-			}
-			out_u := lu.kind != .None ? lu : ru
-			li, ri := value_integer(lv), value_integer(rv)
-			res, fits := console_language.integer_multiply(li, ri)
-			if !fits {
-				refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Multiply, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
-				return false
-			}
-			eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
-
-		case .Div, .Rem:
-			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
-			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-			op_kind: lex_parser.Operator = op == .Div ? .Divide : .Remainder
-			if lv.kind != .Integer || rv.kind != .Integer {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = lv.kind, right_kind = rv.kind})
-				return false
-			}
-			lu, ru := value_unit(lv), value_unit(rv)
-			li, ri := value_integer(lv), value_integer(rv)
-			out_u := value_kinds.Integer_Unit{}
-			if lu.kind == .None && ru.kind == .None {
-				out_u = {}
-			} else if lu.kind != .None && ru.kind == .None {
-				out_u = lu
-			} else if lu.kind == .None && ru.kind != .None {
-				refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
-				return false
-			} else {
-				ali, ari, common_u, astatus := align_integer_units(li, ri, lu, ru)
-				switch astatus {
-				case .Ok:
-					li, ri = ali, ari
-					out_u = op == .Div ? value_kinds.Integer_Unit{} : common_u
-				case .Incompatible, .Non_Exact:
-					refuse(eval, {refusal = .Unit_Mismatch, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left_unit = lu, right_unit = ru})
-					return false
-				case .Overflow:
-					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+			case .Call_Site:
+				frame.ip = ip
+				eval.steps = steps
+				site_rel := has_extra ? extra : u32(inst_bx(inst))
+				if !vm_exec_call_site(eval, frame, site_rel, u8(a)) {
 					return false
 				}
-			}
-			if ri == 0 {
-				refuse(eval, {refusal = .Division_By_Zero, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
-				return false
-			}
-			q, rem, fits := console_language.integer_divide(li, ri)
-			if op == .Div {
-				if !fits {
-					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Divide, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
+				continue outer
+
+			case .Ret:
+				frame.ip = ip
+				eval.steps = steps
+				res := eval.reg_stack[reg_base + a]
+				vm_return_to_caller(eval, target_depth, res)
+				continue outer
+
+			case .Make_Record:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				desc_rel := has_extra ? extra : u32(inst_bx(inst))
+				rec_val, rok := vm_instantiate_record(eval, frame, desc_rel, node_idx)
+				if !rok {
 					return false
 				}
-				eval.reg_stack[reg_base + a] = value_int_unit(q, out_u)
-			} else {
-				eval.reg_stack[reg_base + a] = value_int_unit(ri == -1 ? 0 : rem, out_u)
-			}
-
-		case .Eq, .Neq, .Lt, .Le, .Gt, .Ge:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
-			res, cmp_ok := vm_compare(eval, op, lv, rv, frame.chunk_id, node_idx)
-			if !cmp_ok {
-				return false
-			}
-			eval.reg_stack[reg_base + a] = value_bool(res)
-
-		case .Jmp:
-			if has_extra {
-				frame.ip = extra
-			} else {
-				frame.ip = u32(i64(frame.ip) + i64(inst_sbx(inst)))
-			}
-
-		case .Jmp_If_False:
-			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if cond.kind != .Boolean {
-				refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = node_idx, left_kind = cond.kind})
-				return false
-			}
-			if !value_boolean(cond) {
-				if has_extra {
-					frame.ip = extra
-				} else {
-					frame.ip = u32(i64(frame.ip) + i64(inst_sbx(inst)))
+				steps = eval.steps
+				eval.reg_stack[reg_base + a] = rec_val
+				// In Console mode, eagerly force all fields in source order.
+				if eval.mode == .Console {
+					rec := eval.records[int(rec_val.data)]
+					shape := &eval.shapes[rec.shape_id]
+					if shape.field_count > 0 {
+						if eval.frame_count >= len(eval.frames) {
+							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+							return false
+						}
+						cframe := &eval.frames[eval.frame_count]
+						cframe^ = {
+							kind          = .Console_Rec_Force,
+							dst_reg       = u8(a),
+							chunk_id      = frame.chunk_id,
+							reg_base      = eval.reg_top,
+							let_base      = eval.let_slot_top,
+							return_thunk  = NO_THUNK,
+							cont_list_off = u32(rec_val.data),
+							cont_count    = shape.field_count,
+							cont_index    = 0,
+							cont_fn       = rec_val,
+							cont_node     = node_idx,
+						}
+						eval.frame_count += 1
+						continue outer
+					}
 				}
-			}
 
-		case .Jmp_If_False_Keep:
-			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if cond.kind != .Boolean {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Logical_And, left_kind = cond.kind})
-				return false
-			}
-			if !value_boolean(cond) {
-				if has_extra {
-					frame.ip = extra
-				} else {
-					frame.ip = u32(i64(frame.ip) + i64(inst_sbx(inst)))
-				}
-			}
-
-		case .Jmp_If_True_Keep:
-			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if cond.kind != .Boolean {
-				refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = node_idx, operator = .Logical_Or, left_kind = cond.kind})
-				return false
-			}
-			if value_boolean(cond) {
-				if has_extra {
-					frame.ip = extra
-				} else {
-					frame.ip = u32(i64(frame.ip) + i64(inst_sbx(inst)))
-				}
-			}
-
-		case .Check_Bool:
-			val := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if val.kind != .Boolean {
-				op_kind, _ := lex_parser.operator_of_byte(inst_b(inst))
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Boolean, right_kind = val.kind})
-				return false
-			}
-
-		case .Closure:
-			p_rel := has_extra ? extra : u32(inst_bx(inst))
-			eoff, elen, eok := capture_upvals(eval, frame, frame.chunk_id, p_rel, node_idx)
-			if !eok {
-				return false
-			}
-			if eval.closure_count >= len(eval.closures) {
-				refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			cidx := u32(eval.closure_count)
-			eval.closures[cidx] = {
-				chunk_id  = frame.chunk_id,
-				upval_len = elen,
-				proto_id  = p_rel,
-				upval_off = eoff,
-			}
-			eval.closure_count += 1
-			eval.reg_stack[reg_base + a] = {kind = .Function, data = u64(cidx)}
-
-		case .Check_Call:
-			argc := int(inst_b(inst))
-			callee := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if callee.kind != .Function {
-				refuse(eval, {refusal = .Not_A_Function, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left_kind = callee.kind})
-				return false
-			}
-			cl := eval.closures[int(callee.data)]
-			cchunk := &eval.chunks[cl.chunk_id]
-			cproto := &eval.protos[int(cchunk.proto_start) + int(cl.proto_id)]
-			if !fn_arity_accepts_positional(cproto, argc) {
-				refuse(eval, {refusal = .Function_Arguments, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left = i64(argc), right = i64(cproto.param_count)})
-				return false
-			}
-
-		case .Call, .Tail_Call:
-			argc := int(inst_b(inst))
-			callee := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if callee.kind != .Function {
-				refuse(eval, {refusal = .Not_A_Function, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left_kind = callee.kind})
-				return false
-			}
-			cl := eval.closures[int(callee.data)]
-			cchunk := &eval.chunks[cl.chunk_id]
-			cproto := &eval.protos[int(cchunk.proto_start) + int(cl.proto_id)]
-			if !fn_arity_accepts_positional(cproto, argc) {
-				refuse(eval, {refusal = .Function_Arguments, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left = i64(argc), right = i64(cproto.param_count)})
-				return false
-			}
-			prepared: [lex_parser.ARGUMENT_CAPACITY]Value
-			raw_args := eval.reg_stack[reg_base + a + 1 : reg_base + a + 1 + argc]
-			if !vm_prepare_fn_args(eval, cl, cproto, raw_args, nil, prepared[:int(cproto.param_count)], frame.chunk_id, node_idx, node_text_in_chunk(eval, frame.chunk_id, node_idx)) {
-				return false
-			}
-			pcount := int(cproto.param_count)
-			eval.call_count += 1
-			if eval.profile != nil {
-				eval.profile.calls_total += 1
-			}
-			if op == .Tail_Call {
-				// O(1) Tail-Call Optimization: reuse active Bytecode frame!
-				if eval.profile != nil {
-					eval.profile.tail_calls_total += 1
-				}
-				need_regs := u32(max(int(cproto.max_regs), pcount))
-				if int(frame.reg_base) + int(need_regs) > len(eval.reg_stack) ||
-				   int(frame.let_base) + int(cproto.let_slot_count) > len(eval.let_slots) {
-					refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
-					return false
-				}
-				for i in 0 ..< pcount {
-					eval.reg_stack[reg_base + i] = prepared[i]
-				}
-				eval.reg_top = frame.reg_base + need_regs
-				eval.let_slot_top = frame.let_base + u32(cproto.let_slot_count)
-				frame.chunk_id = cl.chunk_id
-				frame.proto_id = cl.proto_id
-				frame.ip = cproto.code_start
-				frame.env_off = cl.upval_off
-				frame.env_len = cl.upval_len
-				if cproto.boxed_param_mask != 0 {
-					for i in 0 ..< pcount {
-						if (cproto.boxed_param_mask & (u16(1) << u16(i))) != 0 {
-							if eval.thunk_count >= len(eval.thunks) {
-								refuse(eval, {refusal = .Calls_Full, chunk_id = cl.chunk_id, node = node_idx})
+			case .Get_Field:
+				b := int(inst_b(inst))
+				c_op := int(inst_c(inst))
+				sym_rel := has_extra && c_op == 255 ? extra : u32(c_op)
+				chunk := &eval.chunks[frame.chunk_id]
+				sym := eval.field_syms[int(chunk.field_sym_start) + int(sym_rel)]
+				base := unwrap_described(eval, eval.reg_stack[reg_base + b])
+				if is_lazy_record(base.kind) {
+					if tref, found := lazy_record_lookup_thunk(eval, base, sym); found {
+						th := &eval.thunks[tref]
+						if th.state == .Forced {
+							if eval.profile != nil {
+								eval.profile.thunks_reused += 1
+							}
+							eval.reg_stack[reg_base + a] = th.payload.value
+						} else {
+							frame.ip = ip
+							eval.steps = steps
+							if !vm_push_or_load_thunk(eval, frame, tref, u8(a), eval.code_nodes[ip - 1]) {
 								return false
 							}
-							tref := Thunk_Ref(eval.thunk_count)
-							eval.thunk_count += 1
-							eval.thunks[tref] = {state = .Forced, site_id = u32(cproto.node_idx), payload = {value = eval.reg_stack[reg_base + i]}}
-							frame.boxed_params[i] = tref
+							continue outer
 						}
+						continue
 					}
-				}
-			} else {
-				if !push_bytecode_frame(eval, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, prepared[:pcount], u8(a), NO_THUNK, node_idx) {
+				} else if base.kind == .Record {
+					node_idx := eval.code_nodes[ip - 1]
+					hv := value_to_host(eval, base)
+					fname := lex_parser.sym_text(&eval.interner, sym)
+					if res, found := record_field_value(hv, fname); found {
+						vv, vok := host_to_value(eval, res)
+						if !vok {
+							frame.ip = ip
+							eval.steps = steps
+							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+							return false
+						}
+						eval.reg_stack[reg_base + a] = vv
+						continue
+					}
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = node_idx, field = fname, left_kind = .Record, file = hv.file, detail = hv.detail})
 					return false
 				}
-			}
-
-		case .Call_Builtin:
-			bid, bid_ok := builtin_of_byte(inst_b(inst))
-			if !bid_ok {
-				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			argc := int(inst_c(inst))
-			args := eval.reg_stack[reg_base + a + 1 : reg_base + a + 1 + argc]
-			if !vm_exec_builtin(eval, frame, bid, args, u8(a), node_idx) {
-				return false
-			}
-
-		case .Call_Site:
-			site_rel := has_extra ? extra : u32(inst_bx(inst))
-			if !vm_exec_call_site(eval, frame, site_rel, u8(a)) {
-				return false
-			}
-
-		case .Ret:
-			res := eval.reg_stack[reg_base + a]
-			vm_return_to_caller(eval, target_depth, res)
-
-		case .Make_Record:
-			desc_rel := has_extra ? extra : u32(inst_bx(inst))
-			rec_val, rok := vm_instantiate_record(eval, frame, desc_rel, node_idx)
-			if !rok {
-				return false
-			}
-			eval.reg_stack[reg_base + a] = rec_val
-			// In Console mode, eagerly force all fields in source order.
-			if eval.mode == .Console {
-				rec := eval.records[int(rec_val.data)]
-				shape := &eval.shapes[rec.shape_id]
-				if shape.field_count > 0 {
-					if eval.frame_count >= len(eval.frames) {
-						refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
-						return false
-					}
-					cframe := &eval.frames[eval.frame_count]
-					cframe^ = {
-						kind          = .Console_Rec_Force,
-						dst_reg       = u8(a),
-						chunk_id      = frame.chunk_id,
-						reg_base      = eval.reg_top,
-						let_base      = eval.let_slot_top,
-						return_thunk  = NO_THUNK,
-						cont_list_off = u32(rec_val.data),
-						cont_count    = shape.field_count,
-						cont_index    = 0,
-						cont_fn       = rec_val,
-						cont_node     = node_idx,
-					}
-					eval.frame_count += 1
-				}
-			}
-
-		case .Get_Field:
-			b := int(inst_b(inst))
-			c_op := int(inst_c(inst))
-			sym_rel := has_extra && c_op == 255 ? extra : u32(c_op)
-			chunk := &eval.chunks[frame.chunk_id]
-			sym := eval.field_syms[int(chunk.field_sym_start) + int(sym_rel)]
-			base := unwrap_described(eval, eval.reg_stack[reg_base + b])
-			if is_lazy_record(base.kind) {
-				if tref, found := lazy_record_lookup_thunk(eval, base, sym); found {
-					if !vm_push_or_load_thunk(eval, frame, tref, u8(a), node_idx) {
-						return false
-					}
-					continue
-				}
-			} else if base.kind == .Record {
-				hv := value_to_host(eval, base)
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
 				fname := lex_parser.sym_text(&eval.interner, sym)
-				if res, found := record_field_value(hv, fname); found {
-					vv, vok := host_to_value(eval, res)
-					if !vok {
-						refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+				// The output entry of a recipe is a field of no record: the
+				// host of a declaration gives it.
+				if (is_lazy_record(base.kind) || base.kind == .Recipe_Ref) && eval.missing_field != nil {
+					eval.host_chunk = frame.chunk_id
+					host_value, handled, host_ok := eval.missing_field(eval.host.data, base, fname)
+					if refused(eval) {
 						return false
 					}
-					eval.reg_stack[reg_base + a] = vv
+					if handled && !host_ok {
+						refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
+						return false
+					}
+					if handled {
+						steps = eval.steps
+						eval.reg_stack[reg_base + a] = host_value
+						continue
+					}
+				}
+				if is_lazy_record(base.kind) {
+					if sid, sok := lazy_record_base_shape(eval, base); sok {
+						refuse_field_unknown_with_suggestions(eval, sid, frame.chunk_id, node_idx, fname, base.kind)
+						return false
+					}
+				}
+				refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = node_idx, field = fname, left_kind = base.kind})
+				return false
+
+			case .Try_Get_Field:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				b := int(inst_b(inst))
+				c_op := int(inst_c(inst))
+				sym_rel := has_extra && c_op == 255 ? extra : u32(c_op)
+				chunk := &eval.chunks[frame.chunk_id]
+				sym := eval.field_syms[int(chunk.field_sym_start) + int(sym_rel)]
+				base := unwrap_described(eval, eval.reg_stack[reg_base + b])
+				if is_lazy_record(base.kind) {
+					if sid, sok := lazy_record_base_shape(eval, base); sok {
+						record_shape_dep(eval, base, sid)
+					}
+					if tref, found := lazy_record_lookup_thunk(eval, base, sym); found {
+						eval.reg_stack[reg_base + a + 1] = value_bool(true)
+						if !vm_push_or_load_thunk(eval, frame, tref, u8(a), node_idx) {
+							return false
+						}
+						continue outer
+					}
+					eval.reg_stack[reg_base + a + 1] = value_bool(false)
+					continue
+				} else if base.kind == .Record {
+					hv := value_to_host(eval, base)
+					fname := lex_parser.sym_text(&eval.interner, sym)
+					if res, found := record_field_value(hv, fname); found {
+						vv, vok := host_to_value(eval, res)
+						if !vok {
+							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
+							return false
+						}
+						eval.reg_stack[reg_base + a] = vv
+						eval.reg_stack[reg_base + a + 1] = value_bool(true)
+						continue
+					}
+					eval.reg_stack[reg_base + a + 1] = value_bool(false)
 					continue
 				}
-				refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = node_idx, field = fname, left_kind = .Record, file = hv.file, detail = hv.detail})
+				// Non-record base or intermediate value: refuse rather than mask type error!
+				fname := lex_parser.sym_text(&eval.interner, sym)
+				refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = node_idx, field = fname, left_kind = base.kind})
 				return false
-			}
-			fname := lex_parser.sym_text(&eval.interner, sym)
-			// The output entry of a recipe is a field of no record: the
-			// host of a declaration gives it.
-			if (is_lazy_record(base.kind) || base.kind == .Recipe_Ref) && eval.missing_field != nil {
+
+			case .With:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				lv := eval.reg_stack[reg_base + int(inst_b(inst))]
+				rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+				res, wok := vm_with(eval, lv, rv, frame.chunk_id, node_idx)
+				if !wok {
+					return false
+				}
+				steps = eval.steps
+				eval.reg_stack[reg_base + a] = res
+
+			case .Make_Rec_Comp:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				comp_rel := has_extra ? extra : u32(inst_bx(inst))
+				iter_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if !vm_start_rec_comp(eval, frame, u8(a), iter_val, comp_rel, node_idx) {
+					return false
+				}
+				continue outer
+
+			case .Destructure:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				pat_rel := has_extra ? extra : u32(inst_bx(inst))
+				src_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if !vm_destructure(eval, frame, src_val, pat_rel, node_idx) {
+					return false
+				}
+				steps = eval.steps
+
+			case .Set_Let_Val:
+				node_idx := eval.code_nodes[ip - 1]
+				slot := int(inst_bx(inst))
+				tref, tok := alloc_forced_thunk(eval, eval.reg_stack[reg_base + a], frame.chunk_id, node_idx)
+				if !tok {
+					frame.ip = ip
+					eval.steps = steps
+					return false
+				}
+				eval.let_slots[int(frame.let_base) + slot] = tref
+
+			case .Match_Eq:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				lv := eval.reg_stack[reg_base + int(inst_b(inst))]
+				rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+				eq, ok := vm_match_eq(eval, lv, rv, frame.chunk_id, node_idx)
+				if !ok {
+					return false
+				}
+				steps = eval.steps
+				eval.reg_stack[reg_base + a] = value_bool(eq)
+
+			case .Check_Rec_Shape:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				pat_rel := has_extra ? extra : u32(inst_bx(inst))
+				src_val := eval.reg_stack[reg_base + a]
+				matched, ok := vm_check_rec_shape(eval, frame, src_val, pat_rel, node_idx)
+				if !ok {
+					return false
+				}
+				steps = eval.steps
+				eval.reg_stack[reg_base + a + 1] = value_bool(matched)
+
+			case .Match_Bind_Field:
+				pf_abs := int(has_extra ? extra : u32(inst_bx(inst)))
+				pf := eval.pat_fields[pf_abs]
+				src_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if is_lazy_record(src_val.kind) {
+					if tref, found := lazy_record_lookup_thunk(eval, src_val, pf.sym); found {
+						eval.let_slots[int(frame.let_base) + int(pf.let_slot)] = tref
+					} else {
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = pf.node_idx, field = lex_parser.sym_text(&eval.interner, pf.sym), left_kind = src_val.kind})
+						return false
+					}
+				} else if src_val.kind == .Record {
+					hv := value_to_host(eval, src_val)
+					fname := lex_parser.sym_text(&eval.interner, pf.sym)
+					if fhv, found := record_field_value(hv, fname); found {
+						fv, vok := host_to_value(eval, fhv)
+						if !vok {
+							frame.ip = ip
+							eval.steps = steps
+							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = pf.node_idx})
+							return false
+						}
+						tref, tok := alloc_forced_thunk(eval, fv, frame.chunk_id, pf.node_idx)
+						if !tok {
+							frame.ip = ip
+							eval.steps = steps
+							return false
+						}
+						eval.let_slots[int(frame.let_base) + int(pf.let_slot)] = tref
+					} else {
+						frame.ip = ip
+						eval.steps = steps
+						refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = pf.node_idx, field = fname, left_kind = .Record, file = hv.file, detail = hv.detail})
+						return false
+					}
+				}
+
+			case .Match_Fail:
+				frame.ip = ip
+				eval.steps = steps
+				refuse(eval, {refusal = .No_Matching_Arm, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
+				return false
+
+			case .Refuse_Eval:
+				frame.ip = ip
+				eval.steps = steps
+				r_code, r_ok := enum_word.member_of_word(Refusal, u64(inst_b(inst)))
+				if !r_ok {
+					r_code = .Host_Refused
+				}
+				refuse(eval, {refusal = r_code, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
+				return false
+
+			case .List_Begin, .Str_Begin:
+				if eval.list_mark_count >= len(eval.list_marks) {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Lists_Full, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
+					return false
+				}
+				eval.list_marks[eval.list_mark_count] = eval.list_scratch_top
+				eval.list_mark_count += 1
+
+			case .List_Push:
+				item := eval.reg_stack[reg_base + a]
+				if eval.mode == .Console && (item.kind == .None || item.kind == .Stream || item.kind == .Record_Input) {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .List_Item_Kind, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], left_kind = item.kind})
+					return false
+				}
+				if int(eval.list_scratch_top) >= len(eval.list_scratch) {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Lists_Full, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
+					return false
+				}
+				eval.list_scratch[eval.list_scratch_top] = item
+				eval.list_scratch_top += 1
+
+			case .List_End:
+				eval.list_mark_count -= 1
+				mark := eval.list_marks[eval.list_mark_count]
+				cnt := int(eval.list_scratch_top - mark)
+				eval.list_scratch_top = mark
+				if cnt > len(eval.list_items) - eval.list_item_count {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Lists_Full, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
+					return false
+				}
+				first := eval.list_item_count
+				copy(eval.list_items[first:], eval.list_scratch[mark:mark + u32(cnt)])
+				eval.list_item_count += cnt
+				eval.reg_stack[reg_base + a] = {kind = .List, data = u64(first), meta = u32(cnt)}
+
+			case .Str_Push:
+				frame.ip = ip
+				eval.steps = steps
+				if !vm_str_interp_push(eval, eval.reg_stack[reg_base + a], frame.chunk_id, eval.code_nodes[ip - 1]) {
+					return false
+				}
+				steps = eval.steps
+
+			case .Str_End:
+				frame.ip = ip
+				eval.steps = steps
+				res, sok := vm_str_interp_end(eval, frame.chunk_id, eval.code_nodes[ip - 1])
+				if !sok {
+					return false
+				}
+				steps = eval.steps
+				eval.reg_stack[reg_base + a] = res
+
+			case .Assert_Fail:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				mv := unwrap_described(eval, eval.reg_stack[reg_base + a])
+				if mv.kind != .Text {
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, command = ASSERT_NAME, left_kind = mv.kind})
+					return false
+				}
+				refuse(eval, {refusal = .Assertion_Failed, chunk_id = frame.chunk_id, node = node_idx, command = value_text(eval, mv)})
+				return false
+
+			case .Trace:
+				node_idx := eval.code_nodes[ip - 1]
+				mv := eval.reg_stack[reg_base + a]
+				if mv.kind != .Text {
+					frame.ip = ip
+					eval.steps = steps
+					refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, command = TRACE_NAME, left_kind = mv.kind})
+					return false
+				}
+				eval.traced = true
+				if eval.trace_log != nil {
+					if eval.trace_log.count < TRACE_LOG_CAPACITY {
+						place: lex_parser.Place
+						if int(frame.chunk_id) < eval.chunk_count && eval.chunks[frame.chunk_id].tree != nil && node_idx != lex_parser.NO_NODE {
+							place = lex_parser.node_place(eval.chunks[frame.chunk_id].tree, node_idx)
+						}
+						eval.trace_log.entries[eval.trace_log.count] = {place = place, message = value_text(eval, mv)}
+						eval.trace_log.count += 1
+					} else {
+						eval.trace_log.dropped += 1
+					}
+				}
+
+			case .Load_Global:
+				frame.ip = ip
+				eval.steps = steps
+				node_idx := eval.code_nodes[ip - 1]
+				ci := has_extra ? extra : u32(inst_bx(inst))
+				chunk := &eval.chunks[frame.chunk_id]
+				ce := eval.consts[int(chunk.const_start) + int(ci)]
+				name := lex_parser.sym_text(&eval.interner, lex_parser.Sym_Id(ce.offset))
+				if eval.host.name_value == nil {
+					refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
+					return false
+				}
 				eval.host_chunk = frame.chunk_id
-				host_value, handled, host_ok := eval.missing_field(eval.host.data, base, fname)
+				hv, hok := eval.host.name_value(eval.host.data, name)
 				if refused(eval) {
 					return false
 				}
-				if handled && !host_ok {
+				if !hok {
 					refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
 					return false
 				}
-				if handled {
-					eval.reg_stack[reg_base + a] = host_value
-					continue
-				}
-			}
-			if is_lazy_record(base.kind) {
-				if sid, sok := lazy_record_base_shape(eval, base); sok {
-					refuse_field_unknown_with_suggestions(eval, sid, frame.chunk_id, node_idx, fname, base.kind)
+				vv, vok := host_to_value(eval, hv)
+				if !vok {
+					refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
 					return false
 				}
-			}
-			refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = node_idx, field = fname, left_kind = base.kind})
-			return false
+				steps = eval.steps
+				eval.reg_stack[reg_base + a] = vv
 
-		case .Try_Get_Field:
-			b := int(inst_b(inst))
-			c_op := int(inst_c(inst))
-			sym_rel := has_extra && c_op == 255 ? extra : u32(c_op)
-			chunk := &eval.chunks[frame.chunk_id]
-			sym := eval.field_syms[int(chunk.field_sym_start) + int(sym_rel)]
-			base := unwrap_described(eval, eval.reg_stack[reg_base + b])
-			if is_lazy_record(base.kind) {
-				if sid, sok := lazy_record_base_shape(eval, base); sok {
-					record_shape_dep(eval, base, sid)
-				}
-				if tref, found := lazy_record_lookup_thunk(eval, base, sym); found {
-					eval.reg_stack[reg_base + a + 1] = value_bool(true)
-					if !vm_push_or_load_thunk(eval, frame, tref, u8(a), node_idx) {
-						return false
-					}
-					continue
-				}
-				eval.reg_stack[reg_base + a + 1] = value_bool(false)
-				continue
-			} else if base.kind == .Record {
-				hv := value_to_host(eval, base)
-				fname := lex_parser.sym_text(&eval.interner, sym)
-				if res, found := record_field_value(hv, fname); found {
-					vv, vok := host_to_value(eval, res)
-					if !vok {
-						refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
-						return false
-					}
-					eval.reg_stack[reg_base + a] = vv
-					eval.reg_stack[reg_base + a + 1] = value_bool(true)
-					continue
-				}
-				eval.reg_stack[reg_base + a + 1] = value_bool(false)
-				continue
-			}
-			// Non-record base or intermediate value: refuse rather than mask type error!
-			fname := lex_parser.sym_text(&eval.interner, sym)
-			refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = node_idx, field = fname, left_kind = base.kind})
-			return false
-
-		case .With:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
-			res, wok := vm_with(eval, lv, rv, frame.chunk_id, node_idx)
-			if !wok {
-				return false
-			}
-			eval.reg_stack[reg_base + a] = res
-
-		case .Make_Rec_Comp:
-			comp_rel := has_extra ? extra : u32(inst_bx(inst))
-			iter_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if !vm_start_rec_comp(eval, frame, u8(a), iter_val, comp_rel, node_idx) {
-				return false
-			}
-
-		case .Destructure:
-			pat_rel := has_extra ? extra : u32(inst_bx(inst))
-			src_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if !vm_destructure(eval, frame, src_val, pat_rel, node_idx) {
-				return false
-			}
-
-		case .Set_Let_Val:
-			slot := int(inst_bx(inst))
-			tref, tok := alloc_forced_thunk(eval, eval.reg_stack[reg_base + a], frame.chunk_id, node_idx)
-			if !tok {
-				return false
-			}
-			eval.let_slots[int(frame.let_base) + slot] = tref
-
-		case .Match_Eq:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
-			eq, ok := vm_match_eq(eval, lv, rv, frame.chunk_id, node_idx)
-			if !ok {
-				return false
-			}
-			eval.reg_stack[reg_base + a] = value_bool(eq)
-
-		case .Check_Rec_Shape:
-			pat_rel := has_extra ? extra : u32(inst_bx(inst))
-			src_val := eval.reg_stack[reg_base + a]
-			matched, ok := vm_check_rec_shape(eval, frame, src_val, pat_rel, node_idx)
-			if !ok {
-				return false
-			}
-			eval.reg_stack[reg_base + a + 1] = value_bool(matched)
-
-		case .Match_Bind_Field:
-			pf_abs := int(has_extra ? extra : u32(inst_bx(inst)))
-			pf := eval.pat_fields[pf_abs]
-			src_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if is_lazy_record(src_val.kind) {
-				if tref, found := lazy_record_lookup_thunk(eval, src_val, pf.sym); found {
-					eval.let_slots[int(frame.let_base) + int(pf.let_slot)] = tref
-				} else {
-					refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = pf.node_idx, field = lex_parser.sym_text(&eval.interner, pf.sym), left_kind = src_val.kind})
-					return false
-				}
-			} else if src_val.kind == .Record {
-				hv := value_to_host(eval, src_val)
-				fname := lex_parser.sym_text(&eval.interner, pf.sym)
-				if fhv, found := record_field_value(hv, fname); found {
-					fv, vok := host_to_value(eval, fhv)
-					if !vok {
-						refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = pf.node_idx})
-						return false
-					}
-					tref, tok := alloc_forced_thunk(eval, fv, frame.chunk_id, pf.node_idx)
-					if !tok {
-						return false
-					}
-					eval.let_slots[int(frame.let_base) + int(pf.let_slot)] = tref
-				} else {
-					refuse(eval, {refusal = .Field_Unknown, chunk_id = frame.chunk_id, node = pf.node_idx, field = fname, left_kind = .Record, file = hv.file, detail = hv.detail})
-					return false
-				}
-			}
-
-		case .Match_Fail:
-			refuse(eval, {refusal = .No_Matching_Arm, chunk_id = frame.chunk_id, node = node_idx})
-			return false
-
-		case .Refuse_Eval:
-			r_code, r_ok := enum_word.member_of_word(Refusal, u64(inst_b(inst)))
-			if !r_ok {
-				r_code = .Host_Refused
-			}
-			refuse(eval, {refusal = r_code, chunk_id = frame.chunk_id, node = node_idx})
-			return false
-
-		case .List_Begin, .Str_Begin:
-			if eval.list_mark_count >= len(eval.list_marks) {
-				refuse(eval, {refusal = .Lists_Full, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			eval.list_marks[eval.list_mark_count] = eval.list_scratch_top
-			eval.list_mark_count += 1
-
-		case .List_Push:
-			item := eval.reg_stack[reg_base + a]
-			if eval.mode == .Console && (item.kind == .None || item.kind == .Stream || item.kind == .Record_Input) {
-				refuse(eval, {refusal = .List_Item_Kind, chunk_id = frame.chunk_id, node = node_idx, left_kind = item.kind})
-				return false
-			}
-			if int(eval.list_scratch_top) >= len(eval.list_scratch) {
-				refuse(eval, {refusal = .Lists_Full, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			eval.list_scratch[eval.list_scratch_top] = item
-			eval.list_scratch_top += 1
-
-		case .List_End:
-			eval.list_mark_count -= 1
-			mark := eval.list_marks[eval.list_mark_count]
-			cnt := int(eval.list_scratch_top - mark)
-			eval.list_scratch_top = mark
-			if cnt > len(eval.list_items) - eval.list_item_count {
-				refuse(eval, {refusal = .Lists_Full, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			first := eval.list_item_count
-			copy(eval.list_items[first:], eval.list_scratch[mark:mark + u32(cnt)])
-			eval.list_item_count += cnt
-			eval.reg_stack[reg_base + a] = {kind = .List, data = u64(first), meta = u32(cnt)}
-
-		case .Str_Push:
-			if !vm_str_interp_push(eval, eval.reg_stack[reg_base + a], frame.chunk_id, node_idx) {
-				return false
-			}
-
-		case .Str_End:
-			res, sok := vm_str_interp_end(eval, frame.chunk_id, node_idx)
-			if !sok {
-				return false
-			}
-			eval.reg_stack[reg_base + a] = res
-
-		case .Assert_Fail:
-			mv := unwrap_described(eval, eval.reg_stack[reg_base + a])
-			if mv.kind != .Text {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, command = ASSERT_NAME, left_kind = mv.kind})
-				return false
-			}
-			refuse(eval, {refusal = .Assertion_Failed, chunk_id = frame.chunk_id, node = node_idx, command = value_text(eval, mv)})
-			return false
-
-		case .Trace:
-			mv := eval.reg_stack[reg_base + a]
-			if mv.kind != .Text {
-				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, command = TRACE_NAME, left_kind = mv.kind})
-				return false
-			}
-			eval.traced = true
-			if eval.trace_log != nil {
-				if eval.trace_log.count < TRACE_LOG_CAPACITY {
-					place: lex_parser.Place
-					if int(frame.chunk_id) < eval.chunk_count && eval.chunks[frame.chunk_id].tree != nil && node_idx != lex_parser.NO_NODE {
-						place = lex_parser.node_place(eval.chunks[frame.chunk_id].tree, node_idx)
-					}
-					eval.trace_log.entries[eval.trace_log.count] = {place = place, message = value_text(eval, mv)}
-					eval.trace_log.count += 1
-				} else {
-					eval.trace_log.dropped += 1
-				}
-			}
-
-		case .Load_Global:
-			ci := has_extra ? extra : u32(inst_bx(inst))
-			chunk := &eval.chunks[frame.chunk_id]
-			ce := eval.consts[int(chunk.const_start) + int(ci)]
-			name := lex_parser.sym_text(&eval.interner, lex_parser.Sym_Id(ce.offset))
-			if eval.host.name_value == nil {
-				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			eval.host_chunk = frame.chunk_id
-			hv, hok := eval.host.name_value(eval.host.data, name)
-			if refused(eval) {
-				return false
-			}
-			if !hok {
-				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			vv, vok := host_to_value(eval, hv)
-			if !vok {
-				refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
-				return false
-			}
-			eval.reg_stack[reg_base + a] = vv
-
-		case .Refuse_Parse:
-			rn := lex_parser.Node_Index(i32(has_extra ? extra : u32(inst_bx(inst))))
-			chunk := &eval.chunks[frame.chunk_id]
-			tref := lex_parser.Refusal.Unexpected
-			if chunk.tree != nil && rn != lex_parser.NO_NODE {
-				tref = lex_parser.node_refusal(chunk.tree, rn)
-				if tref == .None {
-					n := lex_parser.node_at(chunk.tree, rn)
-					if n != nil {
-						switch n.kind {
-						case .Hash: tref = .Hash_Not_Valid
-						case .Let:  tref = .Let_In_Missing
-						case .If:   tref = .If_Then_Missing
-						case .Integer, .Text, .Name, .Call, .Negate, .Binary, .Condition, .Fact_Name,
-						     .Refused, .Field_Names, .Record_Literal, .Literal_Field, .Named_Argument,
-						     .Let_Binding, .Member, .Function, .Parameter, .List_Literal, .Boolean,
-						     .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp,
-						     .Pattern_Record, .Pattern_Field, .Record_Comp, .Match, .Match_Arm,
-						     .Match_Pat_Field, .Match_Pat_Wild, .Match_Pat_Bind:
+			case .Refuse_Parse:
+				frame.ip = ip
+				eval.steps = steps
+				rn := lex_parser.Node_Index(i32(has_extra ? extra : u32(inst_bx(inst))))
+				chunk := &eval.chunks[frame.chunk_id]
+				tref := lex_parser.Refusal.Unexpected
+				if chunk.tree != nil && rn != lex_parser.NO_NODE {
+					tref = lex_parser.node_refusal(chunk.tree, rn)
+					if tref == .None {
+						n := lex_parser.node_at(chunk.tree, rn)
+						if n != nil {
+							switch n.kind {
+							case .Hash: tref = .Hash_Not_Valid
+							case .Let:  tref = .Let_In_Missing
+							case .If:   tref = .If_Then_Missing
+							case .Integer, .Text, .Name, .Call, .Negate, .Binary, .Condition, .Fact_Name,
+							     .Refused, .Field_Names, .Record_Literal, .Literal_Field, .Named_Argument,
+							     .Let_Binding, .Member, .Function, .Parameter, .List_Literal, .Boolean,
+							     .Field_Select, .Pipe, .Placeholder, .Logical_Not, .Text_Interp,
+							     .Pattern_Record, .Pattern_Field, .Record_Comp, .Match, .Match_Arm,
+							     .Match_Pat_Field, .Match_Pat_Wild, .Match_Pat_Bind:
+							}
 						}
 					}
 				}
+				refuse(eval, {refusal = .Text, text_refusal = tref, chunk_id = frame.chunk_id, node = rn})
+				return false
 			}
-			refuse(eval, {refusal = .Text, text_refusal = tref, chunk_id = frame.chunk_id, node = rn})
-			return false
 		}
 	}
 	return true
@@ -2595,8 +2906,11 @@ vm_step_continuation :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame,
 			eval.profile.calls_total += 1
 		}
 		raw_args := [1]Value{arg}
-		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		pcount := int(cproto.param_count)
+		if (cproto.flags & PROTO_FLAG_HAS_PARAM_CHECKS) == 0 && pcount == 1 {
+			return push_bytecode_frame(eval, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, raw_args[:], 0, NO_THUNK, frame.cont_node)
+		}
+		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		if !vm_prepare_fn_args(eval, cl, cproto, raw_args[:], nil, prepared[:pcount], frame.chunk_id, frame.cont_node, MAP_NAME) {
 			return false
 		}
@@ -2642,8 +2956,11 @@ vm_step_continuation :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame,
 			eval.profile.calls_total += 1
 		}
 		raw_args := [1]Value{arg}
-		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		pcount := int(cproto.param_count)
+		if (cproto.flags & PROTO_FLAG_HAS_PARAM_CHECKS) == 0 && pcount == 1 {
+			return push_bytecode_frame(eval, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, raw_args[:], 0, NO_THUNK, frame.cont_node)
+		}
+		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		if !vm_prepare_fn_args(eval, cl, cproto, raw_args[:], nil, prepared[:pcount], frame.chunk_id, frame.cont_node, FILTER_NAME) {
 			return false
 		}
@@ -2665,8 +2982,11 @@ vm_step_continuation :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame,
 			eval.profile.calls_total += 1
 		}
 		raw_args := [2]Value{acc, item}
-		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		pcount := int(cproto.param_count)
+		if (cproto.flags & PROTO_FLAG_HAS_PARAM_CHECKS) == 0 && pcount == 2 {
+			return push_bytecode_frame(eval, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, raw_args[:], 0, NO_THUNK, frame.cont_node)
+		}
+		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		if !vm_prepare_fn_args(eval, cl, cproto, raw_args[:], nil, prepared[:pcount], frame.chunk_id, frame.cont_node, FOLD_NAME) {
 			return false
 		}
