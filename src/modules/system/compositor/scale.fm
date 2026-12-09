@@ -229,8 +229,8 @@ window_fit_target :: proc "contextless" (client: ^Client) -> (x, y, width, heigh
 	work_w := work_box.width
 	work_h := work_box.height
 	if eff_scale != scale && eff_scale != 0 {
-		phys_w := scale_factor.screen_edge(i32(work_box.width), scale)
-		phys_h := scale_factor.screen_edge(i32(work_box.height), scale)
+		phys_w := scale_factor.screen_pixel_of_logical_pixel(i32(work_box.width), scale)
+		phys_h := scale_factor.screen_pixel_of_logical_pixel(i32(work_box.height), scale)
 		work_w = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_w), eff_scale))
 		work_h = int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_h), eff_scale))
 	}

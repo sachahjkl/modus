@@ -348,6 +348,7 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	desktop_restore_size_after_answer(client) // desktop_features.odin
 	// A fit that grows the window waits for this surface at the new scale.
 	window_fit_after_scale(client) // scale.odin
+	tiling_refit_after_answer(client)
 	// Continue an active live resize drag or apply a final size queued at release.
 	live_resize_follow_up(client)
 }
@@ -705,6 +706,11 @@ window_frame_take :: proc "contextless" (client: ^Client, x, y, outer_width, out
 	chrome_width, chrome_height := window_chrome_of(client)
 	width := max(1, outer_width - chrome_width)
 	height := max(1, outer_height - chrome_height)
+	eff := window_effective_scale(client)
+	if eff != 0 && eff != scale && scale != 0 {
+		width = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(width), scale)), eff)))
+		height = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(height), scale)), eff)))
+	}
 	window_place_and_size_take(client, x, y, width, height)
 }
 

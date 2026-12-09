@@ -2291,10 +2291,16 @@ unlock_window_active :: proc "contextless" () -> bool {
 // window_outer_size gives the size of a window with its frame: the surface
 // alone for a window that draws its own frame.
 window_outer_size :: proc "contextless" (client: ^Client) -> (width, height: int) {
-	if client.decoration == .Client {
-		return client.width, client.height
+	cw, ch := client.width, client.height
+	eff := client.surface_scale
+	if eff != 0 && eff != scale && scale != 0 {
+		cw = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(cw), eff)), scale)))
+		ch = max(1, int(scale_factor.logical_pixel_of_screen_pixel(i32(scale_factor.screen_pixel_of_logical_pixel(i32(ch), eff)), scale)))
 	}
-	return client.width + 2 * BORDER, client.height + window_title_height_of(client) + BORDER
+	if client.decoration == .Client {
+		return cw, ch
+	}
+	return cw + 2 * BORDER, ch + window_title_height_of(client) + BORDER
 }
 
 // window_position_at gives the place in the order of the top window whose

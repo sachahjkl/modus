@@ -365,23 +365,13 @@ window_zoom_rescale_client :: proc "contextless" (client: ^Client) {
 	if client.scale_told == target && client.surface_scale == target && !client.scale_due {
 		return
 	}
-	old_scale := client.surface_scale
-	if old_scale == 0 {
-		old_scale = scale_factor.Scale.Eight_Eighths
-	}
 	client.scale_due, client.fit_due = true, true
+	if client.tiling_rect.width > 0 && client.tiling_rect.height > 0 {
+		client.tiling_refit_due = true
+	}
 	client.clamp_asks = 0
 	if !window_scale_step(client) {
 		settings_changed_send(client)
-	}
-	if client.resizable && client.width > 0 && client.height > 0 {
-		phys_w := scale_factor.screen_edge(i32(client.width), old_scale)
-		phys_h := scale_factor.screen_edge(i32(client.height), old_scale)
-		limits := size_range_of(client)
-		new_w := clamp(int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_w), target)), limits.least_width, limits.largest_width)
-		new_h := clamp(int(scale_factor.logical_pixel_of_screen_pixel(i32(phys_h), target)), limits.least_height, limits.largest_height)
-		client.wanted_width, client.wanted_height = new_w, new_h
-		_ = window_size_ask(client, new_w, new_h, {})
 	}
 	windows_at_scale_due = true
 	damage_window(client)
