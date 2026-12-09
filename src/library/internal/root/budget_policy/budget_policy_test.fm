@@ -66,8 +66,12 @@ process_bounds_follow_the_three_profiles :: proc(t: ^testing.T) {
 	r, l := process_bounds_of(.Strict_System, 500, 4000, 1000, 200_000, false)
 	testing.expect(t, r == 500 && l == 500)
 
-	// Elastic system service without plan row uses default_elastic_limit, reserving only floor.
+	// Elastic system service without plan row is truly elastic up to parent_limit, reserving only floor.
 	r, l = process_bounds_of(.Elastic_System, 500, 0, 1024, 200_000, false)
+	testing.expect(t, r == 500 && l == 200_000)
+
+	// Elastic system service without plan row or parent_limit falls back to default_elastic_limit.
+	r, l = process_bounds_of(.Elastic_System, 500, 0, 1024, 0, false)
 	testing.expect(t, r == 500 && l == 1024)
 
 	// Elastic system service with plan row uses planned_limit, capped by parent_limit.

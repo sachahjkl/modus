@@ -50,6 +50,7 @@ Cli_Command :: enum u8 {
 	Module_Build,
 	Sdk_Check,
 	Cache_Server,
+	Cache_Serve,
 	Machine,
 	Browser_Machine,
 	Install,
@@ -73,8 +74,15 @@ Cli_Options :: struct {
 	site_address:      string,
 	out_path:          string,
 	system_path:       string,
-	listen_addr:       string,
-	cache_dir:         string,
+	listen_addr:        string,
+	status_listen_addr: string,
+	cache_endpoint:     string,
+	cache_site:         string,
+	quic_key_path:      string,
+	quic_connections:   int,
+	authorized_keys:    []string,
+	signer_keys:        []string,
+	cache_dir:          string,
 	boot_image_path:   string,
 	efi_path:          string,
 	linux_rootfs_path: string,
@@ -536,6 +544,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Sdk_Check
 	case "cache-server":
 		opts.command = .Cache_Server
+	case "cache-serve":
+		opts.command = .Cache_Serve
 	case "machine":
 		opts.command = .Machine
 	case "browser-machine":
@@ -553,6 +563,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 	}
 
 	pos := collections.array_make(string, 0, memory.arena_allocator(arena))
+	auth_keys := collections.array_make(string, 0, memory.arena_allocator(arena))
+	sign_keys := collections.array_make(string, 0, memory.arena_allocator(arena))
 	i := 1
 	for i < len(args) {
 		arg := args[i]
@@ -608,7 +620,115 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			i += 1
 			opts.cache_dir = args[i]
 		} else if strings.has_prefix(arg, "--dir=") {
-			opts.cache_dir = arg[len("--dir="):]
+			val := arg[len("--dir="):]
+			if len(val) == 0 {
+				opts.error_message = "`--dir=` requires a non-empty directory path"
+				return opts
+			}
+			opts.cache_dir = val
+		} else if arg == "--status-listen" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--status-listen` requires a host:port argument"
+				return opts
+			}
+			i += 1
+			opts.status_listen_addr = args[i]
+		} else if strings.has_prefix(arg, "--status-listen=") {
+			val := arg[len("--status-listen="):]
+			if len(val) == 0 {
+				opts.error_message = "`--status-listen=` requires a non-empty host:port"
+				return opts
+			}
+			opts.status_listen_addr = val
+		} else if arg == "--endpoint" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--endpoint` requires a host:port argument"
+				return opts
+			}
+			i += 1
+			opts.cache_endpoint = args[i]
+		} else if strings.has_prefix(arg, "--endpoint=") {
+			val := arg[len("--endpoint="):]
+			if len(val) == 0 {
+				opts.error_message = "`--endpoint=` requires a non-empty host:port"
+				return opts
+			}
+			opts.cache_endpoint = val
+		} else if arg == "--site" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--site` requires a URL argument"
+				return opts
+			}
+			i += 1
+			opts.cache_site = args[i]
+		} else if strings.has_prefix(arg, "--site=") {
+			val := arg[len("--site="):]
+			if len(val) == 0 {
+				opts.error_message = "`--site=` requires a non-empty URL"
+				return opts
+			}
+			opts.cache_site = val
+		} else if arg == "--authorized-key" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--authorized-key` requires a public key file path"
+				return opts
+			}
+			i += 1
+			_ = collections.append(&auth_keys, args[i])
+		} else if strings.has_prefix(arg, "--authorized-key=") {
+			val := arg[len("--authorized-key="):]
+			if len(val) == 0 {
+				opts.error_message = "`--authorized-key=` requires a non-empty file path"
+				return opts
+			}
+			_ = collections.append(&auth_keys, val)
+		} else if arg == "--signer-key" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--signer-key` requires a private key file path"
+				return opts
+			}
+			i += 1
+			_ = collections.append(&sign_keys, args[i])
+		} else if strings.has_prefix(arg, "--signer-key=") {
+			val := arg[len("--signer-key="):]
+			if len(val) == 0 {
+				opts.error_message = "`--signer-key=` requires a non-empty file path"
+				return opts
+			}
+			_ = collections.append(&sign_keys, val)
+		} else if arg == "--quic-key" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--quic-key` requires a private key file path"
+				return opts
+			}
+			i += 1
+			opts.quic_key_path = args[i]
+		} else if strings.has_prefix(arg, "--quic-key=") {
+			val := arg[len("--quic-key="):]
+			if len(val) == 0 {
+				opts.error_message = "`--quic-key=` requires a non-empty file path"
+				return opts
+			}
+			opts.quic_key_path = val
+		} else if arg == "--quic-connections" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--quic-connections` requires a positive integer argument"
+				return opts
+			}
+			i += 1
+			parsed, ok := strconv.parse_i64(args[i], 10)
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--quic-connections` expects a positive integer"
+				return opts
+			}
+			opts.quic_connections = int(parsed)
+		} else if strings.has_prefix(arg, "--quic-connections=") {
+			parsed, ok := strconv.parse_i64(arg[len("--quic-connections="):], 10)
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--quic-connections=` expects a positive integer"
+				return opts
+			}
+			opts.quic_connections = int(parsed)
 		} else if strings.has_prefix(arg, "--max-requests=") {
 			parsed, ok := strconv.parse_i64(arg[len("--max-requests="):], 10)
 			if !ok || parsed <= 0 {
@@ -740,6 +860,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		i += 1
 	}
 	opts.positional = collections.to_slice(&pos)
+	opts.authorized_keys = collections.to_slice(&auth_keys)
+	opts.signer_keys = collections.to_slice(&sign_keys)
 	return opts
 }
 

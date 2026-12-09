@@ -1,0 +1,3204 @@
+// Pure-Formula Modus Object Cache Server (`modustool cache-serve`):
+//   - Serves the `modus:contract/object_cache` binary framing protocol over BOTH
+//     TCP and QUIC UDP (`ALPN = "modus-object-cache"`) on `--listen` (default
+//     `127.0.0.1:5010`).
+//   - Enforces Ed25519 authorized-key signature verification on `Put_Object`,
+//     `Put_Realisation`, and `Put_Release_Pointer`, and BLAKE3 / Bao frame
+//     integrity on every upload and download.
+//   - Matches the on-disk directory layout:
+//       objects/<64-hex>           raw blob or canonical tree bytes
+//       outboards/<64-hex>         pre-order parent chaining values
+//       realisations/<64-hex>      canonical Realisation_Record
+//       recipes/<64-hex>           recipe object indexed by recipe hash
+//       release_pointers/<64-hex>  release pointer indexed by record hash
+//       tmp/<hex>.<seq>.tmp        staging area for atomic rename (cleared on start)
+//       damaged/<64-hex>           quarantined objects failing BLAKE3 check
+//   - Optional HTTP status/health/browse listener on `--status-listen` serving
+//     `/`, `/health`, `/status.json`, `/style.css`, `/releases`, `/search`,
+//     `/tree/<hash>`, `/blob/<hash>`, `/blob/<hash>/raw`, and `/realisation/<hash>`.
+#module commands
+
+#import "std:collections"
+#import "std:crypto"
+#import "std:format"
+#import "std:memory"
+net :: #import "std:net/address"
+#import "std:net/socket"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:temporal"
+#import "std:text/strconv"
+#import "std:threads"
+m_blake3 :: #import "modus:contract/blake3"
+m_errors :: #import "modus:contract/errors"
+format_header :: #import "modus:contract/format_header"
+m_module :: #import "modus:contract/module"
+object_cache :: #import "modus:contract/object_cache"
+plans_recipes :: #import "modus:contract/plans_recipes"
+tree_hash :: #import "modus:contract/tree_hash"
+crypto_compat :: #import "modus:cryptography/compatibility_crypto"
+ed25519 :: #import "modus:cryptography/ed25519"
+cryptography_primitives :: #import "modus:cryptography_primitives"
+quic :: #import "modus:quic"
+m_random :: #import "modus:random"
+
+CACHE_SERVE_DEFAULT_LISTEN             :: "127.0.0.1:5010"
+CACHE_SERVE_DEFAULT_SITE               :: "https://modus.systems"
+CACHE_SERVE_OUTBOARD_FRAMES_PER_STEP   :: u64(16)
+CACHE_SERVE_OUTBOARD_BUILDS_AT_ONCE    :: 4
+CACHE_SERVE_QUIC_DEFAULT_CONNECTIONS   :: 32
+CACHE_SERVE_QUIC_MAX_CONNECTIONS       :: 256
+CACHE_SERVE_QUIC_STREAMS_PER_CONN      :: 4
+CACHE_SERVE_QUIC_IDLE_TIMEOUT_MS       :: 30_000
+CACHE_SERVE_QUIC_POLL_INTERVAL         :: 5 * temporal.Millisecond
+CACHE_SERVE_STATUS_HEAD_BOUND          :: 4096
+CACHE_SERVE_RECENT_REALISATIONS        :: 10
+CACHE_SERVE_SEARCH_MAX_ROWS            :: 64
+CACHE_SERVE_RELEASE_MAX_ROWS           :: 64
+
+// Closed set of subdirectories managed inside a cache store root.
+Store_Directory :: enum u8 {
+	Objects          = 1,
+	Realisations     = 2,
+	Temp             = 3,
+	Recipes          = 4,
+	Release_Pointers = 5,
+	Outboards        = 6,
+	Damaged          = 7,
+}
+
+// ============================================================================
+// Data Structures
+// ============================================================================
+
+Outboard_Build :: struct {
+	active:      bool,
+	object_hash: m_blake3.Hash,
+	object_size: u64,
+	temp_path:   string,
+	temp_file:   os.File,
+	builder:     object_cache.Frame_Tree_Builder,
+	last_used:   u64,
+}
+
+Put_Session :: struct {
+	active:             bool,
+	object_hash:        m_blake3.Hash,
+	object_kind:        object_cache.Cache_Object_Kind,
+	object_size:        u64,
+	frame_count:        u64,
+	next_frame:         u64,
+	hex_name:           [64]u8,
+	data_temp_path:     string,
+	data_file:          os.File,
+	outboard_temp_path: string,
+	outboard_file:      os.File,
+	builder:            object_cache.Frame_Tree_Builder,
+}
+
+Cache_Serve_Connection :: struct {
+	put:             Put_Session,
+	request_buffer:  []u8,
+	response_buffer: []u8,
+}
+
+Cache_Recent_Realisation :: struct {
+	record:          object_cache.Realisation_Record,
+	written_unix_ns: i64,
+}
+
+Cache_Store_Counts :: struct {
+	objects:              u64,
+	object_bytes:         u64,
+	largest_object_bytes: u64,
+	damaged_objects:      u64,
+	realisations:         u64,
+	realisation_bytes:    u64,
+	last_write_unix_ns:   i64,
+}
+
+Cache_Kept_Release_Pointer :: struct {
+	pointer:         object_cache.Release_Pointer,
+	record_hash:     m_blake3.Hash,
+	written_unix_ns: i64,
+}
+
+Cache_Serve_Status :: struct {
+	lock:              sync.Mutex,
+	counts:            Cache_Store_Counts,
+	recent:            [CACHE_SERVE_RECENT_REALISATIONS]Cache_Recent_Realisation,
+	recent_count:      int,
+	object_names:      collections.Array(m_blake3.Hash),
+	realisation_names: collections.Array(m_blake3.Hash),
+	release_pointers:  collections.Array(Cache_Kept_Release_Pointer),
+	started_unix_ns:   i64,
+	started_mono:      temporal.Monotonic_Instant,
+}
+
+Cache_Serve_Status_Snapshot :: struct {
+	counts:          Cache_Store_Counts,
+	recent:          [CACHE_SERVE_RECENT_REALISATIONS]Cache_Recent_Realisation,
+	recent_count:    int,
+	started_unix_ns: i64,
+	started_mono:    temporal.Monotonic_Instant,
+}
+
+Cache_Serve_Page_Settings :: struct {
+	endpoint:     string,
+	site_address: string,
+}
+
+Cache_Serve_Server :: struct {
+	root_directory:                     string,
+	authorized_signers:                 collections.Array([object_cache.PUBLIC_KEY_SIZE]u8),
+	temp_sequence:                      Atomic(u64),
+	stop_flag:                          Atomic(int),
+	protocol_lock:                      sync.Mutex,
+	status:                             Cache_Serve_Status,
+	outboard_builds:                    [CACHE_SERVE_OUTBOARD_BUILDS_AT_ONCE]Outboard_Build,
+	outboard_build_use:                 u64,
+	outboard_build_frames_per_exchange: u64,
+}
+
+Cache_Serve_Options :: struct {
+	directory:              string,
+	listen_address:         string,
+	authorized_public_keys: [][object_cache.PUBLIC_KEY_SIZE]u8,
+	quic_private_key:       [quic.ED25519_KEY_SIZE]u8,
+	has_quic_private_key:   bool,
+	quic_connections:       int,
+	disable_quic:           bool,
+	status_listen_address:  string,
+	page:                   Cache_Serve_Page_Settings,
+}
+
+Cache_Quic_Stream_Phase :: enum u8 {
+	Reading_Header   = 0,
+	Reading_Body     = 1,
+	Writing_Response = 2,
+}
+
+Cache_Quic_Stream_State :: struct {
+	in_use:           bool,
+	stream_id:        u64,
+	phase:            Cache_Quic_Stream_Phase,
+	recv_len:         int,
+	expected_len:     int,
+	send_len:         int,
+	send_offset:      int,
+	peer_finished:    bool,
+	close_after_send: bool,
+	request_buf:      collections.Array(u8),
+	response_buf:     collections.Array(u8),
+}
+
+Cache_Quic_Client_Slot :: struct {
+	generation:    u64,
+	conn:          Cache_Serve_Connection,
+	stream_states: [CACHE_SERVE_QUIC_STREAMS_PER_CONN]Cache_Quic_Stream_State,
+}
+
+Cache_Serve_Quic_Running :: struct {
+	server:          ^Cache_Serve_Server,
+	udp_sock:        socket.Udp_Socket,
+	bound_address:   net.Socket_Address,
+	public_key:      [quic.ED25519_KEY_SIZE]u8,
+	max_connections: int,
+	stop_flag:       Atomic(int),
+	worker:          threads.Thread,
+	worker_running:  bool,
+	cryptography:    quic.Cryptography,
+	generator:       m_random.Generator,
+	quic_server:     quic.Server,
+	connections:     []quic.Connection,
+	records:         []quic.Server_Record,
+	streams:         []quic.Stream,
+	slots:           []Cache_Quic_Client_Slot,
+	start_mono:      temporal.Monotonic_Instant,
+}
+
+Cache_Serve_Status_Running :: struct {
+	server:         ^Cache_Serve_Server,
+	page:           Cache_Serve_Page_Settings,
+	listener:       socket.Tcp_Listener,
+	bound_address:  net.Socket_Address,
+	stop_flag:      Atomic(int),
+	worker:         threads.Thread,
+	worker_running: bool,
+}
+
+Cache_Serve_Running :: struct {
+	server:          Cache_Serve_Server,
+	tcp_listener:    socket.Tcp_Listener,
+	tcp_bound:       net.Socket_Address,
+	tcp_thread:      threads.Thread,
+	tcp_running:     bool,
+	quic_running:    ^Cache_Serve_Quic_Running,
+	status_running:  ^Cache_Serve_Status_Running,
+}
+
+// ============================================================================
+// Hex, Validation, and Ed25519 Key Helpers
+// ============================================================================
+
+@(private = "file")
+CACHE_SERVE_HEX_DIGITS :: "0123456789abcdef"
+
+cache_serve_hash_to_hex :: proc "contextless" (value: [32]u8) -> (out: [64]u8) {
+	digits := CACHE_SERVE_HEX_DIGITS
+	for i in 0 ..< 32 {
+		b := value[i]
+		out[i * 2] = digits[b >> 4]
+		out[i * 2 + 1] = digits[b & 0x0F]
+	}
+	return out
+}
+
+cache_serve_hex_valid :: proc "contextless" (text: string) -> bool {
+	if len(text) != 64 do return false
+	for i in 0 ..< 64 {
+		ch := text[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) do return false
+	}
+	return true
+}
+
+@(private = "file")
+cache_serve_hex_nibble :: proc "contextless" (ch: u8) -> (val: u8, ok: bool) {
+	if ch >= '0' && ch <= '9' do return ch - '0', true
+	if ch >= 'a' && ch <= 'f' do return ch - 'a' + 10, true
+	if ch >= 'A' && ch <= 'F' do return ch - 'A' + 10, true
+	return 0, false
+}
+
+cache_serve_decode_hex_32 :: proc(text: string) -> (bytes: [32]u8, ok: bool) {
+	trimmed := strings.trim_space(text)
+	if len(trimmed) != 64 do return {}, false
+	for i in 0 ..< 32 {
+		hi, hok := cache_serve_hex_nibble(trimmed[i * 2])
+		lo, lok := cache_serve_hex_nibble(trimmed[i * 2 + 1])
+		if !hok || !lok {
+			crypto_compat.zero_explicit(&bytes, size_of(bytes))
+			return {}, false
+		}
+		bytes[i] = (hi << 4) | lo
+	}
+	return bytes, true
+}
+
+// Validates host:port for `--endpoint` (hostname, IPv4, or bracketed IPv6).
+cache_serve_endpoint_valid :: proc "contextless" (text: string) -> bool {
+	if len(text) == 0 || len(text) > 255 do return false
+	colon := -1
+	for i := len(text) - 1; i >= 0; i -= 1 {
+		if text[i] == ':' {
+			colon = i
+			break
+		}
+	}
+	if colon <= 0 do return false
+	host := text[:colon]
+	port := text[colon + 1:]
+	if len(port) == 0 || len(port) > 5 || port[0] == '0' do return false
+	port_val := 0
+	for i in 0 ..< len(port) {
+		ch := port[i]
+		if ch < '0' || ch > '9' do return false
+		port_val = port_val * 10 + int(ch - '0')
+	}
+	if port_val < 1 || port_val > 65535 do return false
+	if host[0] == '[' {
+		if len(host) < 4 || host[len(host) - 1] != ']' do return false
+		inner := host[1 : len(host) - 1]
+		colons := 0
+		for i in 0 ..< len(inner) {
+			ch := inner[i]
+			if ch == ':' {
+				colons += 1
+			} else if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || ch == '.') {
+				return false
+			}
+		}
+		return colons >= 2
+	}
+	for i in 0 ..< len(host) {
+		ch := host[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// Validates `--site` URL (http:// or https:// with no unsafe characters).
+cache_serve_site_valid :: proc "contextless" (text: string) -> bool {
+	rest: string
+	if strings.has_prefix(text, "https://") {
+		rest = text[len("https://"):]
+	} else if strings.has_prefix(text, "http://") {
+		rest = text[len("http://"):]
+	} else {
+		return false
+	}
+	if len(rest) == 0 || rest[0] == '/' || len(text) > 255 do return false
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		if ch <= ' ' || ch >= 0x7F do return false
+		switch ch {
+		case '"', '\'', '<', '>', ';', '?', '#', '\\', '`', ',', '&':
+			return false
+		}
+	}
+	return true
+}
+
+// Reads a 64-hex-digit Ed25519 public key file (e.g. `resources/keys/cache_signing_key.public`).
+cache_serve_read_public_key_file :: proc(arena: ^memory.Arena, file_path: string) -> (public_key: [object_cache.PUBLIC_KEY_SIZE]u8, ok: bool) {
+	raw, rok := read_file_bytes(arena, file_path)
+	if !rok do return {}, false
+	decoded, dok := cache_serve_decode_hex_32(transmute(string)raw)
+	if !dok do return {}, false
+	parsed: ed25519.Public_Key
+	if !ed25519.public_key_set_bytes(&parsed, decoded[:]) do return {}, false
+	return decoded, true
+}
+
+// Reads a 64-hex-digit Ed25519 private seed file and validates it.
+cache_serve_read_private_key_file :: proc(arena: ^memory.Arena, file_path: string) -> (seed: [quic.ED25519_KEY_SIZE]u8, ok: bool) {
+	raw, rok := read_file_bytes(arena, file_path)
+	if !rok do return {}, false
+	defer crypto_compat.zero_explicit(raw_data(raw), len(raw))
+	decoded, dok := cache_serve_decode_hex_32(transmute(string)raw)
+	if !dok do return {}, false
+	priv: ed25519.Private_Key
+	defer ed25519.private_key_clear(&priv)
+	if !ed25519.private_key_set_bytes(&priv, decoded[:]) {
+		crypto_compat.zero_explicit(&decoded, size_of(decoded))
+		return {}, false
+	}
+	return decoded, true
+}
+
+// Reads a 64-hex-digit Ed25519 private seed file and derives its 32-byte public key.
+cache_serve_read_signer_public_from_private_file :: proc(arena: ^memory.Arena, file_path: string) -> (public_key: [object_cache.PUBLIC_KEY_SIZE]u8, ok: bool) {
+	seed, sok := cache_serve_read_private_key_file(arena, file_path)
+	if !sok do return {}, false
+	defer crypto_compat.zero_explicit(&seed, size_of(seed))
+	priv: ed25519.Private_Key
+	defer ed25519.private_key_clear(&priv)
+	if !ed25519.private_key_set_bytes(&priv, seed[:]) do return {}, false
+	ed25519.private_key_public_bytes(&priv, public_key[:])
+	return public_key, true
+}
+
+// Verifies an Ed25519 signature using `modus:cryptography/ed25519`.
+cache_serve_verify_ed25519 :: proc(
+	public_key: [object_cache.PUBLIC_KEY_SIZE]u8,
+	message: []u8,
+	signature: [object_cache.SIGNATURE_SIZE]u8,
+) -> bool {
+	pub_copy := public_key
+	sig_copy := signature
+	parsed: ed25519.Public_Key
+	if !ed25519.public_key_set_bytes(&parsed, pub_copy[:]) do return false
+	return ed25519.verify(&parsed, message, sig_copy[:])
+}
+
+// Derives the 32-byte Ed25519 public key from a 32-byte private seed.
+cache_serve_quic_public_key_of_private :: proc(private_key: [quic.ED25519_KEY_SIZE]u8) -> (public_key: [quic.ED25519_KEY_SIZE]u8, ok: bool) {
+	seed := private_key
+	priv: ed25519.Private_Key
+	defer ed25519.private_key_clear(&priv)
+	if !ed25519.private_key_set_bytes(&priv, seed[:]) do return {}, false
+	ed25519.private_key_public_bytes(&priv, public_key[:])
+	return public_key, true
+}
+
+// Loads `<root_directory>/quic_server.key` or generates a new Ed25519 seed on first run.
+cache_serve_quic_load_or_create_key :: proc(root_directory: string, out: ^[quic.ED25519_KEY_SIZE]u8) -> bool {
+	alloc := os.heap_allocator()
+	key_path := format.to_string("{}/quic_server.key", root_directory, allocator = alloc)
+	defer memory.free_string(key_path, alloc)
+
+	if os.exists(key_path) {
+		raw, rerr := os.read_entire_file(key_path, alloc)
+		if rerr != .None do return false
+		defer {
+			crypto_compat.zero_explicit(raw_data(raw), len(raw))
+			memory.free_slice(raw, alloc)
+		}
+		decoded, dok := cache_serve_decode_hex_32(transmute(string)raw)
+		if !dok do return false
+		priv: ed25519.Private_Key
+		defer ed25519.private_key_clear(&priv)
+		if !ed25519.private_key_set_bytes(&priv, decoded[:]) {
+			crypto_compat.zero_explicit(&decoded, size_of(decoded))
+			return false
+		}
+		out^ = decoded
+		return true
+	}
+
+	crypto.rand_bytes(out[:])
+	hex_bytes := cache_serve_hash_to_hex(out^)
+	defer crypto_compat.zero_explicit(&hex_bytes, size_of(hex_bytes))
+
+	f, oerr := os.open(key_path, {.Write, .Create, .Trunc}, os.perm_number(0o600))
+	if oerr != .None {
+		crypto_compat.zero_explicit(out, size_of(out^))
+		return false
+	}
+	wok := cs_file_write_all(f, hex_bytes[:])
+	sok := cs_file_sync_and_close(f)
+	if !wok || !sok {
+		_ = os.remove(key_path)
+		crypto_compat.zero_explicit(out, size_of(out^))
+		return false
+	}
+	return true
+}
+
+// ============================================================================
+// On-Disk Store Helpers
+// ============================================================================
+
+@(private = "file")
+store_directory_name :: proc "contextless" (dir: Store_Directory) -> string {
+	switch dir {
+	case .Objects:          return "objects"
+	case .Realisations:     return "realisations"
+	case .Temp:             return "tmp"
+	case .Recipes:          return "recipes"
+	case .Release_Pointers: return "release_pointers"
+	case .Outboards:        return "outboards"
+	case .Damaged:          return "damaged"
+	}
+	return ""
+}
+
+// Constructs a validated path inside `root_directory`, refusing invalid hex names.
+cache_serve_store_path_for_hex :: proc(
+	root_directory: string,
+	dir: Store_Directory,
+	hex_name: string,
+	allocator: Allocator,
+) -> (result: string, ok: bool) {
+	if len(root_directory) == 0 || !cache_serve_hex_valid(hex_name) do return "", false
+	sub := store_directory_name(dir)
+	if len(sub) == 0 do return "", false
+	joined := format.to_string("{}/{}/{}", root_directory, sub, hex_name, allocator = allocator)
+	if len(joined) == 0 do return "", false
+	return joined, true
+}
+
+@(private = "file")
+cs_file_read_exact_at :: proc(file: os.File, buffer: []u8, offset: i64) -> bool {
+	received := 0
+	for received < len(buffer) {
+		n, err := os.read_at(file, buffer[received:], offset + i64(received))
+		if n > 0 do received += n
+		if received == len(buffer) do return err == .None || err == .EOF
+		if err != .None || n == 0 do return false
+	}
+	return true
+}
+
+@(private = "file")
+cs_file_write_all :: proc(file: os.File, data: []u8) -> bool {
+	written := 0
+	for written < len(data) {
+		n, err := os.write(file, data[written:])
+		if err != .None || n == 0 do return false
+		written += n
+	}
+	return true
+}
+
+@(private = "file")
+cs_file_write_all_at :: proc(file: os.File, data: []u8, offset: i64) -> bool {
+	written := 0
+	for written < len(data) {
+		n, err := os.write_at(file, data[written:], offset + i64(written))
+		if err != .None || n == 0 do return false
+		written += n
+	}
+	return true
+}
+
+@(private = "file")
+cs_file_sync_and_close :: proc(file: os.File) -> bool {
+	serr := os.sync(file)
+	cerr := os.close(file)
+	return serr == .None && cerr == .None
+}
+
+@(private = "file")
+cs_file_rename_durable :: proc(from_path: string, to_path: string) -> bool {
+	if os.rename(from_path, to_path) != .None do return false
+	return true
+}
+
+@(private = "file")
+cs_store_temp_folder_empty :: proc(temp_folder: string) -> bool {
+	alloc := os.heap_allocator()
+	entries, err := os.read_directory(temp_folder, alloc)
+	if err != .None do return false
+	defer memory.free_slice(entries, alloc)
+	for entry in entries {
+		if entry.is_dir do continue
+		full := format.to_string("{}/{}", temp_folder, entry.name, allocator = alloc)
+		_ = os.remove(full)
+		memory.free_string(full, alloc)
+	}
+	return true
+}
+
+@(private = "file")
+cs_store_read_by_hex :: proc(
+	server: ^Cache_Serve_Server,
+	dir: Store_Directory,
+	hex_name: string,
+	allocator: Allocator,
+) -> (data: []u8, found: bool, ok: bool) {
+	if server == nil do return nil, false, false
+	p, pok := cache_serve_store_path_for_hex(server.root_directory, dir, hex_name, allocator)
+	if !pok do return nil, false, false
+	defer memory.free_string(p, allocator)
+	if !os.exists(p) do return nil, false, true
+	bytes, rerr := os.read_entire_file(p, allocator)
+	if rerr != .None do return nil, false, false
+	return bytes, true, true
+}
+
+@(private = "file")
+cs_store_write_atomic :: proc(
+	server: ^Cache_Serve_Server,
+	dir: Store_Directory,
+	hex_name: string,
+	content: []u8,
+) -> (written: bool, added: bool) {
+	if server == nil do return false, false
+	alloc := os.heap_allocator()
+	final_path, fok := cache_serve_store_path_for_hex(server.root_directory, dir, hex_name, alloc)
+	if !fok do return false, false
+	defer memory.free_string(final_path, alloc)
+
+	added = !os.exists(final_path)
+	seq := server.temp_sequence.add(1, .Acq_Rel)
+	temp_path := format.to_string("{}/tmp/{}.{}.tmp", server.root_directory, hex_name, seq, allocator = alloc)
+	defer memory.free_string(temp_path, alloc)
+
+	temp_file, cerr := os.create(temp_path)
+	if cerr != .None do return false, false
+	if !cs_file_write_all(temp_file, content) || !cs_file_sync_and_close(temp_file) {
+		_ = os.remove(temp_path)
+		return false, false
+	}
+	if !cs_file_rename_durable(temp_path, final_path) {
+		_ = os.remove(temp_path)
+		return false, false
+	}
+	return true, added
+}
+
+@(private = "file")
+cs_store_move_damaged :: proc(server: ^Cache_Serve_Server, hex_name: string, object_size: u64) {
+	alloc := os.heap_allocator()
+	obj_path, ok1 := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
+	dmg_path, ok2 := cache_serve_store_path_for_hex(server.root_directory, .Damaged, hex_name, alloc)
+	out_path, ok3 := cache_serve_store_path_for_hex(server.root_directory, .Outboards, hex_name, alloc)
+	defer {
+		if ok1 do memory.free_string(obj_path, alloc)
+		if ok2 do memory.free_string(dmg_path, alloc)
+		if ok3 do memory.free_string(out_path, alloc)
+	}
+	if !ok1 || !ok2 || !ok3 do return
+	_ = os.remove(out_path)
+	if os.rename(obj_path, dmg_path) != .None do return
+	cs_status_record_damaged(&server.status, object_size, i64(temporal.instant_now()))
+}
+
+@(private = "file")
+cs_recipe_object_index :: proc(server: ^Cache_Serve_Server, payload: []u8) {
+	if len(payload) == 0 || len(payload) > plans_recipes.MAX_RECIPE_OBJECT_BYTES do return
+	alloc := os.heap_allocator()
+	spec_bytes, aerr := memory.allocate_bytes(size_of(plans_recipes.Recipe_Spec), align_of(plans_recipes.Recipe_Spec), alloc)
+	if aerr != .None do return
+	defer memory.free_slice(spec_bytes, alloc)
+	spec := (^plans_recipes.Recipe_Spec)(raw_data(spec_bytes))
+	recipe_digest, refusal := plans_recipes.recipe_object_decode(payload, spec)
+	if refusal != .None do return
+	recipe_hex := cache_serve_hash_to_hex(recipe_digest)
+	_, _ = cs_store_write_atomic(server, .Recipes, transmute(string)(recipe_hex[:]), payload)
+}
+
+// ============================================================================
+// Status & Metadata Tracking
+// ============================================================================
+
+@(private = "file")
+cs_hash_compare :: proc "contextless" (left, right: m_blake3.Hash) -> int {
+	for i in 0 ..< 32 {
+		if left[i] < right[i] do return -1
+		if left[i] > right[i] do return 1
+	}
+	return 0
+}
+
+@(private = "file")
+cs_sorted_names_insert :: proc(names: ^collections.Array(m_blake3.Hash), name: m_blake3.Hash) {
+	s := collections.to_slice(names)
+	lo := 0
+	hi := len(s)
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		cmp := cs_hash_compare(s[mid], name)
+		if cmp == 0 do return
+		if cmp < 0 {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	_ = collections.append(names, name)
+	s2 := collections.to_slice(names)
+	for idx := len(s2) - 1; idx > lo; idx -= 1 {
+		s2[idx] = s2[idx - 1]
+	}
+	s2[lo] = name
+}
+
+@(private = "file")
+cs_status_recent_put :: proc(status: ^Cache_Serve_Status, entry: Cache_Recent_Realisation) {
+	kept: [CACHE_SERVE_RECENT_REALISATIONS]Cache_Recent_Realisation
+	kept_n := 0
+	for i in 0 ..< status.recent_count {
+		old := status.recent[i]
+		if memory.bytes_equal(old.record.recipe_hash[:], entry.record.recipe_hash[:]) do continue
+		kept[kept_n] = old
+		kept_n += 1
+	}
+	status.recent[0] = entry
+	count := 1
+	for i in 0 ..< kept_n {
+		if count == CACHE_SERVE_RECENT_REALISATIONS do break
+		status.recent[count] = kept[i]
+		count += 1
+	}
+	status.recent_count = count
+}
+
+@(private = "file")
+cs_status_record_object :: proc(status: ^Cache_Serve_Status, object_hash: m_blake3.Hash, size: u64, added: bool, now_ns: i64) {
+	sync.lock(&status.lock)
+	defer sync.unlock(&status.lock)
+	if added {
+		status.counts.objects += 1
+		status.counts.object_bytes += size
+		if size > status.counts.largest_object_bytes {
+			status.counts.largest_object_bytes = size
+		}
+		cs_sorted_names_insert(&status.object_names, object_hash)
+	}
+	if now_ns > status.counts.last_write_unix_ns {
+		status.counts.last_write_unix_ns = now_ns
+	}
+}
+
+@(private = "file")
+cs_status_record_realisation :: proc(status: ^Cache_Serve_Status, record: object_cache.Realisation_Record, added: bool, now_ns: i64) {
+	sync.lock(&status.lock)
+	defer sync.unlock(&status.lock)
+	if added {
+		status.counts.realisations += 1
+		status.counts.realisation_bytes += u64(object_cache.REALISATION_WIRE_SIZE)
+		cs_sorted_names_insert(&status.realisation_names, record.recipe_hash)
+	}
+	if now_ns > status.counts.last_write_unix_ns {
+		status.counts.last_write_unix_ns = now_ns
+	}
+	cs_status_recent_put(status, Cache_Recent_Realisation{record = record, written_unix_ns = now_ns})
+}
+
+@(private = "file")
+cs_status_record_damaged :: proc(status: ^Cache_Serve_Status, object_size: u64, now_ns: i64) {
+	sync.lock(&status.lock)
+	defer sync.unlock(&status.lock)
+	if status.counts.objects > 0 do status.counts.objects -= 1
+	if status.counts.object_bytes >= object_size {
+		status.counts.object_bytes -= object_size
+	} else {
+		status.counts.object_bytes = 0
+	}
+	status.counts.damaged_objects += 1
+	if now_ns > status.counts.last_write_unix_ns {
+		status.counts.last_write_unix_ns = now_ns
+	}
+}
+
+Release_Pointer_Put_Outcome :: enum u8 {
+	Added,
+	Held_Already,
+	Number_Not_Higher,
+	Not_Written,
+}
+
+@(private = "file")
+cs_status_release_pointer_put :: proc(
+	server: ^Cache_Serve_Server,
+	pointer: object_cache.Release_Pointer,
+	encoded: []u8,
+	now_ns: i64,
+) -> Release_Pointer_Put_Outcome {
+	status := &server.status
+	record_hash := m_blake3.hash(encoded)
+	sync.lock(&status.lock)
+	defer sync.unlock(&status.lock)
+
+	pointer_copy := pointer
+	new_name := object_cache.release_pointer_name(&pointer_copy)
+	kept_slice := collections.to_slice(&status.release_pointers)
+	for i in 0 ..< len(kept_slice) {
+		if memory.bytes_equal(kept_slice[i].record_hash[:], record_hash[:]) {
+			return .Held_Already
+		}
+	}
+	for i in 0 ..< len(kept_slice) {
+		if memory.bytes_equal(kept_slice[i].pointer.publisher_public_key[:], pointer.publisher_public_key[:]) &&
+		   object_cache.release_pointer_name(&kept_slice[i].pointer) == new_name &&
+		   kept_slice[i].pointer.number >= pointer.number {
+			return .Number_Not_Higher
+		}
+	}
+	hex := cache_serve_hash_to_hex(record_hash)
+	file_written, _ := cs_store_write_atomic(server, .Release_Pointers, transmute(string)(hex[:]), encoded)
+	if !file_written do return .Not_Written
+	_ = collections.append(&status.release_pointers, Cache_Kept_Release_Pointer{
+		pointer         = pointer,
+		record_hash     = record_hash,
+		written_unix_ns = now_ns,
+	})
+	if now_ns > status.counts.last_write_unix_ns {
+		status.counts.last_write_unix_ns = now_ns
+	}
+	return .Added
+}
+
+@(private = "file")
+cs_status_release_pointer_highest :: proc(
+	status: ^Cache_Serve_Status,
+	publisher: [object_cache.PUBLIC_KEY_SIZE]u8,
+	name: string,
+) -> (best: object_cache.Release_Pointer, found: bool) {
+	sync.lock(&status.lock)
+	defer sync.unlock(&status.lock)
+	kept_slice := collections.to_slice(&status.release_pointers)
+	for i in 0 ..< len(kept_slice) {
+		p := kept_slice[i].pointer
+		if memory.bytes_equal(p.publisher_public_key[:], publisher[:]) &&
+		   object_cache.release_pointer_name(&p) == name {
+			if !found || p.number > best.number {
+				best = p
+				found = true
+			}
+		}
+	}
+	return best, found
+}
+
+@(private = "file")
+cs_status_snapshot :: proc(status: ^Cache_Serve_Status) -> Cache_Serve_Status_Snapshot {
+	sync.lock(&status.lock)
+	defer sync.unlock(&status.lock)
+	return Cache_Serve_Status_Snapshot{
+		counts          = status.counts,
+		recent          = status.recent,
+		recent_count    = status.recent_count,
+		started_unix_ns = status.started_unix_ns,
+		started_mono    = status.started_mono,
+	}
+}
+
+@(private = "file")
+cs_status_scan :: proc(server: ^Cache_Serve_Server) -> bool {
+	alloc := os.heap_allocator()
+	obj_dir := format.to_string("{}/objects", server.root_directory, allocator = alloc)
+	defer memory.free_string(obj_dir, alloc)
+	if entries, err := os.read_directory(obj_dir, alloc); err == .None {
+		defer memory.free_slice(entries, alloc)
+		for e in entries {
+			if e.is_dir || !cache_serve_hex_valid(e.name) do continue
+			h, hok := cache_serve_decode_hex_32(e.name)
+			if !hok do continue
+			sz := u64(e.size) if e.size > 0 else 0
+			server.status.counts.objects += 1
+			server.status.counts.object_bytes += sz
+			if sz > server.status.counts.largest_object_bytes {
+				server.status.counts.largest_object_bytes = sz
+			}
+			cs_sorted_names_insert(&server.status.object_names, h)
+		}
+	}
+
+	dmg_dir := format.to_string("{}/damaged", server.root_directory, allocator = alloc)
+	defer memory.free_string(dmg_dir, alloc)
+	if entries, err := os.read_directory(dmg_dir, alloc); err == .None {
+		defer memory.free_slice(entries, alloc)
+		for e in entries {
+			if !e.is_dir && cache_serve_hex_valid(e.name) {
+				server.status.counts.damaged_objects += 1
+			}
+		}
+	}
+
+	real_dir := format.to_string("{}/realisations", server.root_directory, allocator = alloc)
+	defer memory.free_string(real_dir, alloc)
+	if entries, err := os.read_directory(real_dir, alloc); err == .None {
+		defer memory.free_slice(entries, alloc)
+		for e in entries {
+			if e.is_dir || !cache_serve_hex_valid(e.name) do continue
+			h, hok := cache_serve_decode_hex_32(e.name)
+			if !hok do continue
+			server.status.counts.realisations += 1
+			sz := u64(e.size) if e.size > 0 else 0
+			server.status.counts.realisation_bytes += sz
+			cs_sorted_names_insert(&server.status.realisation_names, h)
+			full := format.to_string("{}/{}", real_dir, e.name, allocator = alloc)
+			if bytes, rerr := os.read_entire_file(full, alloc); rerr == .None {
+				rec, rec_ref := object_cache.decode_realisation_record(bytes)
+				if rec_ref == .None {
+					cs_status_recent_put(&server.status, Cache_Recent_Realisation{record = rec, written_unix_ns = 0})
+				}
+				memory.free_slice(bytes, alloc)
+			}
+			memory.free_string(full, alloc)
+		}
+	}
+
+	rp_dir := format.to_string("{}/release_pointers", server.root_directory, allocator = alloc)
+	defer memory.free_string(rp_dir, alloc)
+	if entries, err := os.read_directory(rp_dir, alloc); err == .None {
+		defer memory.free_slice(entries, alloc)
+		for e in entries {
+			if e.is_dir || !cache_serve_hex_valid(e.name) do continue
+			full := format.to_string("{}/{}", rp_dir, e.name, allocator = alloc)
+			if bytes, rerr := os.read_entire_file(full, alloc); rerr == .None {
+				ptr, ptr_ref := object_cache.decode_release_pointer(bytes)
+				if ptr_ref == .None {
+					rh := m_blake3.hash(bytes)
+					_ = collections.append(&server.status.release_pointers, Cache_Kept_Release_Pointer{
+						pointer         = ptr,
+						record_hash     = rh,
+						written_unix_ns = 0,
+					})
+				}
+				memory.free_slice(bytes, alloc)
+			}
+			memory.free_string(full, alloc)
+		}
+	}
+	return true
+}
+
+// ============================================================================
+// Connection & Outboard Lifecycle
+// ============================================================================
+
+cache_serve_connection_init :: proc(conn: ^Cache_Serve_Connection) {
+	alloc := os.heap_allocator()
+	conn^ = {}
+	req_buf, _ := memory.allocate_bytes(object_cache.FRAME_HEADER_SIZE + object_cache.MAX_REQUEST_BODY_BYTES, 8, alloc)
+	resp_buf, _ := memory.allocate_bytes(object_cache.FRAME_HEADER_SIZE + object_cache.MAX_RESPONSE_BODY_BYTES, 8, alloc)
+	conn.request_buffer = req_buf
+	conn.response_buffer = resp_buf
+}
+
+cache_serve_put_session_abort :: proc(session: ^Put_Session) {
+	if session == nil do return
+	alloc := os.heap_allocator()
+	if session.data_file.kind != .Closed {
+		_ = os.close(session.data_file)
+		session.data_file = {}
+	}
+	if len(session.data_temp_path) > 0 {
+		_ = os.remove(session.data_temp_path)
+		memory.free_string(session.data_temp_path, alloc)
+		session.data_temp_path = ""
+	}
+	if session.outboard_file.kind != .Closed {
+		_ = os.close(session.outboard_file)
+		session.outboard_file = {}
+	}
+	if len(session.outboard_temp_path) > 0 {
+		_ = os.remove(session.outboard_temp_path)
+		memory.free_string(session.outboard_temp_path, alloc)
+		session.outboard_temp_path = ""
+	}
+	session^ = {}
+}
+
+@(private = "file")
+cs_put_session_clear :: proc(session: ^Put_Session) {
+	alloc := os.heap_allocator()
+	if session.data_file.kind != .Closed {
+		_ = os.close(session.data_file)
+	}
+	if session.outboard_file.kind != .Closed {
+		_ = os.close(session.outboard_file)
+	}
+	if len(session.data_temp_path) > 0 {
+		memory.free_string(session.data_temp_path, alloc)
+	}
+	if len(session.outboard_temp_path) > 0 {
+		memory.free_string(session.outboard_temp_path, alloc)
+	}
+	session^ = {}
+}
+
+cache_serve_connection_destroy :: proc(conn: ^Cache_Serve_Connection) {
+	if conn == nil do return
+	alloc := os.heap_allocator()
+	cache_serve_put_session_abort(&conn.put)
+	if len(conn.request_buffer) > 0 {
+		memory.free_slice(conn.request_buffer, alloc)
+		conn.request_buffer = nil
+	}
+	if len(conn.response_buffer) > 0 {
+		memory.free_slice(conn.response_buffer, alloc)
+		conn.response_buffer = nil
+	}
+}
+
+@(private = "file")
+cs_outboard_build_abort :: proc(build: ^Outboard_Build) {
+	if !build.active do return
+	alloc := os.heap_allocator()
+	if build.temp_file.kind != .Closed {
+		_ = os.close(build.temp_file)
+	}
+	if len(build.temp_path) > 0 {
+		_ = os.remove(build.temp_path)
+		memory.free_string(build.temp_path, alloc)
+	}
+	build^ = {}
+}
+
+// Initializes the on-disk directory layout and copies authorized signer keys.
+cache_serve_open :: proc(
+	root_directory: string,
+	authorized_signers: [][object_cache.PUBLIC_KEY_SIZE]u8,
+) -> (server: Cache_Serve_Server, ok: bool) {
+	if len(root_directory) == 0 do return {}, false
+	alloc := os.heap_allocator()
+	trimmed := trim_right_bytes(root_directory, "/")
+	if len(trimmed) == 0 do trimmed = "/"
+
+	dirs := [7]Store_Directory{.Objects, .Realisations, .Temp, .Recipes, .Release_Pointers, .Outboards, .Damaged}
+	for d in dirs {
+		sub := format.to_string("{}/{}", trimmed, store_directory_name(d), allocator = alloc)
+		err := os.make_directory_all(sub)
+		memory.free_string(sub, alloc)
+		if err != .None do return {}, false
+	}
+
+	tmp_dir := format.to_string("{}/tmp", trimmed, allocator = alloc)
+	tmp_ok := cs_store_temp_folder_empty(tmp_dir)
+	memory.free_string(tmp_dir, alloc)
+	if !tmp_ok do return {}, false
+
+	root_clone, cerr := strings.clone(trimmed, alloc)
+	if cerr != .None do return {}, false
+	server.root_directory = root_clone
+	server.outboard_build_frames_per_exchange = CACHE_SERVE_OUTBOARD_FRAMES_PER_STEP
+	server.authorized_signers = collections.array_make([object_cache.PUBLIC_KEY_SIZE]u8, len(authorized_signers), alloc)
+	for key in authorized_signers {
+		kcopy := key
+		if !object_cache.bytes_all_zero(kcopy[:]) {
+			_ = collections.append(&server.authorized_signers, key)
+		}
+	}
+	server.status.object_names = collections.array_make(m_blake3.Hash, 0, alloc)
+	server.status.realisation_names = collections.array_make(m_blake3.Hash, 0, alloc)
+	server.status.release_pointers = collections.array_make(Cache_Kept_Release_Pointer, 0, alloc)
+	server.status.started_unix_ns = i64(temporal.instant_now())
+	server.status.started_mono = temporal.monotonic_now()
+
+	if !cs_status_scan(&server) {
+		cache_serve_destroy(&server)
+		return {}, false
+	}
+	return server, true
+}
+
+cache_serve_destroy :: proc(server: ^Cache_Serve_Server) {
+	if server == nil do return
+	alloc := os.heap_allocator()
+	for i in 0 ..< CACHE_SERVE_OUTBOARD_BUILDS_AT_ONCE {
+		cs_outboard_build_abort(&server.outboard_builds[i])
+	}
+	if len(server.root_directory) > 0 {
+		memory.free_string(server.root_directory, alloc)
+		server.root_directory = ""
+	}
+	collections.array_destroy(&server.authorized_signers)
+	collections.array_destroy(&server.status.object_names)
+	collections.array_destroy(&server.status.realisation_names)
+	collections.array_destroy(&server.status.release_pointers)
+}
+
+// Returns true when `value` is stored as a complete object or realisation.
+cache_serve_has :: proc(server: ^Cache_Serve_Server, value: m_blake3.Hash) -> bool {
+	if server == nil || object_cache.hash_is_zero(value) do return false
+	alloc := os.heap_allocator()
+	hex_bytes := cache_serve_hash_to_hex(value)
+	hex_name := transmute(string)(hex_bytes[:])
+	if p, ok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc); ok {
+		exists := os.exists(p)
+		memory.free_string(p, alloc)
+		if exists do return true
+	}
+	if p, ok := cache_serve_store_path_for_hex(server.root_directory, .Realisations, hex_name, alloc); ok {
+		exists := os.exists(p)
+		memory.free_string(p, alloc)
+		if exists do return true
+	}
+	return false
+}
+
+// ============================================================================
+// Core `modus:contract/object_cache` Wire Protocol Handler
+// ============================================================================
+
+@(private = "file")
+cs_encode_response_into :: proc(
+	buffer: []u8,
+	response: ^object_cache.Cache_Response,
+) -> (frame: []u8, status: object_cache.Cache_Response_Status) {
+	written, enc_refusal := object_cache.encode_response(response, buffer)
+	if enc_refusal != .None {
+		fallback := object_cache.Cache_Response{
+			request_kind = .Has,
+			status       = .Refused,
+		}
+		fw, _ := object_cache.encode_response(&fallback, buffer)
+		return buffer[:fw], .Refused
+	}
+	return buffer[:written], response.status
+}
+
+@(private = "file")
+cs_status_response :: proc(
+	buffer: []u8,
+	kind: object_cache.Cache_Request_Kind,
+	status: object_cache.Cache_Response_Status,
+) -> (frame: []u8, out_status: object_cache.Cache_Response_Status) {
+	response := object_cache.Cache_Response{
+		request_kind = kind,
+		status       = status,
+	}
+	return cs_encode_response_into(buffer, &response)
+}
+
+@(private = "file")
+cs_opposite_object_kind :: proc "contextless" (kind: object_cache.Cache_Object_Kind) -> object_cache.Cache_Object_Kind {
+	if kind == .Blob do return .Tree
+	return .Blob
+}
+
+@(private = "file")
+cs_read_proof_from_outboard :: proc(
+	outboard_file: os.File,
+	fpath: ^object_cache.Frame_Path,
+	proof_dst: []u8,
+) -> bool {
+	for level in 0 ..< fpath.depth {
+		entry: [object_cache.OUTBOARD_ENTRY_SIZE]u8
+		pos := i64(fpath.parent_index[level] * object_cache.OUTBOARD_ENTRY_SIZE)
+		if !cs_file_read_exact_at(outboard_file, entry[:], pos) do return false
+		sibling := object_cache.frame_proof_entry(entry, fpath.in_left[level])
+		_ = memory.bytes_copy(proof_dst[level * object_cache.PROOF_ENTRY_SIZE : (level + 1) * object_cache.PROOF_ENTRY_SIZE], sibling[:])
+	}
+	return true
+}
+
+Outboard_Step :: enum u8 {
+	Ready   = 1,
+	Busy    = 2,
+	Damaged = 3,
+	Refused = 4,
+}
+
+@(private = "file")
+cs_outboard_build_find :: proc(server: ^Cache_Serve_Server, object_hash: m_blake3.Hash, object_size: u64) -> ^Outboard_Build {
+	for i in 0 ..< CACHE_SERVE_OUTBOARD_BUILDS_AT_ONCE {
+		b := &server.outboard_builds[i]
+		if b.active && memory.bytes_equal(b.object_hash[:], object_hash[:]) && b.object_size == object_size {
+			return b
+		}
+	}
+	oldest: ^Outboard_Build = nil
+	for i in 0 ..< CACHE_SERVE_OUTBOARD_BUILDS_AT_ONCE {
+		b := &server.outboard_builds[i]
+		if !b.active {
+			oldest = b
+			break
+		}
+		if oldest == nil || b.last_used < oldest.last_used {
+			oldest = b
+		}
+	}
+	cs_outboard_build_abort(oldest)
+	builder, start_ok := object_cache.frame_tree_builder_start(object_size)
+	if !start_ok do return nil
+
+	alloc := os.heap_allocator()
+	seq := server.temp_sequence.add(1, .Acq_Rel)
+	hex := cache_serve_hash_to_hex(object_hash)
+	temp_path := format.to_string("{}/tmp/{}.{}.outboard.tmp", server.root_directory, transmute(string)(hex[:]), seq, allocator = alloc)
+	temp_file, cerr := os.create(temp_path)
+	if cerr != .None {
+		memory.free_string(temp_path, alloc)
+		return nil
+	}
+	oldest^ = Outboard_Build{
+		active      = true,
+		object_hash = object_hash,
+		object_size = object_size,
+		temp_path   = temp_path,
+		temp_file   = temp_file,
+		builder     = builder,
+	}
+	return oldest
+}
+
+@(private = "file")
+cs_outboard_open_or_build :: proc(
+	server: ^Cache_Serve_Server,
+	object_file: os.File,
+	hex_name: string,
+	object_hash: m_blake3.Hash,
+	object_size: u64,
+	scratch: []u8,
+) -> (outboard_file: os.File, step: Outboard_Step, frames_built: u64, frame_count: u64) {
+	alloc := os.heap_allocator()
+	expected_bytes, size_ok := object_cache.object_outboard_bytes(object_size)
+	outboard_path, pok := cache_serve_store_path_for_hex(server.root_directory, .Outboards, hex_name, alloc)
+	if !size_ok || expected_bytes == 0 || !pok {
+		if pok do memory.free_string(outboard_path, alloc)
+		return {}, .Refused, 0, 0
+	}
+	defer memory.free_string(outboard_path, alloc)
+
+	if existing, oerr := os.open(outboard_path, {.Read}); oerr == .None {
+		existing_size, serr := os.file_size(existing)
+		if serr == .None && existing_size >= 0 && u64(existing_size) == expected_bytes {
+			return existing, .Ready, 0, 0
+		}
+		_ = os.close(existing)
+	}
+
+	build := cs_outboard_build_find(server, object_hash, object_size)
+	if build == nil do return {}, .Refused, 0, 0
+
+	server.outboard_build_use += 1
+	build.last_used = server.outboard_build_use
+	frames_per_exchange := server.outboard_build_frames_per_exchange
+	if frames_per_exchange == 0 do frames_per_exchange = CACHE_SERVE_OUTBOARD_FRAMES_PER_STEP
+
+	for _ in u64(0) ..< frames_per_exchange {
+		if build.builder.finished do break
+		frame_index := build.builder.next_frame
+		frame_len, lok := object_cache.object_frame_length(object_size, frame_index)
+		if !lok {
+			cs_outboard_build_abort(build)
+			return {}, .Refused, 0, 0
+		}
+		frame := scratch[:int(frame_len)]
+		if frame_len > 0 && !cs_file_read_exact_at(object_file, frame, i64(frame_index * object_cache.FRAME_PAYLOAD_BYTES)) {
+			cs_outboard_build_abort(build)
+			return {}, .Refused, 0, 0
+		}
+		parents: [object_cache.MAX_PROOF_DEPTH]object_cache.Frame_Parent
+		parent_count, add_ok := object_cache.frame_tree_builder_add(&build.builder, frame, &parents)
+		if !add_ok {
+			cs_outboard_build_abort(build)
+			return {}, .Refused, 0, 0
+		}
+		for p in 0 ..< parent_count {
+			entry := object_cache.frame_parent_entry(parents[p])
+			if !cs_file_write_all_at(build.temp_file, entry[:], i64(parents[p].index * object_cache.OUTBOARD_ENTRY_SIZE)) {
+				cs_outboard_build_abort(build)
+				return {}, .Refused, 0, 0
+			}
+		}
+	}
+	if !build.builder.finished {
+		return {}, .Busy, build.builder.next_frame, build.builder.frame_count
+	}
+	if !object_cache.hashes_equal_constant_time(build.builder.root, object_hash) {
+		cs_outboard_build_abort(build)
+		return {}, .Damaged, 0, 0
+	}
+	temp_file := build.temp_file
+	build.temp_file = {}
+	if !cs_file_sync_and_close(temp_file) || !cs_file_rename_durable(build.temp_path, outboard_path) {
+		cs_outboard_build_abort(build)
+		return {}, .Refused, 0, 0
+	}
+	memory.free_string(build.temp_path, alloc)
+	build^ = {}
+	reopened, rerr := os.open(outboard_path, {.Read})
+	if rerr != .None do return {}, .Refused, 0, 0
+	return reopened, .Ready, 0, 0
+}
+
+@(private = "file")
+cs_stored_frame_verifies :: proc(
+	object_file: os.File,
+	outboard_file: os.File,
+	object_hash: m_blake3.Hash,
+	object_size: u64,
+	frame_count: u64,
+	frame_index: u64,
+	scratch: []u8,
+) -> bool {
+	frame_len, lok := object_cache.object_frame_length(object_size, frame_index)
+	fpath, pok := object_cache.object_frame_path(frame_count, frame_index)
+	if !lok || !pok do return false
+	proof_buf: [object_cache.MAX_PROOF_DEPTH * object_cache.PROOF_ENTRY_SIZE]u8
+	proof := proof_buf[:fpath.depth * object_cache.PROOF_ENTRY_SIZE]
+	if !cs_read_proof_from_outboard(outboard_file, &fpath, proof) do return false
+	frame := scratch[:int(frame_len)]
+	if frame_len > 0 && !cs_file_read_exact_at(object_file, frame, i64(frame_index * object_cache.FRAME_PAYLOAD_BYTES)) do return false
+	return object_cache.object_frame_verify(.Blob, object_hash, object_size, frame_index, proof, frame) == .Trust_By_Hash
+}
+
+@(private = "file")
+cs_object_already_present_verified :: proc(
+	server: ^Cache_Serve_Server,
+	conn: ^Cache_Serve_Connection,
+	hex_name: string,
+	kind: object_cache.Cache_Object_Kind,
+	expected_hash: m_blake3.Hash,
+	object_size: u64,
+	frame_count: u64,
+) -> bool {
+	alloc := os.heap_allocator()
+	obj_path, pok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
+	if !pok do return false
+	defer memory.free_string(obj_path, alloc)
+	if !os.exists(obj_path) do return false
+
+	obj_file, oerr := os.open(obj_path, {.Read})
+	if oerr != .None do return false
+	defer _ = os.close(obj_file)
+
+	raw_size, serr := os.file_size(obj_file)
+	if serr != .None || raw_size < 0 || u64(raw_size) != object_size do return false
+
+	if frame_count == 1 {
+		slice := conn.response_buffer[:int(object_size)]
+		if object_size > 0 && !cs_file_read_exact_at(obj_file, slice, 0) do return false
+		return object_cache.verify_object_content(kind, expected_hash, slice) == .Trust_By_Hash
+	}
+	if kind != .Blob do return false
+	outboard_bytes, osok := object_cache.object_outboard_bytes(object_size)
+	outboard_path, opok := cache_serve_store_path_for_hex(server.root_directory, .Outboards, hex_name, alloc)
+	if !osok || !opok {
+		if opok do memory.free_string(outboard_path, alloc)
+		return false
+	}
+	defer memory.free_string(outboard_path, alloc)
+	outboard_file, ob_err := os.open(outboard_path, {.Read})
+	if ob_err != .None do return false
+	defer _ = os.close(outboard_file)
+	ob_size, obs_err := os.file_size(outboard_file)
+	if obs_err != .None || ob_size < 0 || u64(ob_size) != outboard_bytes do return false
+	return cs_stored_frame_verifies(obj_file, outboard_file, expected_hash, object_size, frame_count, frame_count - 1, conn.response_buffer)
+}
+
+@(private = "file")
+cs_handle_get_object :: proc(
+	server: ^Cache_Serve_Server,
+	conn: ^Cache_Serve_Connection,
+	request: ^object_cache.Cache_Request,
+) -> (response_frame: []u8, status: object_cache.Cache_Response_Status) {
+	alloc := os.heap_allocator()
+	hex_bytes := cache_serve_hash_to_hex(request.object_hash)
+	hex_name := transmute(string)(hex_bytes[:])
+	obj_path, pok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
+	if !pok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	defer memory.free_string(obj_path, alloc)
+
+	if !os.exists(obj_path) do return cs_status_response(conn.response_buffer, .Get_Object, .Not_Found)
+	obj_file, oerr := os.open(obj_path, {.Read})
+	if oerr != .None do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	defer _ = os.close(obj_file)
+
+	raw_size, serr := os.file_size(obj_file)
+	if serr != .None || raw_size < 0 do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	object_size := u64(raw_size)
+
+	if request.object_kind == .Tree && object_size > u64(object_cache.MAX_TREE_PAYLOAD_BYTES) {
+		return cs_status_response(conn.response_buffer, .Get_Object, .Not_Found)
+	}
+	frame_index, idx_ok := object_cache.object_offset_to_frame_index(request.offset)
+	if !idx_ok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	frame_count, count_ok := object_cache.object_frame_count(object_size)
+	if !count_ok do return cs_status_response(conn.response_buffer, .Get_Object, .Bad_Hash)
+	if frame_index >= frame_count do return cs_status_response(conn.response_buffer, .Get_Object, .Out_Of_Range)
+	frame_len, len_ok := object_cache.object_frame_length(object_size, frame_index)
+	if !len_ok do return cs_status_response(conn.response_buffer, .Get_Object, .Out_Of_Range)
+
+	proof_start := object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_RESPONSE_HEADER_SIZE
+	if frame_count == 1 {
+		payload_dst := conn.response_buffer[proof_start : proof_start + int(frame_len)]
+		if frame_len > 0 && !cs_file_read_exact_at(obj_file, payload_dst, 0) {
+			return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+		}
+		decision := object_cache.verify_object_content(request.object_kind, request.object_hash, payload_dst)
+		if decision != .Trust_By_Hash {
+			other := cs_opposite_object_kind(request.object_kind)
+			if object_cache.verify_object_content(other, request.object_hash, payload_dst) == .Trust_By_Hash {
+				return cs_status_response(conn.response_buffer, .Get_Object, .Not_Found)
+			}
+			cs_store_move_damaged(server, hex_name, object_size)
+			return cs_status_response(conn.response_buffer, .Get_Object, .Bad_Hash)
+		}
+		resp := object_cache.Cache_Response{
+			request_kind = .Get_Object,
+			status       = .Ok,
+			object_kind  = request.object_kind,
+			object_size  = object_size,
+			offset       = 0,
+			proof        = nil,
+			payload      = payload_dst,
+		}
+		return cs_encode_response_into(conn.response_buffer, &resp)
+	}
+
+	fpath, fpok := object_cache.object_frame_path(frame_count, frame_index)
+	if !fpok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	proof_len := fpath.depth * object_cache.PROOF_ENTRY_SIZE
+	proof_dst := conn.response_buffer[proof_start : proof_start + proof_len]
+	payload_start := proof_start + proof_len
+	payload_dst := conn.response_buffer[payload_start : payload_start + int(frame_len)]
+
+	for attempt in 0 ..< 2 {
+		if attempt == 1 {
+			op, opok := cache_serve_store_path_for_hex(server.root_directory, .Outboards, hex_name, alloc)
+			if !opok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+			_ = os.remove(op)
+			memory.free_string(op, alloc)
+		}
+		outboard_file, step, frames_built, steps_fc := cs_outboard_open_or_build(server, obj_file, hex_name, request.object_hash, object_size, conn.response_buffer)
+		switch step {
+		case .Ready:
+		case .Busy:
+			busy_resp := object_cache.Cache_Response{
+				request_kind = .Get_Object,
+				status       = .Busy,
+				frames_built = frames_built,
+				frame_count  = steps_fc,
+			}
+			return cs_encode_response_into(conn.response_buffer, &busy_resp)
+		case .Damaged:
+			cs_store_move_damaged(server, hex_name, object_size)
+			return cs_status_response(conn.response_buffer, .Get_Object, .Bad_Hash)
+		case .Refused:
+			return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+		}
+		proof_read := cs_read_proof_from_outboard(outboard_file, &fpath, proof_dst)
+		_ = os.close(outboard_file)
+		if !proof_read do continue
+		if frame_len > 0 && !cs_file_read_exact_at(obj_file, payload_dst, i64(request.offset)) {
+			return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+		}
+		if object_cache.object_frame_verify(.Blob, request.object_hash, object_size, frame_index, proof_dst, payload_dst) == .Trust_By_Hash {
+			resp := object_cache.Cache_Response{
+				request_kind = .Get_Object,
+				status       = .Ok,
+				object_kind  = .Blob,
+				object_size  = object_size,
+				offset       = request.offset,
+				proof        = proof_dst,
+				payload      = payload_dst,
+			}
+			return cs_encode_response_into(conn.response_buffer, &resp)
+		}
+	}
+	cs_store_move_damaged(server, hex_name, object_size)
+	return cs_status_response(conn.response_buffer, .Get_Object, .Bad_Hash)
+}
+
+@(private = "file")
+cs_handle_put_object :: proc(
+	server: ^Cache_Serve_Server,
+	conn: ^Cache_Serve_Connection,
+	request: ^object_cache.Cache_Request,
+) -> (response_frame: []u8, status: object_cache.Cache_Response_Status) {
+	cache_serve_put_session_abort(&conn.put)
+
+	signers := collections.to_slice(&server.authorized_signers)
+	if !object_cache.signer_is_trusted(signers, request.uploader_public_key) {
+		return cs_status_response(conn.response_buffer, .Put_Object, .Unauthorized)
+	}
+	signing_bytes, sign_ok := object_cache.put_object_signing_bytes(
+		request.object_kind,
+		request.object_hash,
+		request.object_size,
+		request.uploader_public_key,
+	)
+	if !sign_ok do return cs_status_response(conn.response_buffer, .Put_Object, .Refused)
+	if !cache_serve_verify_ed25519(request.uploader_public_key, signing_bytes[:], request.uploader_signature) {
+		return cs_status_response(conn.response_buffer, .Put_Object, .Bad_Signature)
+	}
+
+	frame_count, count_ok := object_cache.object_frame_count(request.object_size)
+	_, out_ok := object_cache.object_outboard_bytes(request.object_size)
+	if !count_ok || !out_ok {
+		return cs_status_response(conn.response_buffer, .Put_Object, .Too_Large)
+	}
+
+	hex_bytes := cache_serve_hash_to_hex(request.object_hash)
+	hex_name := transmute(string)(hex_bytes[:])
+
+	if cs_object_already_present_verified(server, conn, hex_name, request.object_kind, request.object_hash, request.object_size, frame_count) {
+		cs_status_record_object(&server.status, request.object_hash, request.object_size, false, i64(temporal.instant_now()))
+		resp := object_cache.Cache_Response{
+			request_kind = .Put_Object,
+			status       = .Ok,
+			put_state    = .Already_Present,
+			offset       = 0,
+		}
+		return cs_encode_response_into(conn.response_buffer, &resp)
+	}
+
+	builder, builder_ok := object_cache.frame_tree_builder_start(request.object_size)
+	if !builder_ok do return cs_status_response(conn.response_buffer, .Put_Object, .Too_Large)
+
+	alloc := os.heap_allocator()
+	seq := server.temp_sequence.add(1, .Acq_Rel)
+	data_temp_path := format.to_string("{}/tmp/{}.{}.tmp", server.root_directory, hex_name, seq, allocator = alloc)
+	data_file, cerr := os.create(data_temp_path)
+	if cerr != .None {
+		memory.free_string(data_temp_path, alloc)
+		return cs_status_response(conn.response_buffer, .Put_Object, .Refused)
+	}
+
+	outboard_temp_path := ""
+	outboard_file: os.File
+	if frame_count > 1 {
+		outboard_temp_path = format.to_string("{}/tmp/{}.{}.outboard.tmp", server.root_directory, hex_name, seq, allocator = alloc)
+		oerr: os.Error
+		outboard_file, oerr = os.create(outboard_temp_path)
+		if oerr != .None {
+			_ = os.close(data_file)
+			_ = os.remove(data_temp_path)
+			memory.free_string(data_temp_path, alloc)
+			memory.free_string(outboard_temp_path, alloc)
+			return cs_status_response(conn.response_buffer, .Put_Object, .Refused)
+		}
+	}
+
+	conn.put = Put_Session{
+		active             = true,
+		object_hash        = request.object_hash,
+		object_kind        = request.object_kind,
+		object_size        = request.object_size,
+		frame_count        = frame_count,
+		next_frame         = 0,
+		hex_name           = hex_bytes,
+		data_temp_path     = data_temp_path,
+		data_file          = data_file,
+		outboard_temp_path = outboard_temp_path,
+		outboard_file      = outboard_file,
+		builder            = builder,
+	}
+
+	resp := object_cache.Cache_Response{
+		request_kind = .Put_Object,
+		status       = .Ok,
+		put_state    = .Accept_Frames,
+		offset       = 0,
+	}
+	return cs_encode_response_into(conn.response_buffer, &resp)
+}
+
+@(private = "file")
+cs_handle_put_object_frame :: proc(
+	server: ^Cache_Serve_Server,
+	conn: ^Cache_Serve_Connection,
+	request: ^object_cache.Cache_Request,
+) -> (response_frame: []u8, status: object_cache.Cache_Response_Status) {
+	session := &conn.put
+	if !session.active || !object_cache.hashes_equal_constant_time(request.object_hash, session.object_hash) {
+		cache_serve_put_session_abort(session)
+		return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+	}
+	expected_offset := session.next_frame * object_cache.FRAME_PAYLOAD_BYTES
+	if request.offset != expected_offset {
+		cache_serve_put_session_abort(session)
+		return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+	}
+	expected_len, lok := object_cache.object_frame_length(session.object_size, session.next_frame)
+	if !lok || u64(len(request.payload)) != expected_len {
+		cache_serve_put_session_abort(session)
+		return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+	}
+
+	switch session.object_kind {
+	case .Tree:
+		if object_cache.verify_object_content(.Tree, session.object_hash, request.payload) != .Trust_By_Hash {
+			cache_serve_put_session_abort(session)
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Bad_Hash)
+		}
+		if len(request.payload) > 0 && !cs_file_write_all(session.data_file, request.payload) {
+			cache_serve_put_session_abort(session)
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+		}
+		session.next_frame += 1
+
+	case .Blob:
+		if len(request.payload) > 0 && !cs_file_write_all(session.data_file, request.payload) {
+			cache_serve_put_session_abort(session)
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+		}
+		parents: [object_cache.MAX_PROOF_DEPTH]object_cache.Frame_Parent
+		parent_count, add_ok := object_cache.frame_tree_builder_add(&session.builder, request.payload, &parents)
+		if !add_ok {
+			cache_serve_put_session_abort(session)
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+		}
+		for p in 0 ..< parent_count {
+			entry := object_cache.frame_parent_entry(parents[p])
+			pos := i64(parents[p].index * object_cache.OUTBOARD_ENTRY_SIZE)
+			if !cs_file_write_all_at(session.outboard_file, entry[:], pos) {
+				cache_serve_put_session_abort(session)
+				return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+			}
+		}
+		session.next_frame += 1
+		if session.next_frame < session.frame_count {
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Ok)
+		}
+		if !session.builder.finished || !object_cache.hashes_equal_constant_time(session.builder.root, session.object_hash) {
+			cache_serve_put_session_abort(session)
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Bad_Hash)
+		}
+	}
+
+	alloc := os.heap_allocator()
+	hex_name := transmute(string)(session.hex_name[:])
+	final_obj_path, opok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
+	if !opok {
+		cache_serve_put_session_abort(session)
+		return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+	}
+	defer memory.free_string(final_obj_path, alloc)
+
+	data_synced := cs_file_sync_and_close(session.data_file)
+	session.data_file = {}
+	if !data_synced {
+		cache_serve_put_session_abort(session)
+		return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+	}
+
+	object_size := session.object_size
+	object_hash := session.object_hash
+	object_kind := session.object_kind
+	added := !os.exists(final_obj_path)
+	final_out_path := ""
+	if session.outboard_file.kind != .Closed {
+		out_synced := cs_file_sync_and_close(session.outboard_file)
+		session.outboard_file = {}
+		out_pok: bool
+		final_out_path, out_pok = cache_serve_store_path_for_hex(server.root_directory, .Outboards, hex_name, alloc)
+		if !out_synced || !out_pok {
+			if out_pok do memory.free_string(final_out_path, alloc)
+			cache_serve_put_session_abort(session)
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+		}
+		if !cs_file_rename_durable(session.outboard_temp_path, final_out_path) {
+			memory.free_string(final_out_path, alloc)
+			cache_serve_put_session_abort(session)
+			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+		}
+		memory.free_string(session.outboard_temp_path, alloc)
+		session.outboard_temp_path = ""
+	}
+	defer if len(final_out_path) > 0 do memory.free_string(final_out_path, alloc)
+
+	if !cs_file_rename_durable(session.data_temp_path, final_obj_path) {
+		if added && len(final_out_path) > 0 && !os.exists(final_obj_path) {
+			_ = os.remove(final_out_path)
+		}
+		cache_serve_put_session_abort(session)
+		return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
+	}
+	cs_put_session_clear(session)
+	cs_status_record_object(&server.status, object_hash, object_size, added, i64(temporal.instant_now()))
+
+	if object_kind == .Blob && object_size <= u64(plans_recipes.MAX_RECIPE_OBJECT_BYTES) {
+		if recipe_bytes, rerr := os.read_entire_file(final_obj_path, alloc); rerr == .None {
+			cs_recipe_object_index(server, recipe_bytes)
+			memory.free_slice(recipe_bytes, alloc)
+		}
+	}
+	return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Ok)
+}
+
+@(private = "file")
+cs_handle_get_references :: proc(
+	server: ^Cache_Serve_Server,
+	conn: ^Cache_Serve_Connection,
+	request: ^object_cache.Cache_Request,
+) -> (response_frame: []u8, status: object_cache.Cache_Response_Status) {
+	alloc := os.heap_allocator()
+	hex_bytes := cache_serve_hash_to_hex(request.object_hash)
+	hex_name := transmute(string)(hex_bytes[:])
+	refs_start := object_cache.FRAME_HEADER_SIZE + object_cache.GET_REFERENCES_RESPONSE_HEADER_SIZE
+
+	obj_path, opok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
+	if !opok do return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+	defer memory.free_string(obj_path, alloc)
+
+	if os.exists(obj_path) {
+		obj_file, oerr := os.open(obj_path, {.Read})
+		if oerr != .None do return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+		defer if obj_file.kind != .Closed do _ = os.close(obj_file)
+
+		raw_size, serr := os.file_size(obj_file)
+		if serr != .None || raw_size < 0 do return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+		object_size := u64(raw_size)
+
+		prefix_len := int(object_size) if object_size < u64(size_of(m_module.Header)) else size_of(m_module.Header)
+		prefix: [size_of(m_module.Header)]u8
+		if prefix_len > 0 && !cs_file_read_exact_at(obj_file, prefix[:prefix_len], 0) {
+			return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+		}
+
+		// Case 1: canonical content tree node.
+		if object_size >= u64(tree_hash.HEADER_SIZE) && object_size <= u64(object_cache.MAX_TREE_PAYLOAD_BYTES) &&
+		   format_header.accepted(format_header.header_read(prefix[:prefix_len], .Content_Tree)) {
+			tree_bytes := conn.request_buffer[:int(object_size)]
+			if !cs_file_read_exact_at(obj_file, tree_bytes, 0) {
+				return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+			}
+			computed_tree, tree_ref := tree_hash.tree_hash(tree_bytes)
+			if tree_ref == .None && object_cache.hashes_equal_constant_time(computed_tree, request.object_hash) {
+				entry_count := tree_hash.tree_entry_count(tree_bytes)
+				if entry_count > object_cache.MAX_REFERENCES {
+					return cs_status_response(conn.response_buffer, .Get_References, .Too_Large)
+				}
+				written_refs := 0
+				offset := tree_hash.HEADER_SIZE
+				for _ in 0 ..< entry_count {
+					entry, next_offset, eok := tree_hash.tree_entry_next(tree_bytes, offset)
+					if !eok do return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+					offset = next_offset
+					if !object_cache.hash_is_zero(entry.hash) {
+						dst := conn.response_buffer[refs_start + written_refs * m_blake3.HASH_SIZE:]
+						_ = memory.bytes_copy(dst[:m_blake3.HASH_SIZE], entry.hash[:])
+						written_refs += 1
+					}
+				}
+				resp := object_cache.Cache_Response{
+					request_kind = .Get_References,
+					status       = .Ok,
+					references   = conn.response_buffer[refs_start : refs_start + written_refs * m_blake3.HASH_SIZE],
+				}
+				return cs_encode_response_into(conn.response_buffer, &resp)
+			}
+			blob_hash := m_blake3.hash(tree_bytes)
+			if !object_cache.hashes_equal_constant_time(blob_hash, request.object_hash) {
+				_ = os.close(obj_file)
+				obj_file = {}
+				cs_store_move_damaged(server, hex_name, object_size)
+				return cs_status_response(conn.response_buffer, .Get_References, .Not_Found)
+			}
+		}
+
+		// Case 2: modus module file — read Imports table directly.
+		if prefix_len == size_of(m_module.Header) {
+			head, herr := m_module.header(prefix[:])
+			if herr == .None && u32(m_module.Table_Kind.Imports) < head.table_count {
+				entry_offset := u64(head.header_size) + u64(m_module.Table_Kind.Imports) * u64(size_of(m_module.Table_Entry))
+				if entry_offset + u64(size_of(m_module.Table_Entry)) <= object_size {
+					entry_bytes: [size_of(m_module.Table_Entry)]u8
+					if cs_file_read_exact_at(obj_file, entry_bytes[:], i64(entry_offset)) {
+						entry := (^m_module.Table_Entry)(&entry_bytes[0])^
+						table_bytes := u64(entry.count) * u64(entry.record_size)
+						if entry.count > 1 && entry.record_size >= size_of(m_module.Import) &&
+						   entry.offset <= object_size && table_bytes <= object_size - entry.offset {
+							written_refs := 0
+							for import_index in u32(1) ..< entry.count {
+								if written_refs >= object_cache.MAX_REFERENCES {
+									return cs_status_response(conn.response_buffer, .Get_References, .Too_Large)
+								}
+								rec_pos := entry.offset + u64(import_index) * u64(entry.record_size)
+								imp_hash: m_blake3.Hash
+								if !cs_file_read_exact_at(obj_file, imp_hash[:], i64(rec_pos)) {
+									return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+								}
+								if !object_cache.hash_is_zero(imp_hash) {
+									dst := conn.response_buffer[refs_start + written_refs * m_blake3.HASH_SIZE:]
+									_ = memory.bytes_copy(dst[:m_blake3.HASH_SIZE], imp_hash[:])
+									written_refs += 1
+								}
+							}
+							resp := object_cache.Cache_Response{
+								request_kind = .Get_References,
+								status       = .Ok,
+								references   = conn.response_buffer[refs_start : refs_start + written_refs * m_blake3.HASH_SIZE],
+							}
+							return cs_encode_response_into(conn.response_buffer, &resp)
+						}
+					}
+				}
+			}
+		}
+
+		// Case 3: plain blob with no outgoing references.
+		resp := object_cache.Cache_Response{
+			request_kind = .Get_References,
+			status       = .Ok,
+		}
+		return cs_encode_response_into(conn.response_buffer, &resp)
+	}
+
+	// Case 4: realisation mapping a recipe hash to its output hash.
+	data, found, rok := cs_store_read_by_hex(server, .Realisations, hex_name, alloc)
+	if !rok do return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+	if !found do return cs_status_response(conn.response_buffer, .Get_References, .Not_Found)
+	defer memory.free_slice(data, alloc)
+
+	rec, rec_ref := object_cache.decode_realisation_record(data)
+	if rec_ref != .None || !object_cache.hashes_equal_constant_time(rec.recipe_hash, request.object_hash) {
+		return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+	}
+	signing_bytes, sok := object_cache.realisation_signing_bytes(&rec)
+	if !sok || !cache_serve_verify_ed25519(rec.signer_public_key, signing_bytes[:], rec.signature) {
+		return cs_status_response(conn.response_buffer, .Get_References, .Bad_Signature)
+	}
+	_ = memory.bytes_copy(conn.response_buffer[refs_start : refs_start + m_blake3.HASH_SIZE], rec.output_hash[:])
+	resp := object_cache.Cache_Response{
+		request_kind = .Get_References,
+		status       = .Ok,
+		references   = conn.response_buffer[refs_start : refs_start + m_blake3.HASH_SIZE],
+	}
+	return cs_encode_response_into(conn.response_buffer, &resp)
+}
+
+// Decodes one binary `modus:contract/object_cache` request frame, validates
+// authentication/signatures/hashes, updates the store, and encodes the response
+// into `conn.response_buffer`.
+cache_serve_handle_connection_frame :: proc(
+	server: ^Cache_Serve_Server,
+	conn: ^Cache_Serve_Connection,
+	request_frame: []u8,
+) -> (response_frame: []u8, status: object_cache.Cache_Response_Status) {
+	if server != nil do sync.lock(&server.protocol_lock)
+	defer if server != nil do sync.unlock(&server.protocol_lock)
+
+	request, refusal := object_cache.decode_request(request_frame)
+	if refusal != .None {
+		cache_serve_put_session_abort(&conn.put)
+		err_status: object_cache.Cache_Response_Status = .Too_Large if refusal == .Too_Large else .Refused
+		echo_kind := object_cache.Cache_Request_Kind.Has
+		if len(request_frame) >= 13 {
+			if parsed_kind, ok := object_cache.cache_request_kind_of_word(u64(request_frame[12])); ok {
+				echo_kind = parsed_kind
+			}
+		}
+		return cs_status_response(conn.response_buffer, echo_kind, err_status)
+	}
+
+	if server == nil {
+		cache_serve_put_session_abort(&conn.put)
+		return cs_status_response(conn.response_buffer, request.kind, .Refused)
+	}
+
+	switch request.kind {
+	case .Has:
+		present := u64(0)
+		for idx in 0 ..< int(request.hash_count) {
+			if cache_serve_has(server, request.hashes[idx]) {
+				present |= u64(1) << u64(idx)
+			}
+		}
+		resp := object_cache.Cache_Response{
+			request_kind   = .Has,
+			status         = .Ok,
+			present_bitset = present,
+		}
+		return cs_encode_response_into(conn.response_buffer, &resp)
+
+	case .Get_Object:
+		return cs_handle_get_object(server, conn, &request)
+
+	case .Get_Realisation:
+		alloc := os.heap_allocator()
+		hex_bytes := cache_serve_hash_to_hex(request.recipe_hash)
+		data, found, rok := cs_store_read_by_hex(server, .Realisations, transmute(string)(hex_bytes[:]), alloc)
+		if !rok do return cs_status_response(conn.response_buffer, .Get_Realisation, .Refused)
+		if !found do return cs_status_response(conn.response_buffer, .Get_Realisation, .Not_Found)
+		defer memory.free_slice(data, alloc)
+
+		rec, rec_ref := object_cache.decode_realisation_record(data)
+		if rec_ref != .None || !object_cache.hashes_equal_constant_time(rec.recipe_hash, request.recipe_hash) {
+			return cs_status_response(conn.response_buffer, .Get_Realisation, .Refused)
+		}
+		signing_bytes, sok := object_cache.realisation_signing_bytes(&rec)
+		if !sok || !cache_serve_verify_ed25519(rec.signer_public_key, signing_bytes[:], rec.signature) {
+			return cs_status_response(conn.response_buffer, .Get_Realisation, .Bad_Signature)
+		}
+		resp := object_cache.Cache_Response{
+			request_kind = .Get_Realisation,
+			status       = .Ok,
+			realisation  = rec,
+		}
+		return cs_encode_response_into(conn.response_buffer, &resp)
+
+	case .Put_Object:
+		return cs_handle_put_object(server, conn, &request)
+
+	case .Put_Object_Frame:
+		return cs_handle_put_object_frame(server, conn, &request)
+
+	case .Put_Realisation:
+		signers := collections.to_slice(&server.authorized_signers)
+		if !object_cache.signer_is_trusted(signers, request.realisation.signer_public_key) {
+			return cs_status_response(conn.response_buffer, .Put_Realisation, .Unauthorized)
+		}
+		signing_bytes, sok := object_cache.realisation_signing_bytes(&request.realisation)
+		if !sok do return cs_status_response(conn.response_buffer, .Put_Realisation, .Refused)
+		if !cache_serve_verify_ed25519(request.realisation.signer_public_key, signing_bytes[:], request.realisation.signature) {
+			return cs_status_response(conn.response_buffer, .Put_Realisation, .Bad_Signature)
+		}
+		encoded_record: [object_cache.REALISATION_WIRE_SIZE]u8
+		_, enc_ref := object_cache.encode_realisation_record(&request.realisation, encoded_record[:])
+		if enc_ref != .None do return cs_status_response(conn.response_buffer, .Put_Realisation, .Refused)
+		hex_bytes := cache_serve_hash_to_hex(request.realisation.recipe_hash)
+		written, added := cs_store_write_atomic(server, .Realisations, transmute(string)(hex_bytes[:]), encoded_record[:])
+		if !written do return cs_status_response(conn.response_buffer, .Put_Realisation, .Refused)
+		cs_status_record_realisation(&server.status, request.realisation, added, i64(temporal.instant_now()))
+		return cs_status_response(conn.response_buffer, .Put_Realisation, .Ok)
+
+	case .Put_Release_Pointer:
+		pointer := request.release_pointer
+		resp := object_cache.Cache_Response{request_kind = .Put_Release_Pointer}
+		signers := collections.to_slice(&server.authorized_signers)
+		if !object_cache.signer_is_trusted(signers, pointer.publisher_public_key) {
+			resp.status = .Unauthorized
+			return cs_encode_response_into(conn.response_buffer, &resp)
+		}
+		signing_bytes, sok := object_cache.release_pointer_signing_bytes(&pointer)
+		if !sok {
+			resp.status = .Refused
+			return cs_encode_response_into(conn.response_buffer, &resp)
+		}
+		if !cache_serve_verify_ed25519(pointer.publisher_public_key, signing_bytes[:], pointer.signature) {
+			resp.status = .Bad_Signature
+			return cs_encode_response_into(conn.response_buffer, &resp)
+		}
+		encoded: [object_cache.RELEASE_POINTER_WIRE_SIZE]u8
+		if _, enc_ref := object_cache.encode_release_pointer(&pointer, encoded[:]); enc_ref != .None {
+			resp.status = .Refused
+			return cs_encode_response_into(conn.response_buffer, &resp)
+		}
+		switch cs_status_release_pointer_put(server, pointer, encoded[:], i64(temporal.instant_now())) {
+		case .Added, .Held_Already:
+			resp.status = .Ok
+		case .Number_Not_Higher, .Not_Written:
+			resp.status = .Refused
+		}
+		return cs_encode_response_into(conn.response_buffer, &resp)
+
+	case .Get_Release_Pointer:
+		resp := object_cache.Cache_Response{request_kind = .Get_Release_Pointer, status = .Not_Found}
+		asked := request.release_pointer
+		if ptr, found := cs_status_release_pointer_highest(&server.status, asked.publisher_public_key, object_cache.release_pointer_name(&asked)); found {
+			resp.status = .Ok
+			resp.release_pointer = ptr
+		}
+		return cs_encode_response_into(conn.response_buffer, &resp)
+
+	case .Get_References:
+		return cs_handle_get_references(server, conn, &request)
+	}
+
+	return cs_status_response(conn.response_buffer, .Has, .Refused)
+}
+
+// ============================================================================
+// TCP Transport Listener
+// ============================================================================
+
+@(private = "file")
+cs_tcp_read_exact :: proc(stream: socket.Tcp_Stream, buf: []u8, allow_eof_at_start: bool) -> (ok: bool, eof: bool) {
+	received := 0
+	for received < len(buf) {
+		n, err := socket.tcp_read(stream, buf[received:])
+		if err == .Closed {
+			if allow_eof_at_start && received == 0 do return false, true
+			return false, false
+		}
+		if err != .None do return false, false
+		if n == 0 {
+			if allow_eof_at_start && received == 0 do return false, true
+			return false, false
+		}
+		received += n
+	}
+	return true, false
+}
+
+@(private = "file")
+cs_tcp_serve_connection :: proc(server: ^Cache_Serve_Server, stream: socket.Tcp_Stream) {
+	_ = socket.tcp_set_timeout(stream, 30_000 * temporal.Millisecond)
+	conn: Cache_Serve_Connection
+	cache_serve_connection_init(&conn)
+	defer cache_serve_connection_destroy(&conn)
+
+	for server.stop_flag.load(.Acquire) == 0 {
+		header := conn.request_buffer[:object_cache.FRAME_HEADER_SIZE]
+		hok, eof := cs_tcp_read_exact(stream, header, true)
+		if eof || !hok do return
+
+		_, body_length, href := object_cache.inspect_request_header(header)
+		if href != .None {
+			err_frame, _ := cache_serve_handle_connection_frame(server, &conn, header)
+			_ = socket.tcp_write_all(stream, err_frame)
+			return
+		}
+		total := object_cache.FRAME_HEADER_SIZE + body_length
+		if body_length > 0 {
+			bok, _ := cs_tcp_read_exact(stream, conn.request_buffer[object_cache.FRAME_HEADER_SIZE:total], false)
+			if !bok do return
+		}
+		resp_frame, _ := cache_serve_handle_connection_frame(server, &conn, conn.request_buffer[:total])
+		if socket.tcp_write_all(stream, resp_frame) != .None do return
+	}
+}
+
+@(private = "file")
+cs_tcp_serve_loop :: proc(server: ^Cache_Serve_Server, listener: socket.Tcp_Listener) {
+	for server.stop_flag.load(.Acquire) == 0 {
+		ready, perr := socket.poll_readable_handle(listener.handle, 50 * temporal.Millisecond)
+		if perr != .None do break
+		if !ready do continue
+		stream, _, aerr := socket.tcp_accept(listener)
+		if aerr == .Timed_Out do continue
+		if aerr != .None {
+			if server.stop_flag.load(.Acquire) != 0 do break
+			continue
+		}
+		cs_tcp_serve_connection(server, stream)
+		socket.tcp_close(&stream)
+	}
+}
+
+@(private = "file")
+cs_tcp_worker_entry :: proc "contextless" (raw: rawptr) {
+	push_context {} {
+		running := (^Cache_Serve_Running)(raw)
+		if running == nil do return
+		cs_tcp_serve_loop(&running.server, running.tcp_listener)
+	}
+}
+
+// ============================================================================
+// QUIC UDP Transport Listener (`modus:quic` + `std:net/socket` UDP)
+// ============================================================================
+
+cache_serve_quic_cryptography :: proc() -> quic.Cryptography {
+	return quic.Cryptography{
+		seal_with_aes_128_gcm                = cryptography_primitives.seal_with_aes_128_gcm,
+		open_with_aes_128_gcm                = cryptography_primitives.open_with_aes_128_gcm,
+		seal_with_chacha20_poly1305          = cryptography_primitives.seal_with_chacha20_poly1305,
+		open_with_chacha20_poly1305          = cryptography_primitives.open_with_chacha20_poly1305,
+		hkdf_sha256_extract                  = cryptography_primitives.hkdf_sha256_extract,
+		hkdf_sha256_expand                   = cryptography_primitives.hkdf_sha256_expand,
+		header_protection_mask_with_aes_128  = cryptography_primitives.header_protection_mask_with_aes_128,
+		header_protection_mask_with_chacha20 = cryptography_primitives.header_protection_mask_with_chacha20,
+		sha256                               = cryptography_primitives.sha256,
+		hmac_sha256                          = cryptography_primitives.hmac_sha256,
+		x25519                               = cryptography_primitives.x25519,
+		ed25519_public_key                   = cryptography_primitives.ed25519_public_key,
+		ed25519_sign                         = cryptography_primitives.ed25519_sign,
+		ed25519_verify                       = cryptography_primitives.ed25519_verify,
+	}
+}
+
+@(private = "file")
+cs_socket_addr_to_quic_remote :: proc "contextless" (addr: net.Socket_Address) -> (remote: quic.Remote, ok: bool) {
+	ip4, is_ip4 := addr.address.(net.Ip4)
+	if !is_ip4 || addr.port == 0 do return {}, false
+	packed := (u32(ip4[0]) << 24) | (u32(ip4[1]) << 16) | (u32(ip4[2]) << 8) | u32(ip4[3])
+	return quic.Remote{address = packed, port = addr.port}, true
+}
+
+@(private = "file")
+cs_quic_remote_to_socket_addr :: proc "contextless" (remote: quic.Remote) -> net.Socket_Address {
+	ip4 := net.Ip4{
+		u8(remote.address >> 24),
+		u8(remote.address >> 16),
+		u8(remote.address >> 8),
+		u8(remote.address),
+	}
+	return net.Socket_Address{address = ip4, port = remote.port}
+}
+
+@(private = "file")
+cs_quic_now_us :: proc(running: ^Cache_Serve_Quic_Running) -> u64 {
+	elapsed := temporal.monotonic_elapsed(running.start_mono, temporal.monotonic_now())
+	return u64(i64(elapsed) / 1000) + 1
+}
+
+@(private = "file")
+cs_quic_stream_state_clear :: proc(st: ^Cache_Quic_Stream_State) {
+	st.in_use = false
+	st.stream_id = 0
+	st.phase = .Reading_Header
+	st.recv_len = 0
+	st.expected_len = object_cache.FRAME_HEADER_SIZE
+	st.send_len = 0
+	st.send_offset = 0
+	st.peer_finished = false
+	st.close_after_send = false
+	collections.array_clear(&st.request_buf)
+	collections.array_clear(&st.response_buf)
+}
+
+@(private = "file")
+cs_quic_slot_reset :: proc(slot: ^Cache_Quic_Client_Slot, generation: u64) {
+	cache_serve_put_session_abort(&slot.conn.put)
+	slot.generation = generation
+	for i in 0 ..< CACHE_SERVE_QUIC_STREAMS_PER_CONN {
+		cs_quic_stream_state_clear(&slot.stream_states[i])
+	}
+}
+
+@(private = "file")
+cs_quic_slot_find_stream :: proc(slot: ^Cache_Quic_Client_Slot, stream_id: u64) -> ^Cache_Quic_Stream_State {
+	for i in 0 ..< CACHE_SERVE_QUIC_STREAMS_PER_CONN {
+		if slot.stream_states[i].in_use && slot.stream_states[i].stream_id == stream_id {
+			return &slot.stream_states[i]
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+cs_quic_slot_attach_streams :: proc(slot: ^Cache_Quic_Client_Slot, connection: ^quic.Connection) {
+	for i in 0 ..< len(connection.streams) {
+		stream := &connection.streams[i]
+		if !stream.in_use do continue
+		if stream.send_finish || stream.reset_sent || stream.stop_sending_sent do continue
+		if cs_quic_slot_find_stream(slot, stream.identifier) != nil do continue
+		for j in 0 ..< CACHE_SERVE_QUIC_STREAMS_PER_CONN {
+			st := &slot.stream_states[j]
+			if !st.in_use {
+				cs_quic_stream_state_clear(st)
+				st.in_use = true
+				st.stream_id = stream.identifier
+				st.phase = .Reading_Header
+				st.expected_len = object_cache.FRAME_HEADER_SIZE
+				break
+			}
+		}
+	}
+}
+
+@(private = "file")
+cs_quic_array_ensure_len :: proc(arr: ^collections.Array(u8), target_len: int) {
+	if collections.array_len(arr) < target_len {
+		_ = collections.array_resize(arr, target_len)
+	}
+}
+
+@(private = "file")
+cs_quic_stream_queue_response :: proc(st: ^Cache_Quic_Stream_State, resp: []u8, close_after: bool) {
+	_ = collections.array_resize(&st.response_buf, len(resp))
+	dst := collections.to_slice(&st.response_buf)
+	if len(resp) > 0 do _ = memory.bytes_copy(dst[:len(resp)], resp)
+	st.send_len = len(resp)
+	st.send_offset = 0
+	st.close_after_send = close_after
+	st.phase = .Writing_Response
+}
+
+@(private = "file")
+cs_quic_step_one_stream :: proc(
+	running: ^Cache_Serve_Quic_Running,
+	slot: ^Cache_Quic_Client_Slot,
+	connection: ^quic.Connection,
+	st: ^Cache_Quic_Stream_State,
+) -> bool {
+	stream := quic.stream_of(connection, st.stream_id)
+	if stream == nil {
+		cs_quic_stream_state_clear(st)
+		return true
+	}
+
+	switch st.phase {
+	case .Reading_Header:
+		cs_quic_array_ensure_len(&st.request_buf, object_cache.FRAME_HEADER_SIZE)
+		req_slice := collections.to_slice(&st.request_buf)
+		need := object_cache.FRAME_HEADER_SIZE - st.recv_len
+		n, finished, reset := quic.stream_read(connection, st.stream_id, req_slice[st.recv_len : st.recv_len + need])
+		if reset {
+			cache_serve_put_session_abort(&slot.conn.put)
+			quic.stream_reset(connection, st.stream_id, 0)
+			cs_quic_stream_state_clear(st)
+			return true
+		}
+		st.recv_len += n
+		if finished do st.peer_finished = true
+		if st.recv_len == 0 && st.peer_finished {
+			_ = quic.stream_write(connection, st.stream_id, nil, true)
+			cs_quic_stream_state_clear(st)
+			return true
+		}
+		if st.recv_len < object_cache.FRAME_HEADER_SIZE {
+			if st.peer_finished {
+				resp, _ := cache_serve_handle_connection_frame(running.server, &slot.conn, req_slice[:st.recv_len])
+				cs_quic_stream_queue_response(st, resp, true)
+				return true
+			}
+			return n > 0
+		}
+		_, body_len, href := object_cache.inspect_request_header(req_slice[:object_cache.FRAME_HEADER_SIZE])
+		if href != .None {
+			resp, _ := cache_serve_handle_connection_frame(running.server, &slot.conn, req_slice[:object_cache.FRAME_HEADER_SIZE])
+			cs_quic_stream_queue_response(st, resp, true)
+			quic.stream_stop_sending(connection, st.stream_id, 1)
+			return true
+		}
+		st.expected_len = object_cache.FRAME_HEADER_SIZE + body_len
+		cs_quic_array_ensure_len(&st.request_buf, st.expected_len)
+		st.phase = .Reading_Body
+		return true
+
+	case .Reading_Body:
+		before := st.recv_len
+		req_slice := collections.to_slice(&st.request_buf)
+		for st.recv_len < st.expected_len {
+			n, finished, reset := quic.stream_read(connection, st.stream_id, req_slice[st.recv_len : st.expected_len])
+			if reset {
+				cache_serve_put_session_abort(&slot.conn.put)
+				quic.stream_reset(connection, st.stream_id, 0)
+				cs_quic_stream_state_clear(st)
+				return true
+			}
+			st.recv_len += n
+			if finished do st.peer_finished = true
+			if n == 0 do break
+		}
+		if st.recv_len < st.expected_len {
+			if st.peer_finished {
+				resp, _ := cache_serve_handle_connection_frame(running.server, &slot.conn, req_slice[:st.recv_len])
+				cs_quic_stream_queue_response(st, resp, true)
+				return true
+			}
+			return st.recv_len > before
+		}
+		resp, _ := cache_serve_handle_connection_frame(running.server, &slot.conn, req_slice[:st.expected_len])
+		cs_quic_stream_queue_response(st, resp, false)
+		return true
+
+	case .Writing_Response:
+		want_fin := st.peer_finished || st.close_after_send
+		resp_slice := collections.to_slice(&st.response_buf)
+		remaining := resp_slice[st.send_offset : st.send_len]
+		wrote := quic.stream_write(connection, st.stream_id, remaining, want_fin)
+		st.send_offset += wrote
+		if st.send_offset < st.send_len do return wrote > 0
+		if want_fin {
+			if st.close_after_send {
+				quic.stream_stop_sending(connection, st.stream_id, 1)
+			}
+			cs_quic_stream_state_clear(st)
+			return true
+		}
+		st.recv_len = 0
+		st.expected_len = object_cache.FRAME_HEADER_SIZE
+		st.phase = .Reading_Header
+		return true
+	}
+	return false
+}
+
+@(private = "file")
+cs_quic_slot_service_streams :: proc(running: ^Cache_Serve_Quic_Running, index: int) {
+	record := &running.records[index]
+	slot := &running.slots[index]
+	if !record.in_use {
+		if slot.generation != 0 do cs_quic_slot_reset(slot, 0)
+		return
+	}
+	if slot.generation != record.generation {
+		cs_quic_slot_reset(slot, record.generation)
+	}
+	connection := &running.connections[index]
+	if connection.state != .Connected do return
+
+	for _ in 0 ..< 16 {
+		cs_quic_slot_attach_streams(slot, connection)
+		any_progress := false
+		for j in 0 ..< CACHE_SERVE_QUIC_STREAMS_PER_CONN {
+			st := &slot.stream_states[j]
+			if !st.in_use do continue
+			if cs_quic_step_one_stream(running, slot, connection, st) {
+				any_progress = true
+			}
+		}
+		if !any_progress do return
+	}
+}
+
+@(private = "file")
+cs_quic_drain_sends :: proc(running: ^Cache_Serve_Quic_Running, now: u64) {
+	datagram: [quic.MAX_DATAGRAM_SIZE]u8
+	for {
+		length, remote := quic.server_datagram_send(&running.quic_server, datagram[:], now)
+		if length == 0 do return
+		_, _ = socket.udp_send_to(running.udp_sock, datagram[:length], cs_quic_remote_to_socket_addr(remote))
+	}
+}
+
+@(private = "file")
+cs_quic_worker_loop :: proc(running: ^Cache_Serve_Quic_Running) {
+	alloc := os.heap_allocator()
+	receive_buffer: [quic.DATAGRAM_LIMIT]u8
+	answer_buffer: [quic.MAX_DATAGRAM_SIZE]u8
+	released, rerr := memory.make_slice(quic.Remote, running.max_connections, alloc)
+	if rerr != .None do return
+	defer memory.free_slice(released, alloc)
+
+	for running.stop_flag.load(.Acquire) == 0 && running.server.stop_flag.load(.Acquire) == 0 {
+		now := cs_quic_now_us(running)
+		deadline := quic.server_deadline(&running.quic_server)
+		wait_dur := CACHE_SERVE_QUIC_POLL_INTERVAL
+		if deadline != quic.NO_DEADLINE {
+			if deadline <= now {
+				wait_dur = temporal.Millisecond
+			} else {
+				until := temporal.Duration(i64(deadline - now) * 1000)
+				if until < wait_dur {
+					wait_dur = until if until >= temporal.Millisecond else temporal.Millisecond
+				}
+			}
+		}
+
+		ready, perr := socket.poll_readable_handle(running.udp_sock.handle, wait_dur)
+		if perr == .None && ready {
+			for _ in 0 ..< 64 {
+				// Non-blocking drain after first readable packet using 0ms poll.
+				n, sender, uerr := socket.udp_recv_from(running.udp_sock, receive_buffer[:])
+				if uerr != .None || n <= 0 do break
+				if remote, rok := cs_socket_addr_to_quic_remote(sender); rok {
+					now = cs_quic_now_us(running)
+					outcome := quic.server_datagram_receive(&running.quic_server, receive_buffer[:n], remote, answer_buffer[:], now)
+					if outcome.answer_length > 0 {
+						_, _ = socket.udp_send_to(running.udp_sock, answer_buffer[:outcome.answer_length], sender)
+					}
+					if outcome.validate_remote && outcome.record >= 0 {
+						quic.server_validation_confirmed(&running.quic_server, outcome.record, running.records[outcome.record].generation, true)
+					}
+				}
+				more_ready, mperr := socket.poll_readable_handle(running.udp_sock.handle, 0)
+				if mperr != .None || !more_ready do break
+			}
+		}
+
+		now = cs_quic_now_us(running)
+		for idx in 0 ..< running.max_connections {
+			cs_quic_slot_service_streams(running, idx)
+		}
+		quic.server_time_passes(&running.quic_server, now)
+		cs_quic_drain_sends(running, now)
+		_ = quic.server_sweep(&running.quic_server, released)
+		for idx in 0 ..< running.max_connections {
+			if !running.records[idx].in_use && running.slots[idx].generation != 0 {
+				cs_quic_slot_reset(&running.slots[idx], 0)
+			}
+		}
+	}
+}
+
+@(private = "file")
+cs_quic_worker_entry :: proc "contextless" (raw: rawptr) {
+	push_context {} {
+		running := (^Cache_Serve_Quic_Running)(raw)
+		if running == nil do return
+		cs_quic_worker_loop(running)
+	}
+}
+
+@(private = "file")
+cs_quic_free_resources :: proc(running: ^Cache_Serve_Quic_Running) {
+	if running == nil do return
+	alloc := os.heap_allocator()
+	socket.udp_close(&running.udp_sock)
+	for i in 0 ..< len(running.slots) {
+		for j in 0 ..< CACHE_SERVE_QUIC_STREAMS_PER_CONN {
+			collections.array_destroy(&running.slots[i].stream_states[j].request_buf)
+			collections.array_destroy(&running.slots[i].stream_states[j].response_buf)
+		}
+		cache_serve_connection_destroy(&running.slots[i].conn)
+	}
+	crypto_compat.zero_explicit(&running.quic_server, size_of(running.quic_server))
+	if len(running.slots) > 0 do memory.free_slice(running.slots, alloc)
+	if len(running.streams) > 0 do memory.free_slice(running.streams, alloc)
+	if len(running.records) > 0 do memory.free_slice(running.records, alloc)
+	if len(running.connections) > 0 do memory.free_slice(running.connections, alloc)
+	memory.free_slice(([^]u8)(running)[:size_of(Cache_Serve_Quic_Running)], alloc)
+}
+
+cache_serve_quic_start :: proc(
+	server: ^Cache_Serve_Server,
+	bind_addr: net.Socket_Address,
+	private_key: [quic.ED25519_KEY_SIZE]u8,
+	max_connections: int = CACHE_SERVE_QUIC_DEFAULT_CONNECTIONS,
+) -> (running: ^Cache_Serve_Quic_Running, err_text: string) {
+	if server == nil do return nil, "cache server is nil"
+	if max_connections < 1 || max_connections > CACHE_SERVE_QUIC_MAX_CONNECTIONS {
+		return nil, "QUIC connection capacity is out of range"
+	}
+	public_key, pub_ok := cache_serve_quic_public_key_of_private(private_key)
+	if !pub_ok do return nil, "Ed25519 private key is not accepted"
+
+	udp_sock, berr := socket.udp_bind(bind_addr)
+	if berr != .None do return nil, "cannot bind UDP socket"
+	bound, aerr := socket.udp_local_address(udp_sock)
+	if aerr != .None {
+		socket.udp_close(&udp_sock)
+		return nil, "cannot inspect bound UDP address"
+	}
+
+	alloc := os.heap_allocator()
+	raw_bytes, rerr := memory.allocate_bytes(size_of(Cache_Serve_Quic_Running), align_of(Cache_Serve_Quic_Running), alloc)
+	if rerr != .None {
+		socket.udp_close(&udp_sock)
+		return nil, "cannot allocate QUIC server state"
+	}
+	running = (^Cache_Serve_Quic_Running)(raw_data(raw_bytes))
+	running^ = {}
+	running.server = server
+	running.udp_sock = udp_sock
+	running.bound_address = bound
+	running.public_key = public_key
+	running.max_connections = max_connections
+	running.cryptography = cache_serve_quic_cryptography()
+	running.start_mono = temporal.monotonic_now()
+
+	seed: [m_random.SEED_SIZE]u8
+	crypto.rand_bytes(seed[:])
+	_ = m_random.generator_seed(&running.generator, &seed, .Processor)
+
+	conns, ce := memory.make_slice(quic.Connection, max_connections, alloc)
+	recs, re := memory.make_slice(quic.Server_Record, max_connections, alloc)
+	strms, se := memory.make_slice(quic.Stream, max_connections * CACHE_SERVE_QUIC_STREAMS_PER_CONN, alloc)
+	slots, sle := memory.make_slice(Cache_Quic_Client_Slot, max_connections, alloc)
+	running.connections = conns
+	running.records = recs
+	running.streams = strms
+	running.slots = slots
+	if ce != .None || re != .None || se != .None || sle != .None {
+		cs_quic_free_resources(running)
+		return nil, "cannot allocate QUIC server buffers"
+	}
+	for i in 0 ..< max_connections {
+		cache_serve_connection_init(&running.slots[i].conn)
+		for j in 0 ..< CACHE_SERVE_QUIC_STREAMS_PER_CONN {
+			running.slots[i].stream_states[j].request_buf = collections.array_make(u8, 0, alloc)
+			running.slots[i].stream_states[j].response_buf = collections.array_make(u8, 0, alloc)
+		}
+	}
+
+	cfg := quic.Connection_Configuration{
+		idle_timeout_milliseconds = CACHE_SERVE_QUIC_IDLE_TIMEOUT_MS,
+		tls = {
+			role                = .Server,
+			least_seed_strength = .Processor,
+			server_private_key  = private_key,
+		},
+	}
+	defer crypto_compat.zero_explicit(&cfg.tls.server_private_key, size_of(cfg.tls.server_private_key))
+	alpn := object_cache.APPLICATION_PROTOCOL
+	cfg.tls.application_protocol_length = memory.bytes_copy(cfg.tls.application_protocol[:], transmute([]u8)alpn)
+
+	limits := quic.server_limits_of_one_address(max_connections)
+	init_error: m_errors.Error_Record
+	if !quic.server_init(
+		&running.quic_server,
+		running.connections,
+		running.records,
+		running.streams,
+		&cfg,
+		&running.cryptography,
+		&running.generator,
+		limits,
+		&init_error,
+	) {
+		cs_quic_free_resources(running)
+		return nil, "quic.server_init failed"
+	}
+
+	th, tok := threads.thread_spawn(cs_quic_worker_entry, rawptr(running))
+	if !tok {
+		cs_quic_free_resources(running)
+		return nil, "cannot spawn QUIC worker thread"
+	}
+	running.worker = th
+	running.worker_running = true
+	return running, ""
+}
+
+cache_serve_quic_stop :: proc(running: ^Cache_Serve_Quic_Running) {
+	if running == nil do return
+	running.stop_flag.store(1, .Release)
+	if running.worker_running {
+		_ = threads.thread_join(&running.worker)
+		running.worker_running = false
+	}
+	cs_quic_free_resources(running)
+}
+
+// ============================================================================
+// HTTP Status, Health & Browse Listener (`--status-listen`)
+// ============================================================================
+
+@(private = "file")
+cs_html_escape_append :: proc(b: ^strings.Builder, text: string) {
+	bytes := transmute([]u8)text
+	for ch in bytes {
+		switch ch {
+		case '&':  _ = sb_append_str(b, "&amp;")
+		case '<':  _ = sb_append_str(b, "&lt;")
+		case '>':  _ = sb_append_str(b, "&gt;")
+		case '"':  _ = sb_append_str(b, "&quot;")
+		case '\'': _ = sb_append_str(b, "&#39;")
+		case:      _ = sb_append_byte(b, ch)
+		}
+	}
+}
+
+@(private = "file")
+cs_json_escape_append :: proc(b: ^strings.Builder, text: string) {
+	_ = sb_append_byte(b, '"')
+	bytes := transmute([]u8)text
+	for ch in bytes {
+		if ch == '"' || ch == '\\' {
+			_ = sb_append_byte(b, '\\')
+			_ = sb_append_byte(b, ch)
+		} else if ch >= 0x20 && ch <= 0x7E {
+			_ = sb_append_byte(b, ch)
+		}
+	}
+	_ = sb_append_byte(b, '"')
+}
+
+@(private = "file")
+cs_format_unix_iso :: proc(arena: ^memory.Arena, unix_ns: i64) -> string {
+	if unix_ns <= 0 do return ""
+	inst := temporal.Instant(unix_ns)
+	year, month, day := temporal.date(inst)
+	hour, minute, second := temporal.clock(inst)
+	return format.to_string("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", year, int(month), day, hour, minute, second, allocator = memory.arena_allocator(arena))
+}
+
+@(private = "file")
+cs_status_write_http :: proc(
+	stream: socket.Tcp_Stream,
+	arena: ^memory.Arena,
+	status_line: string,
+	content_type: string,
+	cache_control: string,
+	body: []u8,
+	extra_header: string = "",
+) {
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, "HTTP/1.1 ")
+	_ = sb_append_str(&b, status_line)
+	_ = sb_append_str(&b, "\r\nContent-Length: ")
+	len_s, _ := fmt_arena(arena, "{}", len(body))
+	_ = sb_append_str(&b, len_s)
+	_ = sb_append_str(&b, "\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n")
+	if len(content_type) > 0 {
+		_ = sb_append_str(&b, "Content-Type: ")
+		_ = sb_append_str(&b, content_type)
+		_ = sb_append_str(&b, "\r\n")
+	}
+	if len(cache_control) > 0 {
+		_ = sb_append_str(&b, "Cache-Control: ")
+		_ = sb_append_str(&b, cache_control)
+		_ = sb_append_str(&b, "\r\n")
+	}
+	if len(extra_header) > 0 {
+		_ = sb_append_str(&b, extra_header)
+		_ = sb_append_str(&b, "\r\n")
+	}
+	_ = sb_append_str(&b, "\r\n")
+	head := strings.to_string(&b)
+	if socket.tcp_write_all(stream, transmute([]u8)head) != .None do return
+	if len(body) > 0 {
+		_ = socket.tcp_write_all(stream, body)
+	}
+}
+
+@(private = "file")
+cs_status_render_overview_html :: proc(
+	arena: ^memory.Arena,
+	server: ^Cache_Serve_Server,
+	page: Cache_Serve_Page_Settings,
+	snap: Cache_Serve_Status_Snapshot,
+) -> string {
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+	_ = sb_append_str(&b, "<title>public object cache - modus</title>\n<link rel=\"stylesheet\" href=\"/style.css\">\n</head>\n<body>\n")
+	_ = sb_append_str(&b, "<header><nav><a href=\"")
+	cs_html_escape_append(&b, page.site_address)
+	_ = sb_append_str(&b, "/\">modus</a> | <a href=\"/\">Overview</a> | <a href=\"/releases\">Releases</a> | <a href=\"/search\">Search</a> | <a href=\"/status.json\">status.json</a> | <a href=\"/health\">health</a></nav></header>\n")
+	_ = sb_append_str(&b, "<main>\n<h1>public object cache</h1>\n")
+	_ = sb_append_str(&b, "<section><h2>Endpoint</h2><dl><dt>Address</dt><dd><code>")
+	cs_html_escape_append(&b, page.endpoint)
+	_ = sb_append_str(&b, "</code></dd><dt>Protocol</dt><dd>MODOCREQ/MODOCRSP frames over TCP and QUIC (UDP, ALPN <code>modus-object-cache</code>)</dd></dl></section>\n")
+
+	_ = sb_append_str(&b, "<section><h2>Signer keys</h2>")
+	signers := collections.to_slice(&server.authorized_signers)
+	if len(signers) == 0 {
+		_ = sb_append_str(&b, "<p>No authorized signer key configured (read-only).</p>")
+	} else {
+		_ = sb_append_str(&b, "<ul>")
+		for k in signers {
+			hex := cache_serve_hash_to_hex(k)
+			_ = sb_append_str(&b, "<li><code>")
+			_ = sb_append_str(&b, transmute(string)(hex[:]))
+			_ = sb_append_str(&b, "</code></li>")
+		}
+		_ = sb_append_str(&b, "</ul>")
+	}
+	_ = sb_append_str(&b, "</section>\n")
+
+	stats_html, _ := fmt_arena(
+		arena,
+		"<section><h2>Store</h2><dl><dt>Objects</dt><dd>{}</dd><dt>Realisations</dt><dd>{}</dd><dt>Stored bytes</dt><dd>{}</dd><dt>Largest object bytes</dt><dd>{}</dd><dt>Damaged objects</dt><dd>{}</dd></dl></section>\n",
+		snap.counts.objects,
+		snap.counts.realisations,
+		snap.counts.object_bytes + snap.counts.realisation_bytes,
+		snap.counts.largest_object_bytes,
+		snap.counts.damaged_objects,
+	)
+	_ = sb_append_str(&b, stats_html)
+
+	_ = sb_append_str(&b, "<section><h2>Last realisations</h2>")
+	if snap.recent_count == 0 {
+		_ = sb_append_str(&b, "<p>No realisation yet.</p>")
+	} else {
+		_ = sb_append_str(&b, "<table><thead><tr><th>Recipe</th><th>Output</th><th>Kind</th></tr></thead><tbody>")
+		for i in 0 ..< snap.recent_count {
+			entry := snap.recent[i]
+			rhex := cache_serve_hash_to_hex(entry.record.recipe_hash)
+			ohex := cache_serve_hash_to_hex(entry.record.output_hash)
+			kind_s := "tree" if entry.record.output_kind == .Tree else "blob"
+			pref := "/tree/" if entry.record.output_kind == .Tree else "/blob/"
+			row, _ := fmt_arena(
+				arena,
+				"<tr><td><a href=\"/realisation/{}\"><code>{}</code></a></td><td><a href=\"{}{}\"><code>{}</code></a></td><td>{}</td></tr>",
+				transmute(string)(rhex[:]),
+				transmute(string)(rhex[:]),
+				pref,
+				transmute(string)(ohex[:]),
+				transmute(string)(ohex[:]),
+				kind_s,
+			)
+			_ = sb_append_str(&b, row)
+		}
+		_ = sb_append_str(&b, "</tbody></table>")
+	}
+	_ = sb_append_str(&b, "</section>\n</main>\n<footer><p>served by <code>modustool cache-serve</code></p></footer>\n</body>\n</html>\n")
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+cs_status_render_json :: proc(
+	arena: ^memory.Arena,
+	server: ^Cache_Serve_Server,
+	page: Cache_Serve_Page_Settings,
+	snap: Cache_Serve_Status_Snapshot,
+) -> string {
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, "{\n  \"status\": \"ok\",\n  \"endpoint\": ")
+	cs_json_escape_append(&b, page.endpoint)
+	_ = sb_append_str(&b, ",\n  \"site\": ")
+	cs_json_escape_append(&b, page.site_address)
+	_ = sb_append_str(&b, ",\n  \"protocol\": \"MODOCREQ/MODOCRSP frames over TCP and QUIC\",\n  \"signer_keys\": [")
+	signers := collections.to_slice(&server.authorized_signers)
+	for i in 0 ..< len(signers) {
+		if i > 0 do _ = sb_append_str(&b, ", ")
+		hex := cache_serve_hash_to_hex(signers[i])
+		_ = sb_append_byte(&b, '"')
+		_ = sb_append_str(&b, transmute(string)(hex[:]))
+		_ = sb_append_byte(&b, '"')
+	}
+	uptime_s := i64(temporal.monotonic_elapsed(snap.started_mono, temporal.monotonic_now())) / 1_000_000_000
+	counts_json, _ := fmt_arena(
+		arena,
+		"],\n  \"objects\": {},\n  \"object_bytes\": {},\n  \"largest_object_bytes\": {},\n  \"damaged_objects\": {},\n  \"realisations\": {},\n  \"realisation_bytes\": {},\n  \"uptime_seconds\": {}",
+		snap.counts.objects,
+		snap.counts.object_bytes,
+		snap.counts.largest_object_bytes,
+		snap.counts.damaged_objects,
+		snap.counts.realisations,
+		snap.counts.realisation_bytes,
+		uptime_s,
+	)
+	_ = sb_append_str(&b, counts_json)
+
+	started_iso := cs_format_unix_iso(arena, snap.started_unix_ns)
+	_ = sb_append_str(&b, ",\n  \"started\": ")
+	if len(started_iso) > 0 {
+		cs_json_escape_append(&b, started_iso)
+	} else {
+		_ = sb_append_str(&b, "null")
+	}
+
+	last_iso := cs_format_unix_iso(arena, snap.counts.last_write_unix_ns)
+	_ = sb_append_str(&b, ",\n  \"last_write\": ")
+	if len(last_iso) > 0 {
+		cs_json_escape_append(&b, last_iso)
+	} else {
+		_ = sb_append_str(&b, "null")
+	}
+
+	_ = sb_append_str(&b, ",\n  \"recent_realisations\": [")
+	for i in 0 ..< snap.recent_count {
+		entry := snap.recent[i]
+		rhex := cache_serve_hash_to_hex(entry.record.recipe_hash)
+		ohex := cache_serve_hash_to_hex(entry.record.output_hash)
+		shex := cache_serve_hash_to_hex(entry.record.signer_public_key)
+		kind_s := "tree" if entry.record.output_kind == .Tree else "blob"
+		if i > 0 do _ = sb_append_str(&b, ", ")
+		row, _ := fmt_arena(
+			arena,
+			"{{\"recipe\":\"{}\",\"output\":\"{}\",\"kind\":\"{}\",\"signer\":\"{}\"}}",
+			transmute(string)(rhex[:]),
+			transmute(string)(ohex[:]),
+			kind_s,
+			transmute(string)(shex[:]),
+		)
+		_ = sb_append_str(&b, row)
+	}
+	_ = sb_append_str(&b, "]\n}\n")
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+cs_status_handle_connection :: proc(running: ^Cache_Serve_Status_Running, stream: socket.Tcp_Stream, arena: ^memory.Arena) {
+	_ = socket.tcp_set_timeout(stream, 5000 * temporal.Millisecond)
+	head_buf: [CACHE_SERVE_STATUS_HEAD_BOUND]u8
+	received := 0
+	end_idx := -1
+	for received < len(head_buf) {
+		n, rerr := socket.tcp_read(stream, head_buf[received:])
+		if rerr != .None || n <= 0 do break
+		received += n
+		for i := 0; i + 4 <= received; i += 1 {
+			if head_buf[i] == '\r' && head_buf[i + 1] == '\n' && head_buf[i + 2] == '\r' && head_buf[i + 3] == '\n' {
+				end_idx = i
+				break
+			}
+		}
+		if end_idx >= 0 do break
+	}
+	if end_idx < 0 {
+		cs_status_write_http(stream, arena, "400 Bad Request", "", "", nil)
+		return
+	}
+
+	head_text := transmute(string)head_buf[:end_idx]
+	crlf := strings.index(head_text, "\r\n")
+	req_line := head_text[:crlf] if crlf >= 0 else head_text
+	sp1 := strings.index_byte(req_line, ' ')
+	if sp1 <= 0 {
+		cs_status_write_http(stream, arena, "400 Bad Request", "", "", nil)
+		return
+	}
+	method := req_line[:sp1]
+	rest := req_line[sp1 + 1:]
+	sp2 := strings.index_byte(rest, ' ')
+	if sp2 <= 0 {
+		cs_status_write_http(stream, arena, "400 Bad Request", "", "", nil)
+		return
+	}
+	target := rest[:sp2]
+	version := rest[sp2 + 1:]
+	if version != "HTTP/1.1" && version != "HTTP/1.0" {
+		cs_status_write_http(stream, arena, "400 Bad Request", "", "", nil)
+		return
+	}
+	if method != "GET" {
+		cs_status_write_http(stream, arena, "405 Method Not Allowed", "", "", nil, "Allow: GET")
+		return
+	}
+
+	// Route: GET /
+	if target == "/" {
+		snap := cs_status_snapshot(&running.server.status)
+		html := cs_status_render_overview_html(arena, running.server, running.page, snap)
+		cs_status_write_http(stream, arena, "200 OK", "text/html; charset=utf-8", "no-store", transmute([]u8)html)
+		return
+	}
+
+	// Route: GET /health
+	if target == "/health" {
+		snap := cs_status_snapshot(&running.server.status)
+		signers := collections.to_slice(&running.server.authorized_signers)
+		body, _ := fmt_arena(
+			arena,
+			"{{\"status\":\"ok\",\"objects\":{},\"realisations\":{},\"authorized_keys\":{}}}\n",
+			snap.counts.objects,
+			snap.counts.realisations,
+			len(signers),
+		)
+		cs_status_write_http(stream, arena, "200 OK", "application/json", "no-store", transmute([]u8)body)
+		return
+	}
+
+	// Route: GET /status.json
+	if target == "/status.json" {
+		snap := cs_status_snapshot(&running.server.status)
+		json := cs_status_render_json(arena, running.server, running.page, snap)
+		cs_status_write_http(stream, arena, "200 OK", "application/json", "no-store", transmute([]u8)json)
+		return
+	}
+
+	// Route: GET /style.css
+	if target == "/style.css" {
+		css :: "body{font-family:system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;line-height:1.5}code{font-family:monospace}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:.4rem .6rem;text-align:left}\n"
+		cs_status_write_http(stream, arena, "200 OK", "text/css; charset=utf-8", "max-age=3600", transmute([]u8)string(css))
+		return
+	}
+
+	// Route: GET /releases
+	if target == "/releases" {
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>releases - modus</title><link rel=\"stylesheet\" href=\"/style.css\"></head><body><h1>Releases</h1>")
+		sync.lock(&running.server.status.lock)
+		rps := collections.to_slice(&running.server.status.release_pointers)
+		if len(rps) == 0 {
+			_ = sb_append_str(&b, "<p>No release pointer yet.</p>")
+		} else {
+			_ = sb_append_str(&b, "<table><thead><tr><th>Name</th><th>Number</th><th>Tree</th></tr></thead><tbody>")
+			for i := len(rps) - 1; i >= 0; i -= 1 {
+				p := rps[i].pointer
+				thex := cache_serve_hash_to_hex(p.tree_hash)
+				row, _ := fmt_arena(arena, "<tr><td>{}</td><td>{}</td><td><a href=\"/tree/{}\"><code>{}</code></a></td></tr>", object_cache.release_pointer_name(&p), p.number, transmute(string)(thex[:]), transmute(string)(thex[:]))
+				_ = sb_append_str(&b, row)
+			}
+			_ = sb_append_str(&b, "</tbody></table>")
+		}
+		sync.unlock(&running.server.status.lock)
+		_ = sb_append_str(&b, "</body></html>\n")
+		html := strings.to_string(&b)
+		cs_status_write_http(stream, arena, "200 OK", "text/html; charset=utf-8", "no-store", transmute([]u8)html)
+		return
+	}
+
+	// Route: GET /search or /search?h=<prefix>
+	if target == "/search" || strings.has_prefix(target, "/search?h=") {
+		prefix := ""
+		if strings.has_prefix(target, "/search?h=") {
+			prefix = target[len("/search?h="):]
+		}
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_ = sb_append_str(&b, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>search - modus</title><link rel=\"stylesheet\" href=\"/style.css\"></head><body><h1>Search</h1>")
+		_ = sb_append_str(&b, "<form method=\"get\" action=\"/search\"><input name=\"h\" placeholder=\"hash prefix\"><button type=\"submit\">Search</button></form>")
+		if len(prefix) > 0 && len(prefix) <= 64 {
+			valid := true
+			for idx in 0 ..< len(prefix) {
+				ch := prefix[idx]
+				if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				sync.lock(&running.server.status.lock)
+				objs := collections.to_slice(&running.server.status.object_names)
+				shown := 0
+				_ = sb_append_str(&b, "<ul>")
+				for h in objs {
+					hex := cache_serve_hash_to_hex(h)
+					hs := transmute(string)(hex[:])
+					if strings.has_prefix(hs, prefix) {
+						item, _ := fmt_arena(arena, "<li><a href=\"/blob/{}\"><code>{}</code></a></li>", hs, hs)
+						_ = sb_append_str(&b, item)
+						shown += 1
+						if shown >= CACHE_SERVE_SEARCH_MAX_ROWS do break
+					}
+				}
+				_ = sb_append_str(&b, "</ul>")
+				sync.unlock(&running.server.status.lock)
+			}
+		}
+		_ = sb_append_str(&b, "</body></html>\n")
+		html := strings.to_string(&b)
+		cs_status_write_http(stream, arena, "200 OK", "text/html; charset=utf-8", "no-store", transmute([]u8)html)
+		return
+	}
+
+	// Route: GET /blob/<64-hex> and /blob/<64-hex>/raw
+	if strings.has_prefix(target, "/blob/") {
+		rest_b := target[len("/blob/"):]
+		is_raw := strings.has_suffix(rest_b, "/raw")
+		hex_str := rest_b[:len(rest_b) - len("/raw")] if is_raw else rest_b
+		if !cache_serve_hex_valid(hex_str) {
+			cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
+			return
+		}
+		alloc := os.heap_allocator()
+		data, found, rok := cs_store_read_by_hex(running.server, .Objects, hex_str, alloc)
+		if !rok || !found {
+			cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
+			return
+		}
+		defer memory.free_slice(data, alloc)
+		actual := cache_serve_hash_to_hex(m_blake3.hash(data))
+		if transmute(string)(actual[:]) != hex_str {
+			cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
+			return
+		}
+		if is_raw {
+			cs_status_write_http(stream, arena, "200 OK", "application/octet-stream", "public, max-age=31536000, immutable", data, "Content-Disposition: attachment")
+			return
+		}
+		html, _ := fmt_arena(arena, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>blob {}</title><link rel=\"stylesheet\" href=\"/style.css\"></head><body><h1>Blob</h1><p><code>{}</code> ({} bytes)</p><p><a href=\"/blob/{}/raw\">Download raw</a></p></body></html>\n", hex_str, hex_str, len(data), hex_str)
+		cs_status_write_http(stream, arena, "200 OK", "text/html; charset=utf-8", "no-store", transmute([]u8)html)
+		return
+	}
+
+	// Route: GET /realisation/<64-hex>
+	if strings.has_prefix(target, "/realisation/") {
+		hex_str := target[len("/realisation/"):]
+		if !cache_serve_hex_valid(hex_str) {
+			cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
+			return
+		}
+		alloc := os.heap_allocator()
+		data, found, rok := cs_store_read_by_hex(running.server, .Realisations, hex_str, alloc)
+		if !rok || !found {
+			cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
+			return
+		}
+		defer memory.free_slice(data, alloc)
+		rec, rec_ref := object_cache.decode_realisation_record(data)
+		if rec_ref != .None {
+			cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
+			return
+		}
+		ohex := cache_serve_hash_to_hex(rec.output_hash)
+		shex := cache_serve_hash_to_hex(rec.signer_public_key)
+		html, _ := fmt_arena(arena, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>realisation {}</title><link rel=\"stylesheet\" href=\"/style.css\"></head><body><h1>Realisation</h1><dl><dt>Recipe</dt><dd><code>{}</code></dd><dt>Output</dt><dd><code>{}</code></dd><dt>Signer</dt><dd><code>{}</code></dd></dl></body></html>\n", hex_str, hex_str, transmute(string)(ohex[:]), transmute(string)(shex[:]))
+		cs_status_write_http(stream, arena, "200 OK", "text/html; charset=utf-8", "no-store", transmute([]u8)html)
+		return
+	}
+
+	cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
+}
+
+@(private = "file")
+cs_status_worker_loop :: proc(running: ^Cache_Serve_Status_Running) {
+	slab, aok := os.memory_allocate(4 * 1024 * 1024)
+	if !aok do return
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	for running.stop_flag.load(.Acquire) == 0 && running.server.stop_flag.load(.Acquire) == 0 {
+		ready, perr := socket.poll_readable_handle(running.listener.handle, 50 * temporal.Millisecond)
+		if perr != .None do break
+		if !ready do continue
+		stream, _, aerr := socket.tcp_accept(running.listener)
+		if aerr == .Timed_Out do continue
+		if aerr != .None {
+			if running.stop_flag.load(.Acquire) != 0 do break
+			continue
+		}
+		memory.arena_clear(&arena)
+		cs_status_handle_connection(running, stream, &arena)
+		_ = socket.shutdown(stream, .Send)
+		socket.tcp_close(&stream)
+	}
+}
+
+@(private = "file")
+cs_status_worker_entry :: proc "contextless" (raw: rawptr) {
+	push_context {} {
+		running := (^Cache_Serve_Status_Running)(raw)
+		if running == nil do return
+		cs_status_worker_loop(running)
+	}
+}
+
+cache_serve_status_start :: proc(
+	server: ^Cache_Serve_Server,
+	page: Cache_Serve_Page_Settings,
+	bind_addr: net.Socket_Address,
+) -> (running: ^Cache_Serve_Status_Running, err_text: string) {
+	listener, lerr := socket.tcp_listen(bind_addr, 64)
+	if lerr != .None do return nil, "cannot bind status HTTP listener"
+	bound, aerr := socket.tcp_local_address(listener)
+	if aerr != .None {
+		socket.listener_close(&listener)
+		return nil, "cannot query bound status address"
+	}
+
+	alloc := os.heap_allocator()
+	raw_bytes, rerr := memory.allocate_bytes(size_of(Cache_Serve_Status_Running), align_of(Cache_Serve_Status_Running), alloc)
+	if rerr != .None {
+		socket.listener_close(&listener)
+		return nil, "cannot allocate status listener state"
+	}
+	running = (^Cache_Serve_Status_Running)(raw_data(raw_bytes))
+	running^ = {}
+	running.server = server
+	running.listener = listener
+	running.bound_address = bound
+	ep_clone, _ := strings.clone(page.endpoint, alloc)
+	site_clone, _ := strings.clone(page.site_address, alloc)
+	running.page = Cache_Serve_Page_Settings{endpoint = ep_clone, site_address = site_clone}
+
+	th, tok := threads.thread_spawn(cs_status_worker_entry, rawptr(running))
+	if !tok {
+		socket.listener_close(&running.listener)
+		memory.free_string(running.page.endpoint, alloc)
+		memory.free_string(running.page.site_address, alloc)
+		memory.free_slice(([^]u8)(running)[:size_of(Cache_Serve_Status_Running)], alloc)
+		return nil, "cannot spawn status HTTP thread"
+	}
+	running.worker = th
+	running.worker_running = true
+	return running, ""
+}
+
+cache_serve_status_stop :: proc(running: ^Cache_Serve_Status_Running) {
+	if running == nil do return
+	alloc := os.heap_allocator()
+	running.stop_flag.store(1, .Release)
+	if running.worker_running {
+		_ = threads.thread_join(&running.worker)
+		running.worker_running = false
+	}
+	socket.listener_close(&running.listener)
+	if len(running.page.endpoint) > 0 do memory.free_string(running.page.endpoint, alloc)
+	if len(running.page.site_address) > 0 do memory.free_string(running.page.site_address, alloc)
+	memory.free_slice(([^]u8)(running)[:size_of(Cache_Serve_Status_Running)], alloc)
+}
+
+// ============================================================================
+// High-Level Lifecycle & CLI Command: `modustool cache-serve`
+// ============================================================================
+
+// Starts TCP, QUIC UDP, and optional HTTP status listeners. When `background`
+// is true, spawns the TCP accept loop on a worker thread and returns immediately.
+cache_serve_start :: proc(
+	running: ^Cache_Serve_Running,
+	options: Cache_Serve_Options,
+	background: bool,
+) -> (ok: bool, err_msg: string) {
+	running^ = {}
+	listen_text := options.listen_address if len(options.listen_address) > 0 else CACHE_SERVE_DEFAULT_LISTEN
+	bind_addr, perr := net.parse_socket_address(listen_text)
+	if perr != .None do return false, "invalid --listen address (expected host:port)"
+
+	srv, open_ok := cache_serve_open(options.directory, options.authorized_public_keys)
+	if !open_ok do return false, "cannot open cache store directory"
+	running.server = srv
+
+	listener, lerr := socket.tcp_listen(bind_addr, 64)
+	if lerr != .None {
+		cache_serve_destroy(&running.server)
+		return false, "cannot bind TCP listener"
+	}
+	bound, aerr := socket.tcp_local_address(listener)
+	if aerr != .None {
+		socket.listener_close(&listener)
+		cache_serve_destroy(&running.server)
+		return false, "cannot query bound TCP address"
+	}
+	running.tcp_listener = listener
+	running.tcp_bound = bound
+
+	if len(options.status_listen_address) > 0 {
+		status_addr, sperr := net.parse_socket_address(options.status_listen_address)
+		if sperr != .None {
+			cache_serve_stop(running)
+			return false, "invalid --status-listen address (expected host:port)"
+		}
+		page := options.page
+		if len(page.endpoint) == 0 do page.endpoint = listen_text
+		if len(page.site_address) == 0 do page.site_address = CACHE_SERVE_DEFAULT_SITE
+		sr, serr := cache_serve_status_start(&running.server, page, status_addr)
+		if sr == nil {
+			cache_serve_stop(running)
+			return false, serr
+		}
+		running.status_running = sr
+	}
+
+	if !options.disable_quic {
+		quic_key := options.quic_private_key
+		if !options.has_quic_private_key {
+			if !cache_serve_quic_load_or_create_key(running.server.root_directory, &quic_key) {
+				cache_serve_stop(running)
+				return false, "cannot load or create QUIC server key"
+			}
+		}
+		defer crypto_compat.zero_explicit(&quic_key, size_of(quic_key))
+		quic_conns := options.quic_connections if options.quic_connections > 0 else CACHE_SERVE_QUIC_DEFAULT_CONNECTIONS
+		qr, qerr := cache_serve_quic_start(&running.server, running.tcp_bound, quic_key, quic_conns)
+		if qr == nil {
+			cache_serve_stop(running)
+			return false, qerr
+		}
+		running.quic_running = qr
+	}
+
+	if background {
+		th, tok := threads.thread_spawn(cs_tcp_worker_entry, rawptr(running))
+		if !tok {
+			cache_serve_stop(running)
+			return false, "cannot spawn TCP accept thread"
+		}
+		running.tcp_thread = th
+		running.tcp_running = true
+	}
+	return true, ""
+}
+
+cache_serve_stop :: proc(running: ^Cache_Serve_Running) {
+	if running == nil do return
+	running.server.stop_flag.store(1, .Release)
+	if running.tcp_running {
+		_ = threads.thread_join(&running.tcp_thread)
+		running.tcp_running = false
+	}
+	if running.quic_running != nil {
+		cache_serve_quic_stop(running.quic_running)
+		running.quic_running = nil
+	}
+	if running.status_running != nil {
+		cache_serve_status_stop(running.status_running)
+		running.status_running = nil
+	}
+	socket.listener_close(&running.tcp_listener)
+	cache_serve_destroy(&running.server)
+}
+
+cmd_cache_serve :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	if len(opts.cache_dir) == 0 {
+		err_str("modustool: cache-serve: `--dir <path>` is required\n")
+		return EXIT_USAGE
+	}
+
+	listen_str := opts.listen_addr if len(opts.listen_addr) > 0 else CACHE_SERVE_DEFAULT_LISTEN
+	page := Cache_Serve_Page_Settings{
+		endpoint     = listen_str,
+		site_address = CACHE_SERVE_DEFAULT_SITE,
+	}
+	if len(opts.cache_endpoint) > 0 {
+		if !cache_serve_endpoint_valid(opts.cache_endpoint) {
+			err_str("modustool: cache-serve: `--endpoint` requires host:port with valid characters\n")
+			return EXIT_USAGE
+		}
+		page.endpoint = opts.cache_endpoint
+	}
+	if len(opts.cache_site) > 0 {
+		if !cache_serve_site_valid(opts.cache_site) {
+			err_str("modustool: cache-serve: `--site` requires an http:// or https:// URL\n")
+			return EXIT_USAGE
+		}
+		page.site_address = trim_right_bytes(opts.cache_site, "/")
+	}
+
+	quic_conns := CACHE_SERVE_QUIC_DEFAULT_CONNECTIONS
+	if opts.quic_connections > 0 {
+		if opts.quic_connections > CACHE_SERVE_QUIC_MAX_CONNECTIONS {
+			err_fmt(arena, "modustool: cache-serve: `--quic-connections` must be 1 to {}\n", CACHE_SERVE_QUIC_MAX_CONNECTIONS)
+			return EXIT_USAGE
+		}
+		quic_conns = opts.quic_connections
+	}
+
+	quic_key: [quic.ED25519_KEY_SIZE]u8
+	has_quic_key := false
+	defer crypto_compat.zero_explicit(&quic_key, size_of(quic_key))
+	if len(opts.quic_key_path) > 0 {
+		k, kok := cache_serve_read_private_key_file(arena, opts.quic_key_path)
+		if !kok {
+			err_fmt(arena, "modustool: cache-serve: cannot load QUIC private key `{}`\n", opts.quic_key_path)
+			return EXIT_FAILURE
+		}
+		quic_key = k
+		has_quic_key = true
+	}
+
+	auth_arr := collections.array_make([object_cache.PUBLIC_KEY_SIZE]u8, len(opts.authorized_keys) + len(opts.signer_keys), memory.arena_allocator(arena))
+	for kp in opts.authorized_keys {
+		pub, pok := cache_serve_read_public_key_file(arena, kp)
+		if !pok {
+			err_fmt(arena, "modustool: cache-serve: cannot load authorized public key `{}`\n", kp)
+			return EXIT_FAILURE
+		}
+		_ = collections.append(&auth_arr, pub)
+	}
+	for kp in opts.signer_keys {
+		pub, pok := cache_serve_read_signer_public_from_private_file(arena, kp)
+		if !pok {
+			err_fmt(arena, "modustool: cache-serve: cannot load signer private key `{}`\n", kp)
+			return EXIT_FAILURE
+		}
+		_ = collections.append(&auth_arr, pub)
+	}
+
+	options := Cache_Serve_Options{
+		directory              = opts.cache_dir,
+		listen_address         = listen_str,
+		authorized_public_keys = collections.to_slice(&auth_arr),
+		quic_private_key       = quic_key,
+		has_quic_private_key   = has_quic_key,
+		quic_connections       = quic_conns,
+		status_listen_address  = opts.status_listen_addr,
+		page                   = page,
+	}
+
+	running: Cache_Serve_Running
+	started, err_msg := cache_serve_start(&running, options, false)
+	if !started {
+		err_fmt(arena, "modustool: cache-serve: failed starting: {}\n", err_msg)
+		return EXIT_FAILURE
+	}
+	defer cache_serve_stop(&running)
+
+	addr_buf: [64]u8
+	tcp_str, _ := net.format_socket_address(addr_buf[:], running.tcp_bound)
+	out_fmt(arena, "modustool: cache-serve: serving {} on {} ({} authorized signer keys)\n", running.server.root_directory, tcp_str, len(collections.to_slice(&running.server.authorized_signers)))
+	if running.quic_running != nil {
+		q_buf: [64]u8
+		q_str, _ := net.format_socket_address(q_buf[:], running.quic_running.bound_address)
+		pub_hex := cache_serve_hash_to_hex(running.quic_running.public_key)
+		out_fmt(arena, "modustool: cache-serve: QUIC on udp://{} (ALPN {}, public key {})\n", q_str, object_cache.APPLICATION_PROTOCOL, transmute(string)(pub_hex[:]))
+	}
+	if running.status_running != nil {
+		s_buf: [64]u8
+		s_str, _ := net.format_socket_address(s_buf[:], running.status_running.bound_address)
+		out_fmt(arena, "modustool: cache-serve: status page on http://{}/\n", s_str)
+	}
+
+	cs_tcp_serve_loop(&running.server, running.tcp_listener)
+	return EXIT_OK
+}

@@ -65,9 +65,10 @@ settings_layout_refuses_each_size_out_of_range :: proc(t: ^testing.T) {
 // At each width from the least to the largest, and at the least and the
 // largest height: each value button lies inside the content of its card,
 // as wide as its label with its padding, apart from each other button;
-// the cards are apart; the action bar spans the foot of the window; a
-// content taller than the view has the scroll bar. A language list with
-// the most languages makes the section Region and language its tallest.
+// the cards are apart; the sidebar and content fill the full height of
+// the window; a content taller than the view has the scroll bar. A
+// language list with the most languages makes the section Region and
+// language its tallest.
 @(private = "file")
 settings_layout_fits_each_size :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&layout_tree_lock)
@@ -99,17 +100,18 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 					return
 				}
 				tree := &layout_tree
-				footer := area_of(tree, boxes.footer)
-				testing.expect(t, footer == interface.Area{0, height - STATUS_FOOTER_HEIGHT, width, STATUS_FOOTER_HEIGHT}, "footer area mismatch")
 				testing.expect(t, boxes.has_sidebar == (width >= SIDEBAR_MIN_WIDTH))
+				testing.expect(t, boxes.store_note == layout.NO_BOX, "store note shown without refusal")
+				view := area_of(tree, boxes.view)
 				if boxes.has_sidebar {
 					sidebar := area_of(tree, boxes.sidebar)
-					testing.expect(t, sidebar.x == 0 && sidebar.width == SIDEBAR_WIDTH, "sidebar area mismatch")
+					testing.expect(t, sidebar == interface.Area{0, 0, SIDEBAR_WIDTH, height}, "sidebar area mismatch")
+					testing.expect(t, view.y == 0 && view.height == height, "view does not fill window height")
 				} else {
 					navigation := area_of(tree, boxes.compact_navigation)
-					testing.expect(t, navigation.x == 0 && navigation.y == 0 && navigation.width == width && navigation.height == COMPACT_NAVIGATION_HEIGHT, "compact navigation area mismatch")
+					testing.expect(t, navigation == interface.Area{0, 0, width, COMPACT_NAVIGATION_HEIGHT}, "compact navigation area mismatch")
+					testing.expect(t, view.y == COMPACT_NAVIGATION_HEIGHT && view.height == height - COMPACT_NAVIGATION_HEIGHT, "view does not fill height below compact navigation")
 				}
-				view := area_of(tree, boxes.view)
 				if boxes.content_height > view.height {
 					testing.expect(t, boxes.scroll_bar != layout.NO_BOX, "overflowing content has no scroll bar")
 				}

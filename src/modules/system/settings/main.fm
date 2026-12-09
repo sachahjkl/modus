@@ -110,15 +110,13 @@ MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH,
 // holder of the display leaves at each scale, with its title.
 #assert(LEAST_HEIGHT + 40 <= scale_factor.WORK_AREA_LEAST_HEIGHT)
 
-// Plan value: layout metrics for the settings sidebar, narrow tab bar,
-// segmented controls, and slim bottom status footer.
+// Plan value: layout metrics for the settings sidebar, narrow tab bar, and
+// segmented controls.
 SIDEBAR_MIN_WIDTH :: 580 // Below this width, navigation collapses to a compact top tab bar.
 SIDEBAR_WIDTH :: 176
 SIDEBAR_SEARCH_HEIGHT :: 26
 SIDEBAR_ROW_HEIGHT :: 28
 COMPACT_NAVIGATION_HEIGHT :: 30
-STATUS_FOOTER_HEIGHT :: 24
-STATUS_RIGHT_CLEARANCE :: 22 // 11 px resize grip + 2 px border + 9 px margin.
 SEGMENTED_HEIGHT :: 28
 
 // Closed set of navigation categories in the settings sidebar / compact tab bar.
@@ -181,7 +179,6 @@ search_buffer: [32]u8 // Plan value: covers multi-word setting filter queries.
 search_length: int
 settings_context_menu: interface.Context_Menu_State
 settings_palette: interface.Command_Palette_State
-palette_pill_area: interface.Area
 
 // The display texts of the members whose name is not the word that a
 // principal reads (src/md/features/enum_parameters.md, "The display text of
@@ -220,6 +217,7 @@ date_page: ^date.Page // The date of the rule of the day of the setting `appeara
 service: system.Service
 store: storage.Client
 has_store: bool
+store_write_refused: bool
 
 // The draw tables of the window: the four sections, the scroll bar and the
 // action bar take about 400 records at the largest size. A full table
@@ -526,6 +524,7 @@ change :: proc "contextless" (choice: settings.Choice, zone_offset_minutes: i32,
 		return false
 	}
 	keep_result := keep(choice, zone, given)
+	store_write_refused = keep_result == .Refused
 	decision := change_decision(false, keep_result)
 	if !decision.write_page {
 		system.log_fact(.Warning, Change_Not_Kept{})
@@ -1510,7 +1509,7 @@ Settings_Boxes :: struct {
 	compact_navigation:    layout.Box_Index, // Top tab bar when width < SIDEBAR_MIN_WIDTH.
 	view:                  layout.Box_Index, // The part of the window that scrolls.
 	scroll_bar:            layout.Box_Index, // NO_BOX: the content fits the view.
-	store_note:            layout.Box_Index, // NO_BOX: the store keeps the choices.
+	store_note:            layout.Box_Index, // NO_BOX unless a store write failed.
 	cards:                 [Section]layout.Box_Index,
 	setting_boxes:         [settings.Setting]Setting_Boxes,
 	scale_value:           layout.Box_Index, // NO_BOX: each stop of the track holds its percentage.
@@ -1526,7 +1525,6 @@ Settings_Boxes :: struct {
 	add_title:             layout.Box_Index,
 	add_buttons:           [len(common_languages)]layout.Box_Index,
 	discovered_cards:      [DISCOVERED_MODULE_CAPACITY]Discovered_Card_Boxes,
-	footer:                layout.Box_Index,
 	content_height:        int, // The height of the content of the view, which the scroll bar moves.
 	scroll:                int, // The first line of the content in the view, which the solver clamped.
 }
@@ -1648,7 +1646,7 @@ LANGUAGES_NONE :: "No language chosen."
 LANGUAGE_UP :: "Up"
 LANGUAGE_REMOVE :: "Remove"
 LANGUAGE_ADD :: "Add"
-STORE_NOTE :: "Not kept: no store. The choices last until the next start."
+STORE_NOTE :: "Not kept: the store refused the write."
 
 // section_matches_filter reports whether a core section is shown for the
 // active navigation category and live search query.
@@ -1757,7 +1755,7 @@ section_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_Bo
 
 // settings_tree_build builds the tree of the window at a size: the left
 // sidebar (or compact top tab bar on narrow windows), the scrollable view of
-// cards, the scroll bar when needed, and the slim status footer.
+// cards, and the scroll bar when needed.
 settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Frame_Texts, width, height, scroll: int, with_scroll_bar: bool, tokens: layout.Element_Tokens, discovered: ^Discovered_Set = nil, category: Navigation_Category = .All, query := "") -> (boxes: Settings_Boxes, ok: bool) {
 	tree := &layout_tree
 	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y}) != .Done {
@@ -1781,7 +1779,7 @@ settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: 
 	}
 	boxes.view = builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .Y, overflow = {.X = .Clip, .Y = .Scroll}, scroll = {.X = 0, .Y = i32(clamp(scroll, 0, layout.LENGTH_LIMIT))}})
 	builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, padding = {.X = i32(gap), .Y = i32(gap)}, gap = i32(gap)})
-	if !has_store {
+	if store_write_refused {
 		boxes.store_note = builder_add(&builder, line_box(interface.caption_height(table, STORE_NOTE, max(view_width - 2 * gap, 1))))
 	}
 	builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .X, gap = i32(gap)})
@@ -1816,7 +1814,6 @@ settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: 
 		boxes.scroll_bar = builder_add(&builder, {size = {.X = layout.px(interface.SCROLL_BAR_THICKNESS), .Y = layout.fill()}})
 	}
 	builder_close(&builder)
-	boxes.footer = builder_add(&builder, line_box(STATUS_FOOTER_HEIGHT))
 	if builder.status != .Done || layout.solve(tree) != .Done {
 		return {}, false
 	}
@@ -2223,13 +2220,14 @@ Draw_Outcome :: struct {
 }
 
 // draw builds the window from its layout tree at the size of the window
-// now: sidebar/tab navigation, sections, scroll bar, slim status footer,
-// right-click context menu, and Ctrl+K command palette.
+// now: sidebar/tab navigation, sections, scroll bar, right-click context
+// menu, and Ctrl+K command palette.
 draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	// A refused page shows the defaults: a press writes a whole page again.
 	choice, _ := settings.read(page)
 	values := settings.values_of(choice)
 	focus_before := window_memory.drawing.state.focus
+	refused_before := store_write_refused
 	frame := interface.window_frame_start(&window_memory, window)
 	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
 	width, height := window.width, window.height
@@ -2304,12 +2302,10 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	query := string(search_buffer[:search_length])
 	boxes, laid_out := settings_layout(frame.table, &texts, width, height, view_scroll, tokens, discovered_snapshot, navigation_category, query)
 	tree := &layout_tree
-	footer_area := interface.Area{0, height - STATUS_FOOTER_HEIGHT, width, STATUS_FOOTER_HEIGHT}
 	if laid_out {
 		if boxes.scroll != drawn_scroll {
 			interface.element_places_note_scroll(&frame)
 		}
-		footer_area = area_of(tree, boxes.footer)
 		if boxes.has_sidebar {
 			if sidebar_draw(&frame, area_of(tree, boxes.sidebar), has_modules) {
 				outcome.draw_again = true
@@ -2404,28 +2400,8 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 		}
 	}
 
-	// Slim bottom status footer: store persistence badge on left, interactive Ctrl+K pill on right.
-	interface.draw_rectangle(frame.table, footer_area.x, footer_area.y, footer_area.width, footer_area.height, graphics.colors.card_bottom)
-	interface.draw_rectangle(frame.table, footer_area.x, footer_area.y, footer_area.width, 1, graphics.colors.track)
-	badge_text := has_store ? "Kept in private store" : "Session only"
-	badge_accent := has_store ? graphics.colors.process : graphics.colors.warning
-	badge_width := min(interface.text_measured_width(frame.table, interface.FONT_CAPTION, badge_text) + 16, max(footer_area.width - 100, 0))
-	if badge_width > 24 {
-		interface.badge(&frame, {footer_area.x + 8, footer_area.y + 3, badge_width, 18}, badge_text, badge_accent)
-	}
-	pill_label := "Ctrl+K"
-	pill_width := interface.text_measured_width(frame.table, interface.FONT_CAPTION, pill_label) + 14
-	palette_pill_area = {footer_area.x + footer_area.width - STATUS_RIGHT_CLEARANCE - pill_width, footer_area.y + 3, pill_width, 18}
-	if palette_pill_area.x > footer_area.x + badge_width + 16 {
-		hot := !settings_context_menu.open && !settings_palette.open && frame.input.pointer_known && interface.area_contains(palette_pill_area, frame.input.pointer_x, frame.input.pointer_y)
-		if hot && frame.input.pressed {
-			settings_palette_open(height, has_modules)
-			outcome.draw_again = true
-		}
-		interface.draw_rectangle(frame.table, palette_pill_area.x, palette_pill_area.y, palette_pill_area.width, palette_pill_area.height, hot ? graphics.shade(graphics.colors.track, 128) : graphics.colors.track)
-		interface.draw_outline(frame.table, palette_pill_area.x, palette_pill_area.y, palette_pill_area.width, palette_pill_area.height, 1, hot ? graphics.colors.title : graphics.colors.not_usable)
-		caption_y := palette_pill_area.y + (palette_pill_area.height - interface.line_height(interface.FONT_CAPTION)) / 2
-		interface.draw_text(frame.table, palette_pill_area.x + 7, caption_y, pill_label, hot ? graphics.colors.text_strong : graphics.colors.dim, interface.FONT_CAPTION)
+	if store_write_refused != refused_before {
+		outcome.draw_again = true
 	}
 
 	// Draw floating overlays last above all content.

@@ -1,0 +1,642 @@
+// Pure-Formula unit and live loopback tests for `modustool cache-serve`:
+//   - CLI parsing of exact `workhorse` flags (`--dir`, `--listen`,
+//     `--status-listen`, `--endpoint`, `--site`, repeatable `--authorized-key`)
+//     in both `--flag value` and `--flag=value` forms.
+//   - Ed25519 authorized-key loading (`resources/keys/cache_signing_key.public`)
+//     and upload signature verification (signed authorized upload succeeds;
+//     unsigned, bad-signature, and unauthorized-key uploads are rejected).
+//   - Live TCP `Has` / `Put_Object` / `Put_Object_Frame` / `Get_Object` /
+//     `Put_Realisation` / `Get_Realisation` / `Put_Release_Pointer` /
+//     `Get_Release_Pointer` round-trip (BLAKE3 verified).
+//   - Live QUIC UDP handshake + `Has` & `Get_Object` exchange using `modus:quic`.
+//   - Live HTTP `--status-listen` `/` , `/health`, `/status.json`, and `/style.css`.
+#module cache_serve_test
+
+#collection modus  "../../../src/library/modus"
+#collection lex    "../../../src/library/lex"
+#collection sysmod "../../../src/modules/system"
+
+#import "../commands"
+m_blake3 :: #import "modus:contract/blake3"
+m_errors :: #import "modus:contract/errors"
+object_cache :: #import "modus:contract/object_cache"
+ed25519 :: #import "modus:cryptography/ed25519"
+quic :: #import "modus:quic"
+m_random :: #import "modus:random"
+#import "std:crypto"
+#import "std:memory"
+net :: #import "std:net/address"
+#import "std:net/socket"
+#import "std:os"
+#import "std:strings"
+#import "std:temporal"
+#import "std:testing"
+
+// run: run_cache_serve_tests() == 0
+
+@(private = "file")
+test_make_keypair :: proc(seed_byte: u8) -> (priv: ed25519.Private_Key, pub: [object_cache.PUBLIC_KEY_SIZE]u8) {
+	seed: [32]u8
+	for i in 0 ..< 32 {
+		seed[i] = seed_byte + u8(i)
+	}
+	_ = ed25519.private_key_set_bytes(&priv, seed[:])
+	ed25519.private_key_public_bytes(&priv, pub[:])
+	return priv, pub
+}
+
+@(private = "file")
+test_tcp_exchange :: proc(stream: socket.Tcp_Stream, req_frame: []u8, resp_buf: []u8) -> (resp: object_cache.Cache_Response, ok: bool) {
+	if socket.tcp_write_all(stream, req_frame) != .None do return {}, false
+	// Read 20-byte header
+	received := 0
+	for received < object_cache.FRAME_HEADER_SIZE {
+		n, err := socket.tcp_read(stream, resp_buf[received:object_cache.FRAME_HEADER_SIZE])
+		if err != .None || n <= 0 do return {}, false
+		received += n
+	}
+	_, _, body_len, href := object_cache.inspect_response_header(resp_buf[:object_cache.FRAME_HEADER_SIZE])
+	if href != .None do return {}, false
+	total := object_cache.FRAME_HEADER_SIZE + body_len
+	if total > len(resp_buf) do return {}, false
+	for received < total {
+		n, err := socket.tcp_read(stream, resp_buf[received:total])
+		if err != .None || n <= 0 do return {}, false
+		received += n
+	}
+	decoded, dref := object_cache.decode_response(resp_buf[:total])
+	if dref != .None do return {}, false
+	return decoded, true
+}
+
+@(private = "file")
+test_http_get :: proc(arena: ^memory.Arena, addr: net.Socket_Address, target: string) -> (response_text: string, ok: bool) {
+	stream, cerr := socket.tcp_connect(addr)
+	if cerr != .None do return "", false
+	defer socket.tcp_close(&stream)
+	_ = socket.tcp_set_timeout(stream, 5000 * temporal.Millisecond)
+
+	req, rok := commands.fmt_arena(arena, "GET {} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target)
+	if !rok do return "", false
+	if socket.tcp_write_all(stream, transmute([]u8)req) != .None do return "", false
+
+	buf, aok := memory.arena_allocate_bytes(arena, 256 * 1024, 8)
+	if !aok do return "", false
+	total := 0
+	for total < len(buf) {
+		n, rerr := socket.tcp_read(stream, buf[total:])
+		if rerr == .Closed || n <= 0 do break
+		if rerr != .None do return "", false
+		total += n
+	}
+	if total == 0 do return "", false
+	return transmute(string)buf[:total], true
+}
+
+// ============================================================================
+// Test 1: CLI Parsing (exact workhorse flags, both `--flag val` and `--flag=val`)
+// ============================================================================
+
+test_cache_serve_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Exact workhorse systemd command with `--flag value` and repeatable `--authorized-key`.
+	a1 := [15]string{
+		"cache-serve",
+		"--dir", "/persist/var/lib/modus-cache",
+		"--listen", "0.0.0.0:5010",
+		"--status-listen", "127.0.0.1:5011",
+		"--endpoint", "cache.modus.systems:5010",
+		"--site", "https://modus.systems",
+		"--authorized-key", "/path/to/key1.public",
+		"--authorized-key", "/path/to/key2.public",
+	}
+	o1 := commands.parse_cli_args(arena, a1[:])
+	testing.expect_value(t, o1.error_message, "")
+	testing.expect_value(t, o1.command, .Cache_Serve)
+	testing.expect_value(t, o1.cache_dir, "/persist/var/lib/modus-cache")
+	testing.expect_value(t, o1.listen_addr, "0.0.0.0:5010")
+	testing.expect_value(t, o1.status_listen_addr, "127.0.0.1:5011")
+	testing.expect_value(t, o1.cache_endpoint, "cache.modus.systems:5010")
+	testing.expect_value(t, o1.cache_site, "https://modus.systems")
+	testing.expect_value(t, len(o1.authorized_keys), 2)
+	if len(o1.authorized_keys) == 2 {
+		testing.expect_value(t, o1.authorized_keys[0], "/path/to/key1.public")
+		testing.expect_value(t, o1.authorized_keys[1], "/path/to/key2.public")
+	}
+
+	// Same flags using `--flag=value` syntax.
+	a2 := [9]string{
+		"cache-serve",
+		"--dir=/tmp/c2",
+		"--listen=127.0.0.1:15010",
+		"--status-listen=127.0.0.1:15011",
+		"--endpoint=cache.modus.systems:5010",
+		"--site=https://modus.systems",
+		"--authorized-key=resources/keys/cache_signing_key.public",
+		"--quic-connections=16",
+		"--quic-key=/tmp/q.key",
+	}
+	o2 := commands.parse_cli_args(arena, a2[:])
+	testing.expect_value(t, o2.error_message, "")
+	testing.expect_value(t, o2.command, .Cache_Serve)
+	testing.expect_value(t, o2.cache_dir, "/tmp/c2")
+	testing.expect_value(t, o2.listen_addr, "127.0.0.1:15010")
+	testing.expect_value(t, o2.status_listen_addr, "127.0.0.1:15011")
+	testing.expect_value(t, o2.cache_endpoint, "cache.modus.systems:5010")
+	testing.expect_value(t, o2.cache_site, "https://modus.systems")
+	testing.expect_value(t, len(o2.authorized_keys), 1)
+	testing.expect_value(t, o2.quic_connections, 16)
+	testing.expect_value(t, o2.quic_key_path, "/tmp/q.key")
+
+	// Missing value refusals.
+	bad1 := [2]string{"cache-serve", "--authorized-key"}
+	testing.expect(t, len(commands.parse_cli_args(arena, bad1[:]).error_message) > 0)
+	bad2 := [2]string{"cache-serve", "--status-listen="}
+	testing.expect(t, len(commands.parse_cli_args(arena, bad2[:]).error_message) > 0)
+
+	// Endpoint and site validation helpers.
+	testing.expect(t, commands.cache_serve_endpoint_valid("cache.modus.systems:5010"))
+	testing.expect(t, commands.cache_serve_endpoint_valid("127.0.0.1:5010"))
+	testing.expect(t, !commands.cache_serve_endpoint_valid("bad host:5010"))
+	testing.expect(t, !commands.cache_serve_endpoint_valid("cache.modus.systems:0"))
+	testing.expect(t, commands.cache_serve_site_valid("https://modus.systems"))
+	testing.expect(t, !commands.cache_serve_site_valid("ftp://modus.systems"))
+}
+
+// ============================================================================
+// Test 2: Authorized Key Loading & Ed25519 Signature Verification
+// ============================================================================
+
+test_cache_serve_authorized_key_and_signatures :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// 1. Load committed repository public key file.
+	repo_pub, repo_ok := commands.cache_serve_read_public_key_file(arena, "resources/keys/cache_signing_key.public")
+	testing.expect(t, repo_ok)
+	testing.expect(t, !object_cache.bytes_all_zero(repo_pub[:]))
+
+	// 2. Open test store authorizing only `auth_pub`.
+	tmp_dir := "/tmp/modus_cache_serve_sig_test"
+	_ = commands.remove_all(tmp_dir)
+	defer _ = commands.remove_all(tmp_dir)
+
+	auth_priv, auth_pub := test_make_keypair(0x11)
+	defer ed25519.private_key_clear(&auth_priv)
+	other_priv, other_pub := test_make_keypair(0x77)
+	defer ed25519.private_key_clear(&other_priv)
+
+	signers := [1][object_cache.PUBLIC_KEY_SIZE]u8{auth_pub}
+	server, open_ok := commands.cache_serve_open(tmp_dir, signers[:])
+	testing.expect(t, open_ok)
+	defer commands.cache_serve_destroy(&server)
+
+	conn: commands.Cache_Serve_Connection
+	commands.cache_serve_connection_init(&conn)
+	defer commands.cache_serve_connection_destroy(&conn)
+
+	payload := transmute([]u8)string("hello modus object cache ed25519 verification")
+	payload_hash := m_blake3.hash(payload)
+
+	// 2a. Unsigned (zero signature) Put_Object is rejected, and non-zero invalid signature -> REJECTED (.Bad_Signature).
+	{
+		zero_req := object_cache.Cache_Request{
+			kind                = .Put_Object,
+			object_kind         = .Blob,
+			object_hash         = payload_hash,
+			object_size         = u64(len(payload)),
+			uploader_public_key = auth_pub,
+		}
+		zw, zref := object_cache.encode_request(&zero_req, conn.request_buffer)
+		if zref == .None {
+			_, zstatus := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:zw])
+			testing.expect(t, zstatus != .Ok)
+		}
+
+		bad_sig: [object_cache.SIGNATURE_SIZE]u8
+		bad_sig[0] = 0xAA
+		req := object_cache.Cache_Request{
+			kind                = .Put_Object,
+			object_kind         = .Blob,
+			object_hash         = payload_hash,
+			object_size         = u64(len(payload)),
+			uploader_public_key = auth_pub,
+			uploader_signature  = bad_sig,
+		}
+		written, ref := object_cache.encode_request(&req, conn.request_buffer)
+		testing.expect_value(t, ref, .None)
+		_, status := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:written])
+		testing.expect_value(t, status, .Bad_Signature)
+	}
+
+	// 2b. Wrong-key (unauthorized) signed Put_Object -> REJECTED (.Unauthorized).
+	{
+		sb, sok := object_cache.put_object_signing_bytes(.Blob, payload_hash, u64(len(payload)), other_pub)
+		testing.expect(t, sok)
+		sig: [object_cache.SIGNATURE_SIZE]u8
+		ed25519.sign(&other_priv, sb[:], sig[:])
+		req := object_cache.Cache_Request{
+			kind                = .Put_Object,
+			object_kind         = .Blob,
+			object_hash         = payload_hash,
+			object_size         = u64(len(payload)),
+			uploader_public_key = other_pub,
+			uploader_signature  = sig,
+		}
+		written, ref := object_cache.encode_request(&req, conn.request_buffer)
+		testing.expect_value(t, ref, .None)
+		_, status := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:written])
+		testing.expect_value(t, status, .Unauthorized)
+	}
+
+	// 2c. Authorized signed Put_Object + Put_Object_Frame -> SUCCEEDS.
+	{
+		sb, sok := object_cache.put_object_signing_bytes(.Blob, payload_hash, u64(len(payload)), auth_pub)
+		testing.expect(t, sok)
+		sig: [object_cache.SIGNATURE_SIZE]u8
+		ed25519.sign(&auth_priv, sb[:], sig[:])
+		req := object_cache.Cache_Request{
+			kind                = .Put_Object,
+			object_kind         = .Blob,
+			object_hash         = payload_hash,
+			object_size         = u64(len(payload)),
+			uploader_public_key = auth_pub,
+			uploader_signature  = sig,
+		}
+		written, ref := object_cache.encode_request(&req, conn.request_buffer)
+		testing.expect_value(t, ref, .None)
+		resp_frame, status := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:written])
+		testing.expect_value(t, status, .Ok)
+		dec, dref := object_cache.decode_response(resp_frame)
+		testing.expect_value(t, dref, .None)
+		testing.expect_value(t, dec.put_state, .Accept_Frames)
+
+		freq := object_cache.Cache_Request{
+			kind        = .Put_Object_Frame,
+			object_kind = .Blob,
+			object_hash = payload_hash,
+			offset      = 0,
+			payload     = payload,
+		}
+		fw, fref := object_cache.encode_request(&freq, conn.request_buffer)
+		testing.expect_value(t, fref, .None)
+		_, fstatus := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:fw])
+		testing.expect_value(t, fstatus, .Ok)
+		testing.expect(t, commands.cache_serve_has(&server, payload_hash))
+	}
+
+	// 2d. Unauthorized Put_Realisation -> REJECTED (.Unauthorized).
+	recipe_hash := m_blake3.hash(transmute([]u8)string("recipe-1"))
+	{
+		rec := object_cache.Realisation_Record{
+			recipe_hash       = recipe_hash,
+			output_hash       = payload_hash,
+			output_kind       = .Blob,
+			signer_public_key = other_pub,
+		}
+		sb, sok := object_cache.realisation_signing_bytes(&rec)
+		testing.expect(t, sok)
+		ed25519.sign(&other_priv, sb[:], rec.signature[:])
+		req := object_cache.Cache_Request{kind = .Put_Realisation, realisation = rec}
+		w, ref := object_cache.encode_request(&req, conn.request_buffer)
+		testing.expect_value(t, ref, .None)
+		_, st := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:w])
+		testing.expect_value(t, st, .Unauthorized)
+	}
+
+	// 2e. Authorized Put_Release_Pointer & Get_Release_Pointer -> SUCCEEDS, unauthorized -> REJECTED.
+	{
+		ptr, pref := object_cache.release_pointer_make(other_pub, "stable", 1, payload_hash)
+		testing.expect_value(t, pref, .None)
+		sb, sok := object_cache.release_pointer_signing_bytes(&ptr)
+		testing.expect(t, sok)
+		ed25519.sign(&other_priv, sb[:], ptr.signature[:])
+		req := object_cache.Cache_Request{kind = .Put_Release_Pointer, release_pointer = ptr}
+		w, ref := object_cache.encode_request(&req, conn.request_buffer)
+		testing.expect_value(t, ref, .None)
+		_, st := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:w])
+		testing.expect_value(t, st, .Unauthorized)
+	}
+	{
+		ptr, pref := object_cache.release_pointer_make(auth_pub, "stable", 1, payload_hash)
+		testing.expect_value(t, pref, .None)
+		sb, sok := object_cache.release_pointer_signing_bytes(&ptr)
+		testing.expect(t, sok)
+		ed25519.sign(&auth_priv, sb[:], ptr.signature[:])
+		req := object_cache.Cache_Request{kind = .Put_Release_Pointer, release_pointer = ptr}
+		w, ref := object_cache.encode_request(&req, conn.request_buffer)
+		testing.expect_value(t, ref, .None)
+		_, st := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:w])
+		testing.expect_value(t, st, .Ok)
+
+		get_ptr := object_cache.Release_Pointer{
+			publisher_public_key = auth_pub,
+			name_length          = u8(len("stable")),
+		}
+		_ = memory.bytes_copy(get_ptr.name[:], transmute([]u8)string("stable"))
+		greq := object_cache.Cache_Request{kind = .Get_Release_Pointer, release_pointer = get_ptr}
+		gw, gref := object_cache.encode_request(&greq, conn.request_buffer)
+		testing.expect_value(t, gref, .None)
+		resp_frame, gst := commands.cache_serve_handle_connection_frame(&server, &conn, conn.request_buffer[:gw])
+		testing.expect_value(t, gst, .Ok)
+		dec, dref := object_cache.decode_response(resp_frame)
+		testing.expect_value(t, dref, .None)
+		testing.expect_value(t, dec.release_pointer.number, u64(1))
+	}
+}
+
+// ============================================================================
+// Test 3: Live TCP + QUIC UDP + HTTP Status Round-Trip
+// ============================================================================
+
+test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	tmp_dir := "/tmp/modus_cache_serve_live_test"
+	_ = commands.remove_all(tmp_dir)
+	defer _ = commands.remove_all(tmp_dir)
+
+	auth_priv, auth_pub := test_make_keypair(0x23)
+	defer ed25519.private_key_clear(&auth_priv)
+	signers := [1][object_cache.PUBLIC_KEY_SIZE]u8{auth_pub}
+
+	options := commands.Cache_Serve_Options{
+		directory              = tmp_dir,
+		listen_address         = "127.0.0.1:0",
+		authorized_public_keys = signers[:],
+		status_listen_address  = "127.0.0.1:0",
+		page                   = commands.Cache_Serve_Page_Settings{
+			endpoint     = "cache.modus.systems:5010",
+			site_address = "https://modus.systems",
+		},
+	}
+
+	running: commands.Cache_Serve_Running
+	started, serr := commands.cache_serve_start(&running, options, true)
+	testing.expect(t, started)
+	if !started {
+		_ = serr
+		return
+	}
+	defer commands.cache_serve_stop(&running)
+
+	// Verify on-disk layout directories exist.
+	testing.expect(t, os.is_dir("/tmp/modus_cache_serve_live_test/objects"))
+	testing.expect(t, os.is_dir("/tmp/modus_cache_serve_live_test/outboards"))
+	testing.expect(t, os.is_dir("/tmp/modus_cache_serve_live_test/realisations"))
+	testing.expect(t, os.is_dir("/tmp/modus_cache_serve_live_test/recipes"))
+	testing.expect(t, os.is_dir("/tmp/modus_cache_serve_live_test/release_pointers"))
+	testing.expect(t, os.is_dir("/tmp/modus_cache_serve_live_test/tmp"))
+	testing.expect(t, os.is_dir("/tmp/modus_cache_serve_live_test/damaged"))
+	testing.expect(t, running.quic_running != nil)
+	testing.expect(t, running.status_running != nil)
+
+	// 1. Live TCP round-trip: Has -> Put_Object -> Put_Object_Frame -> Has -> Get_Object -> Put_Realisation -> Get_Realisation.
+	payload := transmute([]u8)string("live TCP + QUIC object cache payload 1234567890")
+	payload_hash := m_blake3.hash(payload)
+	recipe_hash := m_blake3.hash(transmute([]u8)string("live-recipe-abc"))
+
+	req_buf, _ := memory.arena_allocate_bytes(arena, 256 * 1024, 8)
+	resp_buf, _ := memory.arena_allocate_bytes(arena, 256 * 1024, 8)
+
+	tcp_stream, cerr := socket.tcp_connect(running.tcp_bound)
+	testing.expect_value(t, cerr, .None)
+	if cerr == .None {
+		defer socket.tcp_close(&tcp_stream)
+		_ = socket.tcp_set_timeout(tcp_stream, 5000 * temporal.Millisecond)
+
+		// Has (absent)
+		has_req := object_cache.Cache_Request{kind = .Has, hash_count = 1}
+		has_req.hashes[0] = payload_hash
+		w, _ := object_cache.encode_request(&has_req, req_buf)
+		hr, hok := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
+		testing.expect(t, hok)
+		testing.expect_value(t, hr.status, .Ok)
+		testing.expect_value(t, hr.present_bitset, u64(0))
+
+		// Signed Put_Object
+		sb, _ := object_cache.put_object_signing_bytes(.Blob, payload_hash, u64(len(payload)), auth_pub)
+		sig: [object_cache.SIGNATURE_SIZE]u8
+		ed25519.sign(&auth_priv, sb[:], sig[:])
+		put_req := object_cache.Cache_Request{
+			kind                = .Put_Object,
+			object_kind         = .Blob,
+			object_hash         = payload_hash,
+			object_size         = u64(len(payload)),
+			uploader_public_key = auth_pub,
+			uploader_signature  = sig,
+		}
+		w, _ = object_cache.encode_request(&put_req, req_buf)
+		pr, pok := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
+		testing.expect(t, pok)
+		testing.expect_value(t, pr.status, .Ok)
+		testing.expect_value(t, pr.put_state, .Accept_Frames)
+
+		// Put_Object_Frame
+		frame_req := object_cache.Cache_Request{
+			kind        = .Put_Object_Frame,
+			object_kind = .Blob,
+			object_hash = payload_hash,
+			offset      = 0,
+			payload     = payload,
+		}
+		w, _ = object_cache.encode_request(&frame_req, req_buf)
+		fr, fok := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
+		testing.expect(t, fok)
+		testing.expect_value(t, fr.status, .Ok)
+
+		// Has (present)
+		w, _ = object_cache.encode_request(&has_req, req_buf)
+		hr2, hok2 := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
+		testing.expect(t, hok2)
+		testing.expect_value(t, hr2.status, .Ok)
+		testing.expect_value(t, hr2.present_bitset, u64(1))
+
+		// Get_Object
+		get_req := object_cache.Cache_Request{
+			kind        = .Get_Object,
+			object_kind = .Blob,
+			object_hash = payload_hash,
+			offset      = 0,
+		}
+		w, _ = object_cache.encode_request(&get_req, req_buf)
+		gr, gok := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
+		testing.expect(t, gok)
+		testing.expect_value(t, gr.status, .Ok)
+		testing.expect_value(t, gr.object_size, u64(len(payload)))
+		testing.expect(t, memory.bytes_equal(gr.payload, payload))
+
+		// Put_Realisation & Get_Realisation
+		rec := object_cache.Realisation_Record{
+			recipe_hash       = recipe_hash,
+			output_hash       = payload_hash,
+			output_kind       = .Blob,
+			signer_public_key = auth_pub,
+		}
+		rsb, _ := object_cache.realisation_signing_bytes(&rec)
+		ed25519.sign(&auth_priv, rsb[:], rec.signature[:])
+		preal_req := object_cache.Cache_Request{kind = .Put_Realisation, realisation = rec}
+		w, _ = object_cache.encode_request(&preal_req, req_buf)
+		prr, prok := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
+		testing.expect(t, prok)
+		testing.expect_value(t, prr.status, .Ok)
+
+		greal_req := object_cache.Cache_Request{kind = .Get_Realisation, recipe_hash = recipe_hash}
+		w, _ = object_cache.encode_request(&greal_req, req_buf)
+		grr, grok := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
+		testing.expect(t, grok)
+		testing.expect_value(t, grr.status, .Ok)
+		testing.expect(t, memory.bytes_equal(grr.realisation.output_hash[:], payload_hash[:]))
+	}
+
+	// 2. Live QUIC UDP handshake + Has & Get_Object exchange over loopback UDP.
+	if running.quic_running != nil {
+		client_udp, uerr := socket.udp_bind(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0})
+		testing.expect_value(t, uerr, .None)
+		if uerr == .None {
+			defer socket.udp_close(&client_udp)
+			q_crypto := commands.cache_serve_quic_cryptography()
+			q_gen: m_random.Generator
+			q_seed: [m_random.SEED_SIZE]u8
+			crypto.rand_bytes(q_seed[:])
+			_ = m_random.generator_seed(&q_gen, &q_seed, .Processor)
+
+			q_cfg := quic.Connection_Configuration{
+				idle_timeout_milliseconds = 10_000,
+				tls = {
+					role                 = .Client,
+					least_seed_strength  = .Processor,
+					server_public_key    = running.quic_running.public_key,
+				},
+			}
+			alpn := object_cache.APPLICATION_PROTOCOL
+			q_cfg.tls.application_protocol_length = memory.bytes_copy(q_cfg.tls.application_protocol[:], transmute([]u8)alpn)
+
+			client_conn_bytes, _ := memory.arena_allocate_bytes(arena, size_of(quic.Connection), align_of(quic.Connection))
+			client_conn := (^quic.Connection)(raw_data(client_conn_bytes))
+			client_streams, _ := memory.arena_allocate_slice(arena, quic.Stream, 4)
+
+			q_start := temporal.monotonic_now()
+			q_err: m_errors.Error_Record
+			q_started := quic.connection_start_client(client_conn, client_streams, &q_cfg, &q_crypto, &q_gen, 1, &q_err)
+			testing.expect(t, q_started)
+
+			dgram_out: [quic.MAX_DATAGRAM_SIZE]u8
+			dgram_in: [quic.DATAGRAM_LIMIT]u8
+
+			// Drive QUIC handshake until Connected (bounded by 2 seconds).
+			for i in 0 ..< 400 {
+				now := u64(i64(temporal.monotonic_elapsed(q_start, temporal.monotonic_now())) / 1000) + 1
+				for {
+					slen := quic.connection_datagram_send(client_conn, dgram_out[:], now)
+					if slen == 0 do break
+					_, _ = socket.udp_send_to(client_udp, dgram_out[:slen], running.quic_running.bound_address)
+				}
+				if client_conn.state == .Connected do break
+				ready, perr := socket.poll_readable_handle(client_udp.handle, 5 * temporal.Millisecond)
+				now = u64(i64(temporal.monotonic_elapsed(q_start, temporal.monotonic_now())) / 1000) + 1
+				if perr == .None && ready {
+					n, _, rerr := socket.udp_recv_from(client_udp, dgram_in[:])
+					if rerr == .None && n > 0 {
+						_ = quic.connection_datagram_receive(client_conn, dgram_in[:n], now, &q_err)
+					}
+				}
+				quic.connection_time_passes(client_conn, now)
+				_ = i
+			}
+			testing.expect_value(t, client_conn.state, .Connected)
+
+			if client_conn.state == .Connected {
+				sid, sok := quic.stream_open(client_conn)
+				testing.expect(t, sok)
+				if sok {
+					get_req := object_cache.Cache_Request{
+						kind        = .Get_Object,
+						object_kind = .Blob,
+						object_hash = payload_hash,
+						offset      = 0,
+					}
+					w, _ := object_cache.encode_request(&get_req, req_buf)
+					wrote := quic.stream_write(client_conn, sid, req_buf[:w], true)
+					testing.expect_value(t, wrote, w)
+
+					q_resp_len := 0
+					q_done := false
+					for i in 0 ..< 400 {
+						now := u64(i64(temporal.monotonic_elapsed(q_start, temporal.monotonic_now())) / 1000) + 1
+						for {
+							slen := quic.connection_datagram_send(client_conn, dgram_out[:], now)
+							if slen == 0 do break
+							_, _ = socket.udp_send_to(client_udp, dgram_out[:slen], running.quic_running.bound_address)
+						}
+						n_read, finished, _ := quic.stream_read(client_conn, sid, resp_buf[q_resp_len:])
+						q_resp_len += n_read
+						if finished {
+							q_done = true
+							break
+						}
+						ready, perr := socket.poll_readable_handle(client_udp.handle, 5 * temporal.Millisecond)
+						now = u64(i64(temporal.monotonic_elapsed(q_start, temporal.monotonic_now())) / 1000) + 1
+						if perr == .None && ready {
+							n, _, rerr := socket.udp_recv_from(client_udp, dgram_in[:])
+							if rerr == .None && n > 0 {
+								_ = quic.connection_datagram_receive(client_conn, dgram_in[:n], now, &q_err)
+							}
+						}
+						quic.connection_time_passes(client_conn, now)
+						_ = i
+					}
+					testing.expect(t, q_done)
+					q_dec, q_dref := object_cache.decode_response(resp_buf[:q_resp_len])
+					testing.expect_value(t, q_dref, .None)
+					testing.expect_value(t, q_dec.status, .Ok)
+					testing.expect(t, memory.bytes_equal(q_dec.payload, payload))
+				}
+			}
+		}
+	}
+
+	// 3. Live HTTP `--status-listen` checks: `/`, `/health`, `/status.json`, `/style.css`, `/missing`.
+	if running.status_running != nil {
+		page_resp, pok := test_http_get(arena, running.status_running.bound_address, "/")
+		testing.expect(t, pok)
+		testing.expect(t, strings.has_prefix(page_resp, "HTTP/1.1 200 OK"))
+		testing.expect(t, strings.contains(page_resp, "cache.modus.systems:5010"))
+		testing.expect(t, strings.contains(page_resp, "https://modus.systems"))
+
+		health_resp, hok := test_http_get(arena, running.status_running.bound_address, "/health")
+		testing.expect(t, hok)
+		testing.expect(t, strings.has_prefix(health_resp, "HTTP/1.1 200 OK"))
+		testing.expect(t, strings.contains(health_resp, "\"status\":\"ok\""))
+		testing.expect(t, strings.contains(health_resp, "\"objects\":1"))
+		testing.expect(t, strings.contains(health_resp, "\"realisations\":1"))
+		testing.expect(t, strings.contains(health_resp, "\"authorized_keys\":1"))
+
+		json_resp, jok := test_http_get(arena, running.status_running.bound_address, "/status.json")
+		testing.expect(t, jok)
+		testing.expect(t, strings.has_prefix(json_resp, "HTTP/1.1 200 OK"))
+		testing.expect(t, strings.contains(json_resp, "\"endpoint\": \"cache.modus.systems:5010\""))
+		testing.expect(t, strings.contains(json_resp, "\"objects\": 1"))
+
+		css_resp, cok := test_http_get(arena, running.status_running.bound_address, "/style.css")
+		testing.expect(t, cok)
+		testing.expect(t, strings.has_prefix(css_resp, "HTTP/1.1 200 OK"))
+
+		nf_resp, nfok := test_http_get(arena, running.status_running.bound_address, "/does-not-exist")
+		testing.expect(t, nfok)
+		testing.expect(t, strings.has_prefix(nf_resp, "HTTP/1.1 404 Not Found"))
+	}
+}
+
+@(private = "file")
+run_one_cs :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
+	memory.arena_clear(arena)
+	fn(t, arena)
+}
+
+run_cache_serve_tests :: proc() -> int {
+	slab, ok := os.memory_allocate(64 * 1024 * 1024)
+	if !ok do return 1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	t: testing.T
+	run_one_cs(&t, &arena, test_cache_serve_cli_parsing)
+	run_one_cs(&t, &arena, test_cache_serve_authorized_key_and_signatures)
+	run_one_cs(&t, &arena, test_cache_serve_tcp_quic_and_http_live)
+	return t.failed
+}

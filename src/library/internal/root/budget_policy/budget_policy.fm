@@ -155,12 +155,17 @@ process_bounds_of :: proc "contextless" (
 	case .Strict_System:
 		return reserved, reserved
 	case .Elastic_System:
-		target := planned_limit != 0 ? planned_limit : default_elastic_limit
-		limit = max(reserved, target)
-		if parent_limit != 0 {
-			limit = min(limit, max(reserved, parent_limit))
+		if planned_limit != 0 {
+			limit = max(reserved, planned_limit)
+			if parent_limit != 0 {
+				limit = min(limit, max(reserved, parent_limit))
+			}
+			return reserved, limit
 		}
-		return reserved, limit
+		if parent_limit != 0 {
+			return reserved, max(reserved, parent_limit)
+		}
+		return reserved, max(reserved, default_elastic_limit)
 	case .App:
 		if planned_limit != 0 {
 			limit = max(reserved, planned_limit)

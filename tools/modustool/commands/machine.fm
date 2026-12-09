@@ -748,8 +748,8 @@ build_desktop_scenario_volume :: proc(
 
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
-	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, etc.).
-	desktop_filter :: "root,start_policy,log,wiring,compositor,gpu_device,frame,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,linux,session_bus,wm,shell"
+	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
+	desktop_filter :: "root,start_policy,log,wiring,compositor,gpu_device,frame,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,doom,manual,grants,linux,session_bus,wm,shell"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 

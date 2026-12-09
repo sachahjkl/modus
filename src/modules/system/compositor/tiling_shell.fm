@@ -328,17 +328,41 @@ tiling_notify_work_area_changed :: proc "contextless" () {
 	})
 }
 
+tiling_workspace_waits_for_answer :: proc "contextless" (ws: int) -> bool {
+	for &c in clients {
+		if !c.created || c.tiling_hidden || c.minimized || c.workspace_index != ws {
+			continue
+		}
+		if tiling_window_is_tiled_client(&c) && window_waits_for_answer(&c) {
+			return true
+		}
+	}
+	return false
+}
+
 tiling_refit_after_answer :: proc "contextless" (client: ^Client) {
 	if !tiling_shell_ready || client == nil || window_waits_for_answer(client) {
 		return
 	}
-	// Flush any accumulated Mod+Right-drag floating resize delta that arrived
+	// Flush any accumulated Mod+Right-drag resize delta that arrived
 	// while the client was answering the previous Resized event.
 	if mod_right_drag.mode == .Floating && mod_right_drag.window >= 0 && mod_right_drag.window < CLIENT_CAPACITY && &clients[mod_right_drag.window] == client {
 		if mod_right_drag.accum_x != 0 || mod_right_drag.accum_y != 0 {
 			ax, ay := mod_right_drag.accum_x, mod_right_drag.accum_y
 			mod_right_drag.accum_x, mod_right_drag.accum_y = 0, 0
 			tiling_floating_resize_by(client, ax, ay)
+			return
+		}
+	}
+	if mod_right_drag.mode == .Tiled && (mod_right_drag.accum_x != 0 || mod_right_drag.accum_y != 0) {
+		m := &tiling_controller_state.manager
+		ws := m.active_workspace
+		if !tiling_workspace_waits_for_answer(ws) {
+			ax, ay := mod_right_drag.accum_x, mod_right_drag.accum_y
+			mod_right_drag.accum_x, mod_right_drag.accum_y = 0, 0
+			if tiling_mod_right_drag_step(m, ws, ax, ay, tiling_work_rect()) {
+				tiling_apply_workspace_layout(ws)
+			}
 			return
 		}
 	}
@@ -747,19 +771,12 @@ tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool) -
 	case .Tiled:
 		mod_right_drag.accum_x += dx
 		mod_right_drag.accum_y += dy
-		STEP_PX :: 16
-		step_x, step_y: int
-		if mod_right_drag.accum_x >= STEP_PX || mod_right_drag.accum_x <= -STEP_PX {
-			step_x = mod_right_drag.accum_x
-			mod_right_drag.accum_x = 0
-		}
-		if mod_right_drag.accum_y >= STEP_PX || mod_right_drag.accum_y <= -STEP_PX {
-			step_y = mod_right_drag.accum_y
-			mod_right_drag.accum_y = 0
-		}
-		if step_x != 0 || step_y != 0 {
-			m := &tiling_controller_state.manager
-			ws := m.active_workspace
+		STEP_PX :: 2
+		m := &tiling_controller_state.manager
+		ws := m.active_workspace
+		if (abs(mod_right_drag.accum_x) >= STEP_PX || abs(mod_right_drag.accum_y) >= STEP_PX) && !tiling_workspace_waits_for_answer(ws) {
+			step_x, step_y := mod_right_drag.accum_x, mod_right_drag.accum_y
+			mod_right_drag.accum_x, mod_right_drag.accum_y = 0, 0
 			if tiling_mod_right_drag_step(m, ws, step_x, step_y, tiling_work_rect()) {
 				tiling_apply_workspace_layout(ws)
 			}
@@ -776,15 +793,32 @@ tiling_mod_right_drag_move :: proc "contextless" (x, y: int, right_held: bool) -
 	return true
 }
 
-// tiling_is_palette_shortcut reports whether (code, character, modifiers)
-// matches the global Command Palette shortcut (Mod+P or Mod+D) for the active
-// tiling modifier (Alt or Super).
-tiling_is_palette_shortcut :: proc "contextless" (code: u32, character: rune, modifiers: u32) -> bool {
+// tiling_palette_shortcut_mode reports whether (code, character, modifiers)
+// matches the App Launcher (Mod+D -> .Apps) or Command Palette (Mod+P -> .Commands)
+// shortcut for the active tiling modifier (Alt or Super).
+tiling_palette_shortcut_mode :: proc "contextless" (code: u32, character: rune, modifiers: u32) -> (mode: Palette_Mode, ok: bool) {
 	active_mod := tiling_active_modifier()
 	mod_active := active_mod == .Alt ? (tiling_alt_held || (modifiers & display.MODIFIER_ALT != 0)) : tiling_super_held
 	shift := modifiers & display.MODIFIER_SHIFT != 0
 	ctrl := modifiers & display.MODIFIER_CONTROL != 0
-	return mod_active && !ctrl && !shift && (code == 0x19 || character == 'p' || character == 'P' || character == 'd' || character == 'D')
+	if !mod_active || ctrl || shift {
+		return .Commands, false
+	}
+	if character == 'd' || character == 'D' || (code == 0x20 && character == 0) {
+		return .Apps, true
+	}
+	if code == 0x19 || character == 'p' || character == 'P' {
+		return .Commands, true
+	}
+	return .Commands, false
+}
+
+// tiling_is_palette_shortcut reports whether (code, character, modifiers)
+// matches the global Command Palette or App Launcher shortcut (Mod+P or Mod+D)
+// for the active tiling modifier (Alt or Super).
+tiling_is_palette_shortcut :: proc "contextless" (code: u32, character: rune, modifiers: u32) -> bool {
+	_, ok := tiling_palette_shortcut_mode(code, character, modifiers)
+	return ok
 }
 
 // tiling_shortcut_key handles active-modifier (Alt or Super) chord shortcuts,
@@ -802,20 +836,26 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 	shift := modifiers & display.MODIFIER_SHIFT != 0
 	ctrl := modifiers & display.MODIFIER_CONTROL != 0
 
-	// While the palette is open, let Mod+P toggle it closed and let palette_key
-	// handle Super (to close) and all typing.
+	// While the palette is open, let Mod+D / Mod+P switch modes or close it,
+	// and let palette_key handle Super (to close), Tab (to switch), and typing.
 	if palette_is_open() {
 		if code == display.KEY_SUPER && !pressed {
 			tiling_super_held = false
 			tiling_super_chord_used = false
 		}
-		if pressed && tiling_is_palette_shortcut(code, character, modifiers) {
-			if active_mod == .Super {
-				tiling_super_chord_used = true
+		if pressed {
+			if mode, is_pal := tiling_palette_shortcut_mode(code, character, modifiers); is_pal {
+				if active_mod == .Super {
+					tiling_super_chord_used = true
+				}
+				tiling_kept_key = code
+				if palette_mode == mode {
+					palette_close("the palette shortcut")
+				} else {
+					palette_set_mode(mode)
+				}
+				return true
 			}
-			tiling_kept_key = code
-			_ = palette_key(display.KEY_SUPER, 0, true, 0)
-			return true
 		}
 		return false
 	}
@@ -914,13 +954,13 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			}
 		}
 		handled = true
-	} else if tiling_is_palette_shortcut(code, character, modifiers) {
-		// Mod+P (and classic i3 Mod+D): open the global Command Palette.
+	} else if mode, is_pal := tiling_palette_shortcut_mode(code, character, modifiers); is_pal {
+		// Mod+D opens Apps launcher mode; Mod+P opens Commands palette mode.
 		if active_mod == .Super {
 			tiling_super_chord_used = true
 		}
 		tiling_kept_key = code
-		_ = palette_key(display.KEY_SUPER, 0, true, 0)
+		palette_open_mode(mode)
 		return true
 	} else if !ctrl {
 		switch character {

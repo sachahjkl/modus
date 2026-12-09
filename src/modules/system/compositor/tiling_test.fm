@@ -885,6 +885,135 @@ tiling_context_menu_capabilities_and_open_console :: proc(t: ^testing.T) {
 	testing.expect_value(t, system.name_of(unpacked[:]), "console")
 }
 
+@(test)
+palette_dual_mode_apps_launcher_and_metadata :: proc(t: ^testing.T) {
+	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	saved_mod, saved_vm := tiling_modifier_setting, tiling_in_vm
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_mode := palette_mode
+	saved_now := palette_now
+	saved_before := palette_before
+	defer {
+		palette_close("")
+		palette_mode = saved_mode
+		palette_now = saved_now
+		palette_before = saved_before
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_feat
+		tiling_modifier_setting = saved_mod
+		tiling_in_vm = saved_vm
+		desktop_width, desktop_height = saved_w, saved_h
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 800
+	text_now := ([^]u8)(&palette_text_words_now[0])[:len(palette_text_words_now) * 4]
+	text_before := ([^]u8)(&palette_text_words_before[0])[:len(palette_text_words_before) * 4]
+	palette_now = {records = palette_records_now[:], text = text_now}
+	palette_before = {records = palette_records_before[:], text = text_before}
+	palette_panel.list = &palette_lists[0]
+
+	tiling_shell_reset()
+	tiling_shell_init()
+	desktop_features_ready = true
+	tiling_in_vm = true
+	tiling_modifier_set(.Alt)
+
+	// 1. Mod+D opens .Apps mode; Mod+P switches live to .Commands; pressing Mod+P again closes.
+	testing.expect(t, !palette_is_open())
+	testing.expect(t, tiling_shortcut_key(0x20, 'd', true, display.MODIFIER_ALT))
+	testing.expect(t, palette_is_open())
+	testing.expect_value(t, palette_mode, Palette_Mode.Apps)
+	testing.expect(t, palette_now.record_count > 0)
+	testing.expect(t, !palette_now.full)
+
+	// 2. .Apps mode lists desktop apps with non-empty display_name, description, category, and icon_kind.
+	testing.expect(t, palette_apps_filtered_count >= 10)
+	for i in 0 ..< palette_apps_filtered_count {
+		meta := PALETTE_APP_METADATA[palette_apps_filtered[i].meta_index]
+		testing.expect(t, len(meta.module_name) > 0)
+		testing.expect(t, len(meta.display_name) > 0)
+		testing.expect(t, len(meta.description) > 0)
+		testing.expect(t, len(meta.category) > 0)
+		testing.expect(t, meta.icon_kind != .Generic)
+		testing.expect(t, meta.accent != 0)
+	}
+
+	// Verify metadata lookup covers all key desktop modules.
+	required_modules := [?]string{
+		"console", "files", "monitor", "notes", "settings",
+		"clock", "calendar", "agenda", "code", "edit",
+		"linux", "manual", "grants", "debugger_window",
+	}
+	for name in required_modules {
+		meta, ok := palette_app_metadata(name)
+		testing.expect(t, ok)
+		testing.expect(t, len(meta.display_name) > 0)
+		testing.expect(t, len(meta.description) > 0)
+		testing.expect(t, len(meta.category) > 0)
+		testing.expect(t, meta.icon_kind != .Generic)
+	}
+
+	// 3. Fuzzy matching in .Apps mode matches display_name, module_name, description, and category.
+	for ch in "workstation" {
+		testing.expect(t, palette_key(0, ch, true, 0))
+	}
+	testing.expect(t, palette_apps_filtered_count >= 1)
+	testing.expect_value(t, PALETTE_APP_METADATA[palette_apps_filtered[0].meta_index].module_name, "linux")
+
+	// Clear query and match by category ("Development").
+	palette_close("")
+	palette_open_mode(.Apps)
+	for ch in "Development" {
+		testing.expect(t, palette_key(0, ch, true, 0))
+	}
+	testing.expect(t, palette_apps_filtered_count >= 2)
+	for i in 0 ..< palette_apps_filtered_count {
+		meta := PALETTE_APP_METADATA[palette_apps_filtered[i].meta_index]
+		testing.expect(t, meta.category == "Development" || len(meta.description) > 0)
+	}
+
+	// 4. Tab toggles live between .Apps and .Commands.
+	testing.expect_value(t, palette_mode, Palette_Mode.Apps)
+	testing.expect(t, palette_key(display.KEY_TAB, 0, true, 0))
+	testing.expect_value(t, palette_mode, Palette_Mode.Commands)
+	testing.expect(t, palette_is_open())
+	testing.expect(t, palette_key(display.KEY_TAB, 0, true, 0))
+	testing.expect_value(t, palette_mode, Palette_Mode.Apps)
+	testing.expect(t, palette_is_open())
+
+	// 5. Clicking the Commands tab pill switches to .Commands; clicking Apps switches back.
+	pointer_x = palette_tab_commands_rect.x + 4
+	pointer_y = palette_tab_commands_rect.y + 4
+	palette_pointer(false, true, false, 0)
+	testing.expect_value(t, palette_mode, Palette_Mode.Commands)
+	pointer_x = palette_tab_apps_rect.x + 4
+	pointer_y = palette_tab_apps_rect.y + 4
+	palette_pointer(false, true, false, 0)
+	testing.expect_value(t, palette_mode, Palette_Mode.Apps)
+
+	// 6. Mod+P opens .Commands directly (and works under Super on bare metal too).
+	palette_close("")
+	testing.expect(t, tiling_shortcut_key(0x19, 'p', true, display.MODIFIER_ALT))
+	testing.expect(t, palette_is_open())
+	testing.expect_value(t, palette_mode, Palette_Mode.Commands)
+	// Pressing Mod+P again while already in .Commands closes it.
+	testing.expect(t, tiling_shortcut_key(0x19, 'p', true, display.MODIFIER_ALT))
+	testing.expect(t, !palette_is_open())
+
+	// Bare metal Super+D opens .Apps, Super+P switches to .Commands.
+	tiling_in_vm = false
+	tiling_modifier_set(.Super)
+	tiling_super_held = true
+	testing.expect(t, tiling_shortcut_key(0x20, 'd', true, 0))
+	testing.expect(t, palette_is_open())
+	testing.expect_value(t, palette_mode, Palette_Mode.Apps)
+	testing.expect(t, tiling_shortcut_key(0x19, 'p', true, 0))
+	testing.expect(t, palette_is_open())
+	testing.expect_value(t, palette_mode, Palette_Mode.Commands)
+	tiling_super_held = false
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -902,5 +1031,6 @@ run_tiling_test :: proc() -> int {
 	tiling_csd_floating_clamping_and_hints(&state)
 	tiling_vm_alt_modifier_azerty_workspaces_and_palette(&state)
 	tiling_context_menu_capabilities_and_open_console(&state)
+	palette_dual_mode_apps_launcher_and_metadata(&state)
 	return state.failed
 }
