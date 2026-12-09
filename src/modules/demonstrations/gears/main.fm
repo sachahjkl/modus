@@ -430,15 +430,20 @@ rasterize_triangle :: proc "contextless" (
 		z_cur := z_row
 		color_row := canvas.pixels[py * canvas.stride:]
 		depth_row := depth[py * w:]
+		entered := false
 
 		for px in min_x ..= max_x {
 			if (w0 | w1 | w2) >= 0 {
+				entered = true
 				zq := u16(clamp(z_cur >> 16, 0, 65535))
 				if zq < depth_row[px] {
 					depth_row[px] = zq
 					color_row[px] = color
 					drawn += 1
 				}
+			} else if entered {
+				// Convex triangle: once a scanline exits, no further pixel on this row is inside.
+				break
 			}
 			w0 += step_x0
 			w1 += step_x1
@@ -470,7 +475,18 @@ clear_background :: proc "contextless" (canvas: graphics.Canvas, depth: []u16) {
 		bg := graphics.rgb(r, g, b)
 		c_row := canvas.pixels[y * canvas.stride:]
 		d_row := depth[y * w:]
-		for x in 0 ..< w {
+		x := 0
+		for ; x + 4 <= w; x += 4 {
+			c_row[x] = bg
+			c_row[x + 1] = bg
+			c_row[x + 2] = bg
+			c_row[x + 3] = bg
+			d_row[x] = 0xFFFF
+			d_row[x + 1] = 0xFFFF
+			d_row[x + 2] = 0xFFFF
+			d_row[x + 3] = 0xFFFF
+		}
+		for ; x < w; x += 1 {
 			c_row[x] = bg
 			d_row[x] = 0xFFFF
 		}

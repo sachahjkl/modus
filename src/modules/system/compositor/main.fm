@@ -350,7 +350,8 @@ Client :: struct {
 	workspace:        bar.Workspace,
 	workspace_index:  int,
 	tiling_hidden:    bool,
-	tiling_refit_due: bool,
+	tiling_refit_due:        bool,
+	tiling_decline_retries:  int,
 	tiling_rect:      Tiling_Rect,
 	maximized:       bool,
 	// Explicit snap zone of the window (cleared on drag, resize, or unmaximize)
@@ -1266,10 +1267,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						// The rectangle is in pixels of the surface: the
 						// pixels of the screen from the corner of the
 						// surface, inside the part that the surface covers.
-						box := surface_screen_box(&client)
-						changed := bar.Screen_Box{max(box.left + left, box.left), max(box.top + top, box.top), min(box.left + left + changed_width, box.right), min(box.top + top + changed_height, box.bottom)}
-						if changed.left < changed.right && changed.top < changed.bottom && damage_rectangle_add(changed.left, changed.top, changed.right - changed.left, changed.bottom - changed.top) {
-							client.present_waits = true
+						// Hidden (off-workspace or minimized) windows still advance
+						// their shown picture and counter above, but must not dirty
+						// the active screen or trigger redundant GPU flushes.
+						if window_shown(&client) {
+							box := surface_screen_box(&client)
+							changed := bar.Screen_Box{max(box.left + left, box.left), max(box.top + top, box.top), min(box.left + left + changed_width, box.right), min(box.top + top + changed_height, box.bottom)}
+							if changed.left < changed.right && changed.top < changed.bottom && damage_rectangle_add(changed.left, changed.top, changed.right - changed.left, changed.bottom - changed.top) {
+								client.present_waits = true
+							}
 						}
 					}
 				case .Picture_Due:
@@ -1670,6 +1676,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	client.workspace_index = desktop_workspace_index
 	client.tiling_hidden = false
 	client.tiling_refit_due = false
+	client.tiling_decline_retries = 0
 	desktop_window_opened(index) // desktop_features.odin
 	client.pictures, client.pictures_memory = pictures, memory
 	client.surface = {pixels = client.pictures, width = int(screen_width), height = int(screen_height), stride = int(screen_width)}

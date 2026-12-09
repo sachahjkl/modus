@@ -260,11 +260,18 @@ tiling_notify_window_opened :: proc "contextless" (index: int) {
 	if is_unlock_client(client) {
 		return
 	}
+	// Defensive state-machine reset for rapid close/reopen slot reuse:
+	// evict any stale BSP leaf and reset floating strictly from decoration.
+	m := &tiling_controller_state.manager
+	if m.window_present[index] {
+		tiling_remove(m, index)
+	}
+	client.tiling_decline_retries = 0
 	// Keep client-side decorated (.Client) windows (such as Linux_Gui_Window /
 	// Chromium) floating at their own size, strictly clamped to the work area,
 	// rather than forcing them into a narrow i3 tile.
 	if client.decoration == .Client {
-		tiling_controller_state.manager.floating[index] = true
+		m.floating[index] = true
 		tiling_floating_clamp_client(client, true)
 	}
 	tiling_dispatch_event({
@@ -355,9 +362,12 @@ tiling_notify_window_closed :: proc "contextless" (index: int) {
 	if !tiling_shell_ready || index < 0 || index >= CLIENT_CAPACITY {
 		return
 	}
-	if is_unlock_client(&clients[index]) {
+	m := &tiling_controller_state.manager
+	if is_unlock_client(&clients[index]) && !m.window_present[index] {
+		m.floating[index] = false
 		return
 	}
+	m.floating[index] = false
 	tiling_dispatch_event({
 		kind      = .Window_Closed,
 		window    = index,
@@ -430,11 +440,21 @@ tiling_refit_after_answer :: proc "contextless" (client: ^Client) {
 	if !tiling_window_is_tiled_client(client) && (tiling_session_is_i3() || client.decoration == .Client) {
 		tiling_floating_clamp_client(client, false)
 	}
-	if !client.tiling_refit_due {
+	if client.tiling_refit_due {
+		client.tiling_refit_due = false
+		tiling_apply_workspace_layout(client.workspace_index)
 		return
 	}
-	client.tiling_refit_due = false
-	tiling_apply_workspace_layout(client.workspace_index)
+	// If a tiled resizable window declined an early resize during rapid open/close
+	// (e.g. while still presenting its startup surface), retry its tile geometry
+	// up to 3 times so it never stays stuck at its initial untiled size.
+	if tiling_window_is_tiled_client(client) && client.resizable && client.tiling_rect.width > 0 && client.tiling_rect.height > 0 && client.tiling_decline_retries < 3 {
+		outer_w, outer_h := window_outer_size(client)
+		if outer_w != client.tiling_rect.width || outer_h != client.tiling_rect.height {
+			client.tiling_decline_retries += 1
+			tiling_apply_workspace_layout(client.workspace_index)
+		}
+	}
 }
 
 // tiling_refit_client re-applies the active workspace layout for client after
@@ -671,6 +691,7 @@ layout_commands_apply :: proc "contextless" (cmds: ^Layout_Command_List) {
 					if rect_changed {
 						damage_window(client)
 						client.tiling_rect = rect
+						client.tiling_decline_retries = 0
 						damage_window(client)
 					}
 					outer_w, outer_h := window_outer_size(client)

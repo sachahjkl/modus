@@ -1393,9 +1393,10 @@ extract_table_elem_type :: proc(ptype: string, prefix: string) -> (elem: string,
 }
 
 parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records: []Discovered_Record) -> (ptypes: []string, pnames: []string, pdirs: []string, precs: []string, rtype: string, rrec: string, has_err: bool) {
-	// Only parse isolated service exports whose return mentions Call_Outcome
-	// (so `entry` and library exports stay untouched).
-	if !strings.contains(after_proc, "Call_Outcome") {
+	// Parse isolated service exports whose return mentions Call_Outcome, OR
+	// infallible table/text service exports taking `result: ^[]...` (such as
+	// `storage.usage :: proc "c" (result: ^[]Usage) -> i64`).
+	if !strings.contains(after_proc, "Call_Outcome") && !strings.contains(after_proc, "result: ^[]") {
 		return nil, nil, nil, nil, "", "", false
 	}
 	lp := strings.index_byte(after_proc, '(')
