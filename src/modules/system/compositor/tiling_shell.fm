@@ -1716,9 +1716,13 @@ ipc_planes_apply_wm_commands :: proc "contextless" (batch: []wmp.Layout_Tx_Comma
 				})
 			}
 		case .Set_Geometry:
+			// Only apply external WM geometry for windows not already managed by
+			// the compositor's active tiling tree, preventing dual-authority
+			// resize ping-pong between wm and tiling_controller_state.
 			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 && cmd.width > 0 && cmd.height > 0 {
-				clients[idx].tiling_refit_due = false
-				if clients[idx].width != int(cmd.width) || clients[idx].height != int(cmd.height) || clients[idx].x != int(cmd.x) || clients[idx].y != int(cmd.y) {
+				if !tiling_window_is_tiled_client(&clients[idx]) &&
+					(clients[idx].width != int(cmd.width) || clients[idx].height != int(cmd.height) || clients[idx].x != int(cmd.x) || clients[idx].y != int(cmd.y)) {
+					clients[idx].tiling_refit_due = false
 					_ = layout_command_push(&cmds, {
 						kind   = .Set_Window_Rect,
 						window = idx,
