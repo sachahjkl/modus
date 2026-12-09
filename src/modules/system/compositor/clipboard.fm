@@ -91,6 +91,40 @@ clipboard_key :: proc "contextless" (character: rune, modifiers: u32, pressed: b
 	return true
 }
 
+// Maximum window (in ms) after a user pointer click inside the focused window
+// during which Command.Clipboard_Request (e.g. right-click menu Copy/Cut/Paste)
+// is authorized. Prevents background or idle clients from accessing clipboard.
+CLIPBOARD_POINTER_AUTH_WINDOW_MS :: u64(5000)
+
+// clipboard_request_take authorizes a focused window's UI-initiated clipboard
+// request (Copy / Cut / Paste) when backed by recent user pointer input, then
+// runs the standard Copy_Asked / Pasted protocol.
+clipboard_request_take :: proc "contextless" (index: int, record: ring.Record) {
+	if order_count <= 0 || order[order_count - 1] != index {
+		return
+	}
+	client := &clients[index]
+	if !client.created || client.last_pointer_input_ms == 0 {
+		return
+	}
+	now := system.time()
+	if now < client.last_pointer_input_ms || now - client.last_pointer_input_ms > CLIPBOARD_POINTER_AUTH_WINDOW_MS {
+		return
+	}
+	action, ok := display.clipboard_action_of_word(record.values[0])
+	if !ok {
+		return
+	}
+	switch action {
+	case .Copy:
+		clipboard_copy_key(.Copy)
+	case .Cut:
+		clipboard_copy_key(.Cut)
+	case .Paste:
+		clipboard_paste_key()
+	}
+}
+
 // clipboard_store_local stores text copied by a compositor-owned surface (the
 // palette) into the clipboard slot using compositor memory, with owner = -1 so
 // no client closing removes it. Returns false when text is refused or memory

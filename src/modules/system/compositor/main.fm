@@ -353,6 +353,7 @@ Client :: struct {
 	tiling_refit_due:        bool,
 	tiling_decline_retries:  int,
 	clipboard_mode:          display.Clipboard_Key_Mode,
+	last_pointer_input_ms:   u64,
 	resize_pending_place:    bool,
 	resize_pending_x:        int,
 	resize_pending_y:        int,
@@ -1316,6 +1317,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					if mode, ok := display.clipboard_key_mode_of_word(record.values[0]); ok {
 						client.clipboard_mode = mode
 					}
+				case .Clipboard_Request:
+					clipboard_request_take(index, record)
 				}
 			}
 			// The process can wait until this loop took its last picture
@@ -2166,6 +2169,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			// while a held button sends the pointer from outside it, and
 			// not in the event that says that the pointer left.
 			notches := on_surface ? wheel : 0
+			if on_surface && buttons != 0 {
+				client.last_pointer_input_ms = system.time()
+			}
 			send(client, .Pointer, {0 = u64(i64(x)), 1 = u64(i64(y)), 2 = u64(buttons), 3 = u64(i64(notches))})
 		}
 		client.pointer_over = on_surface || (buttons != 0 && client.pointer_over)

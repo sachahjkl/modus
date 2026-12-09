@@ -1,0 +1,3 @@
+type: Added
+
+**Pointer-authorized `display.Command.Clipboard_Request`, Copy/Cut/Paste context menus, and 2560×1440 max window size across all GUI apps.** Added `display.Command.Clipboard_Request` (`Copy`, `Cut`, `Paste`) authorized by recent user pointer input inside the focused window, enabling any app's UI or right-click menu to drive the compositor's secure `Copy_Asked`/`Pasted` clipboard protocol without silent background access. Added Copy and Paste to `terminal`'s right-click menu and Copy, Cut, and Paste to `notes`'s right-click menu. Raised `LARGEST_WIDTH`/`LARGEST_HEIGHT` to `2560×1440` across every remaining GUI app (`clock`, `browser`, `paint`, `interface_elements`, `time_page`, `grants`, `debugger_window`, and `log`).

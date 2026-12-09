@@ -59,8 +59,8 @@ WIDTH :: 640
 HEIGHT :: 440
 LEAST_WIDTH :: 600
 LEAST_HEIGHT :: 360
-LARGEST_WIDTH :: 1920
-LARGEST_HEIGHT :: 1080
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 // The tool counts the module, its imports, its load, its three threads and the
 // two pictures of the resizable window at the largest scale (measured peak at
 // ready 2396 pages). Post-ready picture, copy, history and fill arenas, the

@@ -210,7 +210,11 @@ Command :: enum u32 {
 	// this window has focus. values[0]: Clipboard_Key_Mode (0 Standard:
 	// Ctrl+C/X/V; 1 Control_Shift: Ctrl+Shift+C/X/V so bare Ctrl+C/X/V reach
 	// terminals and shells). values[1..6] must be 0.
-	Clipboard_Mode   = 25,
+	Clipboard_Mode    = 25,
+	// User-initiated clipboard action from a focused window's UI (e.g. right-click
+	// context menu Copy / Cut / Paste). values[0]: Clipboard_Action (1 Copy,
+	// 2 Cut, 3 Paste). Authorized by recent pointer input inside the focused window.
+	Clipboard_Request = 26,
 }
 
 // The longest time from a press of the close button to the stop of the
@@ -240,6 +244,20 @@ Pointer_Lock_Reason :: enum u64 {
 // The largest magnitude of a relative pointer delta in one Pointer_Delta event
 // (Format property: fits in i32 and matches key_path.POINTER_DELTA_LIMIT).
 POINTER_DELTA_LIMIT :: key_path.POINTER_DELTA_LIMIT
+
+// Clipboard action requested by a focused window after user pointer input
+// (Command.Clipboard_Request). A word becomes a member at clipboard_action_of_word only.
+Clipboard_Action :: enum u64 {
+	Copy  = 1,
+	Cut   = 2,
+	Paste = 3,
+}
+
+// clipboard_action_of_word is the border of values[0] of Command.Clipboard_Request:
+// refuses any word that names no member.
+clipboard_action_of_word :: proc "contextless" (word: u64) -> (action: Clipboard_Action, ok: bool) {
+	return enum_word.member_of_word(Clipboard_Action, word)
+}
 
 // Which keyboard chord triggers compositor clipboard actions while a window has
 // focus (Command.Clipboard_Mode). A word becomes a member at

@@ -61,8 +61,8 @@ LINE :: interface.TABLE_LINE
 WIDTH :: 816
 HEIGHT :: 336
 #assert(HEIGHT == 312 + LINE)
-LARGEST_WIDTH :: 1216
-LARGEST_HEIGHT :: 640
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 
 // The tool counts the module, the thread stack and the two pictures of the
 // window at its largest size (measured peak at ready 1044 pages for a floor

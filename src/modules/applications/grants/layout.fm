@@ -14,8 +14,8 @@ WIDTH :: 680
 HEIGHT :: 560
 LEAST_WIDTH :: 480
 LEAST_HEIGHT :: 320
-LARGEST_WIDTH :: 1280
-LARGEST_HEIGHT :: 960
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 
 // Layout constants sized from interface typography and button metrics.
 HEADER_HEIGHT :: 30

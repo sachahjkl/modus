@@ -101,8 +101,8 @@ LEAST_WIDTH :: 912
 LEAST_HEIGHT :: 600
 #assert(LEAST_HEIGHT >= TOP_BAND_HEIGHT + SOURCE_LEAST_HEIGHT + MEMORY_HEIGHT + LOW_LEAST_HEIGHT + 2 * graphics.GAP + 2 * LINE + interface.ACTION_BAR_ROW_HEIGHT)
 #assert(HEIGHT >= LEAST_HEIGHT)
-LARGEST_WIDTH :: 1440
-LARGEST_HEIGHT :: 960
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 
 // Plan value: the period of the read again. A thread that ran and stopped
 // at a breakpoint shows within it, and the list of the processes follows

@@ -1696,6 +1696,8 @@ Terminal_Action :: enum u32 {
 	Line_Up         = 5,
 	Line_Down       = 6,
 	Open_Palette    = 7,
+	Copy            = 8,
+	Paste           = 9,
 }
 
 Status_Pill_Hover :: enum u8 {
@@ -1762,8 +1764,11 @@ terminal_clear_scroll_drag :: proc "contextless" () {
 terminal_context_menu_open :: proc "contextless" (x, y: int) {
 	interface.command_palette_close(&term_palette)
 	terminal_clear_scroll_drag()
-	items := [5]interface.Context_Menu_Item{
-		{id = u32(Terminal_Action.Jump_To_Bottom), label = "Jump to bottom", disabled = request.follow},
+	has_sel := interface.text_selection_has_range(&term_selection)
+	items := [7]interface.Context_Menu_Item{
+		{id = u32(Terminal_Action.Copy), label = "Copy", shortcut = "Ctrl+Shift+C", disabled = !has_sel},
+		{id = u32(Terminal_Action.Paste), label = "Paste", shortcut = "Ctrl+Shift+V"},
+		{id = u32(Terminal_Action.Jump_To_Bottom), label = "Jump to bottom", disabled = request.follow, separator_before = true},
 		{id = u32(Terminal_Action.Scroll_To_Top), label = "Scroll to top", disabled = view.oldest >= view.follow_line},
 		{id = u32(Terminal_Action.Page_Up), label = "Page up", shortcut = "PgUp"},
 		{id = u32(Terminal_Action.Page_Down), label = "Page down", shortcut = "PgDn"},
@@ -1786,7 +1791,7 @@ terminal_palette_open :: proc "contextless" () {
 	interface.command_palette_open(&term_palette, "Terminal commands", items[:], height)
 }
 
-terminal_action_run :: proc "contextless" (action_word: u32) -> bool {
+terminal_action_run :: proc "contextless" (window: ^display.Window, action_word: u32) -> bool {
 	action, ok := enum_word.member_of_word(Terminal_Action, u64(action_word))
 	if !ok {
 		return false
@@ -1794,6 +1799,10 @@ terminal_action_run :: proc "contextless" (action_word: u32) -> bool {
 	switch action {
 	case .None:
 		return false
+	case .Copy:
+		return display.clipboard_request(window, .Copy)
+	case .Paste:
+		return display.clipboard_request(window, .Paste)
 	case .Jump_To_Bottom:
 		request.follow = true
 		return true
@@ -2102,7 +2111,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if term_palette.open {
 					res := interface.command_palette_pointer(&term_palette, event.x, event.y, left_pressed, event.wheel, width, height)
 					if res.triggered {
-						_ = terminal_action_run(res.triggered_id)
+						_ = terminal_action_run(&window, res.triggered_id)
 					}
 					if res.changed || res.consumed {
 						dirty = true
@@ -2117,7 +2126,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if term_ctx_menu.open {
 					res := interface.context_menu_pointer(&term_ctx_menu, event.x, event.y, left_pressed)
 					if res.triggered {
-						_ = terminal_action_run(res.triggered_id)
+						_ = terminal_action_run(&window, res.triggered_id)
 					}
 					if res.changed || res.consumed {
 						dirty = true
@@ -2233,7 +2242,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if term_palette.open {
 				consumed, triggered := interface.command_palette_handle_key(&term_palette, event.code, event.character, true, event.modifiers, height)
 				if triggered != 0 {
-					_ = terminal_action_run(triggered)
+					_ = terminal_action_run(&window, triggered)
 				}
 				if consumed {
 					continue
@@ -2242,7 +2251,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if term_ctx_menu.open {
 				consumed, triggered := interface.context_menu_handle_key(&term_ctx_menu, event.code, event.character, true, event.modifiers)
 				if triggered != 0 {
-					_ = terminal_action_run(triggered)
+					_ = terminal_action_run(&window, triggered)
 				}
 				if consumed {
 					continue

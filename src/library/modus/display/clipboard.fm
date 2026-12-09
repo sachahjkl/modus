@@ -21,6 +21,17 @@ clipboard_mode_set :: proc "contextless" (window: ^Window, mode: Clipboard_Key_M
 	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Clipboard_Mode), values = {0 = u64(mode)}})
 }
 
+// clipboard_request asks the compositor to execute a user-initiated Copy, Cut,
+// or Paste on behalf of the focused window (for example from a right-click
+// context menu). The compositor authorizes it only after recent pointer input
+// inside the focused window, then drives the standard Copy_Asked / Pasted flow.
+clipboard_request :: proc "contextless" (window: ^Window, action: Clipboard_Action) -> bool {
+	if window == nil || window.ring.head == nil {
+		return false
+	}
+	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Clipboard_Request), values = {0 = u64(action)}})
+}
+
 // copy_send answers Copy_Asked with a text. It checks the text
 // (clipboard_text_problem), makes a memory object of its pages with the
 // budget of this process, writes the text, gives the compositor a handle

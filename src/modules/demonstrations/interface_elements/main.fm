@@ -24,8 +24,8 @@ WIDTH :: 940
 HEIGHT :: 640
 LEAST_WIDTH :: 640
 LEAST_HEIGHT :: 440
-LARGEST_WIDTH :: 1280
-LARGEST_HEIGHT :: 900
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 // The tool counts the module, its load, its stacks and its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
