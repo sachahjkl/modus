@@ -101,13 +101,11 @@ WIDTH :: 784
 HEIGHT :: 624
 LEAST_WIDTH :: 400
 LEAST_HEIGHT :: 320
-LARGEST_WIDTH :: 1024
-LARGEST_HEIGHT :: 800
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 // The tool counts the module, the thread stacks and the window at its
-// largest size and largest scale; working_pages covers the transient peak
-// (measured 7515 pages) when opening at 784x624 at scale 2 and clamping to
-// 784x482 before Window_Ready releases the initial surface.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, working_memory_pages = 1024}
+// largest size and largest scale; working_pages covers high-res tiled surfaces.
+MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, working_memory_pages = 4832}
 // The window that sets the scale back fits the least work area that each
 // holder of the display leaves at each scale, with its title.
 #assert(LEAST_HEIGHT + 40 <= scale_factor.WORK_AREA_LEAST_HEIGHT)

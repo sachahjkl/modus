@@ -250,8 +250,26 @@ tiling_on_unlock_closed :: proc "contextless" (unlock_index: int) {
 
 // tiling_user_requested_console clears one-shot initial console suppression
 // when the user explicitly launches console (Mod+Return, dmenu/palette, menu).
-tiling_user_requested_console :: proc "contextless" () {
+// If the boot-started console is already connected and hidden, unhide, move to
+// the active workspace, and tile/focus it immediately (returns true).
+tiling_user_requested_console :: proc "contextless" () -> bool {
 	tiling_suppress_initial_console = false
+	for &client, idx in clients {
+		if !client.created || !client.tiling_hidden {
+			continue
+		}
+		if system.name_of(client.title[:]) != "console" {
+			continue
+		}
+		client.tiling_hidden = false
+		client.minimized = false
+		client.workspace_index = desktop_workspace_index
+		tiling_notify_window_opened(idx)
+		damage_whole_screen()
+		damage_bar()
+		return true
+	}
+	return false
 }
 
 // tiling_consume_initial_console_suppress catches the boot-auto-started console
@@ -882,10 +900,11 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 		layout_commands_apply(&cmds)
 		handled = true
 	} else if code == display.KEY_ENTER && !shift && !ctrl {
-		// Mod+Return: launch console.
-		tiling_user_requested_console()
-		packed := system.name_pack("console")
-		system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+		// Mod+Return: launch or reveal console.
+		if !tiling_user_requested_console() {
+			packed := system.name_pack("console")
+			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+		}
 		handled = true
 	} else if code == display.KEY_SPACE && shift && !ctrl {
 		// Mod+Shift+Space: toggle floating on focused window.

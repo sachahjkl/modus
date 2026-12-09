@@ -476,8 +476,8 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 // desktop_launch_module requests root to start a named module from the desktop
 // (clearing one-shot initial console suppression when launching console).
 desktop_launch_module :: proc "contextless" (name: string) {
-	if name == "console" {
-		tiling_user_requested_console()
+	if name == "console" && tiling_user_requested_console() {
+		return
 	}
 	packed := system.name_pack(name)
 	system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})

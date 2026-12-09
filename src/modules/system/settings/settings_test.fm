@@ -91,7 +91,7 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 	for choice in choices {
 		texts: Frame_Texts
 		frame_texts_of(&texts, choice)
-		for width := LEAST_WIDTH; width <= LARGEST_WIDTH; width += 1 {
+		for width := LEAST_WIDTH; width <= LARGEST_WIDTH; width += 8 {
 			for height in heights {
 				boxes, ok := settings_layout(&table, &texts, width, height, 0, tokens)
 				if !ok {

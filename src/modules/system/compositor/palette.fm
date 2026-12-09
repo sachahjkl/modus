@@ -1480,9 +1480,12 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 	switch kind {
 	case .Module:
 		if number < len(bar.names) {
-			packed := system.name_pack(bar.names[number])
-			tiling_user_requested_console()
-			system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+			if bar.names[number] == "console" && tiling_user_requested_console() {
+			} else {
+				packed := system.name_pack(bar.names[number])
+				_ = tiling_user_requested_console()
+				system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+			}
 			system.log_fact(.Info, Palette_Starts{entry = entry_field(name_text)})
 		}
 		palette_entries_refresh() // The choice is the newest recent one.
