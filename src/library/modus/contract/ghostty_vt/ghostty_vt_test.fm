@@ -200,11 +200,74 @@ ghostty_vt_utf8_decoding_and_invalid_sequences :: proc(t: ^testing.T) {
 	testing.expect_value(t, c5.codepoint, rune('Z'))
 }
 
+@(test)
+ghostty_vt_fast_ascii_wrap_and_scroll_overlap :: proc(t: ^testing.T) {
+	emu: Vt_Emulator
+	opts := Terminal_Options{cols = 6, rows = 4, max_scrollback_bytes = 4 * 6 * u64(size_of(Vt_Cell))}
+	testing.expect_value(t, vt_init(&emu, opts, test_vt_backing[:]), Vt_Refusal.None)
+
+	// Exact line fill sets pending_wrap; next ASCII byte wraps to row 1.
+	vt_feed_bytes(&emu, transmute([]u8)string("ABCDEF"))
+	testing.expect(t, emu.cursor.pending_wrap)
+	testing.expect_value(t, emu.cursor.row, u16(0))
+	testing.expect_value(t, emu.cursor.col, u16(5))
+
+	vt_feed_bytes(&emu, transmute([]u8)string("G"))
+	testing.expect(t, !emu.cursor.pending_wrap)
+	testing.expect_value(t, emu.cursor.row, u16(1))
+	testing.expect_value(t, emu.cursor.col, u16(1))
+	c10, _ := vt_cell_at(&emu, 1, 0)
+	testing.expect_value(t, c10.codepoint, rune('G'))
+
+	// Disable auto_wrap (?7l): writing past last column overwrites last cell without wrapping.
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?7l\x1b[2;1H123456789"))
+	testing.expect_value(t, emu.cursor.row, u16(1))
+	testing.expect_value(t, emu.cursor.col, u16(5))
+	testing.expect(t, !emu.cursor.pending_wrap)
+	c15, _ := vt_cell_at(&emu, 1, 5)
+	testing.expect_value(t, c15.codepoint, rune('9'))
+
+	// Re-enable auto_wrap and populate 4 distinct rows: R0, R1, R2, R3.
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[?7h\x1b[2J\x1b[1;1HR0\r\nR1\r\nR2\r\nR3"))
+
+	// Scroll down 1 (CSI 1 T): overlapping dst > src move must yield [blank, R0, R1, R2].
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[1T"))
+	r0, _ := vt_cell_at(&emu, 0, 1)
+	r1, _ := vt_cell_at(&emu, 1, 1)
+	r2, _ := vt_cell_at(&emu, 2, 1)
+	r3, _ := vt_cell_at(&emu, 3, 1)
+	testing.expect_value(t, r0.codepoint, rune(' '))
+	testing.expect_value(t, r1.codepoint, rune('0'))
+	testing.expect_value(t, r2.codepoint, rune('1'))
+	testing.expect_value(t, r3.codepoint, rune('2'))
+
+	// Scroll up 2 (CSI 2 S): overlapping dst < src move must yield [R1, R2, blank, blank].
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[2S"))
+	u0, _ := vt_cell_at(&emu, 0, 1)
+	u1, _ := vt_cell_at(&emu, 1, 1)
+	u2, _ := vt_cell_at(&emu, 2, 1)
+	u3, _ := vt_cell_at(&emu, 3, 1)
+	testing.expect_value(t, u0.codepoint, rune('1'))
+	testing.expect_value(t, u1.codepoint, rune('2'))
+	testing.expect_value(t, u2.codepoint, rune(' '))
+	testing.expect_value(t, u3.codepoint, rune(' '))
+
+	// ICH (CSI 2 @) overlap move on row 0: "R1    " -> "  R1  ".
+	vt_feed_bytes(&emu, transmute([]u8)string("\x1b[1;1H\x1b[2@"))
+	ic0, _ := vt_cell_at(&emu, 0, 0)
+	ic2, _ := vt_cell_at(&emu, 0, 2)
+	ic3, _ := vt_cell_at(&emu, 0, 3)
+	testing.expect_value(t, ic0.codepoint, rune(' '))
+	testing.expect_value(t, ic2.codepoint, rune('R'))
+	testing.expect_value(t, ic3.codepoint, rune('1'))
+}
+
 run_ghostty_vt_test :: proc() -> int {
 	state: _ft.T
 	ghostty_vt_options_and_fixed_arena_allocator(&state)
 	ghostty_vt_sgr_truecolor_and_256color(&state)
 	ghostty_vt_cursor_ops_alt_screen_scrollback_and_resize(&state)
 	ghostty_vt_utf8_decoding_and_invalid_sequences(&state)
+	ghostty_vt_fast_ascii_wrap_and_scroll_overlap(&state)
 	return state.failed
 }

@@ -335,10 +335,8 @@ vt_resize :: proc "contextless" (emu: ^Vt_Emulator, new_cols, new_rows: u16) -> 
 	for r in uint(0) ..< copy_rows {
 		old_base := r * uint(emu.cols)
 		new_base := r * uint(new_cols)
-		for c in uint(0) ..< copy_cols {
-			new_primary[new_base + c] = emu.primary_cells[old_base + c]
-			new_alt[new_base + c] = emu.alt_cells[old_base + c]
-		}
+		copy(new_primary[new_base : new_base + copy_cols], emu.primary_cells[old_base : old_base + copy_cols])
+		copy(new_alt[new_base : new_base + copy_cols], emu.alt_cells[old_base : old_base + copy_cols])
 	}
 
 	vtable.free(vtable.ctx, ([^]u8)(emu.alt_cells), old_bytes, 4, 0)
@@ -390,13 +388,13 @@ push_scrollback_row :: proc "contextless" (emu: ^Vt_Emulator, row_idx: u16) {
 	}
 	dst_base := uint(emu.scrollback_head) * uint(emu.scrollback_cols)
 	src_base := uint(row_idx) * uint(emu.cols)
-	blank := vt_default_cell({})
-	for c in uint(0) ..< uint(emu.scrollback_cols) {
-		if c < uint(emu.cols) {
-			emu.scrollback_cells[dst_base + c] = emu.primary_cells[src_base + c]
-		} else {
-			emu.scrollback_cells[dst_base + c] = blank
-		}
+	copy_cols := min(uint(emu.scrollback_cols), uint(emu.cols))
+	copy(
+		emu.scrollback_cells[dst_base : dst_base + copy_cols],
+		emu.primary_cells[src_base : src_base + copy_cols],
+	)
+	if uint(emu.scrollback_cols) > copy_cols {
+		clear_cell_range(emu.scrollback_cells, dst_base + copy_cols, uint(emu.scrollback_cols) - copy_cols, {})
 	}
 	emu.scrollback_head = (emu.scrollback_head + 1) % emu.scrollback_cap
 	if emu.scrollback_count < emu.scrollback_cap {
@@ -419,17 +417,15 @@ scroll_region_up :: proc "contextless" (emu: ^Vt_Emulator, top, bottom, count: u
 			push_scrollback_row(emu, i)
 		}
 	}
-	for r := top; r <= bottom - n; r += 1 {
-		dst := uint(r) * cols
-		src := uint(r + n) * cols
-		for c in uint(0) ..< cols {
-			cells[dst + c] = cells[src + c]
-		}
+	move_rows := uint(region_rows - n)
+	if move_rows > 0 {
+		move_cells := move_rows * cols
+		dst := uint(top) * cols
+		src := uint(top + n) * cols
+		copy(cells[dst : dst + move_cells], cells[src : src + move_cells])
 	}
 	blank_style := Vt_Style{bg = emu.cursor.style.bg}
-	for r := bottom - n + 1; r <= bottom; r += 1 {
-		clear_cell_range(cells, uint(r) * cols, cols, blank_style)
-	}
+	clear_cell_range(cells, uint(bottom - n + 1) * cols, uint(n) * cols, blank_style)
 }
 
 @(private = "file")
@@ -442,19 +438,16 @@ scroll_region_down :: proc "contextless" (emu: ^Vt_Emulator, top, bottom, count:
 	cells := active_cells(emu)
 	cols := uint(emu.cols)
 
-	if bottom >= top + n {
-		for r := int(bottom); r >= int(top + n); r -= 1 {
-			dst := uint(r) * cols
-			src := uint(r - int(n)) * cols
-			for c in uint(0) ..< cols {
-				cells[dst + c] = cells[src + c]
-			}
-		}
+	move_rows := uint(region_rows - n)
+	if move_rows > 0 {
+		move_cells := move_rows * cols
+		dst := uint(top + n) * cols
+		src := uint(top) * cols
+		// copy() is overlap-safe (memmove) when dst > src.
+		copy(cells[dst : dst + move_cells], cells[src : src + move_cells])
 	}
 	blank_style := Vt_Style{bg = emu.cursor.style.bg}
-	for r in top ..< top + n {
-		clear_cell_range(cells, uint(r) * cols, cols, blank_style)
-	}
+	clear_cell_range(cells, uint(top) * cols, uint(n) * cols, blank_style)
 }
 
 @(private = "file")
@@ -747,17 +740,19 @@ dispatch_csi :: proc "contextless" (emu: ^Vt_Emulator, final_byte: u8) {
 		n := u16(min(csi_param(emu, 0, 1), u32(emu.rows)))
 		scroll_region_down(emu, emu.scroll_top, emu.scroll_bottom, n)
 	case '@': // ICH: insert blank characters
-		n := min(uint(csi_param(emu, 0, 1)), cols - uint(emu.cursor.col))
+		col := uint(emu.cursor.col)
+		n := min(uint(csi_param(emu, 0, 1)), cols - col)
 		row_base := uint(emu.cursor.row) * cols
-		for c := int(cols) - 1; c >= int(uint(emu.cursor.col) + n); c -= 1 {
-			cells[row_base + uint(c)] = cells[row_base + uint(c) - n]
+		if col + n < cols {
+			copy(cells[row_base + col + n : row_base + cols], cells[row_base + col : row_base + cols - n])
 		}
-		clear_cell_range(cells, row_base + uint(emu.cursor.col), n, blank_style)
+		clear_cell_range(cells, row_base + col, n, blank_style)
 	case 'P': // DCH: delete characters
-		n := min(uint(csi_param(emu, 0, 1)), cols - uint(emu.cursor.col))
+		col := uint(emu.cursor.col)
+		n := min(uint(csi_param(emu, 0, 1)), cols - col)
 		row_base := uint(emu.cursor.row) * cols
-		for c := uint(emu.cursor.col); c + n < cols; c += 1 {
-			cells[row_base + c] = cells[row_base + c + n]
+		if col + n < cols {
+			copy(cells[row_base + col : row_base + cols - n], cells[row_base + col + n : row_base + cols])
 		}
 		clear_cell_range(cells, row_base + cols - n, n, blank_style)
 	case 'X': // ECH: erase characters
@@ -854,7 +849,71 @@ vt_feed_bytes :: proc "contextless" (emu: ^Vt_Emulator, data: []u8) {
 	if emu == nil || !emu.initialized || len(data) == 0 {
 		return
 	}
-	for b in data {
+	i := 0
+	n := len(data)
+	for i < n {
+		if emu.parser_state == .Ground && emu.utf8_remaining == 0 {
+			b := data[i]
+			if b >= 0x20 && b <= 0x7E {
+				if emu.cursor.pending_wrap {
+					if emu.auto_wrap {
+						emu.cursor.col = 0
+						line_feed(emu)
+					} else {
+						emu.cursor.pending_wrap = false
+					}
+				}
+				cols := uint(emu.cols)
+				last_col := cols - 1
+				col := uint(emu.cursor.col)
+				row_cells := active_cells(emu)[uint(emu.cursor.row) * cols:]
+				template := Vt_Cell{
+					fg    = emu.cursor.style.fg,
+					bg    = emu.cursor.style.bg,
+					attrs = emu.cursor.style.attrs,
+					width = 1,
+				}
+				for col < last_col && i < n {
+					c := data[i]
+					if c < 0x20 || c > 0x7E {
+						break
+					}
+					template.codepoint = rune(c)
+					row_cells[col] = template
+					col += 1
+					i += 1
+				}
+				emu.cursor.col = u16(col)
+				if col == last_col && i < n {
+					c := data[i]
+					if c >= 0x20 && c <= 0x7E {
+						template.codepoint = rune(c)
+						row_cells[col] = template
+						if emu.auto_wrap {
+							emu.cursor.pending_wrap = true
+						}
+						i += 1
+					}
+				}
+				continue
+			}
+			if b == '\n' {
+				line_feed(emu)
+				i += 1
+				continue
+			}
+			if b == '\r' {
+				emu.cursor.col = 0
+				emu.cursor.pending_wrap = false
+				i += 1
+				continue
+			}
+			feed_ground_byte(emu, b)
+			i += 1
+			continue
+		}
+		b := data[i]
+		i += 1
 		switch emu.parser_state {
 		case .Ground:
 			feed_ground_byte(emu, b)

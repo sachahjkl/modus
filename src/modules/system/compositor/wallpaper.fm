@@ -70,24 +70,50 @@ wallpaper_render_gradient :: proc "contextless" (canvas: ^graphics.Canvas, top_i
 	}
 	w_den := max(canvas.width - 1, 1)
 	h_den := max(canvas.height - 1, 1)
+	// 32.32 fixed-point stepping eliminates per-pixel 64-bit divisions while
+	// matching floor(coord * 255 / den) bit-for-bit for dimensions <= 65535.
+	u_step := ((u64(255) << 32) + u64(w_den) - 1) / u64(w_den)
+	v_step := ((u64(255) << 32) + u64(h_den) - 1) / u64(h_den)
+	width := canvas.width
+	v_fp: u64 = 0
+	prev_v: u32 = max(u32)
+	prev_row := 0
 	for y in 0 ..< canvas.height {
-		v := u32(i64(y) * 255 / i64(h_den))
+		v := min(u32(v_fp >> 32), 255)
+		v_fp += v_step
 		row := y * canvas.stride
-		for x in 0 ..< canvas.width {
-			u := u32(i64(x) * 255 / i64(w_den))
-			// Base gradient flows gently from top-left toward bottom-right.
-			base_t := (v * 3 + u) / 4
-			color := graphics.mix(top, bottom, base_t)
-			// Subtle diagonal architectural accent band centered around d = 140.
-			d := (u * 3 + v * 5) / 8
-			dist := d >= 140 ? d - 140 : 140 - d
-			if dist < 64 {
-				// Quadratic falloff keeps the band smooth and understated.
-				fall := 64 - dist
-				band_level := (fall * fall * 180) / (64 * 64)
-				color = graphics.mix(color, accent, band_level)
+		if v == prev_v {
+			copy(canvas.pixels[row : row + width], canvas.pixels[prev_row : prev_row + width])
+			continue
+		}
+		prev_v = v
+		prev_row = row
+		v3 := v * 3
+		v5 := v * 5
+		u_fp: u64 = 0
+		prev_u: u32 = max(u32)
+		color: graphics.Color = 0
+		row_pixels := canvas.pixels[row : row + width]
+		for x in 0 ..< width {
+			u := min(u32(u_fp >> 32), 255)
+			u_fp += u_step
+			if u != prev_u {
+				prev_u = u
+				// Base gradient flows gently from top-left toward bottom-right.
+				base_t := (v3 + u) >> 2
+				c := graphics.mix(top, bottom, base_t)
+				// Subtle diagonal architectural accent band centered around d = 140.
+				d := (u * 3 + v5) >> 3
+				dist := d >= 140 ? d - 140 : 140 - d
+				if dist < 64 {
+					// Quadratic falloff keeps the band smooth and understated.
+					fall := 64 - dist
+					band_level := (fall * fall * 180) >> 12
+					c = graphics.mix(c, accent, band_level)
+				}
+				color = c
 			}
-			canvas.pixels[row + x] = color
+			row_pixels[x] = color
 		}
 	}
 }

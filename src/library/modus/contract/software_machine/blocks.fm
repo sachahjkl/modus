@@ -180,43 +180,395 @@ fast_effective_address :: #force_inline proc "contextless" (cpu: ^Processor_Stat
 }
 
 @(private = "file")
-fast_alu32 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, dst: u8, left: u64, right: u64) {
+fast_alu32_compute :: #force_inline proc "contextless" (rflags: u64, sub: u8, left: u64, right: u64) -> (res: u64, flags: u64, write_back: bool) {
 	ua := u64(u32(left))
 	ub := u64(u32(right))
+	flags = rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	write_back = true
+	if sub >= 5 {
+		if sub == 6 { // Xor
+			res = ua ~ ub
+		} else { // Sub (5), Cmp (7)
+			res = (ua - ub) & 0xFFFF_FFFF
+			if ua < ub {
+				flags |= RFLAGS_CF
+			}
+			if ((ua ~ ub) & (ua ~ res) & 0x8000_0000) != 0 {
+				flags |= RFLAGS_OF
+			}
+			if ((ua ~ ub ~ res) & 0x10) != 0 {
+				flags |= RFLAGS_AF
+			}
+			write_back = sub == 5
+		}
+	} else {
+		if sub == 0 { // Add
+			full := ua + ub
+			res = full & 0xFFFF_FFFF
+			if full > 0xFFFF_FFFF {
+				flags |= RFLAGS_CF
+			}
+			if ((~(ua ~ ub)) & (ua ~ res) & 0x8000_0000) != 0 {
+				flags |= RFLAGS_OF
+			}
+			if ((ua ~ ub ~ res) & 0x10) != 0 {
+				flags |= RFLAGS_AF
+			}
+		} else if sub == 4 { // And
+			res = ua & ub
+		} else { // Or (1)
+			res = ua | ub
+		}
+	}
+	if res == 0 {
+		flags |= RFLAGS_ZF
+	}
+	if (res & 0x8000_0000) != 0 {
+		flags |= RFLAGS_SF
+	}
+	if parity_even(u8(res)) {
+		flags |= RFLAGS_PF
+	}
+	return res, flags, write_back
+}
+
+@(private = "file")
+fast_alu32 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, dst: u8, left: u64, right: u64) {
+	res, flags, write_back := fast_alu32_compute(cpu.rflags, sub, left, right)
+	cpu.rflags = flags
+	if write_back {
+		cpu.registers[dst] = res
+	}
+}
+
+@(private = "file")
+fast_alu64_compute :: #force_inline proc "contextless" (rflags: u64, sub: u8, left: u64, right: u64) -> (res: u64, flags: u64, write_back: bool) {
+	ua := left
+	ub := right
+	flags = rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	write_back = true
+	if sub >= 5 {
+		if sub == 6 { // Xor
+			res = ua ~ ub
+		} else { // Sub (5), Cmp (7)
+			res = ua - ub
+			if ua < ub {
+				flags |= RFLAGS_CF
+			}
+			if ((ua ~ ub) & (ua ~ res) & (u64(1) << 63)) != 0 {
+				flags |= RFLAGS_OF
+			}
+			if ((ua ~ ub ~ res) & 0x10) != 0 {
+				flags |= RFLAGS_AF
+			}
+			write_back = sub == 5
+		}
+	} else {
+		if sub == 0 { // Add
+			res = ua + ub
+			if res < ua {
+				flags |= RFLAGS_CF
+			}
+			if ((~(ua ~ ub)) & (ua ~ res) & (u64(1) << 63)) != 0 {
+				flags |= RFLAGS_OF
+			}
+			if ((ua ~ ub ~ res) & 0x10) != 0 {
+				flags |= RFLAGS_AF
+			}
+		} else if sub == 4 { // And
+			res = ua & ub
+		} else { // Or (1)
+			res = ua | ub
+		}
+	}
+	if res == 0 {
+		flags |= RFLAGS_ZF
+	}
+	if (res & (u64(1) << 63)) != 0 {
+		flags |= RFLAGS_SF
+	}
+	if parity_even(u8(res)) {
+		flags |= RFLAGS_PF
+	}
+	return res, flags, write_back
+}
+
+@(private = "file")
+fast_alu64 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, dst: u8, left: u64, right: u64) {
+	res, flags, write_back := fast_alu64_compute(cpu.rflags, sub, left, right)
+	cpu.rflags = flags
+	if write_back {
+		cpu.registers[dst] = res
+	}
+}
+
+@(private = "file")
+fast_cmp8 :: #force_inline proc "contextless" (cpu: ^Processor_State, left: u8, right: u8) {
+	ua := u64(left)
+	ub := u64(right)
+	res := (ua - ub) & 0xFF
 	flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
-	res := u64(0)
-	write_back := true
-	switch sub {
-	case 0: // Add
-		full := ua + ub
-		res = full & 0xFFFF_FFFF
-		if full > 0xFFFF_FFFF {
+	if ua < ub {
+		flags |= RFLAGS_CF
+	}
+	if ((ua ~ ub) & (ua ~ res) & 0x80) != 0 {
+		flags |= RFLAGS_OF
+	}
+	if ((ua ~ ub ~ res) & 0x10) != 0 {
+		flags |= RFLAGS_AF
+	}
+	if res == 0 {
+		flags |= RFLAGS_ZF
+	}
+	if (res & 0x80) != 0 {
+		flags |= RFLAGS_SF
+	}
+	if parity_even(u8(res)) {
+		flags |= RFLAGS_PF
+	}
+	cpu.rflags = flags
+}
+
+@(private = "file")
+fast_shift32 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, value: u64, raw_count: u8) -> u64 {
+	ua := u64(u32(value))
+	count := uint(raw_count & 31)
+	if count == 0 {
+		return ua
+	}
+	if sub >= 4 {
+		if sub == 4 { // Shl
+			res := (ua << count) & 0xFFFF_FFFF
+			cf := ((ua >> (32 - count)) & 1) != 0
+			flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+			if cf {
+				flags |= RFLAGS_CF
+			}
+			if count == 1 {
+				flags &~= RFLAGS_OF
+				if ((res & 0x8000_0000) != 0) != cf {
+					flags |= RFLAGS_OF
+				}
+			}
+			if res == 0 {
+				flags |= RFLAGS_ZF
+			}
+			if (res & 0x8000_0000) != 0 {
+				flags |= RFLAGS_SF
+			}
+			if parity_even(u8(res)) {
+				flags |= RFLAGS_PF
+			}
+			cpu.rflags = flags
+			return res
+		} else if sub == 5 { // Shr
+			res := ua >> count
+			cf := ((ua >> (count - 1)) & 1) != 0
+			flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+			if cf {
+				flags |= RFLAGS_CF
+			}
+			if count == 1 {
+				flags &~= RFLAGS_OF
+				if (ua & 0x8000_0000) != 0 {
+					flags |= RFLAGS_OF
+				}
+			}
+			if res == 0 {
+				flags |= RFLAGS_ZF
+			}
+			if (res & 0x8000_0000) != 0 {
+				flags |= RFLAGS_SF
+			}
+			if parity_even(u8(res)) {
+				flags |= RFLAGS_PF
+			}
+			cpu.rflags = flags
+			return res
+		} else { // Sar (7)
+			res := u64(u32(i32(u32(ua)) >> count))
+			cf := ((ua >> (count - 1)) & 1) != 0
+			flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+			if cf {
+				flags |= RFLAGS_CF
+			}
+			if count == 1 {
+				flags &~= RFLAGS_OF
+			}
+			if res == 0 {
+				flags |= RFLAGS_ZF
+			}
+			if (res & 0x8000_0000) != 0 {
+				flags |= RFLAGS_SF
+			}
+			if parity_even(u8(res)) {
+				flags |= RFLAGS_PF
+			}
+			cpu.rflags = flags
+			return res
+		}
+	} else if sub == 1 { // Ror
+		res := ((ua >> count) | (ua << (32 - count))) & 0xFFFF_FFFF
+		cf := (res & 0x8000_0000) != 0
+		flags := cpu.rflags & ~RFLAGS_CF
+		if cf {
 			flags |= RFLAGS_CF
 		}
-		if ((~(ua ~ ub)) & (ua ~ res) & 0x8000_0000) != 0 {
-			flags |= RFLAGS_OF
+		if count == 1 {
+			flags &~= RFLAGS_OF
+			second_msb := (res & 0x4000_0000) != 0
+			if cf != second_msb {
+				flags |= RFLAGS_OF
+			}
 		}
-		if ((ua ~ ub ~ res) & 0x10) != 0 {
-			flags |= RFLAGS_AF
-		}
-	case 1: // Or
-		res = ua | ub
-	case 4: // And
-		res = ua & ub
-	case 5, 7: // Sub, Cmp
-		res = (ua - ub) & 0xFFFF_FFFF
-		if ua < ub {
+		cpu.rflags = flags
+		return res
+	} else { // Rol (0)
+		res := ((ua << count) | (ua >> (32 - count))) & 0xFFFF_FFFF
+		cf := (res & 1) != 0
+		flags := cpu.rflags & ~RFLAGS_CF
+		if cf {
 			flags |= RFLAGS_CF
 		}
-		if ((ua ~ ub) & (ua ~ res) & 0x8000_0000) != 0 {
+		if count == 1 {
+			flags &~= RFLAGS_OF
+			if ((res & 0x8000_0000) != 0) != cf {
+				flags |= RFLAGS_OF
+			}
+		}
+		cpu.rflags = flags
+		return res
+	}
+}
+
+@(private = "file")
+fast_shift64 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, value: u64, raw_count: u8) -> u64 {
+	ua := value
+	count := uint(raw_count & 63)
+	if count == 0 {
+		return ua
+	}
+	if sub >= 4 {
+		if sub == 4 { // Shl
+			res := ua << count
+			cf := ((ua >> (64 - count)) & 1) != 0
+			flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+			if cf {
+				flags |= RFLAGS_CF
+			}
+			if count == 1 {
+				flags &~= RFLAGS_OF
+				if ((res & (u64(1) << 63)) != 0) != cf {
+					flags |= RFLAGS_OF
+				}
+			}
+			if res == 0 {
+				flags |= RFLAGS_ZF
+			}
+			if (res & (u64(1) << 63)) != 0 {
+				flags |= RFLAGS_SF
+			}
+			if parity_even(u8(res)) {
+				flags |= RFLAGS_PF
+			}
+			cpu.rflags = flags
+			return res
+		} else if sub == 5 { // Shr
+			res := ua >> count
+			cf := ((ua >> (count - 1)) & 1) != 0
+			flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+			if cf {
+				flags |= RFLAGS_CF
+			}
+			if count == 1 {
+				flags &~= RFLAGS_OF
+				if (ua & (u64(1) << 63)) != 0 {
+					flags |= RFLAGS_OF
+				}
+			}
+			if res == 0 {
+				flags |= RFLAGS_ZF
+			}
+			if (res & (u64(1) << 63)) != 0 {
+				flags |= RFLAGS_SF
+			}
+			if parity_even(u8(res)) {
+				flags |= RFLAGS_PF
+			}
+			cpu.rflags = flags
+			return res
+		} else { // Sar (7)
+			res := u64(i64(ua) >> count)
+			cf := ((ua >> (count - 1)) & 1) != 0
+			flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+			if cf {
+				flags |= RFLAGS_CF
+			}
+			if count == 1 {
+				flags &~= RFLAGS_OF
+			}
+			if res == 0 {
+				flags |= RFLAGS_ZF
+			}
+			if (res & (u64(1) << 63)) != 0 {
+				flags |= RFLAGS_SF
+			}
+			if parity_even(u8(res)) {
+				flags |= RFLAGS_PF
+			}
+			cpu.rflags = flags
+			return res
+		}
+	} else if sub == 1 { // Ror
+		res := (ua >> count) | (ua << (64 - count))
+		cf := (res & (u64(1) << 63)) != 0
+		flags := cpu.rflags & ~RFLAGS_CF
+		if cf {
+			flags |= RFLAGS_CF
+		}
+		if count == 1 {
+			flags &~= RFLAGS_OF
+			second_msb := (res & (u64(1) << 62)) != 0
+			if cf != second_msb {
+				flags |= RFLAGS_OF
+			}
+		}
+		cpu.rflags = flags
+		return res
+	} else { // Rol (0)
+		res := (ua << count) | (ua >> (64 - count))
+		cf := (res & 1) != 0
+		flags := cpu.rflags & ~RFLAGS_CF
+		if cf {
+			flags |= RFLAGS_CF
+		}
+		if count == 1 {
+			flags &~= RFLAGS_OF
+			if ((res & (u64(1) << 63)) != 0) != cf {
+				flags |= RFLAGS_OF
+			}
+		}
+		cpu.rflags = flags
+		return res
+	}
+}
+
+@(private = "file")
+fast_inc_dec32 :: #force_inline proc "contextless" (cpu: ^Processor_State, dst: u8, is_dec: bool) {
+	ua := u64(u32(cpu.registers[dst]))
+	res := ((ua - 1) if is_dec else (ua + 1)) & 0xFFFF_FFFF
+	flags := cpu.rflags & ~(RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	if is_dec {
+		if ua == 0x8000_0000 {
 			flags |= RFLAGS_OF
 		}
-		if ((ua ~ ub ~ res) & 0x10) != 0 {
-			flags |= RFLAGS_AF
+	} else {
+		if ua == 0x7FFF_FFFF {
+			flags |= RFLAGS_OF
 		}
-		write_back = sub == 5
-	case 6: // Xor
-		res = ua ~ ub
+	}
+	if ((ua ~ 1 ~ res) & 0x10) != 0 {
+		flags |= RFLAGS_AF
 	}
 	if res == 0 {
 		flags |= RFLAGS_ZF
@@ -228,48 +580,25 @@ fast_alu32 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, 
 		flags |= RFLAGS_PF
 	}
 	cpu.rflags = flags
-	if write_back {
-		cpu.registers[dst] = res
-	}
+	cpu.registers[dst] = res
 }
 
 @(private = "file")
-fast_alu64 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, dst: u8, left: u64, right: u64) {
-	ua := left
-	ub := right
-	flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
-	res := u64(0)
-	write_back := true
-	switch sub {
-	case 0: // Add
-		res = ua + ub
-		if res < ua {
-			flags |= RFLAGS_CF
-		}
-		if ((~(ua ~ ub)) & (ua ~ res) & (u64(1) << 63)) != 0 {
+fast_inc_dec64 :: #force_inline proc "contextless" (cpu: ^Processor_State, dst: u8, is_dec: bool) {
+	ua := cpu.registers[dst]
+	res := (ua - 1) if is_dec else (ua + 1)
+	flags := cpu.rflags & ~(RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	if is_dec {
+		if ua == (u64(1) << 63) {
 			flags |= RFLAGS_OF
 		}
-		if ((ua ~ ub ~ res) & 0x10) != 0 {
-			flags |= RFLAGS_AF
-		}
-	case 1: // Or
-		res = ua | ub
-	case 4: // And
-		res = ua & ub
-	case 5, 7: // Sub, Cmp
-		res = ua - ub
-		if ua < ub {
-			flags |= RFLAGS_CF
-		}
-		if ((ua ~ ub) & (ua ~ res) & (u64(1) << 63)) != 0 {
+	} else {
+		if ua == 0x7FFF_FFFF_FFFF_FFFF {
 			flags |= RFLAGS_OF
 		}
-		if ((ua ~ ub ~ res) & 0x10) != 0 {
-			flags |= RFLAGS_AF
-		}
-		write_back = sub == 5
-	case 6: // Xor
-		res = ua ~ ub
+	}
+	if ((ua ~ 1 ~ res) & 0x10) != 0 {
+		flags |= RFLAGS_AF
 	}
 	if res == 0 {
 		flags |= RFLAGS_ZF
@@ -281,9 +610,74 @@ fast_alu64 :: #force_inline proc "contextless" (cpu: ^Processor_State, sub: u8, 
 		flags |= RFLAGS_PF
 	}
 	cpu.rflags = flags
-	if write_back {
-		cpu.registers[dst] = res
+	cpu.registers[dst] = res
+}
+
+@(private = "file")
+fast_neg32 :: #force_inline proc "contextless" (cpu: ^Processor_State, dst: u8) {
+	ua := u64(u32(cpu.registers[dst]))
+	res := (0 - ua) & 0xFFFF_FFFF
+	flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	if ua != 0 {
+		flags |= RFLAGS_CF
 	}
+	if ua == 0x8000_0000 {
+		flags |= RFLAGS_OF
+	}
+	if (ua & 0xF) != 0 {
+		flags |= RFLAGS_AF
+	}
+	if res == 0 {
+		flags |= RFLAGS_ZF
+	}
+	if (res & 0x8000_0000) != 0 {
+		flags |= RFLAGS_SF
+	}
+	if parity_even(u8(res)) {
+		flags |= RFLAGS_PF
+	}
+	cpu.rflags = flags
+	cpu.registers[dst] = res
+}
+
+@(private = "file")
+fast_neg64 :: #force_inline proc "contextless" (cpu: ^Processor_State, dst: u8) {
+	ua := cpu.registers[dst]
+	res := 0 - ua
+	flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF | RFLAGS_AF | RFLAGS_ZF | RFLAGS_SF | RFLAGS_PF)
+	if ua != 0 {
+		flags |= RFLAGS_CF
+	}
+	if ua == (u64(1) << 63) {
+		flags |= RFLAGS_OF
+	}
+	if (ua & 0xF) != 0 {
+		flags |= RFLAGS_AF
+	}
+	if res == 0 {
+		flags |= RFLAGS_ZF
+	}
+	if (res & (u64(1) << 63)) != 0 {
+		flags |= RFLAGS_SF
+	}
+	if parity_even(u8(res)) {
+		flags |= RFLAGS_PF
+	}
+	cpu.rflags = flags
+	cpu.registers[dst] = res
+}
+
+@(private = "file")
+fast_imul32 :: #force_inline proc "contextless" (cpu: ^Processor_State, left: u64, right: u64) -> u64 {
+	prod := i64(i32(u32(left))) * i64(i32(u32(right)))
+	res := u64(u32(prod))
+	ov := prod != i64(i32(u32(prod)))
+	flags := cpu.rflags & ~(RFLAGS_CF | RFLAGS_OF)
+	if ov {
+		flags |= RFLAGS_CF | RFLAGS_OF
+	}
+	cpu.rflags = flags
+	return res
 }
 
 @(private = "file")
@@ -364,18 +758,115 @@ fast_decode_modrm :: proc "contextless" (
 @(private = "file")
 fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes: []u8) {
 	p := inst.prefixes
-	if p.segment_override != .None || p.has_address_size_override || p.has_lock || p.has_rep || p.has_repne {
+	if p.segment_override != .None || p.has_address_size_override || p.has_lock {
 		return
 	}
 	op := inst.opcode
 	pos := int(inst.opcode_end)
 
-	// Multi-byte NOP (0F 1E / 0F 1F) frequently carries 0x66 prefixes from compilers.
-	if op == 0x0F && pos < len(bytes) && (bytes[pos] == 0x1E || bytes[pos] == 0x1F) {
-		inst.fast = Fast_Decoded_Op{kind = .Nop}
-		return
+	// Two-byte forms that carry mandatory 0x66 or 0xF3 prefixes (multi-byte NOP and SSE2).
+	if op == 0x0F && pos < len(bytes) {
+		op2 := bytes[pos]
+		if op2 == 0x1E || op2 == 0x1F {
+			inst.fast = Fast_Decoded_Op{kind = .Nop}
+			return
+		}
+		if p.has_rep && !p.has_repne {
+			if op2 == 0x6F || op2 == 0x7F {
+				is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos + 1, p)
+				if ok {
+					if is_reg {
+						inst.fast = Fast_Decoded_Op{
+							kind = .Sse_Mov_RR,
+							dst  = reg_idx if op2 == 0x6F else rm_idx,
+							src  = rm_idx if op2 == 0x6F else reg_idx,
+						}
+					} else if op2 == 0x6F {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Sse_Movdqu_RM,
+							dst   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					} else {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Sse_Movdqu_MR,
+							src   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					}
+				}
+			}
+			return
+		}
+		if p.has_operand_size_override && !p.has_rep && !p.has_repne {
+			switch op2 {
+			case 0x6F, 0x7F:
+				is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos + 1, p)
+				if ok {
+					if is_reg {
+						inst.fast = Fast_Decoded_Op{
+							kind = .Sse_Mov_RR,
+							dst  = reg_idx if op2 == 0x6F else rm_idx,
+							src  = rm_idx if op2 == 0x6F else reg_idx,
+						}
+					} else if op2 == 0x6F {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Sse_Movdqa_RM,
+							dst   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					} else {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Sse_Movdqa_MR,
+							src   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					}
+				}
+			case 0xEF, 0xDB, 0xEB, 0xFC, 0xD4, 0x74, 0xD7:
+				is_reg, reg_idx, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos + 1, p)
+				if ok && is_reg {
+					kind: Fast_Op_Kind
+					switch op2 {
+					case 0xEF:
+						kind = .Sse_Pxor_RR
+					case 0xDB:
+						kind = .Sse_Pand_RR
+					case 0xEB:
+						kind = .Sse_Por_RR
+					case 0xFC:
+						kind = .Sse_Paddb_RR
+					case 0xD4:
+						kind = .Sse_Paddq_RR
+					case 0x74:
+						kind = .Sse_Pcmpeqb_RR
+					case 0xD7:
+						kind = .Sse_Pmovmskb_RR
+					}
+					inst.fast = Fast_Decoded_Op{
+						kind = kind,
+						dst  = reg_idx,
+						src  = rm_idx,
+					}
+				}
+			}
+			return
+		}
 	}
-	if p.has_operand_size_override {
+
+	if p.has_rep || p.has_repne || p.has_operand_size_override {
 		return
 	}
 
@@ -384,17 +875,74 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 		if !p.rex_b {
 			inst.fast = Fast_Decoded_Op{kind = .Nop}
 		}
+	case 0x98:
+		if p.rex_w {
+			inst.fast = Fast_Decoded_Op{kind = .Cdqe}
+		}
+	case 0x99:
+		inst.fast = Fast_Decoded_Op{kind = .Cqo if p.rex_w else .Cdq}
 	case 0x50 ..= 0x57:
 		reg := (op - 0x50) | (p.rex_b ? u8(8) : 0)
 		inst.fast = Fast_Decoded_Op{kind = .Push_R64, src = reg}
 	case 0x58 ..= 0x5F:
 		reg := (op - 0x58) | (p.rex_b ? u8(8) : 0)
 		inst.fast = Fast_Decoded_Op{kind = .Pop_R64, dst = reg}
+	case 0x63:
+		is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+		if ok {
+			if is_reg {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Movsxd_RR64 if p.rex_w else .Mov_RR32,
+					dst  = reg_idx,
+					src  = rm_idx,
+				}
+			} else {
+				inst.fast = Fast_Decoded_Op{
+					kind  = .Movsxd_RM64 if p.rex_w else .Mov_RM32,
+					dst   = reg_idx,
+					base  = base,
+					index = index,
+					scale = scale,
+					imm   = disp,
+				}
+			}
+		}
+	case 0x69, 0x6B:
+		is_reg, reg_idx, rm_idx, _, _, _, _, next_pos, ok := fast_decode_modrm(bytes, pos, p)
+		if ok && is_reg {
+			if op == 0x6B && next_pos < len(bytes) {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Imul_RRI64 if p.rex_w else .Imul_RRI32,
+					dst  = reg_idx,
+					src  = rm_idx,
+					imm  = i32(i8(bytes[next_pos])),
+				}
+			} else if op == 0x69 && next_pos + 4 <= len(bytes) {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Imul_RRI64 if p.rex_w else .Imul_RRI32,
+					dst  = reg_idx,
+					src  = rm_idx,
+					imm  = i32(intrinsics.unaligned_load((^u32)(&bytes[next_pos]))),
+				}
+			}
+		}
 	case 0xB8 ..= 0xBF:
 		if !p.rex_w && pos + 4 <= len(bytes) {
 			reg := (op - 0xB8) | (p.rex_b ? u8(8) : 0)
 			imm := i32(intrinsics.unaligned_load((^u32)(&bytes[pos])))
 			inst.fast = Fast_Decoded_Op{kind = .Mov_RI32, dst = reg, imm = imm}
+		}
+	case 0xC6:
+		is_reg, reg_idx, _, base, index, scale, disp, next_pos, ok := fast_decode_modrm(bytes, pos, p)
+		if ok && !is_reg && (reg_idx & 7) == 0 && next_pos < len(bytes) {
+			inst.fast = Fast_Decoded_Op{
+				kind  = .Mov_MI8,
+				src   = bytes[next_pos],
+				base  = base,
+				index = index,
+				scale = scale,
+				imm   = disp,
+			}
 		}
 	case 0xC7:
 		is_reg, reg_idx, rm_idx, _, _, _, _, next_pos, ok := fast_decode_modrm(bytes, pos, p)
@@ -447,15 +995,47 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 			}
 		}
 	case 0x88:
-		is_reg, reg_idx, _, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
-		if ok && !is_reg && (p.has_rex || reg_idx < 4) {
-			inst.fast = Fast_Decoded_Op{
-				kind  = .Mov_MR8,
-				src   = reg_idx,
-				base  = base,
-				index = index,
-				scale = scale,
-				imm   = disp,
+		is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+		if ok {
+			if is_reg {
+				if p.has_rex || (reg_idx < 4 && rm_idx < 4) {
+					inst.fast = Fast_Decoded_Op{
+						kind = .Mov_RR8,
+						dst  = rm_idx,
+						src  = reg_idx,
+					}
+				}
+			} else if p.has_rex || reg_idx < 4 {
+				inst.fast = Fast_Decoded_Op{
+					kind  = .Mov_MR8,
+					src   = reg_idx,
+					base  = base,
+					index = index,
+					scale = scale,
+					imm   = disp,
+				}
+			}
+		}
+	case 0x8A:
+		is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+		if ok {
+			if is_reg {
+				if p.has_rex || (reg_idx < 4 && rm_idx < 4) {
+					inst.fast = Fast_Decoded_Op{
+						kind = .Mov_RR8,
+						dst  = reg_idx,
+						src  = rm_idx,
+					}
+				}
+			} else if p.has_rex || reg_idx < 4 {
+				inst.fast = Fast_Decoded_Op{
+					kind  = .Mov_RM8,
+					dst   = reg_idx,
+					base  = base,
+					index = index,
+					scale = scale,
+					imm   = disp,
+				}
 			}
 		}
 	case 0x8D:
@@ -471,23 +1051,47 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 			}
 		}
 	case 0x01, 0x09, 0x21, 0x29, 0x31, 0x39:
-		is_reg, reg_idx, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos, p)
-		if ok && is_reg {
-			inst.fast = Fast_Decoded_Op{
-				kind = .Alu_RR64 if p.rex_w else .Alu_RR32,
-				sub  = op >> 3,
-				dst  = rm_idx,
-				src  = reg_idx,
+		is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+		if ok {
+			if is_reg {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Alu_RR64 if p.rex_w else .Alu_RR32,
+					sub  = op >> 3,
+					dst  = rm_idx,
+					src  = reg_idx,
+				}
+			} else {
+				inst.fast = Fast_Decoded_Op{
+					kind  = .Alu_MR64 if p.rex_w else .Alu_MR32,
+					sub   = op >> 3,
+					src   = reg_idx,
+					base  = base,
+					index = index,
+					scale = scale,
+					imm   = disp,
+				}
 			}
 		}
 	case 0x03, 0x0B, 0x23, 0x2B, 0x33, 0x3B:
-		is_reg, reg_idx, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos, p)
-		if ok && is_reg {
-			inst.fast = Fast_Decoded_Op{
-				kind = .Alu_RR64 if p.rex_w else .Alu_RR32,
-				sub  = op >> 3,
-				dst  = reg_idx,
-				src  = rm_idx,
+		is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+		if ok {
+			if is_reg {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Alu_RR64 if p.rex_w else .Alu_RR32,
+					sub  = op >> 3,
+					dst  = reg_idx,
+					src  = rm_idx,
+				}
+			} else {
+				inst.fast = Fast_Decoded_Op{
+					kind  = .Alu_RM64 if p.rex_w else .Alu_RM32,
+					sub   = op >> 3,
+					dst   = reg_idx,
+					base  = base,
+					index = index,
+					scale = scale,
+					imm   = disp,
+				}
 			}
 		}
 	case 0x05, 0x0D, 0x25, 0x2D, 0x35, 0x3D:
@@ -497,6 +1101,18 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 				sub  = op >> 3,
 				dst  = 0,
 				imm  = i32(intrinsics.unaligned_load((^u32)(&bytes[pos]))),
+			}
+		}
+	case 0x80:
+		is_reg, reg_idx, _, base, index, scale, disp, next_pos, ok := fast_decode_modrm(bytes, pos, p)
+		if ok && !is_reg && (reg_idx & 7) == 7 && next_pos < len(bytes) {
+			inst.fast = Fast_Decoded_Op{
+				kind  = .Cmp_MI8,
+				src   = bytes[next_pos],
+				base  = base,
+				index = index,
+				scale = scale,
+				imm   = disp,
 			}
 		}
 	case 0x81, 0x83:
@@ -541,11 +1157,39 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 	case 0xF7:
 		is_reg, reg_idx, rm_idx, _, _, _, _, next_pos, ok := fast_decode_modrm(bytes, pos, p)
 		sub := reg_idx & 7
-		if ok && is_reg && (sub == 0 || sub == 1) && next_pos + 4 <= len(bytes) {
-			inst.fast = Fast_Decoded_Op{
-				kind = .Test_RI64 if p.rex_w else .Test_RI32,
-				dst  = rm_idx,
-				imm  = i32(intrinsics.unaligned_load((^u32)(&bytes[next_pos]))),
+		if ok && is_reg {
+			if (sub == 0 || sub == 1) && next_pos + 4 <= len(bytes) {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Test_RI64 if p.rex_w else .Test_RI32,
+					dst  = rm_idx,
+					imm  = i32(intrinsics.unaligned_load((^u32)(&bytes[next_pos]))),
+				}
+			} else if sub == 2 {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Not_R64 if p.rex_w else .Not_R32,
+					dst  = rm_idx,
+				}
+			} else if sub == 3 {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Neg_R64 if p.rex_w else .Neg_R32,
+					dst  = rm_idx,
+				}
+			}
+		}
+	case 0xFF:
+		is_reg, reg_idx, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos, p)
+		sub := reg_idx & 7
+		if ok && is_reg {
+			if sub == 0 {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Inc_R64 if p.rex_w else .Inc_R32,
+					dst  = rm_idx,
+				}
+			} else if sub == 1 {
+				inst.fast = Fast_Decoded_Op{
+					kind = .Dec_R64 if p.rex_w else .Dec_R32,
+					dst  = rm_idx,
+				}
 			}
 		}
 	case 0xD1:
@@ -557,6 +1201,16 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 				sub  = sub,
 				dst  = rm_idx,
 				src  = 1,
+			}
+		}
+	case 0xD3:
+		is_reg, reg_idx, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos, p)
+		sub := reg_idx & 7
+		if ok && is_reg && (sub == 0 || sub == 1 || sub == 4 || sub == 5 || sub == 7) {
+			inst.fast = Fast_Decoded_Op{
+				kind = .Shift_RC64 if p.rex_w else .Shift_RC32,
+				sub  = sub,
+				dst  = rm_idx,
 			}
 		}
 	case 0xC1:
@@ -621,21 +1275,531 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 					sub  = op2 & 0x0F,
 					imm  = i32(intrinsics.unaligned_load((^u32)(&bytes[pos]))),
 				}
-			} else if op2 == 0xB6 {
-				is_reg, reg_idx, _, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
-				if ok && !is_reg {
+			} else if op2 >= 0x90 && op2 <= 0x9F {
+				is_reg, _, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok && is_reg && (p.has_rex || rm_idx < 4) {
 					inst.fast = Fast_Decoded_Op{
-						kind  = .Movzx_RM8,
-						dst   = reg_idx,
-						base  = base,
-						index = index,
-						scale = scale,
-						imm   = disp,
+						kind = .Setcc_R8,
+						sub  = op2 & 0x0F,
+						dst  = rm_idx,
 					}
+				}
+			} else if op2 == 0xA3 {
+				is_reg, reg_idx, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok && is_reg {
+					inst.fast = Fast_Decoded_Op{
+						kind = .Bt_RR64 if p.rex_w else .Bt_RR32,
+						dst  = rm_idx,
+						src  = reg_idx,
+					}
+				}
+			} else if op2 == 0xAF {
+				is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok {
+					if is_reg {
+						inst.fast = Fast_Decoded_Op{
+							kind = .Imul_RR64 if p.rex_w else .Imul_RR32,
+							dst  = reg_idx,
+							src  = rm_idx,
+						}
+					} else {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Imul_RM64 if p.rex_w else .Imul_RM32,
+							dst   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					}
+				}
+			} else if op2 == 0xB6 {
+				is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok {
+					if is_reg {
+						if p.has_rex || rm_idx < 4 {
+							inst.fast = Fast_Decoded_Op{
+								kind = .Movzx_RR8,
+								dst  = reg_idx,
+								src  = rm_idx,
+							}
+						}
+					} else {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Movzx_RM8,
+							dst   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					}
+				}
+			} else if op2 == 0xB7 {
+				is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok {
+					if is_reg {
+						inst.fast = Fast_Decoded_Op{
+							kind = .Movzx_RR16,
+							dst  = reg_idx,
+							src  = rm_idx,
+						}
+					} else {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Movzx_RM16,
+							dst   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					}
+				}
+			} else if op2 == 0xBA {
+				is_reg, reg_idx, rm_idx, _, _, _, _, next_pos, ok := fast_decode_modrm(bytes, pos, p)
+				if ok && is_reg && (reg_idx & 7) == 4 && next_pos < len(bytes) {
+					inst.fast = Fast_Decoded_Op{
+						kind = .Bt_RI64 if p.rex_w else .Bt_RI32,
+						dst  = rm_idx,
+						src  = bytes[next_pos],
+					}
+				}
+			} else if op2 == 0xBC || op2 == 0xBD {
+				is_reg, reg_idx, rm_idx, _, _, _, _, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok && is_reg {
+					kind: Fast_Op_Kind
+					if op2 == 0xBC {
+						kind = .Bsf_RR64 if p.rex_w else .Bsf_RR32
+					} else {
+						kind = .Bsr_RR64 if p.rex_w else .Bsr_RR32
+					}
+					inst.fast = Fast_Decoded_Op{
+						kind = kind,
+						dst  = reg_idx,
+						src  = rm_idx,
+					}
+				}
+			} else if op2 == 0xBE {
+				is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok {
+					if is_reg {
+						if p.has_rex || rm_idx < 4 {
+							inst.fast = Fast_Decoded_Op{
+								kind = .Movsx_RR8_64 if p.rex_w else .Movsx_RR8_32,
+								dst  = reg_idx,
+								src  = rm_idx,
+							}
+						}
+					} else {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Movsx_RM8_64 if p.rex_w else .Movsx_RM8_32,
+							dst   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					}
+				}
+			} else if op2 == 0xBF {
+				is_reg, reg_idx, rm_idx, base, index, scale, disp, _, ok := fast_decode_modrm(bytes, pos, p)
+				if ok {
+					if is_reg {
+						inst.fast = Fast_Decoded_Op{
+							kind = .Movsx_RR16_64 if p.rex_w else .Movsx_RR16_32,
+							dst  = reg_idx,
+							src  = rm_idx,
+						}
+					} else {
+						inst.fast = Fast_Decoded_Op{
+							kind  = .Movsx_RM16_64 if p.rex_w else .Movsx_RM16_32,
+							dst   = reg_idx,
+							base  = base,
+							index = index,
+							scale = scale,
+							imm   = disp,
+						}
+					}
+				}
+			} else if op2 >= 0xC8 && op2 <= 0xCF {
+				reg := (op2 - 0xC8) | (p.rex_b ? u8(8) : 0)
+				inst.fast = Fast_Decoded_Op{
+					kind = .Bswap_R64 if p.rex_w else .Bswap_R32,
+					dst  = reg,
 				}
 			}
 		}
 	}
+}
+
+@(private = "file")
+block_run_extended :: proc "contextless" (
+	cpu: ^Processor_State,
+	physical_memory: []u8,
+	f: ^Fast_Decoded_Op,
+	cur_rip: u64,
+	next_rip: u64,
+) -> Step_Outcome {
+	k := f.kind
+	if k <= .Cqo {
+		if k <= .Movsx_RR8_64 {
+			if k <= .Mov_RM8 {
+				switch k {
+				case .Mov_RI64:
+					cpu.registers[f.dst] = u64(i64(f.imm))
+				case .Lea32:
+					cpu.registers[f.dst] = u64(u32(fast_effective_address(cpu, f, next_rip)))
+				case .Test_RI32:
+					execute_test_flags(cpu, cpu.registers[f.dst], u64(u32(f.imm)), .Bits_32)
+				case .Test_RI64:
+					execute_test_flags(cpu, cpu.registers[f.dst], u64(i64(f.imm)), .Bits_64)
+				case .Mov_RR8:
+					cpu.registers[f.dst] = (cpu.registers[f.dst] & ~u64(0xFF)) | (cpu.registers[f.src] & 0xFF)
+				case .Mov_RM8:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = (cpu.registers[f.dst] & ~u64(0xFF)) | u64(v)
+				case:
+				}
+			} else {
+				switch k {
+				case .Mov_MI8:
+					addr := fast_effective_address(cpu, f, next_rip)
+					res := mmu_write_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, f.src)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+				case .Movzx_RR8:
+					cpu.registers[f.dst] = cpu.registers[f.src] & 0xFF
+				case .Movzx_RR16:
+					cpu.registers[f.dst] = cpu.registers[f.src] & 0xFFFF
+				case .Movzx_RM16:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u16(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = u64(v)
+				case .Movsx_RR8_32:
+					cpu.registers[f.dst] = u64(u32(i32(i8(u8(cpu.registers[f.src])))))
+				case .Movsx_RR8_64:
+					cpu.registers[f.dst] = u64(i64(i8(u8(cpu.registers[f.src]))))
+				case:
+				}
+			}
+		} else {
+			if k <= .Movsx_RM16_64 {
+				switch k {
+				case .Movsx_RM8_32:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = u64(u32(i32(i8(v))))
+				case .Movsx_RM8_64:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = u64(i64(i8(v)))
+				case .Movsx_RR16_32:
+					cpu.registers[f.dst] = u64(u32(i32(i16(u16(cpu.registers[f.src])))))
+				case .Movsx_RR16_64:
+					cpu.registers[f.dst] = u64(i64(i16(u16(cpu.registers[f.src]))))
+				case .Movsx_RM16_32:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u16(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = u64(u32(i32(i16(v))))
+				case .Movsx_RM16_64:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u16(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = u64(i64(i16(v)))
+				case:
+				}
+			} else {
+				switch k {
+				case .Movsxd_RR64:
+					cpu.registers[f.dst] = u64(i64(i32(u32(cpu.registers[f.src]))))
+				case .Movsxd_RM64:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = u64(i64(i32(v)))
+				case .Cdqe:
+					cpu.registers[int(General_Register.Rax)] = u64(i64(i32(u32(cpu.registers[int(General_Register.Rax)]))))
+				case .Cdq:
+					cpu.registers[int(General_Register.Rdx)] = 0xFFFF_FFFF if i32(u32(cpu.registers[int(General_Register.Rax)])) < 0 else 0
+				case .Cqo:
+					cpu.registers[int(General_Register.Rdx)] = max(u64) if i64(cpu.registers[int(General_Register.Rax)]) < 0 else 0
+				case:
+				}
+			}
+		}
+		return .Running
+	}
+
+	if k <= .Bsr_RR64 {
+		if k <= .Imul_RRI64 {
+			if k <= .Not_R64 {
+				switch k {
+				case .Alu_MR32:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, rres := mmu_read_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if rres.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, rres)
+					}
+					out_val, flags, write_back := fast_alu32_compute(cpu.rflags, f.sub, u64(v), cpu.registers[f.src])
+					if write_back {
+						wres := mmu_write_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, u32(out_val))
+						if wres.status != .Ok {
+							return record_translation_fault(cpu, cur_rip, wres)
+						}
+					}
+					cpu.rflags = flags
+				case .Alu_MR64:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, rres := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if rres.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, rres)
+					}
+					out_val, flags, write_back := fast_alu64_compute(cpu.rflags, f.sub, v, cpu.registers[f.src])
+					if write_back {
+						wres := mmu_write_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, out_val)
+						if wres.status != .Ok {
+							return record_translation_fault(cpu, cur_rip, wres)
+						}
+					}
+					cpu.rflags = flags
+				case .Cmp_MI8:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					fast_cmp8(cpu, v, f.src)
+				case .Dec_R32:
+					fast_inc_dec32(cpu, f.dst, true)
+				case .Dec_R64:
+					fast_inc_dec64(cpu, f.dst, true)
+				case .Neg_R32:
+					fast_neg32(cpu, f.dst)
+				case .Neg_R64:
+					fast_neg64(cpu, f.dst)
+				case .Not_R32:
+					cpu.registers[f.dst] = u64(~u32(cpu.registers[f.dst]))
+				case .Not_R64:
+					cpu.registers[f.dst] = ~cpu.registers[f.dst]
+				case:
+				}
+			} else {
+				switch k {
+				case .Imul_RR32:
+					cpu.registers[f.dst] = fast_imul32(cpu, cpu.registers[f.dst], cpu.registers[f.src])
+				case .Imul_RR64:
+					cpu.registers[f.dst] = execute_imul_truncating(cpu, cpu.registers[f.dst], cpu.registers[f.src], .Bits_64)
+				case .Imul_RM32:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = fast_imul32(cpu, cpu.registers[f.dst], u64(v))
+				case .Imul_RM64:
+					addr := fast_effective_address(cpu, f, next_rip)
+					v, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+					if res.status != .Ok {
+						return record_translation_fault(cpu, cur_rip, res)
+					}
+					cpu.registers[f.dst] = execute_imul_truncating(cpu, cpu.registers[f.dst], v, .Bits_64)
+				case .Imul_RRI32:
+					cpu.registers[f.dst] = fast_imul32(cpu, cpu.registers[f.src], u64(i64(f.imm)))
+				case .Imul_RRI64:
+					cpu.registers[f.dst] = execute_imul_truncating(cpu, cpu.registers[f.src], u64(i64(f.imm)), .Bits_64)
+				case:
+				}
+			}
+		} else {
+			if k <= .Bswap_R64 {
+				switch k {
+				case .Setcc_R8:
+					val := u64(1) if evaluate_condition(cpu, Condition_Code(f.sub)) else u64(0)
+					cpu.registers[f.dst] = (cpu.registers[f.dst] & ~u64(0xFF)) | val
+				case .Shift_RC32:
+					cpu.registers[f.dst] = fast_shift32(cpu, f.sub, cpu.registers[f.dst], u8(cpu.registers[int(General_Register.Rcx)]))
+				case .Shift_RC64:
+					cpu.registers[f.dst] = fast_shift64(cpu, f.sub, cpu.registers[f.dst], u8(cpu.registers[int(General_Register.Rcx)]))
+				case .Bswap_R32:
+					cpu.registers[f.dst] = u64(intrinsics.byte_swap(u32(cpu.registers[f.dst])))
+				case .Bswap_R64:
+					cpu.registers[f.dst] = intrinsics.byte_swap(cpu.registers[f.dst])
+				case:
+				}
+			} else {
+				switch k {
+				case .Bt_RR32:
+					bit := cpu.registers[f.src] & 31
+					if ((cpu.registers[f.dst] >> bit) & 1) != 0 {
+						cpu.rflags |= RFLAGS_CF
+					} else {
+						cpu.rflags &~= RFLAGS_CF
+					}
+				case .Bt_RR64:
+					bit := cpu.registers[f.src] & 63
+					if ((cpu.registers[f.dst] >> bit) & 1) != 0 {
+						cpu.rflags |= RFLAGS_CF
+					} else {
+						cpu.rflags &~= RFLAGS_CF
+					}
+				case .Bt_RI32:
+					bit := u64(f.src & 31)
+					if ((cpu.registers[f.dst] >> bit) & 1) != 0 {
+						cpu.rflags |= RFLAGS_CF
+					} else {
+						cpu.rflags &~= RFLAGS_CF
+					}
+				case .Bt_RI64:
+					bit := u64(f.src & 63)
+					if ((cpu.registers[f.dst] >> bit) & 1) != 0 {
+						cpu.rflags |= RFLAGS_CF
+					} else {
+						cpu.rflags &~= RFLAGS_CF
+					}
+				case .Bsf_RR32:
+					src := u64(u32(cpu.registers[f.src]))
+					if src == 0 {
+						cpu.rflags |= RFLAGS_ZF
+					} else {
+						cpu.rflags &~= RFLAGS_ZF
+						cpu.registers[f.dst] = intrinsics.count_trailing_zeros(src)
+					}
+				case .Bsf_RR64:
+					src := cpu.registers[f.src]
+					if src == 0 {
+						cpu.rflags |= RFLAGS_ZF
+					} else {
+						cpu.rflags &~= RFLAGS_ZF
+						cpu.registers[f.dst] = intrinsics.count_trailing_zeros(src)
+					}
+				case .Bsr_RR32:
+					src := u64(u32(cpu.registers[f.src]))
+					if src == 0 {
+						cpu.rflags |= RFLAGS_ZF
+					} else {
+						cpu.rflags &~= RFLAGS_ZF
+						cpu.registers[f.dst] = 63 - intrinsics.count_leading_zeros(src)
+					}
+				case .Bsr_RR64:
+					src := cpu.registers[f.src]
+					if src == 0 {
+						cpu.rflags |= RFLAGS_ZF
+					} else {
+						cpu.rflags &~= RFLAGS_ZF
+						cpu.registers[f.dst] = 63 - intrinsics.count_leading_zeros(src)
+					}
+				case:
+				}
+			}
+		}
+		return .Running
+	}
+
+	// SSE2 extended ops.
+	if k <= .Sse_Movdqa_MR {
+		switch k {
+		case .Sse_Mov_RR:
+			cpu.xmm[f.dst] = cpu.xmm[f.src]
+		case .Sse_Movdqu_RM:
+			addr := fast_effective_address(cpu, f, next_rip)
+			v, res := mmu_read_u128(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+			if res.status != .Ok {
+				return record_translation_fault(cpu, cur_rip, res)
+			}
+			cpu.xmm[f.dst] = v
+		case .Sse_Movdqu_MR:
+			addr := fast_effective_address(cpu, f, next_rip)
+			res := mmu_write_u128(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, cpu.xmm[f.src])
+			if res.status != .Ok {
+				return record_translation_fault(cpu, cur_rip, res)
+			}
+		case .Sse_Movdqa_RM:
+			addr := fast_effective_address(cpu, f, next_rip)
+			if (addr & 15) != 0 {
+				return record_fault(cpu, cur_rip, .General_Protection, addr)
+			}
+			v, res := mmu_read_u128(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+			if res.status != .Ok {
+				return record_translation_fault(cpu, cur_rip, res)
+			}
+			cpu.xmm[f.dst] = v
+		case .Sse_Movdqa_MR:
+			addr := fast_effective_address(cpu, f, next_rip)
+			if (addr & 15) != 0 {
+				return record_fault(cpu, cur_rip, .General_Protection, addr)
+			}
+			res := mmu_write_u128(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, cpu.xmm[f.src])
+			if res.status != .Ok {
+				return record_translation_fault(cpu, cur_rip, res)
+			}
+		case:
+		}
+	} else {
+		switch k {
+		case .Sse_Pxor_RR:
+			a := transmute([2]u64)cpu.xmm[f.dst]
+			b := transmute([2]u64)cpu.xmm[f.src]
+			cpu.xmm[f.dst] = transmute([16]u8)[2]u64{a[0] ~ b[0], a[1] ~ b[1]}
+		case .Sse_Pand_RR:
+			a := transmute([2]u64)cpu.xmm[f.dst]
+			b := transmute([2]u64)cpu.xmm[f.src]
+			cpu.xmm[f.dst] = transmute([16]u8)[2]u64{a[0] & b[0], a[1] & b[1]}
+		case .Sse_Por_RR:
+			a := transmute([2]u64)cpu.xmm[f.dst]
+			b := transmute([2]u64)cpu.xmm[f.src]
+			cpu.xmm[f.dst] = transmute([16]u8)[2]u64{a[0] | b[0], a[1] | b[1]}
+		case .Sse_Paddb_RR:
+			a := cpu.xmm[f.dst]
+			b := cpu.xmm[f.src]
+			out: [16]u8
+			for i in 0 ..< 16 {
+				out[i] = a[i] + b[i]
+			}
+			cpu.xmm[f.dst] = out
+		case .Sse_Paddq_RR:
+			a := transmute([2]u64)cpu.xmm[f.dst]
+			b := transmute([2]u64)cpu.xmm[f.src]
+			cpu.xmm[f.dst] = transmute([16]u8)[2]u64{a[0] + b[0], a[1] + b[1]}
+		case .Sse_Pcmpeqb_RR:
+			a := cpu.xmm[f.dst]
+			b := cpu.xmm[f.src]
+			out: [16]u8
+			for i in 0 ..< 16 {
+				out[i] = 0xFF if a[i] == b[i] else 0x00
+			}
+			cpu.xmm[f.dst] = out
+		case .Sse_Pmovmskb_RR:
+			bytes := cpu.xmm[f.src]
+			mask := u64(0)
+			for i in uint(0) ..< 16 {
+				mask |= u64(bytes[i] >> 7) << i
+			}
+			cpu.registers[f.dst] = mask
+		case:
+		}
+	}
+	return .Running
 }
 
 // block_run runs the instructions of a block whose bytes equal the memory,
@@ -643,286 +1807,326 @@ fast_decode_instruction :: proc "contextless" (inst: ^Decoded_Instruction, bytes
 // a step.
 @(private)
 block_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, block: ^Decoded_Block, step_allowance: u64) -> Step_Outcome {
-	entry_rip := cpu.rip
+	cur_rip := cpu.rip
 	steps_at_entry := cpu.steps_executed
+	steps_used := u64(0)
 	cpu.tlb.code_frame = block.start_physical & ~PAGE_OFFSET_MASK
 	cpu.tlb.code_frame_active = true
 	cpu.tlb.code_frame_written = false
 	defer cpu.tlb.code_frame_active = false
-	count := int(block.instruction_count)
+	count := min(int(block.instruction_count), BLOCK_INSTRUCTION_CAPACITY)
 	for index in 0 ..< count {
-		steps_used := cpu.steps_executed - steps_at_entry
 		if steps_used >= step_allowance {
+			cpu.rip = cur_rip
+			cpu.steps_executed = steps_at_entry + steps_used
 			return .Running
 		}
 		instruction := &block.instructions[index]
-		expected_rip := entry_rip + u64(instruction.offset)
-		if cpu.rip != expected_rip {
-			return .Running
-		}
+		next_rip := cur_rip + u64(instruction.length)
 		f := &instruction.fast
-		if f.kind != .Fallback {
-			next_rip := expected_rip + u64(instruction.length)
-			switch f.kind {
-			case .Fallback:
-			case .Nop:
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Mov_RR32:
-				cpu.registers[f.dst] = u64(u32(cpu.registers[f.src]))
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Mov_RR64:
-				cpu.registers[f.dst] = cpu.registers[f.src]
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Mov_RI32:
-				cpu.registers[f.dst] = u64(u32(f.imm))
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Mov_RI64:
-				cpu.registers[f.dst] = u64(i64(f.imm))
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Lea32:
-				cpu.registers[f.dst] = u64(u32(fast_effective_address(cpu, f, next_rip)))
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Lea64:
-				cpu.registers[f.dst] = fast_effective_address(cpu, f, next_rip)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Alu_RR32:
-				fast_alu32(cpu, f.sub, f.dst, cpu.registers[f.dst], cpu.registers[f.src])
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Alu_RR64:
-				fast_alu64(cpu, f.sub, f.dst, cpu.registers[f.dst], cpu.registers[f.src])
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Alu_RI32:
-				fast_alu32(cpu, f.sub, f.dst, cpu.registers[f.dst], u64(i64(f.imm)))
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Alu_RI64:
-				fast_alu64(cpu, f.sub, f.dst, cpu.registers[f.dst], u64(i64(f.imm)))
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Test_RR32:
-				execute_test_flags(cpu, cpu.registers[f.dst], cpu.registers[f.src], .Bits_32)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Test_RR64:
-				execute_test_flags(cpu, cpu.registers[f.dst], cpu.registers[f.src], .Bits_64)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Test_RI8:
-				execute_test_flags(cpu, cpu.registers[f.dst], u64(u8(f.imm)), .Bits_8)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Test_RI32:
-				execute_test_flags(cpu, cpu.registers[f.dst], u64(u32(f.imm)), .Bits_32)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Test_RI64:
-				execute_test_flags(cpu, cpu.registers[f.dst], u64(i64(f.imm)), .Bits_64)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Cmov_RR32:
-				if evaluate_condition(cpu, Condition_Code(f.sub)) {
-					cpu.registers[f.dst] = u64(u32(cpu.registers[f.src]))
-				} else {
-					cpu.registers[f.dst] = u64(u32(cpu.registers[f.dst]))
-				}
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Cmov_RR64:
-				if evaluate_condition(cpu, Condition_Code(f.sub)) {
-					cpu.registers[f.dst] = cpu.registers[f.src]
-				}
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Shift_RI32:
-				cpu.registers[f.dst] = execute_shift(cpu, Shift_Operation(f.sub), cpu.registers[f.dst], f.src, .Bits_32)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Shift_RI64:
-				cpu.registers[f.dst] = execute_shift(cpu, Shift_Operation(f.sub), cpu.registers[f.dst], f.src, .Bits_64)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Mov_RM32:
-				addr := fast_effective_address(cpu, f, next_rip)
-				v, res := mmu_read_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.registers[f.dst] = u64(v)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Mov_RM64:
-				addr := fast_effective_address(cpu, f, next_rip)
-				v, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.registers[f.dst] = v
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Movzx_RM8:
-				addr := fast_effective_address(cpu, f, next_rip)
-				v, res := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.registers[f.dst] = u64(v)
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Mov_MR32:
-				addr := fast_effective_address(cpu, f, next_rip)
-				res := mmu_write_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, u32(cpu.registers[f.src]))
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				if cpu.tlb.code_frame_written {
-					cpu.blocks.counts.written += 1
-					return .Running
-				}
-				continue
-			case .Mov_MR64:
-				addr := fast_effective_address(cpu, f, next_rip)
-				res := mmu_write_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, cpu.registers[f.src])
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				if cpu.tlb.code_frame_written {
-					cpu.blocks.counts.written += 1
-					return .Running
-				}
-				continue
-			case .Mov_MR8:
-				addr := fast_effective_address(cpu, f, next_rip)
-				res := mmu_write_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, u8(cpu.registers[f.src]))
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				if cpu.tlb.code_frame_written {
-					cpu.blocks.counts.written += 1
-					return .Running
-				}
-				continue
-			case .Push_R64:
-				val := cpu.registers[f.src]
-				new_rsp := cpu.registers[int(General_Register.Rsp)] - 8
-				res := mmu_write_u64(&cpu.tlb, physical_memory, cpu.cr3, new_rsp, .User, val)
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.registers[int(General_Register.Rsp)] = new_rsp
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				if cpu.tlb.code_frame_written {
-					cpu.blocks.counts.written += 1
-					return .Running
-				}
-				continue
-			case .Pop_R64:
-				rsp := cpu.registers[int(General_Register.Rsp)]
-				v, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, rsp, .User)
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.registers[int(General_Register.Rsp)] = rsp + 8
-				cpu.registers[f.dst] = v
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
-				continue
-			case .Jcc_Rel:
-				if evaluate_condition(cpu, Condition_Code(f.sub)) {
-					target := next_rip + u64(i64(f.imm))
-					if !is_canonical_virtual_address(target) {
-						return record_fault(cpu, expected_rip, .General_Protection, target)
+		k := f.kind
+		if k != .Fallback {
+			if k <= .Pop_R64 {
+				if k <= .Lea64 {
+					if k <= .Mov_RM32 {
+						switch k {
+						case .Mov_RR64:
+							cpu.registers[f.dst] = cpu.registers[f.src]
+						case .Mov_RR32:
+							cpu.registers[f.dst] = u64(u32(cpu.registers[f.src]))
+						case .Mov_RM64:
+							addr := fast_effective_address(cpu, f, next_rip)
+							v, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cpu.registers[f.dst] = v
+						case .Mov_RM32:
+							addr := fast_effective_address(cpu, f, next_rip)
+							v, res := mmu_read_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cpu.registers[f.dst] = u64(v)
+						case:
+						}
+					} else {
+						switch k {
+						case .Mov_MR64:
+							addr := fast_effective_address(cpu, f, next_rip)
+							res := mmu_write_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, cpu.registers[f.src])
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cur_rip = next_rip
+							steps_used += 1
+							if cpu.tlb.code_frame_written {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								cpu.blocks.counts.written += 1
+								return .Running
+							}
+							continue
+						case .Mov_MR32:
+							addr := fast_effective_address(cpu, f, next_rip)
+							res := mmu_write_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, u32(cpu.registers[f.src]))
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cur_rip = next_rip
+							steps_used += 1
+							if cpu.tlb.code_frame_written {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								cpu.blocks.counts.written += 1
+								return .Running
+							}
+							continue
+						case .Mov_RI32:
+							cpu.registers[f.dst] = u64(u32(f.imm))
+						case .Lea64:
+							cpu.registers[f.dst] = fast_effective_address(cpu, f, next_rip)
+						case:
+						}
 					}
-					cpu.rip = target
-					cpu.steps_executed += 1
+				} else {
+					if k <= .Alu_RI32 {
+						switch k {
+						case .Alu_RR64:
+							fast_alu64(cpu, f.sub, f.dst, cpu.registers[f.dst], cpu.registers[f.src])
+						case .Alu_RR32:
+							fast_alu32(cpu, f.sub, f.dst, cpu.registers[f.dst], cpu.registers[f.src])
+						case .Alu_RI64:
+							fast_alu64(cpu, f.sub, f.dst, cpu.registers[f.dst], u64(i64(f.imm)))
+						case .Alu_RI32:
+							fast_alu32(cpu, f.sub, f.dst, cpu.registers[f.dst], u64(i64(f.imm)))
+						case:
+						}
+					} else {
+						switch k {
+						case .Shift_RI32:
+							cpu.registers[f.dst] = fast_shift32(cpu, f.sub, cpu.registers[f.dst], f.src)
+						case .Shift_RI64:
+							cpu.registers[f.dst] = fast_shift64(cpu, f.sub, cpu.registers[f.dst], f.src)
+						case .Push_R64:
+							val := cpu.registers[f.src]
+							new_rsp := cpu.registers[int(General_Register.Rsp)] - 8
+							res := mmu_write_u64(&cpu.tlb, physical_memory, cpu.cr3, new_rsp, .User, val)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cpu.registers[int(General_Register.Rsp)] = new_rsp
+							cur_rip = next_rip
+							steps_used += 1
+							if cpu.tlb.code_frame_written {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								cpu.blocks.counts.written += 1
+								return .Running
+							}
+							continue
+						case .Pop_R64:
+							rsp := cpu.registers[int(General_Register.Rsp)]
+							v, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, rsp, .User)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cpu.registers[int(General_Register.Rsp)] = rsp + 8
+							cpu.registers[f.dst] = v
+						case:
+						}
+					}
+				}
+				cur_rip = next_rip
+				steps_used += 1
+				continue
+			} else if k <= .Nop {
+				if k <= .Test_RR32 {
+					if k <= .Ret {
+						switch k {
+						case .Jcc_Rel:
+							if evaluate_condition(cpu, Condition_Code(f.sub)) {
+								target := next_rip + u64(i64(f.imm))
+								if !is_canonical_virtual_address(target) {
+									cpu.rip = cur_rip
+									cpu.steps_executed = steps_at_entry + steps_used
+									return record_fault(cpu, cur_rip, .General_Protection, target)
+								}
+								cpu.rip = target
+								cpu.steps_executed = steps_at_entry + steps_used + 1
+								return .Running
+							}
+						case .Jmp_Rel:
+							target := next_rip + u64(i64(f.imm))
+							if !is_canonical_virtual_address(target) {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_fault(cpu, cur_rip, .General_Protection, target)
+							}
+							cpu.rip = target
+							cpu.steps_executed = steps_at_entry + steps_used + 1
+							return .Running
+						case .Call_Rel:
+							target := next_rip + u64(i64(f.imm))
+							if !is_canonical_virtual_address(target) {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_fault(cpu, cur_rip, .General_Protection, target)
+							}
+							new_rsp := cpu.registers[int(General_Register.Rsp)] - 8
+							res := mmu_write_u64(&cpu.tlb, physical_memory, cpu.cr3, new_rsp, .User, next_rip)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cpu.registers[int(General_Register.Rsp)] = new_rsp
+							cpu.rip = target
+							cpu.steps_executed = steps_at_entry + steps_used + 1
+							if cpu.tlb.code_frame_written {
+								cpu.blocks.counts.written += 1
+							}
+							return .Running
+						case .Ret:
+							rsp := cpu.registers[int(General_Register.Rsp)]
+							ret_rip, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, rsp, .User)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							if !is_canonical_virtual_address(ret_rip) {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_fault(cpu, cur_rip, .General_Protection, ret_rip)
+							}
+							cpu.registers[int(General_Register.Rsp)] = rsp + 8
+							cpu.rip = ret_rip
+							cpu.steps_executed = steps_at_entry + steps_used + 1
+							return .Running
+						case:
+						}
+					} else {
+						switch k {
+						case .Movzx_RM8:
+							addr := fast_effective_address(cpu, f, next_rip)
+							v, res := mmu_read_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cpu.registers[f.dst] = u64(v)
+						case .Mov_MR8:
+							addr := fast_effective_address(cpu, f, next_rip)
+							res := mmu_write_u8(&cpu.tlb, physical_memory, cpu.cr3, addr, .User, u8(cpu.registers[f.src]))
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							cur_rip = next_rip
+							steps_used += 1
+							if cpu.tlb.code_frame_written {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								cpu.blocks.counts.written += 1
+								return .Running
+							}
+							continue
+						case .Test_RR64:
+							execute_test_flags(cpu, cpu.registers[f.dst], cpu.registers[f.src], .Bits_64)
+						case .Test_RR32:
+							execute_test_flags(cpu, cpu.registers[f.dst], cpu.registers[f.src], .Bits_32)
+						case:
+						}
+					}
+				} else {
+					if k <= .Inc_R64 {
+						switch k {
+						case .Test_RI8:
+							execute_test_flags(cpu, cpu.registers[f.dst], u64(u8(f.imm)), .Bits_8)
+						case .Cmov_RR32:
+							if evaluate_condition(cpu, Condition_Code(f.sub)) {
+								cpu.registers[f.dst] = u64(u32(cpu.registers[f.src]))
+							} else {
+								cpu.registers[f.dst] = u64(u32(cpu.registers[f.dst]))
+							}
+						case .Cmov_RR64:
+							if evaluate_condition(cpu, Condition_Code(f.sub)) {
+								cpu.registers[f.dst] = cpu.registers[f.src]
+							}
+						case .Inc_R64:
+							fast_inc_dec64(cpu, f.dst, false)
+						case:
+						}
+					} else {
+						switch k {
+						case .Inc_R32:
+							fast_inc_dec32(cpu, f.dst, false)
+						case .Alu_RM32:
+							addr := fast_effective_address(cpu, f, next_rip)
+							v, res := mmu_read_u32(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							fast_alu32(cpu, f.sub, f.dst, cpu.registers[f.dst], u64(v))
+						case .Alu_RM64:
+							addr := fast_effective_address(cpu, f, next_rip)
+							v, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, addr, .User)
+							if res.status != .Ok {
+								cpu.rip = cur_rip
+								cpu.steps_executed = steps_at_entry + steps_used
+								return record_translation_fault(cpu, cur_rip, res)
+							}
+							fast_alu64(cpu, f.sub, f.dst, cpu.registers[f.dst], v)
+						case .Nop:
+						case:
+						}
+					}
+				}
+				cur_rip = next_rip
+				steps_used += 1
+				continue
+			} else {
+				outcome := block_run_extended(cpu, physical_memory, f, cur_rip, next_rip)
+				if outcome != .Running {
+					cpu.rip = cur_rip
+					cpu.steps_executed = steps_at_entry + steps_used
+					return outcome
+				}
+				cur_rip = next_rip
+				steps_used += 1
+				if cpu.tlb.code_frame_written {
+					cpu.rip = cur_rip
+					cpu.steps_executed = steps_at_entry + steps_used
+					cpu.blocks.counts.written += 1
 					return .Running
 				}
-				cpu.rip = next_rip
-				cpu.steps_executed += 1
 				continue
-			case .Jmp_Rel:
-				target := next_rip + u64(i64(f.imm))
-				if !is_canonical_virtual_address(target) {
-					return record_fault(cpu, expected_rip, .General_Protection, target)
-				}
-				cpu.rip = target
-				cpu.steps_executed += 1
-				return .Running
-			case .Call_Rel:
-				target := next_rip + u64(i64(f.imm))
-				if !is_canonical_virtual_address(target) {
-					return record_fault(cpu, expected_rip, .General_Protection, target)
-				}
-				new_rsp := cpu.registers[int(General_Register.Rsp)] - 8
-				res := mmu_write_u64(&cpu.tlb, physical_memory, cpu.cr3, new_rsp, .User, next_rip)
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				cpu.registers[int(General_Register.Rsp)] = new_rsp
-				cpu.rip = target
-				cpu.steps_executed += 1
-				if cpu.tlb.code_frame_written {
-					cpu.blocks.counts.written += 1
-				}
-				return .Running
-			case .Ret:
-				rsp := cpu.registers[int(General_Register.Rsp)]
-				ret_rip, res := mmu_read_u64(&cpu.tlb, physical_memory, cpu.cr3, rsp, .User)
-				if res.status != .Ok {
-					return record_translation_fault(cpu, expected_rip, res)
-				}
-				if !is_canonical_virtual_address(ret_rip) {
-					return record_fault(cpu, expected_rip, .General_Protection, ret_rip)
-				}
-				cpu.registers[int(General_Register.Rsp)] = rsp + 8
-				cpu.rip = ret_rip
-				cpu.steps_executed += 1
-				return .Running
 			}
 		}
 		// No zero fill of the bytes of a record: a fetch past the bytes of
 		// the block writes each one before a read.
+		cpu.rip = cur_rip
+		cpu.steps_executed = steps_at_entry + steps_used
 		cursor: Instruction_Cursor = ---
-		cursor.start_rip = cpu.rip
-		cursor.current_rip = cpu.rip + u64(instruction.opcode_end)
+		cursor.start_rip = cur_rip
+		cursor.current_rip = cur_rip + u64(instruction.opcode_end)
 		cursor.bytes_fetched = int(instruction.opcode_end)
 		cursor.cached_bytes = &block.bytes[instruction.offset]
 		cursor.cached_count = int(instruction.length)
@@ -935,7 +2139,14 @@ block_run :: proc "contextless" (cpu: ^Processor_State, physical_memory: []u8, b
 			cpu.blocks.counts.written += 1
 			return .Running
 		}
+		steps_used = cpu.steps_executed - steps_at_entry
+		cur_rip = cpu.rip
+		if cur_rip != next_rip {
+			return .Running
+		}
 	}
+	cpu.rip = cur_rip
+	cpu.steps_executed = steps_at_entry + steps_used
 	return .Running
 }
 

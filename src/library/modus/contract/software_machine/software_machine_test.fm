@@ -1726,6 +1726,151 @@ test_cpu_block_cache_throughput_and_determinism :: proc(t: ^testing.T) {
 	testing.expect_value(t, cache.counts.changed, u64(0))
 }
 
+@(test)
+test_cpu_fast_decoded_extended_ops_parity :: proc(t: ^testing.T) {
+	m := test_machine_create(256 * 1024)
+	defer test_machine_destroy(&m)
+
+	code_va := u64(0x0040_0000)
+	data_va := u64(0x0050_0000)
+	ro_va   := u64(0x0050_1000)
+	code_pa := test_alloc_frame(&m)
+	data_pa := test_alloc_frame(&m)
+	ro_pa   := test_alloc_frame(&m)
+	test_map_4k_page(&m, code_va, code_pa, PAGE_PRESENT | PAGE_USER)
+	test_map_4k_page(&m, data_va, data_pa, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
+	test_map_4k_page(&m, ro_va, ro_pa, PAGE_PRESENT | PAGE_USER | PAGE_NO_EXECUTE)
+
+	// Seed data memory for memory-operand ALU, MOVSXD, MOVZX, MOVSX, IMUL, SSE2.
+	for i in 0 ..< 64 {
+		m.ram[int(data_pa) + i] = u8(i * 17 + 3)
+	}
+	m.ram[int(ro_pa)] = 0x5A
+
+	// Loop runs 4 iterations so iteration 0 records the block and iterations 1..3
+	// run every newly added Fast_Decoded_Op through block_run / block_run_extended.
+	code := [?]u8{
+		// Loop head:
+		0x48, 0xFF, 0xC0,             // inc rax
+		0xFF, 0xC3,                   // inc ebx
+		0x48, 0xFF, 0xC8,             // dec rax
+		0xFF, 0xCB,                   // dec ebx
+		0x48, 0xF7, 0xD0,             // not rax
+		0xF7, 0xD3,                   // not ebx
+		0x48, 0xF7, 0xD8,             // neg rax
+		0xF7, 0xDB,                   // neg ebx
+		0x48, 0x63, 0xD3,             // movsxd rdx, ebx
+		0x48, 0x63, 0x37,             // movsxd rsi, dword ptr [rdi]
+		0x48, 0x0F, 0xB6, 0xD2,       // movzx rdx, dl
+		0x0F, 0xB7, 0x17,             // movzx edx, word ptr [rdi]
+		0x48, 0x0F, 0xBE, 0xD2,       // movsx rdx, dl
+		0x48, 0x0F, 0xBF, 0x57, 0x02, // movsx rdx, word ptr [rdi+2]
+		0x48, 0x98,                   // cdqe
+		0x99,                         // cdq
+		0x48, 0x99,                   // cqo
+		0x0F, 0xAF, 0xC3,             // imul eax, ebx
+		0x48, 0x0F, 0xAF, 0xC2,       // imul rax, rdx
+		0x6B, 0xD8, 0x07,             // imul ebx, eax, 7
+		0x48, 0x6B, 0xD0, 0xFD,       // imul rdx, rax, -3
+		0x33, 0x07,                   // xor eax, dword ptr [rdi]
+		0x48, 0x03, 0x47, 0x08,       // add rax, qword ptr [rdi+8]
+		0x01, 0x5F, 0x10,             // add dword ptr [rdi+16], ebx
+		0x48, 0x31, 0x47, 0x18,       // xor qword ptr [rdi+24], rax
+		0x80, 0x3F, 0x03,             // cmp byte ptr [rdi], 3
+		0x0F, 0x94, 0xC2,             // sete dl
+		0xC6, 0x47, 0x20, 0xAB,       // mov byte ptr [rdi+32], 0xAB
+		0x8A, 0x47, 0x20,             // mov al, byte ptr [rdi+32]
+		0xD3, 0xE0,                   // shl eax, cl
+		0x48, 0xD3, 0xC8,             // ror rax, cl
+		0x0F, 0xC8,                   // bswap eax
+		0x48, 0x0F, 0xCB,             // bswap rbx
+		0x0F, 0xA3, 0xC3,             // bt ebx, eax
+		0x48, 0x0F, 0xBA, 0xE0, 0x05, // bt rax, 5
+		0x0F, 0xBC, 0xD0,             // bsf edx, eax
+		0x48, 0x0F, 0xBD, 0xD3,       // bsr rdx, rbx
+		// SSE2 fast ops:
+		0xF3, 0x0F, 0x6F, 0x07,       // movdqu xmm0, [rdi]
+		0x66, 0x0F, 0x6F, 0x4F, 0x10, // movdqa xmm1, [rdi+16]
+		0x66, 0x0F, 0xEF, 0xC1,       // pxor xmm0, xmm1
+		0x66, 0x0F, 0xDB, 0xC1,       // pand xmm0, xmm1
+		0x66, 0x0F, 0xEB, 0xC1,       // por xmm0, xmm1
+		0x66, 0x0F, 0xFC, 0xC1,       // paddb xmm0, xmm1
+		0x66, 0x0F, 0xD4, 0xC1,       // paddq xmm0, xmm1
+		0x66, 0x0F, 0x74, 0xC1,       // pcmpeqb xmm0, xmm1
+		0x66, 0x0F, 0xD7, 0xD0,       // pmovmskb edx, xmm0
+		0xF3, 0x0F, 0x7F, 0x47, 0x20, // movdqu [rdi+32], xmm0
+		0x66, 0x0F, 0x7F, 0x4F, 0x30, // movdqa [rdi+48], xmm1
+		// Loop control:
+		0x48, 0xFF, 0xC9,             // dec rcx
+		0x0F, 0x85, 0x5E, 0xFF, 0xFF, 0xFF, // jne loop_head (rel32 = -162)
+		0x0F, 0x05,                   // syscall
+	}
+	// Patch exact rel32 back to offset 0 (instruction starts at len(code)-8, next_rip at len(code)-2).
+	jne_next := len(code) - 2
+	rel := i32(0 - jne_next)
+	code[len(code)-6] = u8(u32(rel))
+	code[len(code)-5] = u8(u32(rel) >> 8)
+	code[len(code)-4] = u8(u32(rel) >> 16)
+	code[len(code)-3] = u8(u32(rel) >> 24)
+	copy(m.ram[int(code_pa):], code[:])
+
+	// Save initial data page to reset between reference and cached runs.
+	saved_data: [64]u8
+	copy(saved_data[:], m.ram[int(data_pa):int(data_pa)+64])
+
+	ref_cpu, cached_cpu: Processor_State
+	processor_init(&ref_cpu, m.cr3, code_va, 0)
+	ref_cpu.registers[int(General_Register.Rax)] = 0x1234_5678_9ABC_DEF0
+	ref_cpu.registers[int(General_Register.Rbx)] = 0x8000_0001
+	ref_cpu.registers[int(General_Register.Rcx)] = 4
+	ref_cpu.registers[int(General_Register.Rdi)] = data_va
+	cached_cpu = ref_cpu
+
+	testing.expect_value(t, processor_run(&ref_cpu, m.ram, 5_000), Step_Outcome.Syscall)
+	ref_data: [64]u8
+	copy(ref_data[:], m.ram[int(data_pa):int(data_pa)+64])
+
+	copy(m.ram[int(data_pa):int(data_pa)+64], saved_data[:])
+	cache := (^Block_Cache)(_rt.heap_alloc(size_of(Block_Cache)))
+	defer _rt.heap_free(cache)
+	cache^ = {}
+	cached_cpu.blocks = cache
+
+	testing.expect_value(t, processor_run(&cached_cpu, m.ram, 5_000), Step_Outcome.Syscall)
+	testing.expect_value(t, cached_cpu.registers, ref_cpu.registers)
+	testing.expect_value(t, cached_cpu.rflags, ref_cpu.rflags)
+	testing.expect_value(t, cached_cpu.xmm, ref_cpu.xmm)
+	testing.expect_value(t, cached_cpu.steps_executed, ref_cpu.steps_executed)
+	testing.expect(t, cache.counts.entries >= 3, "extended op loop must hit decoded block cache")
+	for i in 0 ..< 64 {
+		testing.expect_value(t, m.ram[int(data_pa) + i], ref_data[i])
+	}
+
+	// Verify fault atomicity on read-only page for Alu_MR32 (`add [rdi], eax`) in cached block.
+	fault_va := code_va + 0x400
+	fault_code := [?]u8{
+		0x90,       // nop (so block records at least 1 instruction before faulting)
+		0x01, 0x07, // add dword ptr [rdi], eax
+	}
+	copy(m.ram[int(code_pa) + 0x400:], fault_code[:])
+	// First run against writable data_va so the block is recorded with Alu_MR32 fast op.
+	processor_init(&cached_cpu, m.cr3, fault_va, 0)
+	cached_cpu.registers[int(General_Register.Rdi)] = data_va
+	cached_cpu.registers[int(General_Register.Rax)] = 1
+	cached_cpu.blocks = cache
+	_ = processor_run(&cached_cpu, m.ram, 2)
+	// Now re-enter the cached block with RDI pointing at read-only page.
+	processor_init(&cached_cpu, m.cr3, fault_va, 0)
+	cached_cpu.registers[int(General_Register.Rdi)] = ro_va
+	cached_cpu.registers[int(General_Register.Rax)] = 1
+	cached_cpu.rflags = USER_INITIAL_RFLAGS | RFLAGS_CF
+	cached_cpu.blocks = cache
+	testing.expect_value(t, processor_run(&cached_cpu, m.ram, 10), Step_Outcome.Page_Fault)
+	testing.expect_value(t, cached_cpu.rip, fault_va + 1)
+	testing.expect_value(t, cached_cpu.rflags, USER_INITIAL_RFLAGS | RFLAGS_CF)
+	testing.expect_value(t, m.ram[int(ro_pa)], u8(0x5A))
+}
+
 run_software_machine_test :: proc() -> int {
 	state: _ft.T
 	test_mmu_4kib_page_walk_and_modulus_held_bits(&state)
@@ -1757,5 +1902,6 @@ run_software_machine_test :: proc() -> int {
 	test_cpu_real_world_gcc_instructions_endbr_popcnt_movbe_flags(&state)
 	test_cpu_string_scas_cmps_lods_and_rep_qword_chunks(&state)
 	test_cpu_block_cache_throughput_and_determinism(&state)
+	test_cpu_fast_decoded_extended_ops_parity(&state)
 	return state.failed
 }

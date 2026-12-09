@@ -49,10 +49,46 @@ recompute_disk_crcs :: proc(disk: []u8) {
 	byte_order.write_u32_little_endian(bh, 16, crc32_ieee(bh[:GPT_HEADER_SIZE]))
 }
 
+@(private = "file")
+crc32_ieee_reference_bitwise :: proc(data: []u8) -> u32 {
+	crc: u32 = 0xFFFF_FFFF
+	for b in data {
+		crc ~= u32(b)
+		for _ in 0 ..< 8 {
+			if (crc & 1) != 0 {
+				crc = (crc >> 1) ~ 0xEDB8_8320
+			} else {
+				crc >>= 1
+			}
+		}
+	}
+	return ~crc
+}
+
 @(test)
 crc32_and_standard_guids_match_specs :: proc(t: ^testing.T) {
 	testing.expect_value(t, crc32_ieee(nil), u32(0x0000_0000))
 	testing.expect_value(t, crc32_ieee(transmute([]u8)string("123456789")), u32(0xCBF4_3926))
+
+	// Verify exact bit-for-bit equality across lengths 0..17 at base alignments 0..3.
+	small_buf: [24]u8
+	for i in 0 ..< len(small_buf) {
+		small_buf[i] = u8((i * 37 + 13) & 0xFF)
+	}
+	for align in 0 ..< 4 {
+		for length in 0 ..= 17 {
+			slice := small_buf[align : align + length]
+			testing.expect_value(t, crc32_ieee(slice), crc32_ieee_reference_bitwise(slice))
+		}
+	}
+
+	// Verify exact equality on a 16 KiB GPT partition entry array.
+	array_buf: [GPT_ARRAY_BYTES]u8
+	for i in 0 ..< GPT_ARRAY_BYTES {
+		array_buf[i] = u8((i * 131 + 7) & 0xFF)
+	}
+	testing.expect_value(t, crc32_ieee(array_buf[:]), u32(0x2437_A504))
+	testing.expect_value(t, crc32_ieee(array_buf[:]), crc32_ieee_reference_bitwise(array_buf[:]))
 
 	efi := gpt_guid_make(0xC12A7328, 0xF81F, 0x11D2, [8]u8{0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xB9, 0x3B})
 	testing.expect(t, gpt_guid_equal(efi, GUID_EFI_SYSTEM))

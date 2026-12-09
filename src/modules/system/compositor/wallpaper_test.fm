@@ -102,11 +102,53 @@ wallpaper_zero_size_and_nil_safety :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+wallpaper_gradient_matches_exact_division_formula :: proc(t: ^testing.T) {
+	// Verify fixed-point stepping and row caching match exact 64-bit division bit-for-bit.
+	cases := [?][3]int{
+		{1, 1, 1},
+		{1, 7, 1},
+		{7, 1, 7},
+		{64, 48, 72}, // stride > width
+		{300, 120, 300},
+	}
+	buf: [300 * 120]graphics.Color
+	state := wallpaper_default_state(false)
+	top := state.gradient_top & 0x00FFFFFF
+	bottom := state.gradient_bottom & 0x00FFFFFF
+	accent := state.gradient_accent & 0x00FFFFFF
+
+	for tc in cases {
+		w, h, stride := tc[0], tc[1], tc[2]
+		canvas := graphics.Canvas{pixels = raw_data(buf[:]), width = w, height = h, stride = stride}
+		wallpaper_render(&canvas, &state)
+		w_den := max(w - 1, 1)
+		h_den := max(h - 1, 1)
+		for y in 0 ..< h {
+			v := u32(i64(y) * 255 / i64(h_den))
+			for x in 0 ..< w {
+				u := u32(i64(x) * 255 / i64(w_den))
+				base_t := (v * 3 + u) / 4
+				expected := graphics.mix(top, bottom, base_t)
+				d := (u * 3 + v * 5) / 8
+				dist := d >= 140 ? d - 140 : 140 - d
+				if dist < 64 {
+					fall := 64 - dist
+					band_level := (fall * fall * 180) / (64 * 64)
+					expected = graphics.mix(expected, accent, band_level)
+				}
+				testing.expect_value(t, buf[y * stride + x], expected)
+			}
+		}
+	}
+}
+
 run_wallpaper_test :: proc() -> int {
 	state: _ft_wp.T
 	wallpaper_gradient_non_uniform_and_bounds(&state)
 	wallpaper_solid_fill(&state)
 	wallpaper_image_cover_scale_and_aspect_crop(&state)
 	wallpaper_zero_size_and_nil_safety(&state)
+	wallpaper_gradient_matches_exact_division_formula(&state)
 	return state.failed
 }

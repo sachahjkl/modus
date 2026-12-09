@@ -266,30 +266,19 @@ Instruction_Cursor :: struct {
 @(private)
 Fast_Op_Kind :: enum u8 {
 	Fallback = 0,
-	Nop,
-	Mov_RR32,
+	// Hot tier (1..32): dispatched inline in block_run via binary split.
 	Mov_RR64,
-	Mov_RI32,
-	Mov_RI64,
-	Mov_RM32,
+	Mov_RR32,
 	Mov_RM64,
-	Mov_MR32,
+	Mov_RM32,
 	Mov_MR64,
-	Mov_MR8,
-	Movzx_RM8,
-	Lea32,
+	Mov_MR32,
+	Mov_RI32,
 	Lea64,
-	Alu_RR32,
 	Alu_RR64,
-	Alu_RI32,
+	Alu_RR32,
 	Alu_RI64,
-	Test_RR32,
-	Test_RR64,
-	Test_RI8,
-	Test_RI32,
-	Test_RI64,
-	Cmov_RR32,
-	Cmov_RR64,
+	Alu_RI32,
 	Shift_RI32,
 	Shift_RI64,
 	Push_R64,
@@ -298,6 +287,82 @@ Fast_Op_Kind :: enum u8 {
 	Jmp_Rel,
 	Call_Rel,
 	Ret,
+	Movzx_RM8,
+	Mov_MR8,
+	Test_RR64,
+	Test_RR32,
+	Test_RI8,
+	Cmov_RR32,
+	Cmov_RR64,
+	Inc_R64,
+	Inc_R32,
+	Alu_RM32,
+	Alu_RM64,
+	Nop,
+	// Extended tier (33..): dispatched in block_run_extended via binary split.
+	Mov_RI64,
+	Lea32,
+	Test_RI32,
+	Test_RI64,
+	Mov_RR8,
+	Mov_RM8,
+	Mov_MI8,
+	Movzx_RR8,
+	Movzx_RR16,
+	Movzx_RM16,
+	Movsx_RR8_32,
+	Movsx_RR8_64,
+	Movsx_RM8_32,
+	Movsx_RM8_64,
+	Movsx_RR16_32,
+	Movsx_RR16_64,
+	Movsx_RM16_32,
+	Movsx_RM16_64,
+	Movsxd_RR64,
+	Movsxd_RM64,
+	Cdqe,
+	Cdq,
+	Cqo,
+	Alu_MR32,
+	Alu_MR64,
+	Cmp_MI8,
+	Dec_R32,
+	Dec_R64,
+	Neg_R32,
+	Neg_R64,
+	Not_R32,
+	Not_R64,
+	Imul_RR32,
+	Imul_RR64,
+	Imul_RM32,
+	Imul_RM64,
+	Imul_RRI32,
+	Imul_RRI64,
+	Setcc_R8,
+	Shift_RC32,
+	Shift_RC64,
+	Bswap_R32,
+	Bswap_R64,
+	Bt_RR32,
+	Bt_RR64,
+	Bt_RI32,
+	Bt_RI64,
+	Bsf_RR32,
+	Bsf_RR64,
+	Bsr_RR32,
+	Bsr_RR64,
+	Sse_Mov_RR,
+	Sse_Movdqu_RM,
+	Sse_Movdqu_MR,
+	Sse_Movdqa_RM,
+	Sse_Movdqa_MR,
+	Sse_Pxor_RR,
+	Sse_Pand_RR,
+	Sse_Por_RR,
+	Sse_Paddb_RR,
+	Sse_Paddq_RR,
+	Sse_Pcmpeqb_RR,
+	Sse_Pmovmskb_RR,
 }
 
 @(private)
@@ -866,46 +931,25 @@ update_szp_flags :: #force_inline proc "contextless" (cpu: ^Processor_State, res
 
 @(private)
 evaluate_condition :: #force_inline proc "contextless" (cpu: ^Processor_State, condition: Condition_Code) -> bool {
-	cf := (cpu.rflags & RFLAGS_CF) != 0
-	pf := (cpu.rflags & RFLAGS_PF) != 0
-	zf := (cpu.rflags & RFLAGS_ZF) != 0
-	sf := (cpu.rflags & RFLAGS_SF) != 0
-	of := (cpu.rflags & RFLAGS_OF) != 0
-	switch condition {
-	case .Overflow:
-		return of
-	case .Not_Overflow:
-		return !of
-	case .Below:
-		return cf
-	case .Above_Or_Equal:
-		return !cf
-	case .Equal:
-		return zf
-	case .Not_Equal:
-		return !zf
-	case .Below_Or_Equal:
-		return cf || zf
-	case .Above:
-		return !cf && !zf
-	case .Sign:
-		return sf
-	case .Not_Sign:
-		return !sf
-	case .Parity:
-		return pf
-	case .Not_Parity:
-		return !pf
-	case .Less:
-		return sf != of
-	case .Greater_Or_Equal:
-		return sf == of
-	case .Less_Or_Equal:
-		return zf || (sf != of)
-	case .Greater:
-		return !zf && (sf == of)
+	code := u8(condition)
+	flags := cpu.rflags
+	base: bool
+	if code < 8 {
+		if code < 4 {
+			base = (flags & RFLAGS_OF) != 0 if code < 2 else (flags & RFLAGS_CF) != 0
+		} else {
+			base = (flags & RFLAGS_ZF) != 0 if code < 6 else (flags & (RFLAGS_CF | RFLAGS_ZF)) != 0
+		}
+	} else {
+		if code < 12 {
+			base = (flags & RFLAGS_SF) != 0 if code < 10 else (flags & RFLAGS_PF) != 0
+		} else {
+			sf := (flags & RFLAGS_SF) != 0
+			of := (flags & RFLAGS_OF) != 0
+			base = (sf != of) if code < 14 else ((flags & RFLAGS_ZF) != 0 || sf != of)
+		}
 	}
-	return false
+	return !base if (code & 1) != 0 else base
 }
 
 // execute_alu computes one of the 8 standard ALU operations and updates RFLAGS.
