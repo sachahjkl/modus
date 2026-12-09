@@ -57,12 +57,16 @@ MAX_BACKING_ENTRIES :: 256
 GET_CAPSET_INFO_SIZE :: CTRL_HEADER_SIZE + 8
 RESP_CAPSET_INFO_SIZE :: CTRL_HEADER_SIZE + 16
 GET_CAPSET_SIZE :: CTRL_HEADER_SIZE + 8
+RESP_CAPSET_HEADER_SIZE :: CTRL_HEADER_SIZE
 MAX_CAPSET_DATA_BYTES :: 4096
+VENUS_CAPSET_CONFIG_SIZE :: 20
+VENUS_WIRE_FORMAT_VERSION :: u32(1)
 CTX_CREATE_NAME_BYTES :: 64
 CTX_CREATE_SIZE :: CTRL_HEADER_SIZE + 8 + CTX_CREATE_NAME_BYTES
 CTX_DESTROY_SIZE :: CTRL_HEADER_SIZE
 CTX_RESOURCE_SIZE :: CTRL_HEADER_SIZE + 8
 RESOURCE_CREATE_BLOB_SIZE :: CTRL_HEADER_SIZE + 32
+SET_SCANOUT_BLOB_SIZE :: CTRL_HEADER_SIZE + 72
 RESOURCE_MAP_BLOB_SIZE :: CTRL_HEADER_SIZE + 16
 RESP_MAP_INFO_SIZE :: CTRL_HEADER_SIZE + 8
 RESOURCE_UNMAP_BLOB_SIZE :: CTRL_HEADER_SIZE + 8
@@ -220,6 +224,7 @@ Validation_Problem :: enum u8 {
 	Misaligned_Offset,
 	Unknown_Map_Cache,
 	Present_Count_Out_Of_Range, // A present list of 0 rectangles, or of more than PRESENT_RECTANGLE_CAPACITY.
+	Invalid_Venus_Capset,
 }
 
 // Commands carried on the client service ring of the GPU device service.
@@ -485,6 +490,30 @@ Resource_Unmap_Blob_Request :: struct {
 	header:      Ctrl_Header,
 	resource_id: u32,
 }
+
+// Decoded Set_Scanout_Blob command (virtio_gpu_set_scanout_blob, 96 bytes).
+Set_Scanout_Blob_Request :: struct {
+	header:      Ctrl_Header,
+	rect:        Rect,
+	scanout_id:  u32,
+	resource_id: u32,
+	width:       u32,
+	height:      u32,
+	format:      Pixel_Format,
+	strides:     [4]u32,
+	offsets:     [4]u32,
+}
+
+// Core Mesa Venus capability set header (first 20 bytes of
+// virgl_renderer_capset_venus). Zero-padded, little-endian on the wire.
+Venus_Capset_Config :: struct {
+	wire_format_version:                       u32,
+	vk_xml_version:                            u32,
+	vk_ext_command_serialization_spec_version: u32,
+	vk_mesa_venus_protocol_spec_version:       u32,
+	supports_blob_id_0:                        u32,
+}
+#assert(size_of(Venus_Capset_Config) == VENUS_CAPSET_CONFIG_SIZE)
 
 // command_type_of_word is the one border from a wire word to Command_Type.
 command_type_of_word :: proc "contextless" (word: u32) -> (command_type: Command_Type, ok: bool) {
@@ -1828,5 +1857,147 @@ submit_3d_decode :: proc "contextless" (source: []u8) -> (frame: Submit_3D_Frame
 	return Submit_3D_Frame{
 		header  = header,
 		payload = source[SUBMIT_3D_HEADER_SIZE:total_bytes],
+	}, .None
+}
+
+// set_scanout_blob_encode validates and writes a Set_Scanout_Blob command (96 bytes).
+set_scanout_blob_encode :: proc "contextless" (
+	scanout_id, resource_id: u32,
+	rect: Rect,
+	width, height: u32,
+	format: Pixel_Format,
+	strides, offsets: [4]u32,
+	destination: []u8,
+	fence_id: u64 = 0,
+) -> (written: int, problem: Validation_Problem) {
+	if scanout_id >= MAX_SCANOUTS {
+		return 0, .Scanout_Id_Out_Of_Range
+	}
+	if resource_id == 0 {
+		return 0, .Zero_Resource_Id
+	}
+	if _, format_ok := pixel_format_of_word(u32(format)); !format_ok {
+		return 0, .Unknown_Pixel_Format
+	}
+	if dim_problem := dimensions_validate(width, height); dim_problem != .None {
+		return 0, dim_problem
+	}
+	if rect_problem := rect_fits_in_bounds(rect, width, height); rect_problem != .None {
+		return 0, rect_problem
+	}
+	if len(destination) < SET_SCANOUT_BLOB_SIZE {
+		return 0, .Buffer_Too_Short
+	}
+	flags := Header_Flags{}
+	if fence_id != 0 {
+		flags = {.Fence}
+	}
+	_, problem = ctrl_header_encode(Ctrl_Header{command_type = .Set_Scanout_Blob, flags = flags, fence_id = fence_id}, destination)
+	if problem != .None {
+		return 0, problem
+	}
+	rect_write(destination, 24, rect)
+	byte_order.write_u32_little_endian(destination, 40, scanout_id)
+	byte_order.write_u32_little_endian(destination, 44, resource_id)
+	byte_order.write_u32_little_endian(destination, 48, width)
+	byte_order.write_u32_little_endian(destination, 52, height)
+	byte_order.write_u32_little_endian(destination, 56, u32(format))
+	byte_order.write_u32_little_endian(destination, 60, 0)
+	for plane in 0 ..< 4 {
+		byte_order.write_u32_little_endian(destination, 64 + plane * 4, strides[plane])
+		byte_order.write_u32_little_endian(destination, 80 + plane * 4, offsets[plane])
+	}
+	return SET_SCANOUT_BLOB_SIZE, .None
+}
+
+// set_scanout_blob_decode validates and decodes a 96-byte Set_Scanout_Blob command.
+set_scanout_blob_decode :: proc "contextless" (source: []u8) -> (request: Set_Scanout_Blob_Request, problem: Validation_Problem) {
+	if len(source) < SET_SCANOUT_BLOB_SIZE {
+		return {}, .Buffer_Too_Short
+	}
+	header, header_problem := ctrl_header_decode(source)
+	if header_problem != .None {
+		return {}, header_problem
+	}
+	if header.command_type != .Set_Scanout_Blob {
+		return {}, .Unexpected_Response_Type
+	}
+	rect := rect_read(source, 24)
+	scanout_id := byte_order.read_u32_little_endian(source, 40)
+	resource_id := byte_order.read_u32_little_endian(source, 44)
+	width := byte_order.read_u32_little_endian(source, 48)
+	height := byte_order.read_u32_little_endian(source, 52)
+	format_word := byte_order.read_u32_little_endian(source, 56)
+	padding := byte_order.read_u32_little_endian(source, 60)
+	if scanout_id >= MAX_SCANOUTS {
+		return {}, .Scanout_Id_Out_Of_Range
+	}
+	if resource_id == 0 {
+		return {}, .Zero_Resource_Id
+	}
+	format, format_ok := pixel_format_of_word(format_word)
+	if !format_ok {
+		return {}, .Unknown_Pixel_Format
+	}
+	if padding != 0 {
+		return {}, .Non_Zero_Padding
+	}
+	if dim_problem := dimensions_validate(width, height); dim_problem != .None {
+		return {}, dim_problem
+	}
+	if rect_problem := rect_fits_in_bounds(rect, width, height); rect_problem != .None {
+		return {}, rect_problem
+	}
+	strides: [4]u32
+	offsets: [4]u32
+	for plane in 0 ..< 4 {
+		strides[plane] = byte_order.read_u32_little_endian(source, 64 + plane * 4)
+		offsets[plane] = byte_order.read_u32_little_endian(source, 80 + plane * 4)
+	}
+	return Set_Scanout_Blob_Request{
+		header      = header,
+		rect        = rect,
+		scanout_id  = scanout_id,
+		resource_id = resource_id,
+		width       = width,
+		height      = height,
+		format      = format,
+		strides     = strides,
+		offsets     = offsets,
+	}, .None
+}
+
+// venus_capset_encode writes a 20-byte Venus_Capset_Config in little-endian wire order.
+venus_capset_encode :: proc "contextless" (config: Venus_Capset_Config, destination: []u8) -> (written: int, problem: Validation_Problem) {
+	if len(destination) < VENUS_CAPSET_CONFIG_SIZE {
+		return 0, .Buffer_Too_Short
+	}
+	if config.supports_blob_id_0 > 1 {
+		return 0, .Invalid_Venus_Capset
+	}
+	byte_order.write_u32_little_endian(destination, 0, config.wire_format_version)
+	byte_order.write_u32_little_endian(destination, 4, config.vk_xml_version)
+	byte_order.write_u32_little_endian(destination, 8, config.vk_ext_command_serialization_spec_version)
+	byte_order.write_u32_little_endian(destination, 12, config.vk_mesa_venus_protocol_spec_version)
+	byte_order.write_u32_little_endian(destination, 16, config.supports_blob_id_0)
+	return VENUS_CAPSET_CONFIG_SIZE, .None
+}
+
+// venus_capset_decode validates and decodes the 20-byte Venus_Capset_Config prefix
+// from a Response_Ok_Capset payload (accepting full 160-byte capsets as well).
+venus_capset_decode :: proc "contextless" (source: []u8) -> (config: Venus_Capset_Config, problem: Validation_Problem) {
+	if len(source) < VENUS_CAPSET_CONFIG_SIZE {
+		return {}, .Buffer_Too_Short
+	}
+	supports_blob_id_0 := byte_order.read_u32_little_endian(source, 16)
+	if supports_blob_id_0 > 1 {
+		return {}, .Invalid_Venus_Capset
+	}
+	return Venus_Capset_Config{
+		wire_format_version                       = byte_order.read_u32_little_endian(source, 0),
+		vk_xml_version                            = byte_order.read_u32_little_endian(source, 4),
+		vk_ext_command_serialization_spec_version = byte_order.read_u32_little_endian(source, 8),
+		vk_mesa_venus_protocol_spec_version       = byte_order.read_u32_little_endian(source, 12),
+		supports_blob_id_0                        = supports_blob_id_0,
 	}, .None
 }

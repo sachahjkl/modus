@@ -1,0 +1,678 @@
+// VirtIO-GPU 3D / Venus context, capability set, blob resource, Submit_3D, and
+// Set_Scanout_Blob dispatch for Modus's Linux workstation guest VirtIO-GPU
+// device (src/md/features/gpu_access.md).
+//
+// Zero-heap, freestanding, strictly fail-closed: all tables are statically
+// bounded inside Linux_Virtio_Gpu and every wire command is validated through
+// modus:contract/virtio_gpu border decoders before reaching bridge_ops.
+#module linux_shell
+
+#import "modus:contract/byte_order"
+#import "modus:contract/guest_os"
+vgpu :: #import "modus:contract/virtio_gpu"
+
+// Plan values: bounded Venus context, blob resource, and per-context
+// attachment tables for one Linux workstation guest.
+LINUX_GPU_MAX_VENUS_CONTEXTS :: 16
+LINUX_GPU_MAX_VENUS_BLOBS :: 64
+LINUX_GPU_MAX_CTX_ATTACHED_RESOURCES :: 64
+
+// Default Venus capability set values advertised when bridge_ops.capset is
+// left zero-initialized (Vulkan 1.3.280, Venus wire format v1, blob_id 0).
+LINUX_VENUS_DEFAULT_VK_XML_VERSION :: u32((1 << 22) | (3 << 12) | 280)
+LINUX_VENUS_DEFAULT_CMD_SER_SPEC_VERSION :: u32(1)
+LINUX_VENUS_DEFAULT_PROTOCOL_SPEC_VERSION :: u32(100000)
+
+// Linux_Venus_Bridge_Ops connects the Linux guest's VirtIO-GPU 3D / Venus
+// control queue to a host Venus renderer or GPU domain bridge. Every callback
+// is optional (nil-safe) and contextless.
+Linux_Venus_Bridge_Ops :: struct {
+	user_data:           rawptr,
+	capset:              vgpu.Venus_Capset_Config,
+	ctx_create:          proc "contextless" (user_data: rawptr, ctx_id: u32, capset_id: vgpu.Capset_Id, debug_name: []u8) -> bool,
+	ctx_destroy:         proc "contextless" (user_data: rawptr, ctx_id: u32),
+	ctx_attach_resource: proc "contextless" (user_data: rawptr, ctx_id: u32, resource_id: u32) -> bool,
+	ctx_detach_resource: proc "contextless" (user_data: rawptr, ctx_id: u32, resource_id: u32),
+	blob_create:         proc "contextless" (user_data: rawptr, ctx_id: u32, resource_id: u32, blob_memory: vgpu.Blob_Memory, blob_flags: vgpu.Blob_Flags, blob_id: u64, size: u64) -> bool,
+	blob_destroy:        proc "contextless" (user_data: rawptr, resource_id: u32),
+	blob_map:            proc "contextless" (user_data: rawptr, resource_id: u32, offset: u64) -> (vgpu.Map_Cache, bool),
+	blob_unmap:          proc "contextless" (user_data: rawptr, resource_id: u32),
+	submit_3d:           proc "contextless" (user_data: rawptr, ctx_id: u32, command_stream: []u8) -> bool,
+	blob_pixels:         proc "contextless" (user_data: rawptr, resource_id: u32) -> []u8,
+}
+
+Gpu_Venus_Context :: struct {
+	ctx_id:             u32, // Non-zero iff this context slot is allocated.
+	capset_id:          vgpu.Capset_Id,
+	name_length:        u32,
+	debug_name:         [vgpu.CTX_CREATE_NAME_BYTES]u8,
+	attached_resources: [LINUX_GPU_MAX_CTX_ATTACHED_RESOURCES]u32,
+	attached_count:     int,
+}
+
+Gpu_Venus_Blob :: struct {
+	resource_id:   u32, // Non-zero iff this blob slot is allocated.
+	ctx_id:        u32,
+	blob_memory:   vgpu.Blob_Memory,
+	blob_flags:    vgpu.Blob_Flags,
+	blob_id:       u64,
+	size:          u64,
+	mapped:        bool,
+	map_offset:    u64,
+	map_cache:     vgpu.Map_Cache,
+	backing:       [vgpu.MAX_BACKING_ENTRIES]Gpu_Backing_Entry,
+	backing_count: int,
+	backing_bytes: u64,
+}
+
+Gpu_Scanout_Blob :: struct {
+	active:      bool,
+	resource_id: u32,
+	rect:        vgpu.Rect,
+	width:       u32,
+	height:      u32,
+	format:      vgpu.Pixel_Format,
+	stride:      u32,
+	offset:      u32,
+}
+
+// virtio_gpu_enable_venus activates VirtIO-GPU 3D / Venus mode on an already
+// initialized Linux_Virtio_Gpu device: advertises FEATURE_RESOURCE_BLOB and
+// FEATURE_CONTEXT_INIT, exposes num_capsets = 1 (Capset_Id.Venus), and binds
+// bridge_ops for forwarding contexts, blobs, and Submit_3D streams.
+virtio_gpu_enable_venus :: proc "contextless" (
+	dev: ^Linux_Virtio_Gpu,
+	bridge_ops: Linux_Venus_Bridge_Ops,
+) -> bool {
+	if dev == nil || !dev.enabled {
+		return false
+	}
+	if bridge_ops.capset.supports_blob_id_0 > 1 {
+		return false
+	}
+	ops := bridge_ops
+	if ops.capset.wire_format_version == 0 {
+		ops.capset = vgpu.Venus_Capset_Config{
+			wire_format_version                       = vgpu.VENUS_WIRE_FORMAT_VERSION,
+			vk_xml_version                            = LINUX_VENUS_DEFAULT_VK_XML_VERSION,
+			vk_ext_command_serialization_spec_version = LINUX_VENUS_DEFAULT_CMD_SER_SPEC_VERSION,
+			vk_mesa_venus_protocol_spec_version       = LINUX_VENUS_DEFAULT_PROTOCOL_SPEC_VERSION,
+			supports_blob_id_0                        = 1,
+		}
+	}
+	dev.venus_ops = ops
+	dev.venus_contexts = {}
+	dev.venus_blobs = {}
+	dev.scanout_blob = {}
+	dev.venus_submits = 0
+	dev.venus_enabled = true
+	return true
+}
+
+gpu_venus_find_context :: proc "contextless" (dev: ^Linux_Virtio_Gpu, ctx_id: u32) -> ^Gpu_Venus_Context {
+	if ctx_id == 0 {
+		return nil
+	}
+	for &c in dev.venus_contexts {
+		if c.ctx_id == ctx_id {
+			return &c
+		}
+	}
+	return nil
+}
+
+gpu_venus_find_blob :: proc "contextless" (dev: ^Linux_Virtio_Gpu, resource_id: u32) -> ^Gpu_Venus_Blob {
+	if resource_id == 0 {
+		return nil
+	}
+	for &b in dev.venus_blobs {
+		if b.resource_id == resource_id {
+			return &b
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+gpu_venus_resp_header :: proc "contextless" (resp_type: vgpu.Command_Type, req_flags: u32, fence_id: u64) -> vgpu.Ctrl_Header {
+	flags := vgpu.Header_Flags{}
+	if (req_flags & 1) != 0 {
+		flags = {.Fence}
+	}
+	return vgpu.Ctrl_Header{
+		command_type = resp_type,
+		flags        = flags,
+		fence_id     = fence_id,
+	}
+}
+
+@(private = "file")
+gpu_venus_detach_from_all_contexts :: proc "contextless" (dev: ^Linux_Virtio_Gpu, resource_id: u32) {
+	for &ctx in dev.venus_contexts {
+		if ctx.ctx_id == 0 {
+			continue
+		}
+		i := 0
+		for i < ctx.attached_count {
+			if ctx.attached_resources[i] == resource_id {
+				ctx.attached_count -= 1
+				ctx.attached_resources[i] = ctx.attached_resources[ctx.attached_count]
+				ctx.attached_resources[ctx.attached_count] = 0
+				if dev.venus_ops.ctx_detach_resource != nil {
+					dev.venus_ops.ctx_detach_resource(dev.venus_ops.user_data, ctx.ctx_id, resource_id)
+				}
+			} else {
+				i += 1
+			}
+		}
+	}
+}
+
+// gpu_venus_unref_blob destroys a blob resource if res_id matches an allocated
+// Venus blob, detaching it from contexts and clearing scanout 0 if bound.
+gpu_venus_unref_blob :: proc "contextless" (dev: ^Linux_Virtio_Gpu, res_id: u32) -> bool {
+	if !dev.venus_enabled {
+		return false
+	}
+	blob := gpu_venus_find_blob(dev, res_id)
+	if blob == nil {
+		return false
+	}
+	gpu_venus_detach_from_all_contexts(dev, res_id)
+	if dev.scanout_resource_id == res_id {
+		dev.scanout_resource_id = 0
+	}
+	if dev.scanout_blob.active && dev.scanout_blob.resource_id == res_id {
+		dev.scanout_blob = {}
+	}
+	if blob.mapped && dev.venus_ops.blob_unmap != nil {
+		dev.venus_ops.blob_unmap(dev.venus_ops.user_data, res_id)
+	}
+	if dev.venus_ops.blob_destroy != nil {
+		dev.venus_ops.blob_destroy(dev.venus_ops.user_data, res_id)
+	}
+	blob^ = {}
+	return true
+}
+
+// gpu_venus_flush_scanout_blob copies the flushed rectangle from a scanout-bound
+// Venus blob (either host-provided blob_pixels or guest scatter-gather backing)
+// into dev.surface's back buffer before present commit.
+gpu_venus_flush_scanout_blob :: proc "contextless" (
+	dev: ^Linux_Virtio_Gpu,
+	memory: guest_os.Guest_Memory,
+	blob: ^Gpu_Venus_Blob,
+	rx, ry, cw, ch: u32,
+) -> bool {
+	sb := dev.scanout_blob
+	if !sb.active || sb.resource_id != blob.resource_id || !dev.surface.initialized {
+		return true
+	}
+	host_pixels: []u8
+	if dev.venus_ops.blob_pixels != nil {
+		host_pixels = dev.venus_ops.blob_pixels(dev.venus_ops.user_data, blob.resource_id)
+	}
+	has_host := len(host_pixels) > 0
+	has_guest := blob.backing_count > 0
+	if !has_host && !has_guest {
+		return true
+	}
+
+	fast_copy := (sb.format == .B8G8R8A8_Unorm || sb.format == .B8G8R8X8_Unorm) && dev.surface.format == .Bgra_8888
+	for dy in u32(0) ..< ch {
+		src_y := u64(sb.rect.y) + u64(ry) + u64(dy)
+		src_x := u64(sb.rect.x) + u64(rx)
+		if src_y >= u64(sb.height) || src_x >= u64(sb.width) {
+			continue
+		}
+		row_w := min(cw, u32(u64(sb.width) - src_x))
+		if row_w == 0 {
+			continue
+		}
+		row_bytes := u64(row_w) * GUI_BYTES_PER_PIXEL
+		src_off := u64(sb.offset) + src_y * u64(sb.stride) + src_x * GUI_BYTES_PER_PIXEL
+		dst_off, ok := gui_surface_pixel_offset(&dev.surface, rx, ry + dy, true)
+		if !ok || dst_off + row_bytes > u64(len(dev.surface_pixels)) {
+			continue
+		}
+		if has_host {
+			if src_off > u64(len(host_pixels)) || row_bytes > u64(len(host_pixels)) - src_off {
+				return false
+			}
+			src_row := host_pixels[src_off:src_off + row_bytes]
+			if fast_copy {
+				copy(dev.surface_pixels[dst_off:dst_off + row_bytes], src_row)
+			} else {
+				for dx in u32(0) ..< row_w {
+					p := u64(dx) * GUI_BYTES_PER_PIXEL
+					src_px := [4]u8{src_row[p + 0], src_row[p + 1], src_row[p + 2], src_row[p + 3]}
+					dst_px := gpu_convert_pixel(sb.format, dev.surface.format, src_px)
+					copy(dev.surface_pixels[dst_off + p:dst_off + p + 4], dst_px[:])
+				}
+			}
+		} else {
+			if row_bytes > u64(len(dev.row_scratch)) {
+				return false
+			}
+			if !gpu_read_backing_entries(blob.backing[:blob.backing_count], blob.backing_bytes, memory, src_off, dev.row_scratch[:row_bytes]) {
+				return false
+			}
+			if fast_copy {
+				copy(dev.surface_pixels[dst_off:dst_off + row_bytes], dev.row_scratch[:row_bytes])
+			} else {
+				for dx in u32(0) ..< row_w {
+					p := u64(dx) * GUI_BYTES_PER_PIXEL
+					src_px := [4]u8{dev.row_scratch[p + 0], dev.row_scratch[p + 1], dev.row_scratch[p + 2], dev.row_scratch[p + 3]}
+					dst_px := gpu_convert_pixel(sb.format, dev.surface.format, src_px)
+					copy(dev.surface_pixels[dst_off + p:dst_off + p + 4], dst_px[:])
+				}
+			}
+		}
+	}
+	return true
+}
+
+// gpu_handle_venus_cmd dispatches VirtIO-GPU 3D / Venus control commands.
+// Returns handled = false for non-Venus commands so virtio_gpu.fm handles them.
+gpu_handle_venus_cmd :: proc "contextless" (
+	dev: ^Linux_Virtio_Gpu,
+	memory: guest_os.Guest_Memory,
+	cmd_type: vgpu.Command_Type,
+	req_flags: u32,
+	fence_id: u64,
+	req: []u8,
+	resp_out: []u8,
+) -> (resp_len: u32, handled: bool) {
+	#partial switch cmd_type {
+	case .Get_Capset_Info,
+	     .Get_Capset,
+	     .Ctx_Create,
+	     .Ctx_Destroy,
+	     .Ctx_Attach_Resource,
+	     .Ctx_Detach_Resource,
+	     .Resource_Create_Blob,
+	     .Resource_Map_Blob,
+	     .Resource_Unmap_Blob,
+	     .Submit_3D,
+	     .Set_Scanout_Blob:
+		if !dev.venus_enabled {
+			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+		}
+	case:
+		return 0, false
+	}
+
+	#partial switch cmd_type {
+	case .Get_Capset_Info:
+		parsed, problem := vgpu.get_capset_info_decode(req)
+		if problem != .None || parsed.capset_index != 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		resp := vgpu.Capset_Info_Response{
+			header             = gpu_venus_resp_header(.Response_Ok_Capset_Info, req_flags, fence_id),
+			capset_id          = .Venus,
+			capset_max_version = 0,
+			capset_max_size    = size_of(vgpu.Venus_Capset_Config),
+		}
+		written, enc_problem := vgpu.capset_info_response_encode(resp, resp_out)
+		if enc_problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+		}
+		return u32(written), true
+
+	case .Get_Capset:
+		parsed, problem := vgpu.get_capset_decode(req)
+		if problem != .None || parsed.capset_id != .Venus || parsed.capset_version != 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		capset_bytes: [vgpu.VENUS_CAPSET_CONFIG_SIZE]u8
+		cap_len, cap_problem := vgpu.venus_capset_encode(dev.venus_ops.capset, capset_bytes[:])
+		if cap_problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+		}
+		hdr := gpu_venus_resp_header(.Response_Ok_Capset, req_flags, fence_id)
+		written, enc_problem := vgpu.capset_response_encode(hdr, capset_bytes[:cap_len], resp_out)
+		if enc_problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+		}
+		return u32(written), true
+
+	case .Ctx_Create:
+		parsed, problem := vgpu.ctx_create_decode(req)
+		if problem == .Zero_Context_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if problem != .None || parsed.capset_id != .Venus {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		if gpu_venus_find_context(dev, parsed.header.ctx_id) != nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		slot := -1
+		for &c, i in dev.venus_contexts {
+			if c.ctx_id == 0 {
+				slot = i
+				break
+			}
+		}
+		if slot < 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Out_Of_Memory, req_flags, fence_id), true
+		}
+		if dev.venus_ops.ctx_create != nil {
+			if !dev.venus_ops.ctx_create(dev.venus_ops.user_data, parsed.header.ctx_id, parsed.capset_id, parsed.debug_name[:parsed.name_length]) {
+				return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+			}
+		}
+		dev.venus_contexts[slot] = {
+			ctx_id      = parsed.header.ctx_id,
+			capset_id   = parsed.capset_id,
+			name_length = parsed.name_length,
+			debug_name  = parsed.debug_name,
+		}
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+
+	case .Ctx_Destroy:
+		header, problem := vgpu.ctx_destroy_decode(req)
+		if problem == .Zero_Context_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		ctx := gpu_venus_find_context(dev, header.ctx_id)
+		if ctx == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if dev.venus_ops.ctx_destroy != nil {
+			dev.venus_ops.ctx_destroy(dev.venus_ops.user_data, header.ctx_id)
+		}
+		ctx^ = {}
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+
+	case .Ctx_Attach_Resource:
+		parsed, problem := vgpu.ctx_resource_decode(req)
+		if problem == .Zero_Context_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if problem == .Zero_Resource_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		ctx := gpu_venus_find_context(dev, parsed.header.ctx_id)
+		if ctx == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if gpu_venus_find_blob(dev, parsed.resource_id) == nil && gpu_find_resource(dev, parsed.resource_id) == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		for i in 0 ..< ctx.attached_count {
+			if ctx.attached_resources[i] == parsed.resource_id {
+				return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+			}
+		}
+		if ctx.attached_count >= LINUX_GPU_MAX_CTX_ATTACHED_RESOURCES {
+			return gpu_reply(dev, resp_out, .Response_Err_Out_Of_Memory, req_flags, fence_id), true
+		}
+		if dev.venus_ops.ctx_attach_resource != nil {
+			if !dev.venus_ops.ctx_attach_resource(dev.venus_ops.user_data, parsed.header.ctx_id, parsed.resource_id) {
+				return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+			}
+		}
+		ctx.attached_resources[ctx.attached_count] = parsed.resource_id
+		ctx.attached_count += 1
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+
+	case .Ctx_Detach_Resource:
+		parsed, problem := vgpu.ctx_resource_decode(req)
+		if problem == .Zero_Context_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if problem == .Zero_Resource_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		ctx := gpu_venus_find_context(dev, parsed.header.ctx_id)
+		if ctx == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		found_idx := -1
+		for i in 0 ..< ctx.attached_count {
+			if ctx.attached_resources[i] == parsed.resource_id {
+				found_idx = i
+				break
+			}
+		}
+		if found_idx < 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		ctx.attached_count -= 1
+		ctx.attached_resources[found_idx] = ctx.attached_resources[ctx.attached_count]
+		ctx.attached_resources[ctx.attached_count] = 0
+		if dev.venus_ops.ctx_detach_resource != nil {
+			dev.venus_ops.ctx_detach_resource(dev.venus_ops.user_data, parsed.header.ctx_id, parsed.resource_id)
+		}
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+
+	case .Resource_Create_Blob:
+		parsed, problem := vgpu.resource_create_blob_decode(req)
+		if problem == .Zero_Resource_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if problem == .Zero_Context_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		if parsed.header.ctx_id != 0 && gpu_venus_find_context(dev, parsed.header.ctx_id) == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if gpu_find_resource(dev, parsed.resource_id) != nil || gpu_venus_find_blob(dev, parsed.resource_id) != nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+
+		entries: [vgpu.MAX_BACKING_ENTRIES]Gpu_Backing_Entry
+		total_backing := u64(0)
+		if parsed.entry_count > 0 {
+			needed := vgpu.RESOURCE_CREATE_BLOB_SIZE + int(parsed.entry_count) * vgpu.MEM_ENTRY_SIZE
+			if len(req) < needed {
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+			}
+			for i in 0 ..< int(parsed.entry_count) {
+				off := vgpu.RESOURCE_CREATE_BLOB_SIZE + i * vgpu.MEM_ENTRY_SIZE
+				addr := byte_order.read_u64_little_endian(req, off)
+				length := byte_order.read_u32_little_endian(req, off + 8)
+				padding := byte_order.read_u32_little_endian(req, off + 12)
+				if padding != 0 || length == 0 || total_backing > max(u64) - u64(length) {
+					return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+				}
+				if _, ok := guest_os.guest_memory_range(memory, addr, u64(length)); !ok {
+					return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+				}
+				total_backing += u64(length)
+				entries[i] = {addr = addr, length = length}
+			}
+			if total_backing < parsed.size {
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+			}
+		}
+
+		slot := -1
+		for &b, i in dev.venus_blobs {
+			if b.resource_id == 0 {
+				slot = i
+				break
+			}
+		}
+		if slot < 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Out_Of_Memory, req_flags, fence_id), true
+		}
+		if dev.venus_ops.blob_create != nil {
+			if !dev.venus_ops.blob_create(
+				dev.venus_ops.user_data,
+				parsed.header.ctx_id,
+				parsed.resource_id,
+				parsed.blob_memory,
+				parsed.blob_flags,
+				parsed.blob_id,
+				parsed.size,
+			) {
+				return gpu_reply(dev, resp_out, .Response_Err_Out_Of_Memory, req_flags, fence_id), true
+			}
+		}
+		dev.venus_blobs[slot] = {
+			resource_id   = parsed.resource_id,
+			ctx_id        = parsed.header.ctx_id,
+			blob_memory   = parsed.blob_memory,
+			blob_flags    = parsed.blob_flags,
+			blob_id       = parsed.blob_id,
+			size          = parsed.size,
+			backing       = entries,
+			backing_count = int(parsed.entry_count),
+			backing_bytes = total_backing,
+		}
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+
+	case .Resource_Map_Blob:
+		parsed, problem := vgpu.resource_map_blob_decode(req)
+		if problem == .Zero_Resource_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		blob := gpu_venus_find_blob(dev, parsed.resource_id)
+		if blob == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if !(.Use_Mappable in blob.blob_flags) {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		map_cache := vgpu.Map_Cache.Cached
+		if dev.venus_ops.blob_map != nil {
+			cache, ok := dev.venus_ops.blob_map(dev.venus_ops.user_data, parsed.resource_id, parsed.offset)
+			if !ok {
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+			}
+			map_cache = cache
+		}
+		blob.mapped = true
+		blob.map_offset = parsed.offset
+		blob.map_cache = map_cache
+		resp := vgpu.Map_Info_Response{
+			header = gpu_venus_resp_header(.Response_Ok_Map_Info, req_flags, fence_id),
+			cache  = map_cache,
+		}
+		written, enc_problem := vgpu.map_info_response_encode(resp, resp_out)
+		if enc_problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+		}
+		return u32(written), true
+
+	case .Resource_Unmap_Blob:
+		parsed, problem := vgpu.resource_unmap_blob_decode(req)
+		if problem == .Zero_Resource_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		blob := gpu_venus_find_blob(dev, parsed.resource_id)
+		if blob == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if !blob.mapped {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		if dev.venus_ops.blob_unmap != nil {
+			dev.venus_ops.blob_unmap(dev.venus_ops.user_data, parsed.resource_id)
+		}
+		blob.mapped = false
+		blob.map_offset = 0
+		blob.map_cache = .None
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+
+	case .Submit_3D:
+		frame, problem := vgpu.submit_3d_decode(req)
+		if problem == .Zero_Context_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		if gpu_venus_find_context(dev, frame.header.ctx_id) == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Context_Id, req_flags, fence_id), true
+		}
+		if dev.venus_ops.submit_3d != nil {
+			if !dev.venus_ops.submit_3d(dev.venus_ops.user_data, frame.header.ctx_id, frame.payload) {
+				return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
+			}
+		}
+		dev.venus_submits += 1
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+
+	case .Set_Scanout_Blob:
+		if len(req) < vgpu.SET_SCANOUT_BLOB_SIZE {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		// VirtIO-GPU 1.2: resource_id == 0 disables the scanout.
+		raw_scanout_id := byte_order.read_u32_little_endian(req, 40)
+		raw_res_id := byte_order.read_u32_little_endian(req, 44)
+		if raw_res_id == 0 {
+			if raw_scanout_id != 0 {
+				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Scanout_Id, req_flags, fence_id), true
+			}
+			dev.scanout_resource_id = 0
+			dev.scanout_blob = {}
+			return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+		}
+		parsed, problem := vgpu.set_scanout_blob_decode(req)
+		if problem == .Scanout_Id_Out_Of_Range {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Scanout_Id, req_flags, fence_id), true
+		}
+		if problem == .Zero_Resource_Id {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		if problem != .None {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		if parsed.scanout_id != 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Scanout_Id, req_flags, fence_id), true
+		}
+		if _, fmt_ok := gpu_parse_pixel_format(u32(parsed.format)); !fmt_ok {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		blob := gpu_venus_find_blob(dev, parsed.resource_id)
+		if blob == nil {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id), true
+		}
+		min_stride := u64(parsed.width) * GUI_BYTES_PER_PIXEL
+		stride0 := u64(parsed.strides[0])
+		offset0 := u64(parsed.offsets[0])
+		if stride0 < min_stride || (stride0 & 3) != 0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		plane_bytes := stride0 * u64(parsed.height)
+		if offset0 > blob.size || plane_bytes > blob.size - offset0 {
+			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
+		}
+		dev.scanout_resource_id = parsed.resource_id
+		dev.scanout_blob = {
+			active      = true,
+			resource_id = parsed.resource_id,
+			rect        = parsed.rect,
+			width       = parsed.width,
+			height      = parsed.height,
+			format      = parsed.format,
+			stride      = parsed.strides[0],
+			offset      = parsed.offsets[0],
+		}
+		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id), true
+	}
+
+	return 0, false
+}

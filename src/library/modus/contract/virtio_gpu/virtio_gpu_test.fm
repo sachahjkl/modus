@@ -496,6 +496,130 @@ a_present_list_gives_back_its_rectangles :: proc(t: ^testing.T) {
 	testing.expect_value(t, one[0], corner[0])
 }
 
+#assert(RESP_CAPSET_HEADER_SIZE == 24)
+#assert(SET_SCANOUT_BLOB_SIZE == 96)
+#assert(VENUS_CAPSET_CONFIG_SIZE == 20)
+#assert(size_of(Venus_Capset_Config) == 20)
+
+@(test)
+set_scanout_blob_refusals_and_roundtrip :: proc(t: ^testing.T) {
+	wire: [SET_SCANOUT_BLOB_SIZE]u8
+	rect := Rect{x = 16, y = 32, width = 640, height = 480}
+	strides := [4]u32{5120, 0, 0, 0}
+	offsets := [4]u32{4096, 0, 0, 0}
+
+	// Refusals on encode.
+	_, bad_scanout := set_scanout_blob_encode(MAX_SCANOUTS, 7, rect, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
+	testing.expect_value(t, bad_scanout, Validation_Problem.Scanout_Id_Out_Of_Range)
+	_, bad_res := set_scanout_blob_encode(0, 0, rect, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
+	testing.expect_value(t, bad_res, Validation_Problem.Zero_Resource_Id)
+	_, bad_fmt := set_scanout_blob_encode(0, 7, rect, 1280, 720, Pixel_Format(99), strides, offsets, wire[:])
+	testing.expect_value(t, bad_fmt, Validation_Problem.Unknown_Pixel_Format)
+	_, bad_dim := set_scanout_blob_encode(0, 7, rect, 0, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
+	testing.expect_value(t, bad_dim, Validation_Problem.Zero_Dimensions)
+	_, bad_big := set_scanout_blob_encode(0, 7, rect, MAX_RESOURCE_DIMENSION + 1, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
+	testing.expect_value(t, bad_big, Validation_Problem.Dimension_Too_Large)
+	_, bad_rect := set_scanout_blob_encode(0, 7, Rect{x = 1000, y = 0, width = 300, height = 100}, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:])
+	testing.expect_value(t, bad_rect, Validation_Problem.Rect_Out_Of_Bounds)
+	_, short_enc := set_scanout_blob_encode(0, 7, rect, 1280, 720, .B8G8R8A8_Unorm, strides, offsets, wire[:SET_SCANOUT_BLOB_SIZE - 1])
+	testing.expect_value(t, short_enc, Validation_Problem.Buffer_Too_Short)
+
+	// Valid encode + wire offset verification + roundtrip decode.
+	written, prob := set_scanout_blob_encode(0, 7, rect, 1280, 720, .B8G8R8X8_Unorm, strides, offsets, wire[:], 42)
+	testing.expect_value(t, prob, Validation_Problem.None)
+	testing.expect_value(t, written, SET_SCANOUT_BLOB_SIZE)
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 0), u32(Command_Type.Set_Scanout_Blob))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 40), u32(0))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 44), u32(7))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 48), u32(1280))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 52), u32(720))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 56), u32(Pixel_Format.B8G8R8X8_Unorm))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 60), u32(0))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 64), u32(5120))
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 80), u32(4096))
+
+	decoded, dec_prob := set_scanout_blob_decode(wire[:written])
+	testing.expect_value(t, dec_prob, Validation_Problem.None)
+	testing.expect_value(t, decoded.header.command_type, Command_Type.Set_Scanout_Blob)
+	testing.expect_value(t, decoded.header.fence_id, u64(42))
+	testing.expect_value(t, decoded.rect, rect)
+	testing.expect_value(t, decoded.scanout_id, u32(0))
+	testing.expect_value(t, decoded.resource_id, u32(7))
+	testing.expect_value(t, decoded.width, u32(1280))
+	testing.expect_value(t, decoded.height, u32(720))
+	testing.expect_value(t, decoded.format, Pixel_Format.B8G8R8X8_Unorm)
+	testing.expect_value(t, decoded.strides, strides)
+	testing.expect_value(t, decoded.offsets, offsets)
+
+	// Refusals on decode: short buffer, non-zero padding, wrong command type.
+	_, short_dec := set_scanout_blob_decode(wire[:SET_SCANOUT_BLOB_SIZE - 1])
+	testing.expect_value(t, short_dec, Validation_Problem.Buffer_Too_Short)
+	wire[60] = 1
+	_, pad_dec := set_scanout_blob_decode(wire[:written])
+	testing.expect_value(t, pad_dec, Validation_Problem.Non_Zero_Padding)
+	wire[60] = 0
+	byte_order.write_u32_little_endian(wire[:], 0, u32(Command_Type.Set_Scanout))
+	_, wrong_type := set_scanout_blob_decode(wire[:written])
+	testing.expect_value(t, wrong_type, Validation_Problem.Unexpected_Response_Type)
+}
+
+@(test)
+venus_capset_config_roundtrip_and_refusals :: proc(t: ^testing.T) {
+	cfg := Venus_Capset_Config{
+		wire_format_version                       = VENUS_WIRE_FORMAT_VERSION,
+		vk_xml_version                            = 0x0040_3110,
+		vk_ext_command_serialization_spec_version = 1,
+		vk_mesa_venus_protocol_spec_version       = 100000,
+		supports_blob_id_0                        = 1,
+	}
+	wire: [160]u8
+
+	// Short buffer and invalid boolean word refused on encode.
+	_, short_enc := venus_capset_encode(cfg, wire[:VENUS_CAPSET_CONFIG_SIZE - 1])
+	testing.expect_value(t, short_enc, Validation_Problem.Buffer_Too_Short)
+	bad_cfg := cfg
+	bad_cfg.supports_blob_id_0 = 2
+	_, bad_bool := venus_capset_encode(bad_cfg, wire[:])
+	testing.expect_value(t, bad_bool, Validation_Problem.Invalid_Venus_Capset)
+
+	// Valid encode + wire layout check + roundtrip decode.
+	written, prob := venus_capset_encode(cfg, wire[:])
+	testing.expect_value(t, prob, Validation_Problem.None)
+	testing.expect_value(t, written, VENUS_CAPSET_CONFIG_SIZE)
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 0), cfg.wire_format_version)
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 4), cfg.vk_xml_version)
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 8), cfg.vk_ext_command_serialization_spec_version)
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 12), cfg.vk_mesa_venus_protocol_spec_version)
+	testing.expect_value(t, byte_order.read_u32_little_endian(wire[:], 16), u32(1))
+
+	decoded, dec_prob := venus_capset_decode(wire[:written])
+	testing.expect_value(t, dec_prob, Validation_Problem.None)
+	testing.expect_value(t, decoded, cfg)
+
+	// Decoding from a full 160-byte Mesa capset buffer succeeds.
+	full_decoded, full_prob := venus_capset_decode(wire[:])
+	testing.expect_value(t, full_prob, Validation_Problem.None)
+	testing.expect_value(t, full_decoded, cfg)
+
+	// Embedded in Response_Ok_Capset envelope.
+	resp_wire: [RESP_CAPSET_HEADER_SIZE + VENUS_CAPSET_CONFIG_SIZE]u8
+	resp_written, resp_prob := capset_response_encode(Ctrl_Header{}, wire[:written], resp_wire[:])
+	testing.expect_value(t, resp_prob, Validation_Problem.None)
+	testing.expect_value(t, resp_written, RESP_CAPSET_HEADER_SIZE + VENUS_CAPSET_CONFIG_SIZE)
+	resp_dec, resp_dec_prob := capset_response_decode(resp_wire[:resp_written])
+	testing.expect_value(t, resp_dec_prob, Validation_Problem.None)
+	env_cfg, env_prob := venus_capset_decode(resp_dec.data)
+	testing.expect_value(t, env_prob, Validation_Problem.None)
+	testing.expect_value(t, env_cfg, cfg)
+
+	// Short buffer and invalid boolean word refused on decode.
+	_, short_dec := venus_capset_decode(wire[:VENUS_CAPSET_CONFIG_SIZE - 1])
+	testing.expect_value(t, short_dec, Validation_Problem.Buffer_Too_Short)
+	byte_order.write_u32_little_endian(wire[:], 16, 2)
+	_, bad_dec := venus_capset_decode(wire[:written])
+	testing.expect_value(t, bad_dec, Validation_Problem.Invalid_Venus_Capset)
+}
+
 run_virtio_gpu_test :: proc() -> int {
 	state: _ft.T
 	border_enum_refusals(&state)
@@ -506,5 +630,7 @@ run_virtio_gpu_test :: proc() -> int {
 	the_present_list_is_the_page_after_the_pixels(&state)
 	a_present_list_refuses_what_is_outside_the_framebuffer(&state)
 	a_present_list_gives_back_its_rectangles(&state)
+	set_scanout_blob_refusals_and_roundtrip(&state)
+	venus_capset_config_roundtrip_and_refusals(&state)
 	return state.failed
 }

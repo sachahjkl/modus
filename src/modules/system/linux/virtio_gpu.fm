@@ -19,8 +19,11 @@ LINUX_GPU_MAX_RESOURCES :: 16
 LINUX_GPU_MAX_BACKING_ENTRIES :: 2048
 
 // Format property: largest control command buffer copied from a guest chain
-// (RESOURCE_ATTACH_BACKING header + LINUX_GPU_MAX_BACKING_ENTRIES * 16).
-LINUX_GPU_CMD_SCRATCH_BYTES :: vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + LINUX_GPU_MAX_BACKING_ENTRIES * vgpu.MEM_ENTRY_SIZE
+// (either 2D RESOURCE_ATTACH_BACKING or a 64 KiB 3D/Venus SUBMIT_3D stream).
+LINUX_GPU_CMD_SCRATCH_2D :: vgpu.RESOURCE_ATTACH_BACKING_HEADER_SIZE + LINUX_GPU_MAX_BACKING_ENTRIES * vgpu.MEM_ENTRY_SIZE
+LINUX_GPU_CMD_SCRATCH_3D :: vgpu.SUBMIT_3D_HEADER_SIZE + vgpu.MAX_SUBMIT_3D_BYTES
+LINUX_GPU_CMD_SCRATCH_BYTES :: LINUX_GPU_CMD_SCRATCH_3D
+#assert(LINUX_GPU_CMD_SCRATCH_BYTES >= LINUX_GPU_CMD_SCRATCH_2D)
 
 Gpu_Backing_Entry :: struct {
 	addr:   u64,
@@ -48,6 +51,12 @@ Linux_Virtio_Gpu :: struct {
 	last_present_damage: Gui_Damage_Rect,
 	commands_handled:    u64,
 	commands_refused:    u64,
+	venus_enabled:       bool,
+	venus_ops:           Linux_Venus_Bridge_Ops,
+	venus_contexts:      [LINUX_GPU_MAX_VENUS_CONTEXTS]Gpu_Venus_Context,
+	venus_blobs:         [LINUX_GPU_MAX_VENUS_BLOBS]Gpu_Venus_Blob,
+	scanout_blob:        Gpu_Scanout_Blob,
+	venus_submits:       u64,
 	chain:               [MMIO_CHAIN_MAX_BUFFERS]Mmio_Chain_Buffer,
 	cmd_scratch:         [LINUX_GPU_CMD_SCRATCH_BYTES]u8,
 	resp_scratch:        [vgpu.RESP_DISPLAY_INFO_SIZE]u8,
@@ -157,8 +166,12 @@ virtio_gpu_set_scanout_size :: proc "contextless" (
 	return .None
 }
 
-virtio_gpu_features :: proc "contextless" () -> u64 {
-	return guest_os.VIRTIO_FEATURE_VERSION_1
+virtio_gpu_features :: proc "contextless" (dev: ^Linux_Virtio_Gpu) -> u64 {
+	features := guest_os.VIRTIO_FEATURE_VERSION_1
+	if dev != nil && dev.venus_enabled {
+		features |= (u64(1) << vgpu.FEATURE_RESOURCE_BLOB) | (u64(1) << vgpu.FEATURE_CONTEXT_INIT)
+	}
+	return features
 }
 
 virtio_gpu_mmio_read :: proc "contextless" (dev: ^Linux_Virtio_Gpu, offset: u64) -> u32 {
@@ -166,7 +179,7 @@ virtio_gpu_mmio_read :: proc "contextless" (dev: ^Linux_Virtio_Gpu, offset: u64)
 		return 0
 	}
 	if offset < guest_os.VIRTIO_CONFIG_OFFSET {
-		return mmio_transport_read(&dev.transport, virtio_gpu_features(), offset)
+		return mmio_transport_read(&dev.transport, virtio_gpu_features(dev), offset)
 	}
 	cfg := offset - guest_os.VIRTIO_CONFIG_OFFSET
 	switch cfg {
@@ -175,12 +188,11 @@ virtio_gpu_mmio_read :: proc "contextless" (dev: ^Linux_Virtio_Gpu, offset: u64)
 	case vgpu.CONFIG_OFFSET_NUM_SCANOUTS:
 		return 1
 	case vgpu.CONFIG_OFFSET_NUM_CAPSETS:
-		return 0
+		return dev.venus_enabled ? 1 : 0
 	}
 	return 0
 }
 
-@(private = "file")
 gpu_find_resource :: proc "contextless" (dev: ^Linux_Virtio_Gpu, resource_id: u32) -> ^Gpu_Resource_2D {
 	if resource_id == 0 {
 		return nil
@@ -193,7 +205,6 @@ gpu_find_resource :: proc "contextless" (dev: ^Linux_Virtio_Gpu, resource_id: u3
 	return nil
 }
 
-@(private = "file")
 gpu_parse_pixel_format :: proc "contextless" (word: u32) -> (format: vgpu.Pixel_Format, ok: bool) {
 	f, valid := vgpu.pixel_format_of_word(word)
 	if !valid {
@@ -208,7 +219,6 @@ gpu_parse_pixel_format :: proc "contextless" (word: u32) -> (format: vgpu.Pixel_
 	return {}, false
 }
 
-@(private = "file")
 gpu_write_resp_header :: proc "contextless" (out: []u8, resp_type: vgpu.Command_Type, req_flags: u32, fence_id: u64) {
 	for i in 0 ..< vgpu.CTRL_HEADER_SIZE {
 		out[i] = 0
@@ -218,7 +228,6 @@ gpu_write_resp_header :: proc "contextless" (out: []u8, resp_type: vgpu.Command_
 	byte_order.write_u64_little_endian(out, 8, fence_id)
 }
 
-@(private = "file")
 gpu_reply :: proc "contextless" (
 	dev: ^Linux_Virtio_Gpu,
 	out: []u8,
@@ -233,24 +242,23 @@ gpu_reply :: proc "contextless" (
 	return vgpu.CTRL_HEADER_SIZE
 }
 
-@(private = "file")
-gpu_read_backing_slice :: proc "contextless" (
-	res: ^Gpu_Resource_2D,
+gpu_read_backing_entries :: proc "contextless" (
+	entries: []Gpu_Backing_Entry,
+	backing_bytes: u64,
 	memory: guest_os.Guest_Memory,
 	byte_offset: u64,
 	dst: []u8,
 ) -> bool {
-	if byte_offset > res.backing_bytes || u64(len(dst)) > res.backing_bytes - byte_offset {
+	if byte_offset > backing_bytes || u64(len(dst)) > backing_bytes - byte_offset {
 		return false
 	}
 	remaining := u64(len(dst))
 	written := u64(0)
 	cursor := u64(0)
-	for i in 0 ..< res.backing_count {
+	for entry in entries {
 		if remaining == 0 {
 			break
 		}
-		entry := res.backing[i]
 		elen := u64(entry.length)
 		if cursor + elen <= byte_offset {
 			cursor += elen
@@ -272,6 +280,15 @@ gpu_read_backing_slice :: proc "contextless" (
 }
 
 @(private = "file")
+gpu_read_backing_slice :: proc "contextless" (
+	res: ^Gpu_Resource_2D,
+	memory: guest_os.Guest_Memory,
+	byte_offset: u64,
+	dst: []u8,
+) -> bool {
+	return gpu_read_backing_entries(res.backing[:res.backing_count], res.backing_bytes, memory, byte_offset, dst)
+}
+
 gpu_convert_pixel :: proc "contextless" (src_format: vgpu.Pixel_Format, dst_format: Gui_Pixel_Format, src: [4]u8) -> [4]u8 {
 	r, g, b, a: u8
 	switch src_format {
@@ -306,6 +323,9 @@ gpu_handle_control_cmd :: proc "contextless" (
 	if !cmd_ok {
 		return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id)
 	}
+	if venus_len, handled := gpu_handle_venus_cmd(dev, memory, cmd_type, req_flags, fence_id, req, resp_out); handled {
+		return venus_len
+	}
 
 	switch cmd_type {
 	case .Get_Display_Info:
@@ -331,7 +351,7 @@ gpu_handle_control_cmd :: proc "contextless" (
 		format, fmt_ok := gpu_parse_pixel_format(byte_order.read_u32_little_endian(req, 28))
 		width := byte_order.read_u32_little_endian(req, 32)
 		height := byte_order.read_u32_little_endian(req, 36)
-		if res_id == 0 || gpu_find_resource(dev, res_id) != nil {
+		if res_id == 0 || gpu_find_resource(dev, res_id) != nil || (dev.venus_enabled && gpu_venus_find_blob(dev, res_id) != nil) {
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if !fmt_ok || width == 0 || height == 0 || width > GUI_SURFACE_MAX_WIDTH || height > GUI_SURFACE_MAX_HEIGHT {
@@ -362,6 +382,9 @@ gpu_handle_control_cmd :: proc "contextless" (
 		res_id := byte_order.read_u32_little_endian(req, 24)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
+			if gpu_venus_unref_blob(dev, res_id) {
+				return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
+			}
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if dev.scanout_resource_id == res_id {
@@ -378,6 +401,9 @@ gpu_handle_control_cmd :: proc "contextless" (
 		nr_entries := byte_order.read_u32_little_endian(req, 28)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
+			if gpu_venus_unref_blob(dev, res_id) {
+				return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
+			}
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if nr_entries == 0 || nr_entries > LINUX_GPU_MAX_BACKING_ENTRIES {
@@ -418,6 +444,9 @@ gpu_handle_control_cmd :: proc "contextless" (
 		res_id := byte_order.read_u32_little_endian(req, 24)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
+			if gpu_venus_unref_blob(dev, res_id) {
+				return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
+			}
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		res.backing_count = 0
@@ -437,6 +466,7 @@ gpu_handle_control_cmd :: proc "contextless" (
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		dev.scanout_resource_id = res_id
+		dev.scanout_blob = {}
 		return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
 
 	case .Transfer_To_Host_2D:
@@ -451,6 +481,9 @@ gpu_handle_control_cmd :: proc "contextless" (
 		res_id := byte_order.read_u32_little_endian(req, 48)
 		res := gpu_find_resource(dev, res_id)
 		if res == nil {
+			if gpu_venus_unref_blob(dev, res_id) {
+				return gpu_reply(dev, resp_out, .Response_Ok_Nodata, req_flags, fence_id)
+			}
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if res.backing_count == 0 || rw == 0 || rh == 0 || u64(rx) + u64(rw) > u64(res.width) || u64(ry) + u64(rh) > u64(res.height) {
@@ -503,7 +536,9 @@ gpu_handle_control_cmd :: proc "contextless" (
 		rw := byte_order.read_u32_little_endian(req, 32)
 		rh := byte_order.read_u32_little_endian(req, 36)
 		res_id := byte_order.read_u32_little_endian(req, 40)
-		if gpu_find_resource(dev, res_id) == nil {
+		res_2d := gpu_find_resource(dev, res_id)
+		blob := dev.venus_enabled ? gpu_venus_find_blob(dev, res_id) : nil
+		if res_2d == nil && blob == nil {
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Resource_Id, req_flags, fence_id)
 		}
 		if rw == 0 || rh == 0 {
@@ -512,6 +547,11 @@ gpu_handle_control_cmd :: proc "contextless" (
 		if res_id == dev.scanout_resource_id && dev.surface.initialized && rx < dev.surface.width && ry < dev.surface.height {
 			cw := min(rw, dev.surface.width - rx)
 			ch := min(rh, dev.surface.height - ry)
+			if blob != nil && dev.scanout_blob.active && dev.scanout_blob.resource_id == res_id {
+				if !gpu_venus_flush_scanout_blob(dev, memory, blob, rx, ry, cw, ch) {
+					return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
+				}
+			}
 			if gui_surface_mark_damage(&dev.surface, {x = rx, y = ry, width = cw, height = ch}) != .None {
 				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id)
 			}
@@ -598,7 +638,7 @@ virtio_gpu_mmio_write :: proc "contextless" (dev: ^Linux_Virtio_Gpu, memory: gue
 		return
 	}
 	if offset < guest_os.VIRTIO_CONFIG_OFFSET {
-		notified, qidx := mmio_transport_write(&dev.transport, virtio_gpu_features(), offset, value)
+		notified, qidx := mmio_transport_write(&dev.transport, virtio_gpu_features(dev), offset, value)
 		if notified {
 			switch qidx {
 			case vgpu.CONTROL_QUEUE_INDEX:

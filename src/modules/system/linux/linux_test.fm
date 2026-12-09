@@ -1315,6 +1315,338 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 	testing.expect_value(t, bus.gpu.last_present_damage.height, u32(8))
 }
 
+@(private = "file")
+Mock_Venus_Bridge :: struct {
+	ctx_creates:        int,
+	ctx_destroys:       int,
+	last_ctx_id:        u32,
+	last_capset_id:     vgpu.Capset_Id,
+	last_ctx_name:      [vgpu.CTX_CREATE_NAME_BYTES]u8,
+	last_ctx_name_len:  int,
+	attaches:           int,
+	detaches:           int,
+	blob_creates:       int,
+	blob_destroys:      int,
+	last_blob_id:       u64,
+	last_blob_size:     u64,
+	maps:               int,
+	unmaps:             int,
+	submits:            int,
+	last_submit_ctx:    u32,
+	last_submit_bytes:  [64]u8,
+	last_submit_len:    int,
+	blob_pixels_buf:    [256]u8,
+	blob_pixels_res_id: u32,
+}
+
+@(private = "file")
+test_venus_bridge: Mock_Venus_Bridge
+
+@(private = "file")
+mock_venus_ctx_create :: proc "contextless" (ud: rawptr, ctx_id: u32, capset_id: vgpu.Capset_Id, debug_name: []u8) -> bool {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.ctx_creates += 1
+	b.last_ctx_id = ctx_id
+	b.last_capset_id = capset_id
+	n := min(len(debug_name), len(b.last_ctx_name))
+	copy(b.last_ctx_name[:n], debug_name[:n])
+	b.last_ctx_name_len = n
+	return true
+}
+
+@(private = "file")
+mock_venus_ctx_destroy :: proc "contextless" (ud: rawptr, ctx_id: u32) {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.ctx_destroys += 1
+	b.last_ctx_id = ctx_id
+}
+
+@(private = "file")
+mock_venus_ctx_attach :: proc "contextless" (ud: rawptr, ctx_id: u32, resource_id: u32) -> bool {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.attaches += 1
+	return true
+}
+
+@(private = "file")
+mock_venus_ctx_detach :: proc "contextless" (ud: rawptr, ctx_id: u32, resource_id: u32) {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.detaches += 1
+}
+
+@(private = "file")
+mock_venus_blob_create :: proc "contextless" (
+	ud: rawptr,
+	ctx_id: u32,
+	resource_id: u32,
+	blob_memory: vgpu.Blob_Memory,
+	blob_flags: vgpu.Blob_Flags,
+	blob_id: u64,
+	size: u64,
+) -> bool {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.blob_creates += 1
+	b.last_blob_id = blob_id
+	b.last_blob_size = size
+	b.blob_pixels_res_id = resource_id
+	return true
+}
+
+@(private = "file")
+mock_venus_blob_destroy :: proc "contextless" (ud: rawptr, resource_id: u32) {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.blob_destroys += 1
+}
+
+@(private = "file")
+mock_venus_blob_map :: proc "contextless" (ud: rawptr, resource_id: u32, offset: u64) -> (vgpu.Map_Cache, bool) {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.maps += 1
+	return .Cached, true
+}
+
+@(private = "file")
+mock_venus_blob_unmap :: proc "contextless" (ud: rawptr, resource_id: u32) {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.unmaps += 1
+}
+
+@(private = "file")
+mock_venus_submit_3d :: proc "contextless" (ud: rawptr, ctx_id: u32, command_stream: []u8) -> bool {
+	b := (^Mock_Venus_Bridge)(ud)
+	b.submits += 1
+	b.last_submit_ctx = ctx_id
+	n := min(len(command_stream), len(b.last_submit_bytes))
+	copy(b.last_submit_bytes[:n], command_stream[:n])
+	b.last_submit_len = n
+	return true
+}
+
+@(private = "file")
+mock_venus_blob_pixels :: proc "contextless" (ud: rawptr, resource_id: u32) -> []u8 {
+	b := (^Mock_Venus_Bridge)(ud)
+	if resource_id == b.blob_pixels_res_id {
+		return b.blob_pixels_buf[:]
+	}
+	return nil
+}
+
+// Full Linux guest VirtIO-GPU 3D / Venus handshake over VirtIO-MMIO controlq,
+// zero-copy Set_Scanout_Blob + Resource_Flush presentation, and fail-closed
+// refusals for unknown context IDs, truncated Submit_3D, and invalid capsets.
+@(private = "file")
+virtio_gpu_venus_handshake_scanout_blob_and_refusals :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	memory.bytes_zero(test_gpu_surface_pixels[:])
+	test_workstation_bus = {}
+	test_venus_bridge = {}
+	bus := &test_workstation_bus
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+
+	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 8, 8, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
+
+	// Default 2D mode: num_capsets == 0 and no Venus feature bits offered.
+	capsets_2d, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_NUM_CAPSETS, 4)
+	testing.expect_value(t, capsets_2d, u32(0))
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Features_Select), 0)
+	feat0_2d, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Features), 4)
+	testing.expect_value(t, feat0_2d, u32(0))
+
+	// Enable Venus mode with mock bridge ops.
+	ops := Linux_Venus_Bridge_Ops{
+		user_data           = &test_venus_bridge,
+		ctx_create          = mock_venus_ctx_create,
+		ctx_destroy         = mock_venus_ctx_destroy,
+		ctx_attach_resource = mock_venus_ctx_attach,
+		ctx_detach_resource = mock_venus_ctx_detach,
+		blob_create         = mock_venus_blob_create,
+		blob_destroy        = mock_venus_blob_destroy,
+		blob_map            = mock_venus_blob_map,
+		blob_unmap          = mock_venus_blob_unmap,
+		submit_3d           = mock_venus_submit_3d,
+		blob_pixels         = mock_venus_blob_pixels,
+	}
+	testing.expect(t, virtio_gpu_enable_venus(&bus.gpu, ops))
+
+	// Venus mode advertises FEATURE_RESOURCE_BLOB | FEATURE_CONTEXT_INIT and num_capsets == 1.
+	capsets_3d, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + guest_os.VIRTIO_CONFIG_OFFSET + vgpu.CONFIG_OFFSET_NUM_CAPSETS, 4)
+	testing.expect_value(t, capsets_3d, u32(1))
+	_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Features_Select), 0)
+	feat0_3d, _ := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Features), 4)
+	expected_feat0 := u32((1 << vgpu.FEATURE_RESOURCE_BLOB) | (1 << vgpu.FEATURE_CONTEXT_INIT))
+	testing.expect_value(t, feat0_3d, expected_feat0)
+
+	DESC :: u64(0x1000)
+	AVAIL :: u64(0x2000)
+	USED :: u64(0x3000)
+	REQ :: u64(0x4000)
+	RESP :: u64(0x5000)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_GPU_BASE, vgpu.CONTROL_QUEUE_INDEX, 16, DESC, AVAIL, USED)
+
+	submit_gpu :: proc(bus: ^Linux_Workstation_Bus, mem: guest_os.Guest_Memory, ram: []u8, req_len: u32, resp_len: u32) -> (resp_type: u32, used_len: u32) {
+		memory.bytes_zero(ram[RESP:RESP + u64(resp_len)])
+		test_vq_set_desc(ram, DESC, 0, REQ, req_len, guest_os.VIRTIO_DESCRIPTOR_NEXT, 1)
+		test_vq_set_desc(ram, DESC, 1, RESP, resp_len, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+		used_before := byte_order.read_u16_little_endian(ram, int(USED) + 2)
+		test_vq_push_avail(ram, AVAIL, 16, 0)
+		_ = workstation_bus_mmio_write(bus, mem, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Queue_Notify), vgpu.CONTROL_QUEUE_INDEX)
+		slot := int(used_before % 16)
+		used_len = byte_order.read_u32_little_endian(ram, int(USED) + 4 + slot * 8 + 4)
+		return byte_order.read_u32_little_endian(ram, int(RESP)), used_len
+	}
+
+	// 1. Get_Capset_Info(index = 0) -> Capset_Id.Venus, version 0, size size_of(Venus_Capset_Config).
+	w, prob := vgpu.get_capset_info_encode(0, ram[REQ:REQ + 64], 11)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, ulen := submit_gpu(bus, mem, ram, u32(w), vgpu.RESP_CAPSET_INFO_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Capset_Info))
+	testing.expect_value(t, ulen, u32(vgpu.RESP_CAPSET_INFO_SIZE))
+	cinfo, cinfo_prob := vgpu.capset_info_response_decode(ram[RESP:RESP + u64(ulen)])
+	testing.expect_value(t, cinfo_prob, vgpu.Validation_Problem.None)
+	testing.expect_value(t, cinfo.capset_id, vgpu.Capset_Id.Venus)
+	testing.expect_value(t, cinfo.capset_max_version, u32(0))
+	testing.expect_value(t, cinfo.capset_max_size, u32(size_of(vgpu.Venus_Capset_Config)))
+	testing.expect_value(t, cinfo.header.fence_id, u64(11))
+
+	// 2. Get_Capset(.Venus, 0) -> decodes valid Venus_Capset_Config.
+	w, prob = vgpu.get_capset_encode(.Venus, 0, ram[REQ:REQ + 64], 12)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, ulen = submit_gpu(bus, mem, ram, u32(w), vgpu.RESP_CAPSET_HEADER_SIZE + vgpu.VENUS_CAPSET_CONFIG_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Capset))
+	cresp, cresp_prob := vgpu.capset_response_decode(ram[RESP:RESP + u64(ulen)])
+	testing.expect_value(t, cresp_prob, vgpu.Validation_Problem.None)
+	vcfg, vcfg_prob := vgpu.venus_capset_decode(cresp.data)
+	testing.expect_value(t, vcfg_prob, vgpu.Validation_Problem.None)
+	testing.expect_value(t, vcfg.wire_format_version, vgpu.VENUS_WIRE_FORMAT_VERSION)
+	testing.expect_value(t, vcfg.vk_xml_version, LINUX_VENUS_DEFAULT_VK_XML_VERSION)
+	testing.expect_value(t, vcfg.supports_blob_id_0, u32(1))
+
+	// 3. Ctx_Create(ctx_id = 1, .Venus, "linux-venus").
+	w, prob = vgpu.ctx_create_encode(1, .Venus, "linux-venus", ram[REQ:REQ + 128], 13)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, test_venus_bridge.ctx_creates, 1)
+	testing.expect_value(t, test_venus_bridge.last_ctx_id, u32(1))
+	testing.expect_value(t, test_venus_bridge.last_capset_id, vgpu.Capset_Id.Venus)
+	testing.expect_value(t, string(test_venus_bridge.last_ctx_name[:test_venus_bridge.last_ctx_name_len]), "linux-venus")
+
+	// 4. Resource_Create_Blob (Host3D, mappable + shareable, 8x8x4 = 256 bytes).
+	w, prob = vgpu.resource_create_blob_encode(1, 10, .Host3D, {.Use_Mappable, .Use_Shareable}, 0, 7, 256, ram[REQ:REQ + 64], 14)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, test_venus_bridge.blob_creates, 1)
+	testing.expect_value(t, test_venus_bridge.last_blob_id, u64(7))
+	testing.expect_value(t, test_venus_bridge.last_blob_size, u64(256))
+
+	// 5. Ctx_Attach_Resource(ctx_id = 1, res_id = 10).
+	w, prob = vgpu.ctx_attach_resource_encode(1, 10, ram[REQ:REQ + 64], 15)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, test_venus_bridge.attaches, 1)
+
+	// 6. Resource_Map_Blob(res_id = 10, offset = 4096) -> Response_Ok_Map_Info(Cached).
+	w, prob = vgpu.resource_map_blob_encode(10, 4096, ram[REQ:REQ + 64], 16)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, ulen = submit_gpu(bus, mem, ram, u32(w), vgpu.RESP_MAP_INFO_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Map_Info))
+	mresp, mresp_prob := vgpu.map_info_response_decode(ram[RESP:RESP + u64(ulen)])
+	testing.expect_value(t, mresp_prob, vgpu.Validation_Problem.None)
+	testing.expect_value(t, mresp.cache, vgpu.Map_Cache.Cached)
+	testing.expect_value(t, test_venus_bridge.maps, 1)
+
+	// 7. Submit_3D(ctx_id = 1, 16-byte Venus stream, fence_id = 42).
+	cmd_stream := [16]u8{0x01, 0x02, 0x03, 0x04, 0x10, 0x20, 0x30, 0x40, 0xAA, 0xBB, 0xCC, 0xDD, 0xDE, 0xAD, 0xBE, 0xEF}
+	w, prob = vgpu.submit_3d_encode(1, cmd_stream[:], ram[REQ:REQ + 128], 42)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, byte_order.read_u32_little_endian(ram, int(RESP) + 4), u32(1)) // Fence flag preserved
+	testing.expect_value(t, byte_order.read_u64_little_endian(ram, int(RESP) + 8), u64(42))
+	testing.expect_value(t, test_venus_bridge.submits, 1)
+	testing.expect_value(t, test_venus_bridge.last_submit_ctx, u32(1))
+	testing.expect_value(t, test_venus_bridge.last_submit_len, 16)
+	testing.expect_value(t, string(test_venus_bridge.last_submit_bytes[:16]), string(cmd_stream[:]))
+	testing.expect_value(t, bus.gpu.venus_submits, u64(1))
+
+	// 8. Set_Scanout_Blob(scanout 0 -> blob 10, BGRA8888, 8x8, stride 32) + Resource_Flush.
+	// Paint BGRA pixel (B=0x99, G=0x88, R=0x77, A=0xFF) at (x=3, y=2) in the host blob.
+	copy(test_venus_bridge.blob_pixels_buf[(2 * 8 + 3) * 4:][:4], []u8{0x99, 0x88, 0x77, 0xFF})
+	w, prob = vgpu.set_scanout_blob_encode(0, 10, {0, 0, 8, 8}, 8, 8, .B8G8R8A8_Unorm, {32, 0, 0, 0}, {0, 0, 0, 0}, ram[REQ:REQ + 128], 17)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect(t, bus.gpu.scanout_blob.active)
+	testing.expect_value(t, bus.gpu.scanout_resource_id, u32(10))
+
+	w, prob = vgpu.resource_flush_encode(10, {0, 0, 8, 8}, 8, 8, ram[REQ:REQ + 64], 18)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, bus.gpu.surface.present_generation, u64(1))
+	px_off, px_ok := gui_surface_pixel_offset(&bus.gpu.surface, 3, 2, false)
+	testing.expect(t, px_ok)
+	testing.expect_value(t, test_gpu_surface_pixels[px_off + 0], u8(0x99))
+	testing.expect_value(t, test_gpu_surface_pixels[px_off + 1], u8(0x88))
+	testing.expect_value(t, test_gpu_surface_pixels[px_off + 2], u8(0x77))
+	testing.expect_value(t, test_gpu_surface_pixels[px_off + 3], u8(0xFF))
+
+	// 9. Fail-closed refusals while context 1 is live:
+	//    a) Bad capset index (1 >= num_capsets).
+	w, prob = vgpu.get_capset_info_encode(1, ram[REQ:REQ + 64], 20)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Err_Invalid_Parameter))
+
+	//    b) Non-Venus capset in Ctx_Create.
+	w, prob = vgpu.ctx_create_encode(2, .Virgl, "bad-capset", ram[REQ:REQ + 128], 21)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Err_Invalid_Parameter))
+
+	//    c) Unknown ctx_id in Submit_3D.
+	w, prob = vgpu.submit_3d_encode(99, cmd_stream[:], ram[REQ:REQ + 128], 22)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Err_Invalid_Context_Id))
+
+	//    d) Truncated Submit_3D (header declares 16 bytes, descriptor supplies only 8 bytes).
+	w, prob = vgpu.submit_3d_encode(1, cmd_stream[:], ram[REQ:REQ + 128], 23)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(vgpu.SUBMIT_3D_HEADER_SIZE + 8), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Err_Invalid_Parameter))
+	testing.expect_value(t, test_venus_bridge.submits, 1) // Must not have reached bridge_ops!
+
+	// 10. Teardown: Ctx_Detach_Resource -> Resource_Unmap_Blob -> Resource_Unref -> Ctx_Destroy.
+	w, prob = vgpu.ctx_detach_resource_encode(1, 10, ram[REQ:REQ + 64], 24)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, test_venus_bridge.detaches, 1)
+
+	w, prob = vgpu.resource_unmap_blob_encode(10, ram[REQ:REQ + 64], 25)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, test_venus_bridge.unmaps, 1)
+
+	w, prob = vgpu.resource_unref_encode(10, ram[REQ:REQ + 64], 26)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, test_venus_bridge.blob_destroys, 1)
+	testing.expect(t, !bus.gpu.scanout_blob.active)
+
+	w, prob = vgpu.ctx_destroy_encode(1, ram[REQ:REQ + 64], 27)
+	testing.expect_value(t, prob, vgpu.Validation_Problem.None)
+	rtype, _ = submit_gpu(bus, mem, ram, u32(w), vgpu.CTRL_HEADER_SIZE)
+	testing.expect_value(t, rtype, u32(vgpu.Command_Type.Response_Ok_Nodata))
+	testing.expect_value(t, test_venus_bridge.ctx_destroys, 1)
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -1330,6 +1662,7 @@ run_linux_tests :: proc() -> int {
 	virtio_net_mmio_tx_rx_frames_and_headers(&t)
 	virtio_gpu_2d_lifecycle_and_gui_surface_pixels(&t)
 	virtio_gpu_dynamic_scanout_resize_and_config_irq(&t)
+	virtio_gpu_venus_handshake_scanout_blob_and_refusals(&t)
 	vt_bridge_renders_ansi_colors_cursor_alt_screen_and_resize(&t)
 	gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu(&t)
 	desktop_entries_parser_catalog_and_field_code_stripping(&t)

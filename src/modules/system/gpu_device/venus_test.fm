@@ -1,0 +1,315 @@
+// Pure-Formula unit test suite for per-client Venus context & blob isolation
+// in `gpu_device`. Discovered automatically by `modustool test --filter=gpu`.
+#module gpu_device_service
+
+vgpu :: #import "modus:contract/virtio_gpu"
+
+@(private = "file")
+Mock_Venus_Backend :: struct {
+	ctx_creates:        int,
+	ctx_destroys:       int,
+	submits:            int,
+	blob_creates:       int,
+	blob_destroys:      int,
+	last_owner_pid:     u64,
+	last_ctx_id:        u32,
+	last_res_id:        u32,
+	last_fence_id:      u64,
+	last_submit_bytes:  int,
+	last_submit_first:  u8,
+	fail_ctx_create:    bool,
+	fail_ctx_destroy:   bool,
+	fail_submit_3d:     bool,
+	fail_blob_create:   bool,
+	fail_blob_destroy:  bool,
+}
+
+@(private = "file")
+mock_on_ctx_create :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, capset: vgpu.Capset_Id, name: string) -> bool {
+	m := (^Mock_Venus_Backend)(user_data)
+	if m.fail_ctx_create || capset != .Venus || len(name) > vgpu.CTX_CREATE_NAME_BYTES {
+		return false
+	}
+	m.ctx_creates += 1
+	m.last_owner_pid = owner_pid
+	m.last_ctx_id = ctx_id
+	return true
+}
+
+@(private = "file")
+mock_on_ctx_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32) -> bool {
+	m := (^Mock_Venus_Backend)(user_data)
+	if m.fail_ctx_destroy {
+		return false
+	}
+	m.ctx_destroys += 1
+	m.last_owner_pid = owner_pid
+	m.last_ctx_id = ctx_id
+	return true
+}
+
+@(private = "file")
+mock_on_submit_3d :: proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, cmd_bytes: []u8, fence_id: u64) -> bool {
+	m := (^Mock_Venus_Backend)(user_data)
+	if m.fail_submit_3d {
+		return false
+	}
+	m.submits += 1
+	m.last_owner_pid = owner_pid
+	m.last_ctx_id = ctx_id
+	m.last_fence_id = fence_id
+	m.last_submit_bytes = len(cmd_bytes)
+	m.last_submit_first = cmd_bytes[0]
+	return true
+}
+
+@(private = "file")
+mock_on_blob_create :: proc "contextless" (
+	user_data: rawptr,
+	owner_pid: u64,
+	res_id: u32,
+	ctx_id: u32,
+	blob_mem: vgpu.Blob_Memory,
+	blob_flags: vgpu.Blob_Flags,
+	blob_id: u64,
+	size: u64,
+) -> bool {
+	_ = ctx_id
+	_ = blob_mem
+	_ = blob_flags
+	_ = blob_id
+	_ = size
+	m := (^Mock_Venus_Backend)(user_data)
+	if m.fail_blob_create {
+		return false
+	}
+	m.blob_creates += 1
+	m.last_owner_pid = owner_pid
+	m.last_res_id = res_id
+	return true
+}
+
+@(private = "file")
+mock_on_blob_destroy :: proc "contextless" (user_data: rawptr, owner_pid: u64, res_id: u32) -> bool {
+	m := (^Mock_Venus_Backend)(user_data)
+	if m.fail_blob_destroy {
+		return false
+	}
+	m.blob_destroys += 1
+	m.last_owner_pid = owner_pid
+	m.last_res_id = res_id
+	return true
+}
+
+@(private = "file")
+mock_backend_ops :: proc "contextless" (m: ^Mock_Venus_Backend) -> Venus_Backend_Ops {
+	return Venus_Backend_Ops{
+		user_data       = m,
+		on_ctx_create   = mock_on_ctx_create,
+		on_ctx_destroy  = mock_on_ctx_destroy,
+		on_submit_3d    = mock_on_submit_3d,
+		on_blob_create  = mock_on_blob_create,
+		on_blob_destroy = mock_on_blob_destroy,
+	}
+}
+
+@(private = "file")
+venus_multi_client_isolation_refuses_cross_owner_access :: proc() -> int {
+	COMPOSITOR_PID :: u64(10)
+	LINUX_PID :: u64(20)
+
+	ctxs: Venus_Context_Table
+	blobs: Venus_Blob_Table
+	venus_ctx_table_init(&ctxs)
+	venus_blob_table_init(&blobs)
+
+	if venus_ctx_create(&ctxs, COMPOSITOR_PID, 1, .Venus, "compositor") != .None do return 1
+	if venus_ctx_create(&ctxs, LINUX_PID, 2, .Venus, "linux") != .None do return 2
+
+	flags := vgpu.Blob_Flags{.Use_Mappable, .Use_Shareable}
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 101, 1, .Host3D, flags, 1, 8192) != .None do return 3
+	if venus_blob_create(&blobs, LINUX_PID, 201, 2, .Host3D, flags, 2, 8192) != .None do return 4
+
+	if venus_ctx_attach_resource(&ctxs, COMPOSITOR_PID, 1, 101, &blobs) != .None do return 5
+	if _, err := venus_blob_map(&blobs, COMPOSITOR_PID, 101, 0); err != .None do return 6
+
+	cmd := [8]u8{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+
+	// Cross-owner context operations by Linux (PID 20) against compositor's context 1.
+	if venus_ctx_submit_3d(&ctxs, LINUX_PID, 1, cmd[:], 1) != .Permission_Denied do return 10
+	if venus_ctx_attach_resource(&ctxs, LINUX_PID, 1, 201, &blobs) != .Permission_Denied do return 11
+	if venus_ctx_detach_resource(&ctxs, LINUX_PID, 1, 101) != .Permission_Denied do return 12
+	if venus_ctx_destroy(&ctxs, LINUX_PID, 1) != .Permission_Denied do return 13
+
+	// Cross-owner resource attachment: Linux trying to attach compositor's blob 101 to Linux's own context 2.
+	if venus_ctx_attach_resource(&ctxs, LINUX_PID, 2, 101, &blobs) != .Permission_Denied do return 14
+
+	// Cross-owner blob operations by Linux against compositor's blob 101.
+	if _, err := venus_blob_map(&blobs, LINUX_PID, 101, 16384); err != .Permission_Denied do return 15
+	if _, _, err := venus_blob_map_auto(&blobs, LINUX_PID, 101); err != .Permission_Denied do return 16
+	if venus_blob_unmap(&blobs, LINUX_PID, 101) != .Permission_Denied do return 17
+	if venus_blob_destroy(&blobs, LINUX_PID, 101) != .Permission_Denied do return 18
+
+	// Cross-owner blob operations by compositor against Linux's unmapped blob 201.
+	if _, err := venus_blob_map(&blobs, COMPOSITOR_PID, 201, 16384); err != .Permission_Denied do return 19
+	if venus_blob_destroy(&blobs, COMPOSITOR_PID, 201) != .Permission_Denied do return 20
+
+	// Compositor's context counters and attachment must remain untouched by refused calls.
+	c1, ok1 := venus_ctx_find(&ctxs, 1)
+	if !ok1 || c1.submitted_commands != 0 || c1.attached_count != 1 || !venus_ctx_has_resource(c1, 101) do return 21
+	if ctxs.count != 2 || blobs.count != 2 do return 22
+	return 0
+}
+
+@(private = "file")
+venus_blob_lifecycle_host_visible_allocator_and_cleanup :: proc() -> int {
+	COMPOSITOR_PID :: u64(10)
+	LINUX_PID :: u64(20)
+
+	ctxs: Venus_Context_Table
+	blobs: Venus_Blob_Table
+	mock: Mock_Venus_Backend
+	ops := mock_backend_ops(&mock)
+
+	venus_ctx_table_init(&ctxs)
+	// Tight 16 KiB HOST_VISIBLE window (4 pages) to verify bounds & reclamation.
+	venus_blob_table_init(&blobs, 16384)
+
+	if venus_ctx_create(&ctxs, COMPOSITOR_PID, 1, .Venus, "compositor-main", &ops) != .None do return 30
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 10, 1, .Host3D, {.Use_Mappable}, 100, 4097, &ops) != .None do return 31
+	if venus_ctx_attach_resource(&ctxs, COMPOSITOR_PID, 1, 10, &blobs) != .None do return 32
+
+	// Misaligned offset refused.
+	if _, err := venus_blob_map(&blobs, COMPOSITOR_PID, 10, 512); err != .Invalid_Offset do return 33
+
+	// Auto-allocates offset 0, size page-aligned to 8192 bytes (2 pages), Write_Combined for Host3D.
+	off10, map10, err10 := venus_blob_map_auto(&blobs, COMPOSITOR_PID, 10)
+	if err10 != .None || off10 != 0 || map10 != u32(vgpu.Map_Cache.Write_Combined) do return 34
+
+	// Destroying a still-mapped blob is refused.
+	if venus_blob_destroy(&blobs, COMPOSITOR_PID, 10, &ops) != .Blob_Still_Mapped do return 35
+
+	// Submit 3D command on context 1.
+	cmd := [12]u8{0xAA, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B}
+	if venus_ctx_submit_3d(&ctxs, COMPOSITOR_PID, 1, cmd[:], 1, &ops) != .None do return 36
+
+	// Guest blob (Cached) placed at offset 8192 (next 2 pages), filling the 16 KiB window.
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 11, 0, .Guest, {.Use_Mappable}, 0, 8192, &ops) != .None do return 37
+	// Explicit overlap at 4096 refused.
+	if _, err := venus_blob_map(&blobs, COMPOSITOR_PID, 11, 4096); err != .Invalid_Offset do return 38
+	off11, map11, err11 := venus_blob_map_auto(&blobs, COMPOSITOR_PID, 11)
+	if err11 != .None || off11 != 8192 || map11 != u32(vgpu.Map_Cache.Cached) do return 39
+
+	// Window is now full (8192 + 8192 == 16384); another mappable blob fails allocation.
+	if venus_blob_create(&blobs, COMPOSITOR_PID, 12, 1, .Host3D, {.Use_Mappable}, 102, 4096, &ops) != .None do return 40
+	if _, _, err := venus_blob_map_auto(&blobs, COMPOSITOR_PID, 12); err != .Host_Visible_Out_Of_Space do return 41
+
+	// Complete lifecycle for blob 10: unmap -> detach -> destroy.
+	if venus_blob_unmap(&blobs, COMPOSITOR_PID, 10) != .None do return 42
+	if venus_ctx_detach_resource(&ctxs, COMPOSITOR_PID, 1, 10) != .None do return 43
+	if venus_blob_destroy(&blobs, COMPOSITOR_PID, 10, &ops) != .None do return 44
+
+	// Freed [0, 8192) hole is immediately reclaimed for blob 12.
+	off12, _, err12 := venus_blob_map_auto(&blobs, COMPOSITOR_PID, 12)
+	if err12 != .None || off12 != 0 do return 45
+
+	// Now create Linux client (PID 20) with 2 contexts and 2 blobs (one mapped & attached).
+	if venus_ctx_create(&ctxs, LINUX_PID, 2, .Venus, "linux-a", &ops) != .None do return 46
+	if venus_ctx_create(&ctxs, LINUX_PID, 3, .Venus, "linux-b", &ops) != .None do return 47
+	if venus_blob_create(&blobs, LINUX_PID, 20, 2, .Host3D, {.Use_Mappable}, 200, 4096, &ops) != .None do return 48
+	if venus_blob_create(&blobs, LINUX_PID, 21, 3, .Host3D, {}, 201, 4096, &ops) != .None do return 49
+	// Non-mappable blob 21 refuses map.
+	if _, err := venus_blob_map(&blobs, LINUX_PID, 21, 4096); err != .Blob_Not_Mappable do return 50
+	if venus_ctx_attach_resource(&ctxs, LINUX_PID, 2, 20, &blobs) != .None do return 51
+	if _, err := venus_blob_map(&blobs, LINUX_PID, 20, 4096); err != .None do return 52
+
+	// Linux process dies: venus_owner_cleanup reclaims all 2 contexts and 2 blobs,
+	// auto-unmapping blob 20 and leaving compositor's resources intact.
+	reclaimed_ctxs, reclaimed_blobs := venus_owner_cleanup(&ctxs, &blobs, LINUX_PID, &ops)
+	if reclaimed_ctxs != 2 || reclaimed_blobs != 2 do return 53
+	if ctxs.count != 1 || blobs.count != 2 do return 54
+	if _, found := venus_ctx_find(&ctxs, 2); found do return 55
+	if _, found := venus_blob_find(&blobs, 20); found do return 56
+
+	// Compositor's context 1 and blobs 11, 12 remain valid; offset 4096 is free again.
+	if _, found := venus_ctx_find(&ctxs, 1); !found do return 57
+	alloc_off, alloc_err := venus_blob_alloc_offset(&blobs, 4096)
+	if alloc_err != .None || alloc_off != 4096 do return 58
+
+	// Cleanup compositor too and verify backend destroy counts.
+	rc2, rb2 := venus_owner_cleanup(&ctxs, &blobs, COMPOSITOR_PID, &ops)
+	if rc2 != 1 || rb2 != 2 || ctxs.count != 0 || blobs.count != 0 do return 59
+	if mock.ctx_creates != 3 || mock.ctx_destroys != 3 do return 60
+	if mock.blob_creates != 5 || mock.blob_destroys != 5 do return 61
+	return 0
+}
+
+@(private = "file")
+venus_backend_forwarding_fence_progression_and_validation :: proc() -> int {
+	if _, ok := venus_error_of_word(999); ok do return 70
+	if err, ok := venus_error_of_word(u64(Venus_Error.Permission_Denied)); !ok || err != .Permission_Denied do return 71
+
+	ctxs: Venus_Context_Table
+	blobs: Venus_Blob_Table
+	mock: Mock_Venus_Backend
+	ops := mock_backend_ops(&mock)
+
+	// Border validation checks.
+	if venus_ctx_create(nil, 10, 1, .Venus, "x") != .Nil_Input do return 72
+	if venus_ctx_create(&ctxs, 0, 1, .Venus, "x") != .Invalid_Owner do return 73
+	if venus_ctx_create(&ctxs, 10, 0, .Venus, "x") != .Invalid_Context_Id do return 74
+	if venus_ctx_create(&ctxs, 10, 1, .Virgl, "x") != .Invalid_Capset do return 75
+	if venus_ctx_create(&ctxs, 10, 1, .Venus, "01234567890123456789012345678901234567890123456789012345678901234") != .Name_Too_Long do return 76
+
+	// Backend failure on create does not leak a context slot.
+	mock.fail_ctx_create = true
+	if venus_ctx_create(&ctxs, 10, 1, .Venus, "vk", &ops) != .Backend_Failed do return 77
+	if ctxs.count != 0 do return 78
+	mock.fail_ctx_create = false
+
+	if venus_ctx_create(&ctxs, 10, 1, .Venus, "vk", &ops) != .None do return 79
+	if venus_ctx_create(&ctxs, 10, 1, .Venus, "dup", &ops) != .Context_Already_Exists do return 80
+
+	// Submit_3D forwarding + monotonic fence progression.
+	cmd1 := [4]u8{0x11, 0x22, 0x33, 0x44}
+	cmd2 := [8]u8{0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC}
+
+	if venus_ctx_submit_3d(&ctxs, 10, 1, nil, 1, &ops) != .Invalid_Command_Stream do return 81
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd1[:], 1, &ops) != .None do return 82
+	if mock.submits != 1 || mock.last_fence_id != 1 || mock.last_submit_bytes != 4 || mock.last_submit_first != 0x11 do return 83
+
+	// Equal or lower non-zero fence refused with .Fence_Regression.
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd2[:], 1, &ops) != .Fence_Regression do return 84
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd2[:], 5, &ops) != .None do return 85
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd1[:], 4, &ops) != .Fence_Regression do return 86
+
+	// Unfenced submit (fence_id == 0) allowed and preserves last_fence_id.
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd1[:], 0, &ops) != .None do return 87
+
+	// Backend failure on submit leaves context counters & fence intact.
+	mock.fail_submit_3d = true
+	if venus_ctx_submit_3d(&ctxs, 10, 1, cmd2[:], 6, &ops) != .Backend_Failed do return 88
+	mock.fail_submit_3d = false
+
+	ctx, found := venus_ctx_find(&ctxs, 1)
+	if !found || ctx.submitted_commands != 3 || ctx.submitted_bytes != 16 || ctx.last_fence_id != 5 do return 89
+
+	// Blob validation: Host3D requires ctx_id != 0, size > 0, and backend failure does not leak slot.
+	if venus_blob_create(&blobs, 10, 1, 0, .Host3D, {.Use_Mappable}, 1, 4096) != .Invalid_Context_Id do return 90
+	if venus_blob_create(&blobs, 10, 1, 1, .Host3D, {.Use_Mappable}, 1, 0) != .Invalid_Size do return 91
+	mock.fail_blob_create = true
+	if venus_blob_create(&blobs, 10, 1, 1, .Host3D, {.Use_Mappable}, 1, 4096, &ops) != .Backend_Failed do return 92
+	if blobs.count != 0 do return 93
+	mock.fail_blob_create = false
+
+	if venus_ctx_destroy(&ctxs, 10, 1, &ops) != .None do return 94
+	if ctxs.count != 0 || mock.ctx_destroys != 1 do return 95
+	return 0
+}
+
+run_venus_tests :: proc() -> int {
+	if rc := venus_multi_client_isolation_refuses_cross_owner_access(); rc != 0 do return rc
+	if rc := venus_blob_lifecycle_host_visible_allocator_and_cleanup(); rc != 0 do return rc
+	if rc := venus_backend_forwarding_fence_progression_and_validation(); rc != 0 do return rc
+	return 0
+}

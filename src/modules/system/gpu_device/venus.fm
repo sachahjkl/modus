@@ -1,0 +1,792 @@
+// Per-client isolated VirtIO-GPU Venus context and blob resource tables for
+// gpu_device (src/md/features/gpu_access.md).
+//
+// Zero-heap, freestanding, contextless state machines with zero global state.
+// Every operation enforces strict owner_pid isolation and forwards validated
+// lifecycle transitions through an optional Venus_Backend_Ops interface.
+#module gpu_device_service
+
+#import "modus:contract/enum_word"
+vgpu :: #import "modus:contract/virtio_gpu"
+
+// Plan value: fixed maximum number of concurrent Venus contexts across clients.
+VENUS_MAX_CONTEXTS :: 32
+
+// Plan value: fixed maximum number of resources attached to one Venus context.
+VENUS_MAX_ATTACHED_RESOURCES :: 64
+
+// Plan value: fixed maximum number of concurrent Venus blob resources.
+VENUS_MAX_BLOBS :: 128
+
+// Plan value: default HOST_VISIBLE virtual offset window size (256 MiB) when
+// a Venus_Blob_Table is zero-initialized without an explicit window bound.
+VENUS_HOST_VISIBLE_DEFAULT_BYTES :: u64(256 * 1024 * 1024)
+
+// Closed set of typed errors returned by Venus context and blob operations.
+Venus_Error :: enum u8 {
+	None                      = 0,
+	Nil_Input                 = 1,
+	Invalid_Owner             = 2,
+	Invalid_Context_Id        = 3,
+	Invalid_Resource_Id       = 4,
+	Invalid_Capset            = 5,
+	Invalid_Blob_Memory       = 6,
+	Invalid_Blob_Flags        = 7,
+	Invalid_Size              = 8,
+	Invalid_Offset            = 9,
+	Invalid_Command_Stream    = 10,
+	Name_Too_Long             = 11,
+	Permission_Denied         = 12,
+	Context_Not_Found         = 13,
+	Context_Already_Exists    = 14,
+	Context_Table_Full        = 15,
+	Resource_Not_Found        = 16,
+	Resource_Already_Exists   = 17,
+	Resource_Already_Attached = 18,
+	Resource_Not_Attached     = 19,
+	Attached_Resources_Full   = 20,
+	Blob_Table_Full           = 21,
+	Blob_Not_Mappable         = 22,
+	Blob_Already_Mapped       = 23,
+	Blob_Not_Mapped           = 24,
+	Blob_Still_Mapped         = 25,
+	Host_Visible_Out_Of_Space = 26,
+	Fence_Regression          = 27,
+	Backend_Failed            = 28,
+}
+
+venus_error_of_word :: proc "contextless" (word: u64) -> (err: Venus_Error, ok: bool) {
+	return enum_word.member_of_word(Venus_Error, word)
+}
+
+// Orthogonal backend callback interface so gpu_device forwards validated Venus
+// lifecycle and command streams to a VirtIO-GPU Venus device when present or
+// runs deterministically in host unit tests with zero global state.
+Venus_Backend_Ops :: struct {
+	user_data:       rawptr,
+	on_ctx_create:   proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, capset: vgpu.Capset_Id, name: string) -> bool,
+	on_ctx_destroy:  proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32) -> bool,
+	on_submit_3d:    proc "contextless" (user_data: rawptr, owner_pid: u64, ctx_id: u32, cmd_bytes: []u8, fence_id: u64) -> bool,
+	on_blob_create:  proc "contextless" (user_data: rawptr, owner_pid: u64, res_id: u32, ctx_id: u32, blob_mem: vgpu.Blob_Memory, blob_flags: vgpu.Blob_Flags, blob_id: u64, size: u64) -> bool,
+	on_blob_destroy: proc "contextless" (user_data: rawptr, owner_pid: u64, res_id: u32) -> bool,
+}
+
+// One per-client Venus context entry.
+Venus_Context :: struct {
+	active:             bool,
+	ctx_id:             u32,
+	owner_pid:          u64,
+	capset:             vgpu.Capset_Id,
+	debug_name:         [vgpu.CTX_CREATE_NAME_BYTES]u8,
+	debug_name_len:     int,
+	attached_resources: [VENUS_MAX_ATTACHED_RESOURCES]u32,
+	attached_count:     int,
+	submitted_commands: u64,
+	submitted_bytes:    u64,
+	last_fence_id:      u64,
+}
+
+// Fixed-capacity table of isolated Venus contexts.
+Venus_Context_Table :: struct {
+	contexts: [VENUS_MAX_CONTEXTS]Venus_Context,
+	count:    int,
+}
+
+// One per-client VirtIO-GPU blob resource entry and its optional HOST_VISIBLE
+// mapping state.
+Venus_Blob :: struct {
+	active:        bool,
+	res_id:        u32,
+	owner_pid:     u64,
+	ctx_id:        u32,
+	blob_mem:      vgpu.Blob_Memory,
+	blob_flags:    vgpu.Blob_Flags,
+	blob_id:       u64,
+	size:          u64,
+	mapped:        bool,
+	mapped_offset: u64,
+	mapped_size:   u64,
+	map_cache:     vgpu.Map_Cache,
+}
+
+// Fixed-capacity table of isolated Venus blob resources with a non-overlapping
+// page-aligned HOST_VISIBLE virtual offset allocator.
+Venus_Blob_Table :: struct {
+	blobs:              [VENUS_MAX_BLOBS]Venus_Blob,
+	count:              int,
+	host_visible_bytes: u64,
+}
+
+@(private = "file")
+venus_page_align_up :: proc "contextless" (size: u64) -> (aligned: u64, ok: bool) {
+	align := u64(vgpu.MAP_BLOB_OFFSET_ALIGNMENT)
+	if size == 0 || size > max(u64) - (align - 1) {
+		return 0, false
+	}
+	return ((size + align - 1) / align) * align, true
+}
+
+@(private = "file")
+venus_effective_host_visible_bytes :: proc "contextless" (table: ^Venus_Blob_Table) -> u64 {
+	if table.host_visible_bytes == 0 {
+		return VENUS_HOST_VISIBLE_DEFAULT_BYTES
+	}
+	return table.host_visible_bytes
+}
+
+@(private = "file")
+venus_ranges_overlap :: proc "contextless" (a_start, a_len, b_start, b_len: u64) -> bool {
+	return !(a_start + a_len <= b_start || b_start + b_len <= a_start)
+}
+
+@(private = "file")
+venus_range_is_free :: proc "contextless" (table: ^Venus_Blob_Table, offset, aligned_size: u64) -> bool {
+	window := venus_effective_host_visible_bytes(table)
+	if offset > window || aligned_size > window - offset {
+		return false
+	}
+	for i := 0; i < VENUS_MAX_BLOBS; i += 1 {
+		b := &table.blobs[i]
+		if !b.active || !b.mapped {
+			continue
+		}
+		if venus_ranges_overlap(offset, aligned_size, b.mapped_offset, b.mapped_size) {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+venus_select_map_cache :: proc "contextless" (blob_mem: vgpu.Blob_Memory) -> vgpu.Map_Cache {
+	switch blob_mem {
+	case .Host3D:
+		return .Write_Combined
+	case .Guest, .Host3D_Guest:
+		return .Cached
+	}
+	return .None
+}
+
+// venus_ctx_table_init resets a Venus_Context_Table to an empty state.
+venus_ctx_table_init :: proc "contextless" (table: ^Venus_Context_Table) {
+	if table == nil {
+		return
+	}
+	table^ = {}
+}
+
+// venus_ctx_find locates an active context by ctx_id.
+venus_ctx_find :: proc "contextless" (table: ^Venus_Context_Table, ctx_id: u32) -> (ctx: ^Venus_Context, found: bool) {
+	if table == nil || ctx_id == 0 {
+		return nil, false
+	}
+	for i := 0; i < VENUS_MAX_CONTEXTS; i += 1 {
+		if table.contexts[i].active && table.contexts[i].ctx_id == ctx_id {
+			return &table.contexts[i], true
+		}
+	}
+	return nil, false
+}
+
+// venus_ctx_create validates and creates one isolated Venus context owned by owner_pid.
+venus_ctx_create :: proc "contextless" (
+	table: ^Venus_Context_Table,
+	owner_pid: u64,
+	ctx_id: u32,
+	capset: vgpu.Capset_Id,
+	name: string,
+	backend: ^Venus_Backend_Ops = nil,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if ctx_id == 0 {
+		return .Invalid_Context_Id
+	}
+	if _, valid_capset := vgpu.capset_id_of_word(u32(capset)); !valid_capset || capset != .Venus {
+		return .Invalid_Capset
+	}
+	if len(name) > vgpu.CTX_CREATE_NAME_BYTES {
+		return .Name_Too_Long
+	}
+
+	free_slot := -1
+	for i := 0; i < VENUS_MAX_CONTEXTS; i += 1 {
+		if table.contexts[i].active {
+			if table.contexts[i].ctx_id == ctx_id {
+				return .Context_Already_Exists
+			}
+		} else if free_slot < 0 {
+			free_slot = i
+		}
+	}
+	if free_slot < 0 {
+		return .Context_Table_Full
+	}
+
+	if backend != nil && backend.on_ctx_create != nil {
+		if !backend.on_ctx_create(backend.user_data, owner_pid, ctx_id, capset, name) {
+			return .Backend_Failed
+		}
+	}
+
+	slot := &table.contexts[free_slot]
+	slot^ = {}
+	slot.active = true
+	slot.ctx_id = ctx_id
+	slot.owner_pid = owner_pid
+	slot.capset = capset
+	slot.debug_name_len = len(name)
+	for i := 0; i < len(name); i += 1 {
+		slot.debug_name[i] = name[i]
+	}
+	table.count += 1
+	return .None
+}
+
+// venus_ctx_destroy destroys a context owned by owner_pid, refusing cross-owner access.
+venus_ctx_destroy :: proc "contextless" (
+	table: ^Venus_Context_Table,
+	owner_pid: u64,
+	ctx_id: u32,
+	backend: ^Venus_Backend_Ops = nil,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if ctx_id == 0 {
+		return .Invalid_Context_Id
+	}
+	ctx, found := venus_ctx_find(table, ctx_id)
+	if !found {
+		return .Context_Not_Found
+	}
+	if ctx.owner_pid != owner_pid {
+		return .Permission_Denied
+	}
+	if backend != nil && backend.on_ctx_destroy != nil {
+		if !backend.on_ctx_destroy(backend.user_data, owner_pid, ctx_id) {
+			return .Backend_Failed
+		}
+	}
+	ctx^ = {}
+	table.count -= 1
+	return .None
+}
+
+// venus_ctx_has_resource reports whether res_id is currently attached to ctx.
+venus_ctx_has_resource :: proc "contextless" (ctx: ^Venus_Context, res_id: u32) -> bool {
+	if ctx == nil || !ctx.active || res_id == 0 {
+		return false
+	}
+	for i := 0; i < ctx.attached_count; i += 1 {
+		if ctx.attached_resources[i] == res_id {
+			return true
+		}
+	}
+	return false
+}
+
+// venus_ctx_attach_resource attaches res_id to ctx_id after verifying owner_pid.
+// When blobs is non-nil, also verifies that res_id exists and is owned by owner_pid.
+venus_ctx_attach_resource :: proc "contextless" (
+	table: ^Venus_Context_Table,
+	owner_pid: u64,
+	ctx_id: u32,
+	res_id: u32,
+	blobs: ^Venus_Blob_Table = nil,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if ctx_id == 0 {
+		return .Invalid_Context_Id
+	}
+	if res_id == 0 {
+		return .Invalid_Resource_Id
+	}
+	ctx, found := venus_ctx_find(table, ctx_id)
+	if !found {
+		return .Context_Not_Found
+	}
+	if ctx.owner_pid != owner_pid {
+		return .Permission_Denied
+	}
+	if blobs != nil {
+		blob, blob_found := venus_blob_find(blobs, res_id)
+		if !blob_found {
+			return .Resource_Not_Found
+		}
+		if blob.owner_pid != owner_pid {
+			return .Permission_Denied
+		}
+	}
+	if venus_ctx_has_resource(ctx, res_id) {
+		return .Resource_Already_Attached
+	}
+	if ctx.attached_count >= VENUS_MAX_ATTACHED_RESOURCES {
+		return .Attached_Resources_Full
+	}
+	ctx.attached_resources[ctx.attached_count] = res_id
+	ctx.attached_count += 1
+	return .None
+}
+
+// venus_ctx_detach_resource detaches res_id from ctx_id after verifying owner_pid.
+venus_ctx_detach_resource :: proc "contextless" (
+	table: ^Venus_Context_Table,
+	owner_pid: u64,
+	ctx_id: u32,
+	res_id: u32,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if ctx_id == 0 {
+		return .Invalid_Context_Id
+	}
+	if res_id == 0 {
+		return .Invalid_Resource_Id
+	}
+	ctx, found := venus_ctx_find(table, ctx_id)
+	if !found {
+		return .Context_Not_Found
+	}
+	if ctx.owner_pid != owner_pid {
+		return .Permission_Denied
+	}
+	for i := 0; i < ctx.attached_count; i += 1 {
+		if ctx.attached_resources[i] == res_id {
+			// Compact by swapping the last entry into the vacated slot.
+			last := ctx.attached_count - 1
+			ctx.attached_resources[i] = ctx.attached_resources[last]
+			ctx.attached_resources[last] = 0
+			ctx.attached_count -= 1
+			return .None
+		}
+	}
+	return .Resource_Not_Attached
+}
+
+// venus_ctx_submit_3d validates ownership, command stream bounds, and monotonic
+// fence progression, forwards cmd_bytes to backend when provided, and records
+// per-context submission counters.
+venus_ctx_submit_3d :: proc "contextless" (
+	table: ^Venus_Context_Table,
+	owner_pid: u64,
+	ctx_id: u32,
+	cmd_bytes: []u8,
+	fence_id: u64,
+	backend: ^Venus_Backend_Ops = nil,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if ctx_id == 0 {
+		return .Invalid_Context_Id
+	}
+	if len(cmd_bytes) == 0 || len(cmd_bytes) > vgpu.MAX_SUBMIT_3D_BYTES {
+		return .Invalid_Command_Stream
+	}
+	ctx, found := venus_ctx_find(table, ctx_id)
+	if !found {
+		return .Context_Not_Found
+	}
+	if ctx.owner_pid != owner_pid {
+		return .Permission_Denied
+	}
+	if fence_id != 0 && fence_id <= ctx.last_fence_id {
+		return .Fence_Regression
+	}
+	if backend != nil && backend.on_submit_3d != nil {
+		if !backend.on_submit_3d(backend.user_data, owner_pid, ctx_id, cmd_bytes, fence_id) {
+			return .Backend_Failed
+		}
+	}
+	ctx.submitted_commands += 1
+	ctx.submitted_bytes += u64(len(cmd_bytes))
+	if fence_id != 0 {
+		ctx.last_fence_id = fence_id
+	}
+	return .None
+}
+
+// venus_blob_table_init resets a Venus_Blob_Table with the given HOST_VISIBLE
+// virtual offset window size (0 selects VENUS_HOST_VISIBLE_DEFAULT_BYTES).
+venus_blob_table_init :: proc "contextless" (
+	table: ^Venus_Blob_Table,
+	host_visible_bytes: u64 = VENUS_HOST_VISIBLE_DEFAULT_BYTES,
+) {
+	if table == nil {
+		return
+	}
+	table^ = {}
+	table.host_visible_bytes = host_visible_bytes
+}
+
+// venus_blob_find locates an active blob resource by res_id.
+venus_blob_find :: proc "contextless" (table: ^Venus_Blob_Table, res_id: u32) -> (blob: ^Venus_Blob, found: bool) {
+	if table == nil || res_id == 0 {
+		return nil, false
+	}
+	for i := 0; i < VENUS_MAX_BLOBS; i += 1 {
+		if table.blobs[i].active && table.blobs[i].res_id == res_id {
+			return &table.blobs[i], true
+		}
+	}
+	return nil, false
+}
+
+// venus_blob_alloc_offset finds the lowest page-aligned non-overlapping offset
+// inside the table's HOST_VISIBLE window that fits size bytes.
+venus_blob_alloc_offset :: proc "contextless" (
+	table: ^Venus_Blob_Table,
+	size: u64,
+) -> (offset: u64, err: Venus_Error) {
+	if table == nil {
+		return 0, .Nil_Input
+	}
+	aligned_size, size_ok := venus_page_align_up(size)
+	if !size_ok {
+		return 0, .Invalid_Size
+	}
+
+	best_found := false
+	best_offset := u64(0)
+
+	if venus_range_is_free(table, 0, aligned_size) {
+		return 0, .None
+	}
+
+	for i := 0; i < VENUS_MAX_BLOBS; i += 1 {
+		b := &table.blobs[i]
+		if !b.active || !b.mapped {
+			continue
+		}
+		if b.mapped_offset > max(u64) - b.mapped_size {
+			continue
+		}
+		candidate := b.mapped_offset + b.mapped_size
+		if (candidate % u64(vgpu.MAP_BLOB_OFFSET_ALIGNMENT)) != 0 {
+			continue
+		}
+		if best_found && candidate >= best_offset {
+			continue
+		}
+		if venus_range_is_free(table, candidate, aligned_size) {
+			best_offset = candidate
+			best_found = true
+		}
+	}
+
+	if !best_found {
+		return 0, .Host_Visible_Out_Of_Space
+	}
+	return best_offset, .None
+}
+
+// venus_blob_create validates and allocates a per-client blob resource slot.
+venus_blob_create :: proc "contextless" (
+	table: ^Venus_Blob_Table,
+	owner_pid: u64,
+	res_id: u32,
+	ctx_id: u32,
+	blob_mem: vgpu.Blob_Memory,
+	blob_flags: vgpu.Blob_Flags,
+	blob_id: u64,
+	size: u64,
+	backend: ^Venus_Backend_Ops = nil,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if res_id == 0 {
+		return .Invalid_Resource_Id
+	}
+	if _, mem_ok := vgpu.blob_memory_of_word(u32(blob_mem)); !mem_ok {
+		return .Invalid_Blob_Memory
+	}
+	if _, flags_ok := vgpu.blob_flags_of_word(transmute(u32)blob_flags); !flags_ok {
+		return .Invalid_Blob_Flags
+	}
+	if blob_mem != .Guest && ctx_id == 0 {
+		return .Invalid_Context_Id
+	}
+	if _, size_ok := venus_page_align_up(size); !size_ok {
+		return .Invalid_Size
+	}
+
+	free_slot := -1
+	for i := 0; i < VENUS_MAX_BLOBS; i += 1 {
+		if table.blobs[i].active {
+			if table.blobs[i].res_id == res_id {
+				return .Resource_Already_Exists
+			}
+		} else if free_slot < 0 {
+			free_slot = i
+		}
+	}
+	if free_slot < 0 {
+		return .Blob_Table_Full
+	}
+
+	if backend != nil && backend.on_blob_create != nil {
+		if !backend.on_blob_create(backend.user_data, owner_pid, res_id, ctx_id, blob_mem, blob_flags, blob_id, size) {
+			return .Backend_Failed
+		}
+	}
+
+	slot := &table.blobs[free_slot]
+	slot^ = {}
+	slot.active = true
+	slot.res_id = res_id
+	slot.owner_pid = owner_pid
+	slot.ctx_id = ctx_id
+	slot.blob_mem = blob_mem
+	slot.blob_flags = blob_flags
+	slot.blob_id = blob_id
+	slot.size = size
+	table.count += 1
+	return .None
+}
+
+// venus_blob_map maps a mappable blob owned by owner_pid at a page-aligned,
+// non-overlapping HOST_VISIBLE offset and returns the VirtIO-GPU map_info word.
+venus_blob_map :: proc "contextless" (
+	table: ^Venus_Blob_Table,
+	owner_pid: u64,
+	res_id: u32,
+	offset: u64,
+) -> (map_info: u32, err: Venus_Error) {
+	if table == nil {
+		return 0, .Nil_Input
+	}
+	if owner_pid == 0 {
+		return 0, .Invalid_Owner
+	}
+	if res_id == 0 {
+		return 0, .Invalid_Resource_Id
+	}
+	blob, found := venus_blob_find(table, res_id)
+	if !found {
+		return 0, .Resource_Not_Found
+	}
+	if blob.owner_pid != owner_pid {
+		return 0, .Permission_Denied
+	}
+	if !(.Use_Mappable in blob.blob_flags) {
+		return 0, .Blob_Not_Mappable
+	}
+	if blob.mapped {
+		return 0, .Blob_Already_Mapped
+	}
+	if (offset % u64(vgpu.MAP_BLOB_OFFSET_ALIGNMENT)) != 0 {
+		return 0, .Invalid_Offset
+	}
+	aligned_size, size_ok := venus_page_align_up(blob.size)
+	if !size_ok {
+		return 0, .Invalid_Size
+	}
+	window := venus_effective_host_visible_bytes(table)
+	if offset > window || aligned_size > window - offset {
+		return 0, .Host_Visible_Out_Of_Space
+	}
+	if !venus_range_is_free(table, offset, aligned_size) {
+		return 0, .Invalid_Offset
+	}
+
+	cache := venus_select_map_cache(blob.blob_mem)
+	blob.mapped = true
+	blob.mapped_offset = offset
+	blob.mapped_size = aligned_size
+	blob.map_cache = cache
+	return u32(cache), .None
+}
+
+// venus_blob_map_auto allocates a non-overlapping HOST_VISIBLE offset for
+// res_id and maps the blob in one step.
+venus_blob_map_auto :: proc "contextless" (
+	table: ^Venus_Blob_Table,
+	owner_pid: u64,
+	res_id: u32,
+) -> (offset: u64, map_info: u32, err: Venus_Error) {
+	if table == nil {
+		return 0, 0, .Nil_Input
+	}
+	if owner_pid == 0 {
+		return 0, 0, .Invalid_Owner
+	}
+	if res_id == 0 {
+		return 0, 0, .Invalid_Resource_Id
+	}
+	blob, found := venus_blob_find(table, res_id)
+	if !found {
+		return 0, 0, .Resource_Not_Found
+	}
+	if blob.owner_pid != owner_pid {
+		return 0, 0, .Permission_Denied
+	}
+	alloc_off, alloc_err := venus_blob_alloc_offset(table, blob.size)
+	if alloc_err != .None {
+		return 0, 0, alloc_err
+	}
+	info, map_err := venus_blob_map(table, owner_pid, res_id, alloc_off)
+	if map_err != .None {
+		return 0, 0, map_err
+	}
+	return alloc_off, info, .None
+}
+
+// venus_blob_unmap releases the HOST_VISIBLE mapping of a blob owned by owner_pid.
+venus_blob_unmap :: proc "contextless" (
+	table: ^Venus_Blob_Table,
+	owner_pid: u64,
+	res_id: u32,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if res_id == 0 {
+		return .Invalid_Resource_Id
+	}
+	blob, found := venus_blob_find(table, res_id)
+	if !found {
+		return .Resource_Not_Found
+	}
+	if blob.owner_pid != owner_pid {
+		return .Permission_Denied
+	}
+	if !blob.mapped {
+		return .Blob_Not_Mapped
+	}
+	blob.mapped = false
+	blob.mapped_offset = 0
+	blob.mapped_size = 0
+	blob.map_cache = .None
+	return .None
+}
+
+// venus_blob_destroy destroys an unmapped blob owned by owner_pid.
+// Refuses cross-owner access (.Permission_Denied) and still-mapped blobs (.Blob_Still_Mapped).
+venus_blob_destroy :: proc "contextless" (
+	table: ^Venus_Blob_Table,
+	owner_pid: u64,
+	res_id: u32,
+	backend: ^Venus_Backend_Ops = nil,
+) -> Venus_Error {
+	if table == nil {
+		return .Nil_Input
+	}
+	if owner_pid == 0 {
+		return .Invalid_Owner
+	}
+	if res_id == 0 {
+		return .Invalid_Resource_Id
+	}
+	blob, found := venus_blob_find(table, res_id)
+	if !found {
+		return .Resource_Not_Found
+	}
+	if blob.owner_pid != owner_pid {
+		return .Permission_Denied
+	}
+	if blob.mapped {
+		return .Blob_Still_Mapped
+	}
+	if backend != nil && backend.on_blob_destroy != nil {
+		if !backend.on_blob_destroy(backend.user_data, owner_pid, res_id) {
+			return .Backend_Failed
+		}
+	}
+	blob^ = {}
+	table.count -= 1
+	return .None
+}
+
+// venus_owner_cleanup reclaims every blob (auto-unmapping and auto-detaching
+// from contexts) and every context owned by owner_pid when that client exits.
+// Other owners' resources and contexts remain untouched.
+venus_owner_cleanup :: proc "contextless" (
+	ctxs: ^Venus_Context_Table,
+	blobs: ^Venus_Blob_Table,
+	owner_pid: u64,
+	backend: ^Venus_Backend_Ops = nil,
+) -> (reclaimed_contexts: int, reclaimed_blobs: int) {
+	if owner_pid == 0 {
+		return 0, 0
+	}
+
+	if blobs != nil {
+		for i := 0; i < VENUS_MAX_BLOBS; i += 1 {
+			blob := &blobs.blobs[i]
+			if !blob.active || blob.owner_pid != owner_pid {
+				continue
+			}
+			res_id := blob.res_id
+			if ctxs != nil {
+				for c := 0; c < VENUS_MAX_CONTEXTS; c += 1 {
+					ctx := &ctxs.contexts[c]
+					if !ctx.active {
+						continue
+					}
+					for a := 0; a < ctx.attached_count; {
+						if ctx.attached_resources[a] == res_id {
+							last := ctx.attached_count - 1
+							ctx.attached_resources[a] = ctx.attached_resources[last]
+							ctx.attached_resources[last] = 0
+							ctx.attached_count -= 1
+						} else {
+							a += 1
+						}
+					}
+				}
+			}
+			if backend != nil && backend.on_blob_destroy != nil {
+				_ = backend.on_blob_destroy(backend.user_data, owner_pid, res_id)
+			}
+			blob^ = {}
+			blobs.count -= 1
+			reclaimed_blobs += 1
+		}
+	}
+
+	if ctxs != nil {
+		for i := 0; i < VENUS_MAX_CONTEXTS; i += 1 {
+			ctx := &ctxs.contexts[i]
+			if !ctx.active || ctx.owner_pid != owner_pid {
+				continue
+			}
+			ctx_id := ctx.ctx_id
+			if backend != nil && backend.on_ctx_destroy != nil {
+				_ = backend.on_ctx_destroy(backend.user_data, owner_pid, ctx_id)
+			}
+			ctx^ = {}
+			ctxs.count -= 1
+			reclaimed_contexts += 1
+		}
+	}
+
+	return reclaimed_contexts, reclaimed_blobs
+}
