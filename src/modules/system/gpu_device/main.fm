@@ -74,10 +74,12 @@ has_context_init: bool
 num_scanouts: u32
 num_capsets: u32
 
-// Active scanout geometry discovered via Get_Display_Info.
+// Active scanout geometry discovered via Get_Display_Info and live resize state.
 active_scanout_id: u32
 display_width: u32
 display_height: u32
+display_resize: Display_Resize_State
+config_irq_bound: bool
 
 // Venus capability metadata discovered via Get_Capset_Info.
 venus_available: bool
@@ -215,10 +217,10 @@ gpu_device_controlq_submit :: proc "contextless" (
 }
 
 // query_display_info executes Get_Display_Info and selects the first enabled
-// scanout. During runtime display resize events (fail_on_error = false), a
-// transient error or all-disabled scanout leaves the current geometry intact
-// instead of stopping the device service.
-query_display_info :: proc "contextless" (fail_on_error := true) {
+// scanout. During runtime display resize events (fail_on_error = false,
+// emit_event = true), a transient error, out-of-range mode, or all-disabled
+// scanout leaves the current geometry intact instead of stopping the service.
+query_display_info :: proc "contextless" (fail_on_error := true, emit_event := false) {
 	written, enc_problem := virtio_gpu.get_display_info_encode(request_buffer[:REQUEST_BUFFER_BYTES])
 	if enc_problem != .None {
 		if fail_on_error {
@@ -243,33 +245,40 @@ query_display_info :: proc "contextless" (fail_on_error := true) {
 		}
 		return
 	}
-	limit := min(num_scanouts, u32(virtio_gpu.MAX_SCANOUTS))
-	for scanout in u32(0) ..< limit {
-		entry := info.displays[scanout]
-		if entry.enabled != 0 && entry.rect.width > 0 && entry.rect.height > 0 {
-			active_scanout_id = scanout
-			display_width = entry.rect.width
-			display_height = entry.rect.height
-			return
+	if display_resize_apply_info(&display_resize, info, num_scanouts, emit_event) {
+		active_scanout_id = display_resize.active_scanout_id
+		display_width = display_resize.display_width
+		display_height = display_resize.display_height
+		if emit_event {
+			system.log_fact(.Info, Display_Resized{
+				scanout = u64(active_scanout_id),
+				width   = u64(display_width),
+				height  = u64(display_height),
+			})
 		}
+		return
 	}
 	if fail_on_error {
 		active_scanout_id = 0
 		display_width = info.displays[0].rect.width
 		display_height = info.displays[0].rect.height
+		display_resize.active_scanout_id = active_scanout_id
+		display_resize.display_width = display_width
+		display_resize.display_height = display_height
 	}
 }
 
 // poll_display_events acknowledges pending VirtIO-GPU display configuration
-// events (such as a host window resize arriving during boot or runtime) and
-// refreshes the reported scanout geometry without interrupting active boot.
-poll_display_events :: proc "contextless" () {
+// events (VIRTIO_GPU_EVENT_DISPLAY) via events_clear = 1, queries
+// GET_DISPLAY_INFO, and queues a Display_Changed event when emit_event is true.
+poll_display_events :: proc "contextless" (emit_event := true) {
 	events := virtio.load_32(device.device_config + virtio_gpu.CONFIG_OFFSET_EVENTS_READ)
-	if events & virtio_gpu.EVENT_DISPLAY == 0 {
+	clear_mask, should_query := display_event_step(events)
+	if !should_query {
 		return
 	}
-	virtio.store_32(device.device_config + virtio_gpu.CONFIG_OFFSET_EVENTS_CLEAR, events)
-	query_display_info(false)
+	virtio.store_32(device.device_config + virtio_gpu.CONFIG_OFFSET_EVENTS_CLEAR, clear_mask)
+	query_display_info(false, emit_event)
 }
 
 // probe_venus_capsets iterates reported capability sets looking for Capset_Id.Venus.
@@ -601,9 +610,14 @@ start_device :: proc "contextless" (queues: system.Handle) {
 	response_buffer = ([^]u8)(base + PAGE_RESPONSE_BUFFER * system.PAGE_SIZE)
 	response_physical = physical + PAGE_RESPONSE_BUFFER * system.PAGE_SIZE
 
+	// Route VirtIO-GPU configuration change interrupts (VIRTIO_GPU_EVENT_DISPLAY)
+	// to MSI-X vector 0 so host window resizes wake the service loop immediately.
+	virtio.store_16(device.common + virtio.COMMON_CONFIG_VECTOR, 0)
+	config_irq_bound = virtio.load_16(device.common + virtio.COMMON_CONFIG_VECTOR) == 0
+
 	virtio.ready(&device)
-	query_display_info()
-	poll_display_events()
+	query_display_info(true, false)
+	poll_display_events(false)
 	probe_venus_capsets()
 	venus_context_start()
 	if venus_pci_backend_init(&venus_pci_backend, offered_features, num_capsets, gpu_device_controlq_submit) == .None {
@@ -952,8 +966,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if virtio.status_read(&device) & virtio.STATUS_NEEDS_RESET != 0 {
 			fail("the device needs a reset")
 		}
-		poll_display_events()
+		poll_display_events(true)
 		answered := false
+		if display_resize.pending_change && ring.count(&clients.completions) < ring.capacity(&clients.completions) {
+			if event_record, event_ok := display_resize_take_event(&display_resize); event_ok {
+				ring.push(&clients.completions, event_record)
+				answered = true
+			}
+		}
 		for ring.count(&clients.completions) < ring.capacity(&clients.completions) {
 			command := system.receive(&clients.commands) or_break
 			kind, kind_ok := virtio_gpu.service_command_of_ring_word(command.kind)
@@ -1005,7 +1025,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		} else {
 			system.wait_room(&wait, &clients.completions)
 		}
-		system.wait_end(&wait)
+		if config_irq_bound {
+			system.wait_end(&wait)
+		} else {
+			system.wait_end(&wait, system.time() + DISPLAY_EVENT_POLL_FALLBACK_MS)
+		}
 	}
 }
 

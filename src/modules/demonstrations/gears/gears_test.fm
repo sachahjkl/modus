@@ -1,0 +1,209 @@
+#module gears
+
+#import "modus:graphics"
+#import "std:testing"
+
+@(private = "file")
+test_meshes: [GEAR_COUNT]Gear_Mesh
+
+// Guarded test surface buffers (max 640x480 + 64 sentinel elements on each side).
+@(private = "file")
+GUARD_SLOTS :: 64
+@(private = "file")
+GUARD_COLOR :: graphics.Color(0x00DEADBEEF)
+@(private = "file")
+GUARD_DEPTH :: u16(0xBEEF)
+@(private = "file")
+test_color_buf: [640 * 480 + GUARD_SLOTS * 2]graphics.Color
+@(private = "file")
+test_depth_buf: [640 * 480 + GUARD_SLOTS * 2]u16
+
+@(private = "file")
+test_window_surface_limits :: proc(t: ^testing.T) {
+	testing.expect(t, LARGEST_WIDTH >= 2560, "gears must support at least 2560 width")
+	testing.expect(t, LARGEST_HEIGHT >= 1440, "gears must support at least 1440 height")
+	testing.expect(t, LEAST_WIDTH <= WIDTH && WIDTH <= LARGEST_WIDTH)
+	testing.expect(t, LEAST_HEIGHT <= HEIGHT && HEIGHT <= LARGEST_HEIGHT)
+	testing.expect_value(t, int(MODULE_BUDGET.window_width), LARGEST_WIDTH)
+	testing.expect_value(t, int(MODULE_BUDGET.window_height), LARGEST_HEIGHT)
+}
+
+@(private = "file")
+test_gear_mesh_generation :: proc(t: ^testing.T) {
+	expected_tris := [GEAR_COUNT]int{20 * TRIANGLES_PER_TOOTH, 10 * TRIANGLES_PER_TOOTH, 10 * TRIANGLES_PER_TOOTH}
+	for g in 0 ..< GEAR_COUNT {
+		ok := gear_mesh_build(GEAR_SPECS[g], &test_meshes[g])
+		testing.expect(t, ok, "gear_mesh_build must succeed for classic glxgears specs")
+		testing.expect_value(t, test_meshes[g].count, expected_tris[g])
+		for ti in 0 ..< test_meshes[g].count {
+			n := test_meshes[g].triangles[ti].normal
+			len_sq := n[0] * n[0] + n[1] * n[1] + n[2] * n[2]
+			testing.expect(t, len_sq > 0.98 && len_sq < 1.02, "triangle normal must be unit length")
+		}
+	}
+
+	// Refusals for invalid specs.
+	bad_mesh: Gear_Mesh
+	bad_spec := GEAR_SPECS[0]
+	bad_spec.teeth = 2
+	testing.expect(t, !gear_mesh_build(bad_spec, &bad_mesh), "fewer than 3 teeth must be refused")
+	bad_spec = GEAR_SPECS[0]
+	bad_spec.teeth = MAX_TEETH + 1
+	testing.expect(t, !gear_mesh_build(bad_spec, &bad_mesh), "more than MAX_TEETH must be refused")
+	bad_spec = GEAR_SPECS[0]
+	bad_spec.inner_radius = 4.0
+	testing.expect(t, !gear_mesh_build(bad_spec, &bad_mesh), "inner_radius >= root_radius must be refused")
+}
+
+@(private = "file")
+test_3d_projection :: proc(t: ^testing.T) {
+	focal := f32(480) * 1.15
+	center := project_vertex({0.0, 0.0, 0.0}, 640, 480, focal)
+	testing.expect(t, center.ok)
+	testing.expect_value(t, center.sx >> FP_SHIFT, i32(320))
+	testing.expect_value(t, center.sy >> FP_SHIFT, i32(240))
+
+	near_pt := project_vertex({0.0, 0.0, 4.0}, 640, 480, focal)
+	far_pt := project_vertex({0.0, 0.0, -4.0}, 640, 480, focal)
+	testing.expect(t, near_pt.ok && far_pt.ok)
+	testing.expect(t, near_pt.z_u16 < far_pt.z_u16, "closer vertex must have smaller depth value")
+
+	behind := project_vertex({0.0, 0.0, CAMERA_Z + 1.0}, 640, 480, focal)
+	testing.expect(t, !behind.ok, "vertex behind camera must be rejected")
+}
+
+@(private = "file")
+test_zbuffer_ordering :: proc(t: ^testing.T) {
+	w, h := 64, 64
+	pixels := test_color_buf[GUARD_SLOTS : GUARD_SLOTS + w * h]
+	depth := test_depth_buf[GUARD_SLOTS : GUARD_SLOTS + w * h]
+	canvas := graphics.Canvas{pixels = raw_data(pixels), width = w, height = h, stride = w}
+	clear_background(canvas, depth)
+
+	// Draw near red triangle at z = 1000, then far blue triangle at z = 5000 covering the same pixels.
+	near_v0 := Projected_Vertex{sx = 10 * FP_ONE, sy = 50 * FP_ONE, z_u16 = 1000, ok = true}
+	near_v1 := Projected_Vertex{sx = 50 * FP_ONE, sy = 50 * FP_ONE, z_u16 = 1000, ok = true}
+	near_v2 := Projected_Vertex{sx = 30 * FP_ONE, sy = 10 * FP_ONE, z_u16 = 1000, ok = true}
+
+	far_v0 := Projected_Vertex{sx = 10 * FP_ONE, sy = 50 * FP_ONE, z_u16 = 5000, ok = true}
+	far_v1 := Projected_Vertex{sx = 50 * FP_ONE, sy = 50 * FP_ONE, z_u16 = 5000, ok = true}
+	far_v2 := Projected_Vertex{sx = 30 * FP_ONE, sy = 10 * FP_ONE, z_u16 = 5000, ok = true}
+
+	red := graphics.rgb(220, 20, 20)
+	blue := graphics.rgb(20, 20, 220)
+	n1 := rasterize_triangle(canvas, depth, near_v0, near_v1, near_v2, red)
+	n2 := rasterize_triangle(canvas, depth, far_v0, far_v1, far_v2, blue)
+	testing.expect(t, n1 > 200, "near triangle must draw pixels")
+	testing.expect_value(t, n2, 0)
+	testing.expect_value(t, pixels[35 * w + 30], red)
+
+	// Now draw an even nearer green triangle at z = 500; it must overwrite red.
+	closer_v0 := Projected_Vertex{sx = 20 * FP_ONE, sy = 45 * FP_ONE, z_u16 = 500, ok = true}
+	closer_v1 := Projected_Vertex{sx = 40 * FP_ONE, sy = 45 * FP_ONE, z_u16 = 500, ok = true}
+	closer_v2 := Projected_Vertex{sx = 30 * FP_ONE, sy = 20 * FP_ONE, z_u16 = 500, ok = true}
+	green := graphics.rgb(20, 220, 20)
+	n3 := rasterize_triangle(canvas, depth, closer_v0, closer_v1, closer_v2, green)
+	testing.expect(t, n3 > 50, "closer triangle must overwrite nearer pixels")
+	testing.expect_value(t, pixels[35 * w + 30], green)
+}
+
+@(private = "file")
+test_full_scene_rgb_and_bounds :: proc(t: ^testing.T) {
+	for g in 0 ..< GEAR_COUNT {
+		testing.expect(t, gear_mesh_build(GEAR_SPECS[g], &test_meshes[g]))
+	}
+
+	sizes := [4][2]int{{16, 16}, {120, 90}, {320, 240}, {640, 480}}
+	for sz in sizes {
+		w, h := sz[0], sz[1]
+		count := w * h
+
+		// Fill guard zones before and after active slice with sentinels.
+		for i in 0 ..< GUARD_SLOTS {
+			test_color_buf[i] = GUARD_COLOR
+			test_color_buf[GUARD_SLOTS + count + i] = GUARD_COLOR
+			test_depth_buf[i] = GUARD_DEPTH
+			test_depth_buf[GUARD_SLOTS + count + i] = GUARD_DEPTH
+		}
+
+		pixels := test_color_buf[GUARD_SLOTS : GUARD_SLOTS + count]
+		depth := test_depth_buf[GUARD_SLOTS : GUARD_SLOTS + count]
+		canvas := graphics.Canvas{pixels = raw_data(pixels), width = w, height = h, stride = w}
+
+		drawn := render_gears_scene(canvas, depth, &test_meshes, 0.0, DEFAULT_ROTX_TURNS, DEFAULT_ROTY_TURNS)
+		testing.expect(t, drawn > 0, "gears scene must rasterize pixels at every valid window size")
+
+		// Verify zero out-of-bounds writes into guard bands.
+		for i in 0 ..< GUARD_SLOTS {
+			testing.expect_value(t, test_color_buf[i], GUARD_COLOR)
+			testing.expect_value(t, test_color_buf[GUARD_SLOTS + count + i], GUARD_COLOR)
+			testing.expect_value(t, test_depth_buf[i], GUARD_DEPTH)
+			testing.expect_value(t, test_depth_buf[GUARD_SLOTS + count + i], GUARD_DEPTH)
+		}
+
+		// At 320x240 and 640x480, confirm distinct red, green, and blue gear pixels appear.
+		if w >= 320 {
+			red_px, green_px, blue_px := 0, 0, 0
+			for px in pixels {
+				r := (px >> 16) & 0xFF
+				g := (px >> 8) & 0xFF
+				b := px & 0xFF
+				if r > g + 50 && r > b + 50 {
+					red_px += 1
+				} else if g > r + 40 && g > b + 40 {
+					green_px += 1
+				} else if b > r + 50 && b > g + 30 {
+					blue_px += 1
+				}
+			}
+			testing.expect(t, red_px > 200, "red gear must produce non-zero red pixels")
+			testing.expect(t, green_px > 100, "green gear must produce non-zero green pixels")
+			testing.expect(t, blue_px > 100, "blue gear must produce non-zero blue pixels")
+
+			// HUD overlay must not write out of bounds either.
+			draw_hud_overlay(canvas, 60, 167, false)
+			for i in 0 ..< GUARD_SLOTS {
+				testing.expect_value(t, test_color_buf[i], GUARD_COLOR)
+				testing.expect_value(t, test_color_buf[GUARD_SLOTS + count + i], GUARD_COLOR)
+			}
+		}
+	}
+}
+
+@(private = "file")
+test_fps_counter_and_hud_format :: proc(t: ^testing.T) {
+	c: Fps_Counter
+	// Simulate 30 frames over 500 ms -> 60 FPS, 16.7 ms.
+	fps_counter_record(&c, 1000)
+	for i in u64(1) ..= 30 {
+		// Linear interpolation: 1000 + (i * 500) / 30
+		fps_counter_record(&c, 1000 + (i * 500) / 30)
+	}
+	testing.expect_value(t, c.display_fps, u32(60))
+	testing.expect_value(t, c.display_ms_x10, u32(167))
+
+	// Next window: 15 frames over 500 ms -> 30 FPS, 33.3 ms.
+	for i in u64(1) ..= 15 {
+		fps_counter_record(&c, 1500 + (i * 500) / 15)
+	}
+	testing.expect_value(t, c.display_fps, u32(30))
+	testing.expect_value(t, c.display_ms_x10, u32(333))
+
+	buf: [80]u8
+	s1 := format_hud_line(buf[:], 60, 167, 640, 480, false)
+	testing.expect_value(t, s1, "60 FPS  |  16.7 ms  |  640x480")
+
+	s2 := format_hud_line(buf[:], 30, 333, 1920, 1080, true)
+	testing.expect_value(t, s2, "30 FPS  |  33.3 ms  |  1920x1080  [PAUSED]")
+}
+
+run_gears_test :: proc() -> int {
+	t: testing.T
+	test_window_surface_limits(&t)
+	test_gear_mesh_generation(&t)
+	test_3d_projection(&t)
+	test_zbuffer_ordering(&t)
+	test_full_scene_rgb_and_bounds(&t)
+	test_fps_counter_and_hud_format(&t)
+	return t.failed
+}

@@ -48,6 +48,31 @@ gpu_waiting: interface.Damage
 gpu_presents: u64 // The frames that the scanout showed: the service answered each.
 gpu_frames_merged: u64 // The frames whose damage waited for an answer, and went with a later present.
 
+// Live host-window resize state (VIRTIO_GPU_EVENT_DISPLAY -> Display_Changed).
+gpu_attach_in_flight: bool
+gpu_attach_tag: u32
+gpu_attach_since: u64
+gpu_attach_screen: graphics.Canvas
+gpu_attach_list: []u8
+gpu_pending_resize: bool
+gpu_pending_width: u32
+gpu_pending_height: u32
+
+@(private = "file")
+gpu_next_tag :: proc "contextless" () -> u32 {
+	tag := gpu_tag
+	gpu_tag += 1
+	if gpu_tag == 0 {
+		gpu_tag = 1
+	}
+	return tag
+}
+
+// gpu_scanout_busy reports whether a present or scanout resize attach is in flight.
+gpu_scanout_busy :: proc "contextless" () -> bool {
+	return gpu_attached && (gpu_in_flight || gpu_attach_in_flight)
+}
+
 // gpu_process_state reads the state of gpu_device when its process handle was
 // given; without a handle, returns Ready so the hang bound alone applies.
 @(private = "file")
@@ -64,8 +89,7 @@ gpu_process_state :: proc "contextless" () -> op.Process_State {
 // only, before its loop.
 @(private = "file")
 gpu_call_at_start :: proc "contextless" (cmd: virtio_gpu.Service_Command, values: [7]u64 = {}) -> (reply: ring.Record, ok: bool) {
-	tag := gpu_tag
-	gpu_tag += 1
+	tag := gpu_next_tag()
 	if !system.send(&gpu_ring.commands, ring.Record{kind = u32(cmd), tag = tag, values = values}) {
 		return {}, false
 	}
@@ -158,12 +182,12 @@ gpu_scanout_open :: proc "contextless" (ctx: ^system.Context, width, height: int
 }
 
 // gpu_scanout_put puts the damage of a frame on the screen: at once when no
-// present is in flight, else with the next present.
+// present or scanout resize is in flight, else with the next present.
 gpu_scanout_put :: proc "contextless" (areas: []Rectangle) {
 	for area in areas {
 		interface.damage_add(&gpu_waiting, {area.left, area.top, area.right, area.bottom})
 	}
-	if gpu_in_flight {
+	if gpu_in_flight || gpu_attach_in_flight {
 		gpu_frames_merged += 1
 		return
 	}
@@ -181,9 +205,11 @@ gpu_present_send :: proc "contextless" (in_draw: bool) {
 	}
 	rectangles: [virtio_gpu.PRESENT_RECTANGLE_CAPACITY]virtio_gpu.Rect
 	count := 0
+	max_width := min(gpu_screen.width, frame.width)
+	max_height := min(gpu_screen.height, frame.height)
 	for rectangle in gpu_waiting.rectangles[:gpu_waiting.count] {
 		left, top := max(rectangle.left, 0), max(rectangle.top, 0)
-		right, bottom := min(rectangle.right, gpu_screen.width), min(rectangle.bottom, gpu_screen.height)
+		right, bottom := min(rectangle.right, max_width), min(rectangle.bottom, max_height)
 		if right <= left || bottom <= top {
 			continue
 		}
@@ -199,8 +225,7 @@ gpu_present_send :: proc "contextless" (in_draw: bool) {
 		gpu_scanout_end(u64(virtio_gpu.Service_Status.Bad_Command), in_draw)
 		return
 	}
-	tag := gpu_tag
-	gpu_tag += 1
+	tag := gpu_next_tag()
 	if !system.send(&gpu_ring.commands, ring.Record{kind = u32(virtio_gpu.Service_Command.Present_Frame), tag = tag, values = {0 = u64(count)}}) {
 		// The ring of a service that never takes its records: the screen
 		// pages take the frames.
@@ -212,9 +237,138 @@ gpu_present_send :: proc "contextless" (in_draw: bool) {
 	gpu_in_flight_since = system.time()
 }
 
-// gpu_scanout_poll takes the answer of the present in flight, then sends
-// the damage that waited. A refusal, a stop of gpu_device, or no answer in the
-// answer bound ends the scanout.
+// gpu_scanout_resize_request records a validated host display resize so it
+// runs as soon as no present or attach is in flight.
+@(private = "file")
+gpu_scanout_resize_request :: proc "contextless" (new_w, new_h: u32) {
+	if !virtio_gpu.display_resize_dimensions_valid(new_w, new_h) {
+		return
+	}
+	if !gpu_attach_in_flight && int(new_w) == gpu_screen.width && int(new_h) == gpu_screen.height {
+		gpu_pending_resize = false
+		return
+	}
+	gpu_pending_resize = true
+	gpu_pending_width = new_w
+	gpu_pending_height = new_h
+}
+
+// gpu_scanout_resize_start allocates a new contiguous scanout backing for the
+// pending host dimensions and sends Attach_Framebuffer asynchronously.
+@(private = "file")
+gpu_scanout_resize_start :: proc "contextless" (now: u64) {
+	if !gpu_pending_resize || gpu_in_flight || gpu_attach_in_flight {
+		return
+	}
+	gpu_pending_resize = false
+	width := int(gpu_pending_width)
+	height := int(gpu_pending_height)
+	if width == gpu_screen.width && height == gpu_screen.height {
+		return
+	}
+	bytes, bytes_ok := virtio_gpu.framebuffer_bytes_with_list(u32(width), u32(height))
+	list_offset, offset_ok := virtio_gpu.present_list_offset(u32(width), u32(height))
+	if !bytes_ok || !offset_ok {
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
+		return
+	}
+	memory, create_status := system.memory_create((bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE, 0, {.Contiguous})
+	if create_status != .Succeeded {
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(create_status)})
+		return
+	}
+	address, map_status := system.memory_map(memory, {.Write})
+	if map_status != .Succeeded {
+		system.close(memory)
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(map_status)})
+		return
+	}
+	lent, lend_status := system.give(gpu_ring_memory, memory, {.Read})
+	system.close(memory)
+	if lend_status != .Succeeded {
+		system.memory_unmap(address)
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(lend_status)})
+		return
+	}
+	tag := gpu_next_tag()
+	if !system.send(&gpu_ring.commands, ring.Record{
+		kind   = u32(virtio_gpu.Service_Command.Attach_Framebuffer),
+		tag    = tag,
+		values = {0 = u64(lent), 1 = u64(width), 2 = u64(height), 3 = u64(virtio_gpu.Pixel_Format.B8G8R8X8_Unorm)},
+	}) {
+		system.memory_unmap(address)
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Device_Error)})
+		return
+	}
+	gpu_attach_in_flight = true
+	gpu_attach_tag = tag
+	gpu_attach_since = now
+	gpu_attach_screen = {pixels = ([^]graphics.Color)(address), width = width, height = height, stride = width}
+	gpu_attach_list = ([^]u8)(uintptr(address) + uintptr(list_offset))[:virtio_gpu.PRESENT_LIST_PAGE_BYTES]
+}
+
+// gpu_scanout_resize_finish swaps in the newly bound scanout backing,
+// reallocates frame and background canvases, updates screen/desktop dimensions
+// at the current scale factor, notifies tiling and clients, and schedules a
+// full redraw.
+@(private = "file")
+gpu_scanout_resize_finish :: proc "contextless" (resource_id: u64) {
+	new_w := gpu_attach_screen.width
+	new_h := gpu_attach_screen.height
+	if gpu_screen.pixels != nil {
+		system.memory_unmap(gpu_screen.pixels)
+	}
+	gpu_screen = gpu_attach_screen
+	gpu_screen_list = gpu_attach_list
+	gpu_attach_screen = {}
+	gpu_attach_list = nil
+	gpu_width = u32(new_w)
+	gpu_height = u32(new_h)
+	gpu_waiting = {}
+
+	new_frame, new_frame_memory, frame_made := canvas_try_create(new_w, new_h)
+	if !frame_made {
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
+		damage_whole_screen()
+		return
+	}
+	new_background, new_background_memory, background_made := canvas_try_create(new_w, new_h)
+	if !background_made {
+		canvas_free(new_frame, new_frame_memory)
+		system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(virtio_gpu.Service_Status.Out_Of_Range)})
+		damage_whole_screen()
+		return
+	}
+	capture_pictures_leave()
+	canvas_free(frame, frame_memory_handle)
+	canvas_free(background, background_memory_handle)
+	frame, frame_memory_handle = new_frame, new_frame_memory
+	background, background_memory_handle = new_background, new_background_memory
+	screen.width = new_w
+	screen.height = new_h
+	desktop_size_follow_screen(true)
+	background_build()
+	bar_mark_build()
+	bar_layout_update()
+	pointer_drawn_valid = false
+	pointer_update(0)
+	tiling_notify_work_area_changed()
+	for &client in clients {
+		if client.ring.head == nil || !client.created {
+			continue
+		}
+		work_area_send(&client)
+		window_fit_now(&client)
+	}
+	damage_whole_screen()
+	palette_refresh()
+	system.log_fact(.Info, Screen_Is_Gpu_Scanout{width = u64(new_w), height = u64(new_h), resource_id = resource_id})
+}
+
+// gpu_scanout_poll drains completions and Display_Changed events from
+// gpu_device, drives pending scanout resizes, and sends waiting damage.
+// A refusal, a stop of gpu_device, or no answer in the answer bound ends the
+// scanout.
 gpu_scanout_poll :: proc "contextless" (now: u64) {
 	if !gpu_attached {
 		return
@@ -223,6 +377,24 @@ gpu_scanout_poll :: proc "contextless" (now: u64) {
 	// stopped still delivers its answer.
 	state := gpu_process_state()
 	for record in system.receive(&gpu_ring.completions) {
+		if new_w, new_h, _, is_display_changed := virtio_gpu.display_changed_record_decode(record.kind, record.tag, record.values); is_display_changed {
+			gpu_scanout_resize_request(new_w, new_h)
+			continue
+		}
+		if gpu_attach_in_flight && record.tag == gpu_attach_tag {
+			gpu_attach_in_flight = false
+			if record.kind != u32(virtio_gpu.Service_Status.Ok) {
+				if gpu_attach_screen.pixels != nil {
+					system.memory_unmap(gpu_attach_screen.pixels)
+				}
+				gpu_attach_screen = {}
+				gpu_attach_list = nil
+				system.log_fact(.Info, Gpu_Scanout_Not_Taken{status = u64(record.kind)})
+				continue
+			}
+			gpu_scanout_resize_finish(record.values[0])
+			continue
+		}
 		if !gpu_in_flight || record.tag != gpu_in_flight_tag {
 			continue
 		}
@@ -237,23 +409,40 @@ gpu_scanout_poll :: proc "contextless" (now: u64) {
 		gpu_scanout_end(u64(virtio_gpu.Service_Status.Device_Error), false)
 		return
 	}
-	if !gpu_in_flight {
+	if gpu_attach_in_flight && system.answer_wait_of(now, system.answer_deadline(gpu_attach_since), state) != .Waits {
+		gpu_scanout_end(u64(virtio_gpu.Service_Status.Device_Error), false)
+		return
+	}
+	if !gpu_in_flight && !gpu_attach_in_flight {
 		if state == .None || state == .Stopped {
 			gpu_scanout_end(u64(virtio_gpu.Service_Status.Device_Error), false)
 			return
 		}
-		gpu_present_send(false)
+		if gpu_pending_resize {
+			gpu_scanout_resize_start(now)
+		}
+		if !gpu_attach_in_flight {
+			gpu_present_send(false)
+		}
 	}
 }
 
-// gpu_scanout_wait adds the answer of the present in flight to the wait of
-// the loop, and its bound to the deadline.
+// gpu_scanout_wait adds gpu_device completions (presents, resize attaches,
+// and unsolicited Display_Changed events) to the loop wait, and clamps the
+// deadline when a command is in flight.
 gpu_scanout_wait :: proc "contextless" (wait: ^system.Wait, deadline: u64) -> u64 {
-	if !gpu_attached || !gpu_in_flight {
+	if !gpu_attached {
 		return deadline
 	}
 	system.wait_records(wait, &gpu_ring.completions)
-	return min(deadline, gpu_in_flight_since + system.ANSWER_BOUND_MILLISECONDS)
+	result := deadline
+	if gpu_in_flight {
+		result = min(result, gpu_in_flight_since + system.ANSWER_BOUND_MILLISECONDS)
+	}
+	if gpu_attach_in_flight {
+		result = min(result, gpu_attach_since + system.ANSWER_BOUND_MILLISECONDS)
+	}
+	return result
 }
 
 // gpu_scanout_end writes why the scanout ended, releases the screen memory
@@ -266,7 +455,14 @@ gpu_scanout_end :: proc "contextless" (status: u64, in_draw: bool) {
 	system.log_fact(.Info, Gpu_Present_Refused{status = status, presents = gpu_presents})
 	gpu_attached = false
 	gpu_in_flight = false
+	gpu_attach_in_flight = false
+	gpu_pending_resize = false
 	gpu_waiting = {}
+	if gpu_attach_screen.pixels != nil {
+		system.memory_unmap(gpu_attach_screen.pixels)
+		gpu_attach_screen = {}
+		gpu_attach_list = nil
+	}
 	if gpu_screen.pixels != nil {
 		system.memory_unmap(gpu_screen.pixels)
 		gpu_screen = {}
@@ -282,7 +478,9 @@ gpu_scanout_end :: proc "contextless" (status: u64, in_draw: bool) {
 		gpu_process = 0
 	}
 	if in_draw {
-		whole := [1]Rectangle{{0, 0, screen.width, screen.height}}
+		fallback_w := screen_pages[0].width > 0 ? min(screen.width, screen_pages[0].width) : screen.width
+		fallback_h := screen_pages[0].height > 0 ? min(screen.height, screen_pages[0].height) : screen.height
+		whole := [1]Rectangle{{0, 0, fallback_w, fallback_h}}
 		screen_put(whole[:])
 	} else {
 		damage_whole_screen()

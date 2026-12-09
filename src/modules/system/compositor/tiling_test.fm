@@ -6,6 +6,7 @@ _ft :: #import "std:testing"
 #import "modus:contract/draw_record"
 #import "modus:contract/ring"
 #import "modus:contract/settings"
+wmp :: #import "modus:contract/wm_protocol"
 #import "modus:display"
 #import "modus:graphics"
 #import "modus:interface"
@@ -1299,6 +1300,124 @@ palette_drag_resize_clamping_rows_and_persistence :: proc(t: ^testing.T) {
 	testing.expect(t, !palette_now.full)
 }
 
+// Alt+1..9 with real PS/2 Set-1 scancodes switches workspaces end-to-end
+// through desktop_workspace_show_index, stale external WM Set_Focus never
+// yanks the active workspace back, and redundant Set_Decoration(.Server)
+// creates zero screen damage (no idle redraw / CPU spin).
+@(test)
+tiling_alt_workspaces_and_ipc_no_pingpong :: proc(t: ^testing.T) {
+	saved_ready := tiling_shell_ready
+	saved_features := desktop_features_ready
+	saved_i3 := tiling_session_i3
+	saved_mod := tiling_modifier_setting
+	saved_vm := tiling_in_vm
+	saved_ws := desktop_workspace_index
+	saved_ws_shown := desktop_workspace_shown
+	saved_ctrl := tiling_controller_state
+	saved_layout_ctrl := layout_controller
+	saved_order := order
+	saved_order_count := order_count
+	saved_clients_0 := clients[0]
+	saved_screen := screen
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_dmg_count := damage_count
+	defer {
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_features
+		tiling_session_i3 = saved_i3
+		tiling_modifier_setting = saved_mod
+		tiling_in_vm = saved_vm
+		desktop_workspace_index = saved_ws
+		desktop_workspace_shown = saved_ws_shown
+		tiling_controller_state = saved_ctrl
+		layout_controller = saved_layout_ctrl
+		order = saved_order
+		order_count = saved_order_count
+		clients[0] = saved_clients_0
+		screen = saved_screen
+		desktop_width, desktop_height = saved_w, saved_h
+		damage_count = saved_dmg_count
+		tiling_shell_reset()
+	}
+
+	screen = {width = 1280, height = 720, stride = 1280}
+	desktop_width, desktop_height = 1280, 720
+	desktop_features_ready = true
+	tiling_shell_init()
+	tiling_shell_reset()
+	tiling_session_i3 = true
+	tiling_modifier_setting = .Auto
+	tiling_in_vm = true
+	desktop_workspace_index = 0
+	desktop_workspace_shown = .One
+
+	// Place a real tiled window on workspace 0 (surface_id = 42) with a valid ring.
+	client_ring_buf: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	client_ring, client_ring_ok := ring.open(&client_ring_buf[0], ring.PAGE_COUNT)
+	testing.expect(t, client_ring_ok)
+	clients[0] = {
+		created         = true,
+		ring            = client_ring,
+		window_serial   = 42,
+		workspace_index = 0,
+		decoration      = .Server,
+		x               = 10,
+		y               = 10,
+		width           = 600,
+		height          = 400,
+	}
+	order[0] = 0
+	order_count = 1
+	testing.expect(t, tiling_insert(&tiling_controller_state.manager, 0, 0))
+
+	// 1. Alt+1..9 with real PS/2 Set-1 scancodes (0x02..0x0A) transitions
+	//    desktop_workspace_index and tiling_controller_state.manager.active_workspace.
+	tiling_mod_track_key(TILING_KEY_LEFT_ALT, true, display.MODIFIER_ALT)
+	for ws in 0 ..< TILING_WORKSPACE_COUNT {
+		scancode := u32(0x02 + ws)
+		ch := rune('1' + ws)
+		testing.expect(t, tiling_shortcut_key(scancode, ch, true, display.MODIFIER_ALT))
+		testing.expect_value(t, desktop_workspace_index, ws)
+		testing.expect_value(t, tiling_controller_state.manager.active_workspace, ws)
+		testing.expect(t, tiling_shortcut_key(scancode, ch, false, display.MODIFIER_ALT))
+	}
+	tiling_mod_track_key(TILING_KEY_LEFT_ALT, false, 0)
+
+	// Switch explicitly to workspace 2 (index 1) via Alt+2 (scancode 0x03).
+	testing.expect(t, tiling_shortcut_key(0x03, '2', true, display.MODIFIER_ALT))
+	testing.expect_value(t, desktop_workspace_index, 1)
+
+	// 2. Stale external WM batch with Set_Focus + Set_Decoration(.Server) +
+	//    Set_Visibility(false) for workspace-0 window must NOT yank workspace
+	//    back to 0 and must NOT add screen damage.
+	damage_count = 0
+	stale_batch := [?]wmp.Layout_Tx_Command{
+		{op = .Begin_Tx, tx_id = 1, workspace = 0},
+		{op = .Set_Decoration, tx_id = 1, surface_id = 42, decoration = .Server, workspace = 0},
+		{op = .Set_Visibility, tx_id = 1, surface_id = 42, visible = false, workspace = 0},
+		{op = .Set_Focus, tx_id = 1, surface_id = 42, visible = true, workspace = 0},
+		{op = .Commit_Tx, tx_id = 1, workspace = 0},
+	}
+	ipc_planes_apply_wm_commands(stale_batch[:])
+	testing.expect_value(t, desktop_workspace_index, 1)
+	testing.expect_value(t, damage_count, 0)
+	testing.expect(t, !clients[0].tiling_hidden)
+
+	// 3. Back on workspace 0, redundant Set_Decoration(.Server) + Set_Focus
+	//    on the already-focused window must produce zero screen damage.
+	testing.expect(t, tiling_shortcut_key(0x02, '1', true, display.MODIFIER_ALT))
+	testing.expect_value(t, desktop_workspace_index, 0)
+	damage_count = 0
+	idle_batch := [?]wmp.Layout_Tx_Command{
+		{op = .Begin_Tx, tx_id = 2, workspace = 0},
+		{op = .Set_Decoration, tx_id = 2, surface_id = 42, decoration = .Server, workspace = 0},
+		{op = .Set_Focus, tx_id = 2, surface_id = 42, visible = true, workspace = 0},
+		{op = .Commit_Tx, tx_id = 2, workspace = 0},
+	}
+	ipc_planes_apply_wm_commands(idle_batch[:])
+	testing.expect_value(t, damage_count, 0)
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -1320,5 +1439,6 @@ run_tiling_test :: proc() -> int {
 	tiling_alt_left_drag_rips_tiled_window_to_floating(&state)
 	tiling_alt_double_click_toggles_fullscreen_and_restores_floating(&state)
 	palette_drag_resize_clamping_rows_and_persistence(&state)
+	tiling_alt_workspaces_and_ipc_no_pingpong(&state)
 	return state.failed
 }

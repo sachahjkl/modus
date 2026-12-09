@@ -1158,51 +1158,296 @@ build_boot_formula :: proc(
 // Step 4: Parallel Modus modules build via `formula:threads` worker pool
 // ============================================================================
 
-Discovered_Export :: struct {
-	link_name:        string,
-	proc_name:        string,
-	param_types:      []string, // e.g. ".Integer", ".Text"
-	param_names:      []string,
-	param_directions: []string,
-	result_type:      string,   // e.g. ".Integer", ".Text", or ""
-	has_error_record: bool,
+Discovered_Field :: struct {
+	name:     string,
+	offset:   u32,
+	type_lit: string, // ".Integer", ".Bytes", or ".Text"
+	detail:   u32,    // 0 for 8-byte Integer, byte size for narrower Integer, Bytes, or Text
+	unsigned: bool,
+	kind_lit: string, // e.g. ".Hash" for value_kinds.Hash_Field; empty for .Plain
 }
 
-parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string) -> (ptypes: []string, pnames: []string, pdirs: []string, rtype: string, has_err: bool) {
+Discovered_Record :: struct {
+	name:   string,
+	size:   u32,
+	fields: []Discovered_Field,
+}
+
+Discovered_Export :: struct {
+	link_name:          string,
+	proc_name:          string,
+	param_types:        []string, // e.g. ".Integer", ".Text", ".Table", ".Bytes"
+	param_names:        []string,
+	param_directions:   []string,
+	param_record_names: []string, // non-empty for ".Table" parameters
+	result_type:        string,   // e.g. ".Integer", ".Text", ".Table", or ""
+	result_record_name: string,   // non-empty for ".Table" results
+	has_error_record:   bool,
+}
+
+@(private)
+find_discovered_record :: proc(records: []Discovered_Record, name: string) -> ^Discovered_Record {
+	for i in 0 ..< len(records) {
+		if records[i].name == name {
+			return &records[i]
+		}
+	}
+	return nil
+}
+
+@(private)
+parse_record_field_type :: proc(raw_type: string) -> (type_lit: string, size: u32, align: u32, detail: u32, unsigned: bool, kind_lit: string, ok: bool) {
+	t := strings.trim_space(raw_type)
+	if t == "i64" || t == "int" || strings.has_prefix(t, "value_kinds.Size_") || strings.has_prefix(t, "value_kinds.Time_") || strings.has_prefix(t, "value_kinds.Date_") {
+		return ".Integer", 8, 8, 0, false, "", true
+	}
+	if t == "u64" {
+		return ".Integer", 8, 8, 0, true, "", true
+	}
+	if t == "i32" {
+		return ".Integer", 4, 4, 4, false, "", true
+	}
+	if t == "u32" {
+		return ".Integer", 4, 4, 4, true, "", true
+	}
+	if t == "i16" {
+		return ".Integer", 2, 2, 2, false, "", true
+	}
+	if t == "u16" {
+		return ".Integer", 2, 2, 2, true, "", true
+	}
+	if t == "i8" {
+		return ".Integer", 1, 1, 1, false, "", true
+	}
+	if t == "u8" || t == "bool" {
+		return ".Integer", 1, 1, 1, true, "", true
+	}
+	if t == "value_kinds.Hash_Field" {
+		return ".Bytes", 32, 1, 32, false, ".Hash", true
+	}
+	if strings.has_prefix(t, "[") && strings.has_suffix(t, "]u8") {
+		num_str := strings.trim_space(t[1 : len(t) - 3])
+		if len(num_str) > 0 {
+			n: u32 = 0
+			valid := true
+			for ch in transmute([]u8)num_str {
+				if ch < '0' || ch > '9' {
+					valid = false
+					break
+				}
+				n = n * 10 + u32(ch - '0')
+			}
+			if valid && n > 0 && n <= 4096 {
+				return ".Text", n, 1, n, false, "", true
+			}
+		}
+	}
+	return "", 0, 0, 0, false, "", false
+}
+
+@(private)
+scan_module_records :: proc(arena: ^memory.Arena, folder: string) -> []Discovered_Record {
+	recs := collections.array_make(Discovered_Record, 0, memory.arena_allocator(arena))
+	entries, ok := list_dir(arena, folder)
+	if !ok do return nil
+
+	for entry in entries {
+		if entry.is_dir || !is_non_test_fm(entry.name) do continue
+		fpath, _ := join_path(arena, folder, entry.name)
+		text, tok := read_text_file(arena, fpath)
+		if !tok do continue
+		lines, lok := split_by_byte(arena, text, '\n')
+		if !lok do continue
+
+		i := 0
+		for i < len(lines) {
+			trimmed := strings.trim_space(strip_line_comment(lines[i]))
+			i += 1
+			dc := strings.index_string(trimmed, "::")
+			if dc <= 0 do continue
+			sname := strings.trim_space(trimmed[:dc])
+			after := strings.trim_space(trimmed[dc + 2:])
+			if !strings.has_prefix(after, "struct") || strings.index_byte(after, '{') < 0 do continue
+			if len(sname) == 0 do continue
+			valid_ident := true
+			for ch in transmute([]u8)sname {
+				if !is_ident_char(ch) {
+					valid_ident = false
+					break
+				}
+			}
+			if !valid_ident || find_discovered_record(collections.to_slice(&recs), sname) != nil do continue
+
+			// Collect lines until the matching closing brace of this struct.
+			fields := collections.array_make(Discovered_Field, 0, memory.arena_allocator(arena))
+			offset: u32 = 0
+			max_align: u32 = 1
+			rec_ok := true
+			closed := strings.index_byte(after, '}') >= 0
+			if closed {
+				// Single-line empty or simple struct: skip unless it has fields.
+				rec_ok = false
+			}
+			for !closed && i < len(lines) {
+				fl := strings.trim_space(strip_line_comment(lines[i]))
+				i += 1
+				if fl == "}" || strings.has_prefix(fl, "}") {
+					closed = true
+					break
+				}
+				if len(fl) == 0 do continue
+				if strings.has_suffix(fl, ",") {
+					fl = strings.trim_space(fl[:len(fl) - 1])
+				}
+				colon := strings.index_byte(fl, ':')
+				if colon <= 0 {
+					rec_ok = false
+					continue
+				}
+				names_part := strings.trim_space(fl[:colon])
+				type_part := strings.trim_space(fl[colon + 1:])
+				tlit, fsize, falign, fdet, funsigned, fkind, fok := parse_record_field_type(type_part)
+				if !fok {
+					rec_ok = false
+					continue
+				}
+				fnames, _ := split_by_byte(arena, names_part, ',')
+				for raw_fn in fnames {
+					fn := strings.trim_space(raw_fn)
+					if len(fn) == 0 do continue
+					offset = (offset + falign - 1) & ~(falign - 1)
+					if falign > max_align do max_align = falign
+					cl_fn, _ := memory.arena_clone_string(arena, fn)
+					_ = collections.append(&fields, Discovered_Field{
+						name     = cl_fn,
+						offset   = offset,
+						type_lit = tlit,
+						detail   = fdet,
+						unsigned = funsigned,
+						kind_lit = fkind,
+					})
+					offset += fsize
+				}
+			}
+			if closed && rec_ok && len(collections.to_slice(&fields)) > 0 {
+				total_size := (offset + max_align - 1) & ~(max_align - 1)
+				cl_sn, _ := memory.arena_clone_string(arena, sname)
+				_ = collections.append(&recs, Discovered_Record{
+					name   = cl_sn,
+					size   = total_size,
+					fields = collections.to_slice(&fields),
+				})
+			}
+		}
+	}
+	return collections.to_slice(&recs)
+}
+
+@(private)
+find_matching_paren :: proc(s: string, open_idx: int) -> int {
+	depth := 0
+	for i := open_idx; i < len(s); i += 1 {
+		if s[i] == '(' {
+			depth += 1
+		} else if s[i] == ')' {
+			depth -= 1
+			if depth == 0 do return i
+		}
+	}
+	return -1
+}
+
+@(private)
+split_top_level_commas :: proc(arena: ^memory.Arena, s: string) -> []string {
+	out := collections.array_make(string, 0, memory.arena_allocator(arena))
+	pdepth := 0
+	bdepth := 0
+	start := 0
+	for i := 0; i < len(s); i += 1 {
+		ch := s[i]
+		if ch == '(' do pdepth += 1
+		else if ch == ')' && pdepth > 0 do pdepth -= 1
+		else if ch == '[' do bdepth += 1
+		else if ch == ']' && bdepth > 0 do bdepth -= 1
+		else if ch == ',' && pdepth == 0 && bdepth == 0 {
+			_ = collections.append(&out, strings.trim_space(s[start:i]))
+			start = i + 1
+		}
+	}
+	tail := strings.trim_space(s[start:])
+	if len(tail) > 0 {
+		_ = collections.append(&out, tail)
+	}
+	return collections.to_slice(&out)
+}
+
+@(private)
+extract_table_elem_type :: proc(ptype: string, prefix: string) -> (elem: string, ok: bool) {
+	idx := strings.index_string(ptype, prefix)
+	if idx < 0 do return "", false
+	open := idx + len(prefix)
+	if open >= len(ptype) || ptype[open] != '(' do return "", false
+	close := find_matching_paren(ptype, open)
+	if close <= open + 1 do return "", false
+	return strings.trim_space(ptype[open + 1 : close]), true
+}
+
+parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records: []Discovered_Record) -> (ptypes: []string, pnames: []string, pdirs: []string, precs: []string, rtype: string, rrec: string, has_err: bool) {
 	// Only parse isolated service exports whose return mentions Call_Outcome
 	// (so `entry` and library exports stay untouched).
 	if !strings.contains(after_proc, "Call_Outcome") {
-		return nil, nil, nil, "", false
+		return nil, nil, nil, nil, "", "", false
 	}
 	lp := strings.index_byte(after_proc, '(')
-	if lp < 0 do return nil, nil, nil, "", false
-	rp := strings.index_byte(after_proc[lp + 1:], ')')
-	if rp < 0 do return nil, nil, nil, "", false
-	plist := strings.trim_space(after_proc[lp + 1 : lp + 1 + rp])
+	if lp < 0 do return nil, nil, nil, nil, "", "", false
+	rp := find_matching_paren(after_proc, lp)
+	if rp < 0 do return nil, nil, nil, nil, "", "", false
+	plist := strings.trim_space(after_proc[lp + 1 : rp])
 	t_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
 	n_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
 	d_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
-	has_result_buf := false
+	r_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
+	pending_names := collections.array_make(string, 0, memory.arena_allocator(arena))
+	has_result_text := false
+	result_table_rec := ""
 	if len(plist) > 0 {
-		parts, _ := split_by_byte(arena, plist, ',')
+		parts := split_top_level_commas(arena, plist)
 		for raw in parts {
 			item := strings.trim_space(raw)
 			if len(item) == 0 do continue
 			colon := strings.index_byte(item, ':')
-			if colon <= 0 do continue
+			if colon < 0 {
+				_ = collections.append(&pending_names, item)
+				continue
+			}
+			if colon == 0 do continue
 			pname := strings.trim_space(item[:colon])
 			ptype := strings.trim_space(item[colon + 1:])
-			if pname == "error" || strings.contains(ptype, "Error_Record") {
+			_ = collections.append(&pending_names, pname)
+			group := collections.to_slice(&pending_names)
+			defer collections.clear(&pending_names)
+
+			if len(group) == 1 && (pname == "error" || strings.contains(ptype, "Error_Record")) {
 				has_err = true
 				continue
 			}
-			if pname == "result" && (ptype == "^[]u8" || strings.has_prefix(ptype, "^[]")) {
-				has_result_buf = true
+			if len(group) == 1 && pname == "result" && strings.has_prefix(ptype, "^[]") {
+				elem := strings.trim_space(ptype[3:])
+				if elem == "u8" {
+					has_result_text = true
+					continue
+				}
+				if find_discovered_record(records, elem) == nil {
+					return nil, nil, nil, nil, "", "", false
+				}
+				cl_elem, _ := memory.arena_clone_string(arena, elem)
+				result_table_rec = cl_elem
 				continue
 			}
 			mtype := ""
 			mdir := ".Read"
-			if ptype == "i64" || ptype == "u64" || ptype == "int" || ptype == "u32" || ptype == "i32" {
+			mrec := ""
+			if ptype == "i64" || ptype == "u64" || ptype == "int" || ptype == "u32" || ptype == "i32" || strings.has_prefix(ptype, "value_kinds.") || strings.has_prefix(ptype, "bit_set[") {
 				mtype = ".Integer"
 			} else if ptype == "^string" || ptype == "string" || ptype == "^[]u8" || ptype == "[]u8" {
 				mtype = ".Text"
@@ -1215,18 +1460,41 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string) -> (pty
 			} else if strings.contains(ptype, "Bytes_To_Append") {
 				mtype = ".Bytes"
 				mdir = ".Append"
+			} else if elem, ok := extract_table_elem_type(ptype, "Table_To_Read"); ok {
+				if find_discovered_record(records, elem) == nil do return nil, nil, nil, nil, "", "", false
+				mtype = ".Table"
+				mdir = ".Read"
+				mrec, _ = memory.arena_clone_string(arena, elem)
+			} else if elem, ok := extract_table_elem_type(ptype, "Table_To_Change"); ok {
+				if find_discovered_record(records, elem) == nil do return nil, nil, nil, nil, "", "", false
+				mtype = ".Table"
+				mdir = ".Change"
+				mrec, _ = memory.arena_clone_string(arena, elem)
+			} else if elem, ok := extract_table_elem_type(ptype, "Table_To_Append"); ok {
+				if find_discovered_record(records, elem) == nil do return nil, nil, nil, nil, "", "", false
+				mtype = ".Table"
+				mdir = ".Append"
+				mrec, _ = memory.arena_clone_string(arena, elem)
 			} else {
-				// Skip complex/table exports for now so we don't emit invalid types.
-				return nil, nil, nil, "", false
+				// Skip unsupported export types cleanly so we never emit invalid descriptors.
+				return nil, nil, nil, nil, "", "", false
 			}
-			cl_n, _ := memory.arena_clone_string(arena, pname)
-			_ = collections.append(&t_arr, mtype)
-			_ = collections.append(&n_arr, cl_n)
-			_ = collections.append(&d_arr, mdir)
+			for gname in group {
+				cl_n, _ := memory.arena_clone_string(arena, gname)
+				_ = collections.append(&t_arr, mtype)
+				_ = collections.append(&n_arr, cl_n)
+				_ = collections.append(&d_arr, mdir)
+				_ = collections.append(&r_arr, mrec)
+			}
 		}
 	}
-	res := ".Text" if has_result_buf else ".Integer"
-	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), collections.to_slice(&d_arr), res, has_err
+	res := ".Integer"
+	if len(result_table_rec) > 0 {
+		res = ".Table"
+	} else if has_result_text {
+		res = ".Text"
+	}
+	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), collections.to_slice(&d_arr), collections.to_slice(&r_arr), res, result_table_rec, has_err
 }
 
 Module_Compile_Result :: struct {
@@ -1237,6 +1505,7 @@ Module_Compile_Result :: struct {
 	compile_ns:    i64,
 	hash:          blake3.Digest,
 	exports:       []Discovered_Export,
+	records:       []Discovered_Record,
 	error_text:    string,
 }
 
@@ -1259,9 +1528,16 @@ is_ident_char :: proc "contextless" (ch: u8) -> bool {
 // and `entry :: proc` definitions so we can emit v9 module exports without Odin AST.
 @(private)
 scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovered_Export {
+	exps, _ := scan_module_exports_and_records(arena, folder)
+	return exps
+}
+
+@(private)
+scan_module_exports_and_records :: proc(arena: ^memory.Arena, folder: string) -> ([]Discovered_Export, []Discovered_Record) {
+	records := scan_module_records(arena, folder)
 	arr := collections.array_make(Discovered_Export, 0, memory.arena_allocator(arena))
 	entries, ok := list_dir(arena, folder)
-	if !ok do return nil
+	if !ok do return nil, records
 
 	has_export :: proc(arr: ^collections.Array(Discovered_Export), link: string) -> bool {
 		for item in collections.to_slice(arr) {
@@ -1335,15 +1611,17 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 									}
 									sig_text = strings.to_string(&sb)
 								}
-								ptypes, pnames, pdirs, rtype, has_err := parse_export_signature(arena, sig_text)
+								ptypes, pnames, pdirs, precs, rtype, rrec, has_err := parse_export_signature(arena, sig_text, records)
 								_ = collections.append(&arr, Discovered_Export{
-									link_name        = cl_link,
-									proc_name        = cl_proc,
-									param_types      = ptypes,
-									param_names      = pnames,
-									param_directions = pdirs,
-									result_type      = rtype,
-									has_error_record = has_err,
+									link_name          = cl_link,
+									proc_name          = cl_proc,
+									param_types        = ptypes,
+									param_names        = pnames,
+									param_directions   = pdirs,
+									param_record_names = precs,
+									result_type        = rtype,
+									result_record_name = rrec,
+									has_error_record   = has_err,
 								})
 							}
 						} else if pname == "entry" && !has_export(&arr, "entry") {
@@ -1356,7 +1634,7 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 			pending_link = ""
 		}
 	}
-	return collections.to_slice(&arr)
+	return collections.to_slice(&arr), records
 }
 
 @(private)
@@ -1744,6 +2022,7 @@ generate_module_build_fm :: proc(
 	dep_results: []^Module_Compile_Result,
 	floor_spec: Module_Floor_Spec = {},
 	import_costs: []Module_Cost_Info = nil,
+	records: []Discovered_Record = nil,
 ) -> string {
 	has_entry := false
 	for exp in exports {
@@ -1906,18 +2185,68 @@ generate_module_build_fm :: proc(
 		total_params += len(exp.param_types)
 		if exp.has_error_record do any_error_record = true
 	}
+	emitted_recs := collections.array_make(Discovered_Record, 0, memory.arena_allocator(arena))
 	if any_error_record {
-		_ = sb_append_str(&b, `	err_rec_fields := [7]writer.Field_Description{
-		{name = "kind", offset = 0, type = .Integer},
-		{name = "unit", offset = 8, type = .Integer},
-		{name = "operation", offset = 16, type = .Integer},
-		{name = "argument", offset = 24, type = .Integer},
-		{name = "value", offset = 32, type = .Integer},
-		{name = "limit", offset = 40, type = .Integer},
-		{name = "found", offset = 48, type = .Integer},
+		err_fields := [7]Discovered_Field{
+			{name = "kind", offset = 0, type_lit = ".Integer"},
+			{name = "unit", offset = 8, type_lit = ".Integer"},
+			{name = "operation", offset = 16, type_lit = ".Integer"},
+			{name = "argument", offset = 24, type_lit = ".Integer"},
+			{name = "value", offset = 32, type_lit = ".Integer"},
+			{name = "limit", offset = 40, type_lit = ".Integer"},
+			{name = "found", offset = 48, type_lit = ".Integer"},
+		}
+		err_f_slice, _ := memory.arena_allocate_slice(arena, Discovered_Field, 7)
+		copy(err_f_slice, err_fields[:])
+		_ = collections.append(&emitted_recs, Discovered_Record{name = "Error_Record", size = 56, fields = err_f_slice})
 	}
-	err_recs := [1]writer.Record_Description{{name = "Error_Record", size = 56, fields = err_rec_fields[:]}}
-`)
+	rec_index_of :: proc(emitted: ^collections.Array(Discovered_Record), available: []Discovered_Record, name: string) -> u32 {
+		if len(name) == 0 do return 0
+		slice := collections.to_slice(emitted)
+		for i in 0 ..< len(slice) {
+			if slice[i].name == name do return u32(i + 1)
+		}
+		if found := find_discovered_record(available, name); found != nil {
+			_ = collections.append(emitted, found^)
+			return u32(len(collections.to_slice(emitted)))
+		}
+		return 0
+	}
+	for exp in exports {
+		for rn in exp.param_record_names {
+			_ = rec_index_of(&emitted_recs, records, rn)
+		}
+		_ = rec_index_of(&emitted_recs, records, exp.result_record_name)
+	}
+	emitted_slice := collections.to_slice(&emitted_recs)
+	if len(emitted_slice) > 0 {
+		for rec, ri in emitted_slice {
+			_, _ = format.write(&b, "\trec_fields_{} := [{}]writer.Field_Description{{\n", ri, len(rec.fields))
+			for f in rec.fields {
+				_ = sb_append_str(&b, "\t\t{name = ")
+				_ = append_quoted_literal(&b, f.name)
+				_, _ = format.write(&b, ", offset = {}, type = {}", f.offset, f.type_lit)
+				if f.detail != 0 {
+					_, _ = format.write(&b, ", detail = {}", f.detail)
+				}
+				if f.unsigned {
+					_ = sb_append_str(&b, ", unsigned = true")
+				}
+				if len(f.kind_lit) > 0 {
+					_ = sb_append_str(&b, ", kind = ")
+					_ = sb_append_str(&b, f.kind_lit)
+				}
+				_ = sb_append_str(&b, "},\n")
+			}
+			_ = sb_append_str(&b, "\t}\n")
+		}
+		_, _ = format.write(&b, "\tall_recs := [{}]writer.Record_Description{{\n", len(emitted_slice))
+		for rec, ri in emitted_slice {
+			_ = sb_append_str(&b, "\t\t{name = ")
+			_ = append_quoted_literal(&b, rec.name)
+			_, _ = format.write(&b, ", size = {}, fields = rec_fields_{}[:]}},\n", rec.size, ri)
+		}
+		_ = sb_append_str(&b, "\t}\n")
 	}
 	if total_params > 0 {
 		_, _ = format.write(&b, "\tall_pt := [{}]module.Type{{", total_params)
@@ -1950,6 +2279,20 @@ generate_module_build_fm :: proc(
 			}
 		}
 		_ = sb_append_str(&b, "}\n")
+		_, _ = format.write(&b, "\tall_pdet := [{}]u32{{", total_params)
+		first = true
+		for exp in exports {
+			for pi in 0 ..< len(exp.param_types) {
+				if !first do _ = sb_append_str(&b, ", ")
+				first = false
+				det: u32 = 0
+				if pi < len(exp.param_record_names) && len(exp.param_record_names[pi]) > 0 {
+					det = rec_index_of(&emitted_recs, records, exp.param_record_names[pi])
+				}
+				_, _ = format.write(&b, "{}", det)
+			}
+		}
+		_ = sb_append_str(&b, "}\n")
 	}
 	param_off := 0
 	for exp in exports {
@@ -1961,11 +2304,17 @@ generate_module_build_fm :: proc(
 		_ = append_quoted_literal(&b, exp.link_name)
 		_ = sb_append_str(&b, ", code_offset = u64(p)")
 		if pcount > 0 {
-			_, _ = format.write(&b, ", parameters = all_pt[{}:{}], parameter_names = all_pn[{}:{}], parameter_directions = all_pd[{}:{}]", param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount)
+			_, _ = format.write(&b, ", parameters = all_pt[{}:{}], parameter_names = all_pn[{}:{}], parameter_details = all_pdet[{}:{}], parameter_directions = all_pd[{}:{}]", param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount)
 		}
 		if len(exp.result_type) > 0 {
 			_ = sb_append_str(&b, ", result = ")
 			_ = sb_append_str(&b, exp.result_type)
+			if len(exp.result_record_name) > 0 {
+				rdet := rec_index_of(&emitted_recs, records, exp.result_record_name)
+				if rdet > 0 {
+					_, _ = format.write(&b, ", result_detail = {}", rdet)
+				}
+			}
 		}
 		if exp.has_error_record {
 			_ = sb_append_str(&b, ", error_record = 1")
@@ -2021,8 +2370,8 @@ generate_module_build_fm :: proc(
 		_ = sb_append_str(&b, "\tfloor_total_pages += floor_wiring_pages\n")
 	}
 	_ = sb_append_str(&b, "\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
-	if any_error_record {
-		_ = sb_append_str(&b, "\t\trecords = err_recs[:],\n")
+	if len(emitted_slice) > 0 {
+		_ = sb_append_str(&b, "\t\trecords = all_recs[:],\n")
 	}
 	if len(dep_results) > 0 {
 		_ = sb_append_str(&b, "\t\timports = import_hashes[:],\n\t\timport_slots = import_slots,\n")
@@ -2290,7 +2639,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 
 	floor_spec := scan_module_floor_spec(worker_arena, view_dir, desc.name)
 	import_costs := collect_transitive_import_costs(worker_arena, desc, ctx.modules_out, ctx.all_results, ctx.name_to_idx)
-	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs)
+	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs, res.records)
 
 	out_dir, _ := join_path(worker_arena, ctx.modules_out, desc.name)
 	if os.make_directory_all(out_dir) != .None {
@@ -2546,7 +2895,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	native_direct_count := len(final_slice)
 	for i in 0 ..< len(final_slice) {
 		results[i].desc = final_slice[i]
-		results[i].exports = scan_module_exports(arena, final_slice[i].source)
+		results[i].exports, results[i].records = scan_module_exports_and_records(arena, final_slice[i].source)
 	}
 
 	toolchain_fp := compute_toolchain_fingerprint(arena, tc)

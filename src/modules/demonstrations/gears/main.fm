@@ -1,238 +1,773 @@
-// A demonstration: three meshing 3D gears drawn through the WebGPU subset.
+// A native 3D spinning gears demonstration and benchmark (classic glxgears).
 //
-// **What it is for.** It exercises 3D rendering on the processor back end of
-// `modus:contract/webgpu_subset`: vertex buffers, index buffers, per-gear
-// uniform buffers, a 24-bit depth buffer, directional Lambertian lighting,
-// and an encoded command stream with three indexed draw calls per frame.
+// **What it is for.** Renders three interlocking 3D spur gears (20, 10, and 10
+// teeth with meshing ratios 1.0x, -2.0x, and -2.0x) directly into the window's
+// pixel surface using integer/fixed-point triangle rasterization, a 16-bit
+// depth buffer, and directional Lambertian + Blinn-Phong shading.
 //
-// **Start**: `start("gears")` in the console, or the bar of the desktop.
-// The log has "gears: ok" after the first picture. Its row of
-// `start_grant_sets` has no grant: a window is all that it needs.
+// **Controls**:
+//   Arrow keys or left-mouse drag: rotate 3D camera (rotx, roty)
+//   Space: pause or resume animation
+//   r: reset camera to default viewing angle
 //
-// **How it computes**: three procedural spur gears (20, 10, and 10 teeth) are
-// generated once at start into static vertex and index buffers using angles in
-// turns. Each frame advances the driving angle from monotonic time, updates
-// the three uniform buffers with meshing ratios 1.0x, -2.0x, and +2.0x, runs
-// `webgpu_subset.software_3d_execute` into the BGRA8_Unorm pixel buffer and
-// Depth24_Plus depth buffer, and presents the picture through `interface`.
+// **Start**: `start("gears")` in the console, or "3D Gears" in the Apps
+// Launcher. The log records "gears: ok" on the first presented frame.
 #module gears
 
-#import "internal:gears/gears_mesh"
-#import "modus:contract/byte_order"
-#import "modus:contract/webgpu_subset"
+#import "modus:contract/scale_factor"
 #import "modus:display"
 #import "modus:graphics"
-#import "modus:interface"
 #import "modus:system"
+#import "modus:trigonometry"
 
-WIDTH :: 320
-HEIGHT :: 240
-// The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+WIDTH :: 640
+HEIGHT :: 480
+LEAST_WIDTH :: 320
+LEAST_HEIGHT :: 240
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
 
-// Plan value: frame pacing period of 33 ms (~30 Hz) so spin speed stays
-// uniform across display refresh rates while sleeping between frames.
-FRAME_PERIOD_MILLISECONDS :: 33
+// The tool counts the module, its static buffers, its thread stack, and the
+// resizable window surface up to 2560x1440.
+MODULE_BUDGET :: system.Stated_Budget{
+	window_width        = LARGEST_WIDTH,
+	window_height       = LARGEST_HEIGHT,
+	window_least_width  = LEAST_WIDTH,
+	window_least_height = LEAST_HEIGHT,
+}
 
-// Plan value: one full turn of the 20-tooth driving gear every 6 seconds
-// (the 10-tooth meshing gears turn twice in the same period).
-REVOLUTION_MILLISECONDS :: 6000
+#assert(LEAST_WIDTH > 0 && LEAST_HEIGHT > 0 && LEAST_WIDTH <= scale_factor.LARGEST_LOGICAL_WIDTH && LEAST_HEIGHT <= scale_factor.LARGEST_LOGICAL_HEIGHT)
 
-// Computed: maximum teeth among the three scene gears, sizing the scratch
-// geometry arrays used once at start to populate the encoded vertex/index buffers.
-MAX_SCENE_GEAR_TEETH :: 20
+// Plan value: one full turn of the 20-tooth driving gear every 5 seconds.
+REVOLUTION_MS :: f64(5000.0)
+// Target frame pacing: 16 ms (~60 FPS) when pacing between frames.
+FRAME_PERIOD_MS :: u64(16)
 
-// Format property: clear color in linear light (gamma 2) producing dark slate.
-CLEAR_RED_LINEAR :: f32(0.015)
-CLEAR_GREEN_LINEAR :: f32(0.018)
-CLEAR_BLUE_LINEAR :: f32(0.025)
-CLEAR_ALPHA :: f32(1.0)
+// Classic glxgears default viewing angles in turns (20 deg X, 30 deg Y).
+DEFAULT_ROTX_TURNS :: f64(20.0 / 360.0)
+DEFAULT_ROTY_TURNS :: f64(30.0 / 360.0)
+ARROW_STEP_TURNS :: f64(5.0 / 360.0)
 
-picture_pixels: [WIDTH * HEIGHT]graphics.Color
-depth_values: [WIDTH * HEIGHT]u32
-picture: graphics.Canvas
-picture_memories: [1][]graphics.Color
-records_now, records_before: [2]interface.Draw_Record
-drawing: interface.Window_Drawing
+// Camera distance and scene midpoint so the three gears sit centered.
+CAMERA_Z :: f32(18.5)
+SCENE_CENTER_X :: f32(-0.8)
+SCENE_CENTER_Y :: f32(0.45)
 
-// Static WebGPU backing buffers owned by this process (zero dynamic allocation).
-scratch_vertices: [MAX_SCENE_GEAR_TEETH * gears_mesh.VERTICES_PER_TOOTH]webgpu_subset.Vertex_Lit_3D
-scratch_indices: [MAX_SCENE_GEAR_TEETH * gears_mesh.INDICES_PER_TOOTH]u16
-vertex_bytes: [gears_mesh.SCENE_TOTAL_VERTICES * size_of(webgpu_subset.Vertex_Lit_3D)]u8
-index_bytes: [gears_mesh.SCENE_TOTAL_INDICES * 2]u8
-uniform_bytes: [gears_mesh.SCENE_GEAR_COUNT][webgpu_subset.LIT_UNIFORM_3D_BYTES]u8
-command_bytes: [webgpu_subset.COMMAND_RECORD_SIZE * 16]u8
+// Fixed-point subpixel precision (4 fractional bits = 1/16 pixel).
+FP_SHIFT :: 4
+FP_ONE :: i32(1 << FP_SHIFT)
+FP_HALF :: i32(1 << (FP_SHIFT - 1))
 
-// The entry of gears: builds the three gear meshes and the static WebGPU
-// command stream once, then updates uniforms from monotonic time, executes
-// the command stream on the processor back end, and shows each picture.
+// Geometry capacities (zero dynamic allocation).
+GEAR_COUNT :: 3
+TRIANGLES_PER_TOOTH :: 24
+MAX_TEETH :: 20
+MAX_TRIANGLES_PER_GEAR :: MAX_TEETH * TRIANGLES_PER_TOOTH
+
+Vec3 :: [3]f32
+Mat3 :: [3][3]f32
+
+Triangle :: struct {
+	p0, p1, p2: Vec3,
+	normal:     Vec3,
+}
+
+Gear_Spec :: struct {
+	inner_radius: f32,
+	outer_radius: f32,
+	width:        f32,
+	tooth_depth:  f32,
+	teeth:        int,
+	center:       Vec3,
+	ratio:        f64,
+	phase_turns:  f64,
+	r, g, b:      u32,
+}
+
+Gear_Mesh :: struct {
+	triangles: [MAX_TRIANGLES_PER_GEAR]Triangle,
+	count:     int,
+}
+
+// Classic glxgears dimensions, positions, meshing ratios, and vivid RGB colors.
+@(rodata)
+GEAR_SPECS := [GEAR_COUNT]Gear_Spec{
+	{
+		inner_radius = 1.0,
+		outer_radius = 4.0,
+		width        = 1.0,
+		tooth_depth  = 0.7,
+		teeth        = 20,
+		center       = {-3.0, -2.0, 0.0},
+		ratio        = 1.0,
+		phase_turns  = 0.0,
+		r = 228, g = 46, b = 42,
+	},
+	{
+		inner_radius = 0.5,
+		outer_radius = 2.0,
+		width        = 2.0,
+		tooth_depth  = 0.7,
+		teeth        = 10,
+		center       = {3.1, -2.0, 0.0},
+		ratio        = -2.0,
+		phase_turns  = -9.0 / 360.0,
+		r = 38, g = 204, b = 76,
+	},
+	{
+		inner_radius = 1.3,
+		outer_radius = 2.0,
+		width        = 0.5,
+		tooth_depth  = 0.7,
+		teeth        = 10,
+		center       = {-3.1, 4.2, 0.0},
+		ratio        = -2.0,
+		phase_turns  = -25.0 / 360.0,
+		r = 52, g = 132, b = 244,
+	},
+}
+
+// Rolling FPS and frame-time tracker (pure integer arithmetic, zero allocation).
+Fps_Counter :: struct {
+	window_start_ms: u64,
+	window_frames:   u64,
+	last_frame_ms:   u64,
+	display_fps:     u32,
+	display_ms_x10:  u32, // Frame time in tenths of a millisecond (e.g. 167 = 16.7 ms).
+	initialized:     bool,
+}
+
+// Static process-owned buffers (zero heap allocation).
+gear_meshes: [GEAR_COUNT]Gear_Mesh
+depth_buffer: [LARGEST_WIDTH * LARGEST_HEIGHT]u16
+
+// Fast positive square root via 4 Newton-Raphson iterations.
+@(private = "file")
+sqrt_pos :: proc "contextless" (v: f32) -> f32 {
+	if v <= 0.0 {
+		return 0.0
+	}
+	bits := transmute(u32)v
+	g := transmute(f32)((bits >> 1) + 0x1FC0_0000)
+	g = 0.5 * (g + v / g)
+	g = 0.5 * (g + v / g)
+	g = 0.5 * (g + v / g)
+	g = 0.5 * (g + v / g)
+	return g
+}
+
+vec3_normalize :: proc "contextless" (v: Vec3) -> Vec3 {
+	len_sq := v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+	if len_sq <= 1e-12 {
+		return {0.0, 0.0, 1.0}
+	}
+	inv := 1.0 / sqrt_pos(len_sq)
+	return {v[0] * inv, v[1] * inv, v[2] * inv}
+}
+
+@(private = "file")
+mesh_emit_quad :: proc "contextless" (mesh: ^Gear_Mesh, p0, p1, p2, p3: Vec3, normal: Vec3) {
+	if mesh.count + 2 > MAX_TRIANGLES_PER_GEAR {
+		return
+	}
+	mesh.triangles[mesh.count + 0] = {p0 = p0, p1 = p1, p2 = p2, normal = normal}
+	mesh.triangles[mesh.count + 1] = {p0 = p0, p1 = p2, p2 = p3, normal = normal}
+	mesh.count += 2
+}
+
+@(private = "file")
+mesh_emit_outer_wall :: proc "contextless" (mesh: ^Gear_Mesh, ax, ay, bx, by, half_w: f32) {
+	dx := bx - ax
+	dy := by - ay
+	// Counter-clockwise XY segment has outward normal (dy, -dx, 0).
+	n := vec3_normalize({dy, -dx, 0.0})
+	mesh_emit_quad(
+		mesh,
+		{ax, ay, -half_w},
+		{bx, by, -half_w},
+		{bx, by, half_w},
+		{ax, ay, half_w},
+		n,
+	)
+}
+
+@(private = "file")
+mesh_emit_inner_wall :: proc "contextless" (mesh: ^Gear_Mesh, ax, ay, bx, by, half_w: f32) {
+	// Inward bore normal points toward the gear center (-mid_x, -mid_y, 0).
+	mx := (ax + bx) * 0.5
+	my := (ay + by) * 0.5
+	n := vec3_normalize({-mx, -my, 0.0})
+	mesh_emit_quad(
+		mesh,
+		{ax, ay, -half_w},
+		{ax, ay, half_w},
+		{bx, by, half_w},
+		{bx, by, -half_w},
+		n,
+	)
+}
+
+// gear_mesh_build generates all watertight triangles for one involute-style 3D gear.
+gear_mesh_build :: proc "contextless" (spec: Gear_Spec, mesh: ^Gear_Mesh) -> bool {
+	mesh.count = 0
+	if spec.teeth < 3 || spec.teeth > MAX_TEETH {
+		return false
+	}
+	r0 := spec.inner_radius
+	r1 := spec.outer_radius - spec.tooth_depth * 0.5
+	r2 := spec.outer_radius + spec.tooth_depth * 0.5
+	if r0 <= 0.0 || r1 <= r0 || r2 <= r1 || spec.width <= 0.0 {
+		return false
+	}
+
+	hw := spec.width * 0.5
+	teeth_f := f64(spec.teeth)
+	front_n := Vec3{0.0, 0.0, 1.0}
+	back_n := Vec3{0.0, 0.0, -1.0}
+
+	for i in 0 ..< spec.teeth {
+		// Five angles in turns across one tooth pitch:
+		// a0..a1 rising flank, a1..a2 tooth tip, a2..a3 falling flank, a3..a4 valley.
+		a0 := f64(i) / teeth_f
+		a1 := (f64(i) + 0.25) / teeth_f
+		a2 := (f64(i) + 0.50) / teeth_f
+		a3 := (f64(i) + 0.75) / teeth_f
+		a4 := f64(i + 1) / teeth_f
+
+		c0 := f32(trigonometry.cosine(a0)); s0 := f32(trigonometry.sine(a0))
+		c1 := f32(trigonometry.cosine(a1)); s1 := f32(trigonometry.sine(a1))
+		c2 := f32(trigonometry.cosine(a2)); s2 := f32(trigonometry.sine(a2))
+		c3 := f32(trigonometry.cosine(a3)); s3 := f32(trigonometry.sine(a3))
+		c4 := f32(trigonometry.cosine(a4)); s4 := f32(trigonometry.sine(a4))
+
+		in0x, in0y := r0 * c0, r0 * s0
+		in3x, in3y := r0 * c3, r0 * s3
+		in4x, in4y := r0 * c4, r0 * s4
+
+		rt0x, rt0y := r1 * c0, r1 * s0
+		rt3x, rt3y := r1 * c3, r1 * s3
+		rt4x, rt4y := r1 * c4, r1 * s4
+
+		tp1x, tp1y := r2 * c1, r2 * s1
+		tp2x, tp2y := r2 * c2, r2 * s2
+
+		// Front faces (+Z).
+		mesh_emit_quad(mesh, {in0x, in0y, hw}, {rt0x, rt0y, hw}, {rt3x, rt3y, hw}, {in3x, in3y, hw}, front_n)
+		mesh_emit_quad(mesh, {in3x, in3y, hw}, {rt3x, rt3y, hw}, {rt4x, rt4y, hw}, {in4x, in4y, hw}, front_n)
+		mesh_emit_quad(mesh, {rt0x, rt0y, hw}, {tp1x, tp1y, hw}, {tp2x, tp2y, hw}, {rt3x, rt3y, hw}, front_n)
+
+		// Back faces (-Z).
+		mesh_emit_quad(mesh, {in0x, in0y, -hw}, {in3x, in3y, -hw}, {rt3x, rt3y, -hw}, {rt0x, rt0y, -hw}, back_n)
+		mesh_emit_quad(mesh, {in3x, in3y, -hw}, {in4x, in4y, -hw}, {rt4x, rt4y, -hw}, {rt3x, rt3y, -hw}, back_n)
+		mesh_emit_quad(mesh, {rt0x, rt0y, -hw}, {rt3x, rt3y, -hw}, {tp2x, tp2y, -hw}, {tp1x, tp1y, -hw}, back_n)
+
+		// Outer tooth profile (flanks, tip, valley).
+		mesh_emit_outer_wall(mesh, rt0x, rt0y, tp1x, tp1y, hw)
+		mesh_emit_outer_wall(mesh, tp1x, tp1y, tp2x, tp2y, hw)
+		mesh_emit_outer_wall(mesh, tp2x, tp2y, rt3x, rt3y, hw)
+		mesh_emit_outer_wall(mesh, rt3x, rt3y, rt4x, rt4y, hw)
+
+		// Inner cylinder bore.
+		mesh_emit_inner_wall(mesh, in0x, in0y, in3x, in3y, hw)
+		mesh_emit_inner_wall(mesh, in3x, in3y, in4x, in4y, hw)
+	}
+	return mesh.count == spec.teeth * TRIANGLES_PER_TOOTH
+}
+
+// camera_rotation_matrix builds Rx(rotx) * Ry(roty) from angles in turns.
+camera_rotation_matrix :: proc "contextless" (rotx_turns, roty_turns: f64) -> Mat3 {
+	cx := f32(trigonometry.cosine(rotx_turns))
+	sx := f32(trigonometry.sine(rotx_turns))
+	cy := f32(trigonometry.cosine(roty_turns))
+	sy := f32(trigonometry.sine(roty_turns))
+	return Mat3{
+		{cy, 0.0, sy},
+		{sx * sy, cx, -sx * cy},
+		{-cx * sy, sx, cx * cy},
+	}
+}
+
+@(private = "file")
+mat3_mul_vec3 :: #force_inline proc "contextless" (m: Mat3, v: Vec3) -> Vec3 {
+	return {
+		m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+		m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+		m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+	}
+}
+
+Projected_Vertex :: struct {
+	sx, sy: i32, // 4-bit fixed-point screen coordinates.
+	z_u16:  i32, // Quantized depth in [0, 65535]; smaller is closer.
+	ok:     bool,
+}
+
+// project_vertex transforms a view-space point into 4-bit fixed-point screen
+// coordinates and a 16-bit depth value.
+project_vertex :: proc "contextless" (v: Vec3, width, height: int, focal: f32) -> Projected_Vertex {
+	z_cam := CAMERA_Z - v[2]
+	if z_cam <= 1.5 {
+		return {}
+	}
+	inv_z := focal / z_cam
+	half_w := f32(width) * 0.5
+	half_h := f32(height) * 0.5
+	sx := i32((half_w + v[0] * inv_z) * f32(FP_ONE))
+	sy := i32((half_h - v[1] * inv_z) * f32(FP_ONE))
+	z_norm := (z_cam - 2.0) * (65535.0 / 32.0)
+	z_q := clamp(i32(z_norm), 0, 65535)
+	return {sx = sx, sy = sy, z_u16 = z_q, ok = true}
+}
+
+// shade_lambert computes directional Lambertian + subtle fill + specular shading.
+shade_lambert :: proc "contextless" (normal: Vec3, base_r, base_g, base_b: u32) -> graphics.Color {
+	// Primary key light from upper-right-front: normalize(5, 5, 10).
+	KEY_X :: f32(0.408248)
+	KEY_Y :: f32(0.408248)
+	KEY_Z :: f32(0.816497)
+	// Secondary cool fill light from lower-left-front: normalize(-4, -2, 8).
+	FILL_X :: f32(-0.436436)
+	FILL_Y :: f32(-0.218218)
+	FILL_Z :: f32(0.872872)
+
+	ndotl := normal[0] * KEY_X + normal[1] * KEY_Y + normal[2] * KEY_Z
+	if ndotl < 0.0 {
+		ndotl = 0.0
+	}
+	fill := normal[0] * FILL_X + normal[1] * FILL_Y + normal[2] * FILL_Z
+	if fill < 0.0 {
+		fill = 0.0
+	}
+
+	// Half-vector between key light and viewer (0, 0, 1) for subtle metallic highlight.
+	// H = normalize(KEY + (0, 0, 1)) = (0.2145, 0.2145, 0.9531).
+	ndoth := normal[0] * 0.2145 + normal[1] * 0.2145 + normal[2] * 0.9531
+	spec := f32(0.0)
+	if ndotl > 0.0 && ndoth > 0.0 {
+		s2 := ndoth * ndoth
+		s4 := s2 * s2
+		s8 := s4 * s4
+		spec = s8 * s8 * 0.32
+	}
+
+	intensity := f32(0.18) + ndotl * 0.78 + fill * 0.14
+	rr := u32(clamp(i32(f32(base_r) * intensity + spec * 255.0), 0, 255))
+	gg := u32(clamp(i32(f32(base_g) * intensity + spec * 255.0), 0, 255))
+	bb := u32(clamp(i32(f32(base_b) * intensity + spec * 255.0), 0, 255))
+	return graphics.rgb(rr, gg, bb)
+}
+
+// rasterize_triangle draws one z-buffered flat-shaded triangle using integer
+// half-space edge functions with top-left fill convention.
+rasterize_triangle :: proc "contextless" (
+	canvas: graphics.Canvas,
+	depth: []u16,
+	v0, v1, v2: Projected_Vertex,
+	color: graphics.Color,
+) -> int {
+	w := canvas.width
+	h := canvas.height
+	if w <= 0 || h <= 0 || len(depth) < w * h {
+		return 0
+	}
+
+	x0, y0, z0 := v0.sx, v0.sy, v0.z_u16
+	x1, y1, z1 := v1.sx, v1.sy, v1.z_u16
+	x2, y2, z2 := v2.sx, v2.sy, v2.z_u16
+
+	// Screen-space signed area (+Y is down, so front-facing world CCW has area < 0).
+	area := i64(x1 - x0) * i64(y2 - y0) - i64(y1 - y0) * i64(x2 - x0)
+	if area >= 0 {
+		return 0
+	}
+	// Swap v1 and v2 so area becomes strictly positive and inside pixels have e >= 0.
+	x1, x2 = x2, x1
+	y1, y2 = y2, y1
+	z1, z2 = z2, z1
+	area = -area
+
+	min_x := max(0, min(x0, min(x1, x2)) >> FP_SHIFT)
+	max_x := min(w - 1, max(x0, max(x1, x2)) >> FP_SHIFT)
+	min_y := max(0, min(y0, min(y1, y2)) >> FP_SHIFT)
+	max_y := min(h - 1, max(y0, max(y1, y2)) >> FP_SHIFT)
+	if min_x > max_x || min_y > max_y {
+		return 0
+	}
+
+	// Edge equation coefficients: E(x, y) = a*(x - xa) + b*(y - ya).
+	a0 := i64(y1 - y2); b0 := i64(x2 - x1)
+	a1 := i64(y2 - y0); b1 := i64(x0 - x2)
+	a2 := i64(y0 - y1); b2 := i64(x1 - x0)
+
+	// Top-left fill rule prevents cracks and double-draws on shared edges.
+	bias0: i64 = 0 if (a0 < 0 || (a0 == 0 && b0 < 0)) else -1
+	bias1: i64 = 0 if (a1 < 0 || (a1 == 0 && b1 < 0)) else -1
+	bias2: i64 = 0 if (a2 < 0 || (a2 == 0 && b2 < 0)) else -1
+
+	// Start at center of (min_x, min_y) in 4-bit fixed point.
+	px0 := i64((min_x << FP_SHIFT) + FP_HALF)
+	py0 := i64((min_y << FP_SHIFT) + FP_HALF)
+
+	w0_row := a0 * (px0 - i64(x1)) + b0 * (py0 - i64(y1)) + bias0
+	w1_row := a1 * (px0 - i64(x2)) + b1 * (py0 - i64(y2)) + bias1
+	w2_row := a2 * (px0 - i64(x0)) + b2 * (py0 - i64(y0)) + bias2
+
+	step_x0 := a0 << FP_SHIFT; step_y0 := b0 << FP_SHIFT
+	step_x1 := a1 << FP_SHIFT; step_y1 := b1 << FP_SHIFT
+	step_x2 := a2 << FP_SHIFT; step_y2 := b2 << FP_SHIFT
+
+	// Linear 16.16 fixed-point depth interpolation across the triangle.
+	z_start_num := (i64(z0) * (w0_row - bias0) + i64(z1) * (w1_row - bias1) + i64(z2) * (w2_row - bias2))
+	z_row := (z_start_num << 16) / area
+	dz_dx := ((i64(z0) * step_x0 + i64(z1) * step_x1 + i64(z2) * step_x2) << 16) / area
+	dz_dy := ((i64(z0) * step_y0 + i64(z1) * step_y1 + i64(z2) * step_y2) << 16) / area
+
+	drawn := 0
+	for py in min_y ..= max_y {
+		w0 := w0_row
+		w1 := w1_row
+		w2 := w2_row
+		z_cur := z_row
+		color_row := canvas.pixels[py * canvas.stride:]
+		depth_row := depth[py * w:]
+
+		for px in min_x ..= max_x {
+			if (w0 | w1 | w2) >= 0 {
+				zq := u16(clamp(z_cur >> 16, 0, 65535))
+				if zq < depth_row[px] {
+					depth_row[px] = zq
+					color_row[px] = color
+					drawn += 1
+				}
+			}
+			w0 += step_x0
+			w1 += step_x1
+			w2 += step_x2
+			z_cur += dz_dx
+		}
+		w0_row += step_y0
+		w1_row += step_y1
+		w2_row += step_y2
+		z_row += dz_dy
+	}
+	return drawn
+}
+
+// clear_background fills the canvas with a smooth dark slate vertical gradient
+// and resets the active depth buffer slice to maximum depth (0xFFFF).
+clear_background :: proc "contextless" (canvas: graphics.Canvas, depth: []u16) {
+	w := canvas.width
+	h := canvas.height
+	if w <= 0 || h <= 0 || len(depth) < w * h {
+		return
+	}
+	h_denom := max(h - 1, 1)
+	for y in 0 ..< h {
+		// Smooth dark slate gradient from #0D111A (top) to #182030 (bottom).
+		r := u32(13 + (y * 11) / h_denom)
+		g := u32(17 + (y * 15) / h_denom)
+		b := u32(26 + (y * 22) / h_denom)
+		bg := graphics.rgb(r, g, b)
+		c_row := canvas.pixels[y * canvas.stride:]
+		d_row := depth[y * w:]
+		for x in 0 ..< w {
+			c_row[x] = bg
+			d_row[x] = 0xFFFF
+		}
+	}
+}
+
+// render_gears_scene clears the surface and renders all three meshing 3D gears.
+render_gears_scene :: proc "contextless" (
+	canvas: graphics.Canvas,
+	depth: []u16,
+	meshes: ^[GEAR_COUNT]Gear_Mesh,
+	driver_angle_turns: f64,
+	rotx_turns, roty_turns: f64,
+) -> int {
+	w := canvas.width
+	h := canvas.height
+	if w <= 0 || h <= 0 || len(depth) < w * h {
+		return 0
+	}
+	clear_background(canvas, depth)
+
+	cam := camera_rotation_matrix(rotx_turns, roty_turns)
+	focal := f32(min(w, h)) * 1.15
+	total_pixels := 0
+
+	for g in 0 ..< GEAR_COUNT {
+		spec := GEAR_SPECS[g]
+		mesh := &meshes[g]
+		angle := spec.ratio * driver_angle_turns + spec.phase_turns
+		cz := f32(trigonometry.cosine(angle))
+		sz := f32(trigonometry.sine(angle))
+		ox := spec.center[0] - SCENE_CENTER_X
+		oy := spec.center[1] - SCENE_CENTER_Y
+		oz := spec.center[2]
+
+		for ti in 0 ..< mesh.count {
+			tri := mesh.triangles[ti]
+
+			// Rotate vertices around gear Z axis, translate to assembly position, then rotate by camera.
+			p0 := mat3_mul_vec3(cam, {tri.p0[0] * cz - tri.p0[1] * sz + ox, tri.p0[0] * sz + tri.p0[1] * cz + oy, tri.p0[2] + oz})
+			p1 := mat3_mul_vec3(cam, {tri.p1[0] * cz - tri.p1[1] * sz + ox, tri.p1[0] * sz + tri.p1[1] * cz + oy, tri.p1[2] + oz})
+			p2 := mat3_mul_vec3(cam, {tri.p2[0] * cz - tri.p2[1] * sz + ox, tri.p2[0] * sz + tri.p2[1] * cz + oy, tri.p2[2] + oz})
+
+			pv0 := project_vertex(p0, w, h, focal)
+			pv1 := project_vertex(p1, w, h, focal)
+			pv2 := project_vertex(p2, w, h, focal)
+			if !pv0.ok || !pv1.ok || !pv2.ok {
+				continue
+			}
+
+			// Rotate face normal into view space for Lambertian lighting.
+			rn := mat3_mul_vec3(cam, {tri.normal[0] * cz - tri.normal[1] * sz, tri.normal[0] * sz + tri.normal[1] * cz, tri.normal[2]})
+			col := shade_lambert(rn, spec.r, spec.g, spec.b)
+			total_pixels += rasterize_triangle(canvas, depth, pv0, pv1, pv2, col)
+		}
+	}
+	return total_pixels
+}
+
+// fps_counter_record records one completed frame at monotonic time `now_ms`.
+fps_counter_record :: proc "contextless" (c: ^Fps_Counter, now_ms: u64) {
+	if !c.initialized {
+		c.initialized = true
+		c.window_start_ms = now_ms
+		c.last_frame_ms = now_ms
+		c.window_frames = 0
+		c.display_fps = 0
+		c.display_ms_x10 = 0
+		return
+	}
+	c.window_frames += 1
+	c.last_frame_ms = now_ms
+	elapsed := now_ms - c.window_start_ms
+	if elapsed >= 500 {
+		// Round to nearest integer FPS and nearest 0.1 ms frame time.
+		c.display_fps = u32((c.window_frames * 1000 + elapsed / 2) / elapsed)
+		c.display_ms_x10 = u32((elapsed * 10 + c.window_frames / 2) / c.window_frames)
+		c.window_start_ms = now_ms
+		c.window_frames = 0
+	} else if c.display_fps == 0 && elapsed > 0 && c.window_frames >= 2 {
+		// Populate an immediate initial readout before the first 500 ms window closes.
+		c.display_fps = u32((c.window_frames * 1000 + elapsed / 2) / elapsed)
+		c.display_ms_x10 = u32((elapsed * 10 + c.window_frames / 2) / c.window_frames)
+	}
+}
+
+@(private = "file")
+append_str :: proc "contextless" (buf: []u8, pos: ^int, s: string) {
+	for i in 0 ..< len(s) {
+		if pos^ >= len(buf) {
+			return
+		}
+		buf[pos^] = s[i]
+		pos^ += 1
+	}
+}
+
+@(private = "file")
+append_u32 :: proc "contextless" (buf: []u8, pos: ^int, val: u32) {
+	tmp: [12]u8
+	n := 0
+	v := val
+	if v == 0 {
+		tmp[0] = '0'
+		n = 1
+	} else {
+		for v > 0 {
+			tmp[n] = u8('0' + (v % 10))
+			v /= 10
+			n += 1
+		}
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if pos^ >= len(buf) {
+			return
+		}
+		buf[pos^] = tmp[i]
+		pos^ += 1
+	}
+}
+
+// format_hud_line formats the minimal HUD text into caller-supplied stack bytes.
+format_hud_line :: proc "contextless" (buf: []u8, fps, ms_x10: u32, w, h: int, paused: bool) -> string {
+	pos := 0
+	append_u32(buf, &pos, fps)
+	append_str(buf, &pos, " FPS  |  ")
+	append_u32(buf, &pos, ms_x10 / 10)
+	append_str(buf, &pos, ".")
+	append_u32(buf, &pos, ms_x10 % 10)
+	append_str(buf, &pos, " ms  |  ")
+	append_u32(buf, &pos, u32(max(w, 0)))
+	append_str(buf, &pos, "x")
+	append_u32(buf, &pos, u32(max(h, 0)))
+	if paused {
+		append_str(buf, &pos, "  [PAUSED]")
+	}
+	return string(buf[:pos])
+}
+
+// draw_hud_overlay draws a minimal semi-transparent top-left HUD pill directly
+// onto the pixel surface (zero status bar chrome, zero allocation).
+draw_hud_overlay :: proc "contextless" (canvas: graphics.Canvas, fps, ms_x10: u32, paused: bool) {
+	if canvas.width < 120 || canvas.height < 40 {
+		return
+	}
+	text_buf: [80]u8
+	line := format_hud_line(text_buf[:], fps, ms_x10, canvas.width, canvas.height, paused)
+
+	pad_x :: 10
+	pad_y :: 6
+	box_x :: 12
+	box_y :: 12
+	box_w := min(canvas.width - box_x * 2, len(line) * graphics.CELL_WIDTH + pad_x * 2)
+	box_h := graphics.CELL_HEIGHT + pad_y * 2
+	if box_w <= 0 || box_h <= 0 {
+		return
+	}
+
+	// Darken pixels behind the HUD pill by 75% for crisp legibility over bright gears.
+	x1 := min(box_x + box_w, canvas.width)
+	y1 := min(box_y + box_h, canvas.height)
+	for py in box_y ..< y1 {
+		row := canvas.pixels[py * canvas.stride:]
+		for px in box_x ..< x1 {
+			c := row[px]
+			r := ((c >> 16) & 0xFF) >> 2
+			g := ((c >> 8) & 0xFF) >> 2
+			b := (c & 0xFF) >> 2
+			row[px] = graphics.rgb(r, g, b)
+		}
+	}
+	graphics.outline(canvas, box_x, box_y, box_w, box_h, 1, graphics.rgb(64, 78, 102))
+	_ = graphics.text(canvas, box_x + pad_x, box_y + pad_y, line, graphics.rgb(232, 238, 248))
+}
+
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
-	window, ok := display.open(ctx, WIDTH, HEIGHT, "gears")
+	window, ok := display.open(ctx, WIDTH, HEIGHT, "3D Gears")
 	if !ok {
 		system.stop(.Failed)
 	}
+	_, _ = display.resizable_set(&window, {
+		least_width    = LEAST_WIDTH,
+		least_height   = LEAST_HEIGHT,
+		largest_width  = LARGEST_WIDTH,
+		largest_height = LARGEST_HEIGHT,
+	})
 
-	view_projection, vp_ok := gears_mesh.scene_view_projection(WIDTH, HEIGHT)
-	if !vp_ok {
-		system.stop(.Failed)
-	}
-
-	// Build all three spur gears into the combined vertex and index byte buffers.
-	gear_first_index: [gears_mesh.SCENE_GEAR_COUNT]u32
-	gear_index_count: [gears_mesh.SCENE_GEAR_COUNT]u32
-	gear_base_vertex: [gears_mesh.SCENE_GEAR_COUNT]i32
-
-	vertex_cursor: u32 = 0
-	index_cursor: u32 = 0
-	for i in 0 ..< gears_mesh.SCENE_GEAR_COUNT {
-		counts, mesh_refusal := gears_mesh.gear_mesh_generate(
-			gears_mesh.SCENE_GEARS[i].spec,
-			scratch_vertices[:],
-			scratch_indices[:],
-		)
-		if mesh_refusal != .None {
+	for g in 0 ..< GEAR_COUNT {
+		if !gear_mesh_build(GEAR_SPECS[g], &gear_meshes[g]) {
 			system.stop(.Failed)
 		}
-		for v in u32(0) ..< counts.vertex_count {
-			encoded := webgpu_subset.vertex_lit_3d_encode(
-				scratch_vertices[v],
-				vertex_bytes[:],
-				int(vertex_cursor + v) * size_of(webgpu_subset.Vertex_Lit_3D),
-			)
-			if !encoded {
-				system.stop(.Failed)
+	}
+
+	rotx := DEFAULT_ROTX_TURNS
+	roty := DEFAULT_ROTY_TURNS
+	paused := false
+	dragging := false
+	last_mouse_x := 0
+	last_mouse_y := 0
+
+	anim_ms: u64 = 0
+	last_tick_ms := system.time()
+	fps: Fps_Counter
+	logged := false
+
+	// Present the initial frame before draining events so the compositor marks
+	// the window live (presents >= 1) and never treats an early scale release
+	// on serial 1 as an aborted open.
+	if display.canvas_wait(&window) {
+		canvas := window.canvas
+		if canvas.width > 0 && canvas.height > 0 && canvas.width <= LARGEST_WIDTH && canvas.height <= LARGEST_HEIGHT {
+			_ = render_gears_scene(canvas, depth_buffer[:], &gear_meshes, 0.0, rotx, roty)
+			fps_counter_record(&fps, last_tick_ms)
+			draw_hud_overlay(canvas, fps.display_fps, fps.display_ms_x10, paused)
+			if display.present(&window) {
+				system.log_fact(.Info, Running{})
+				logged = true
 			}
 		}
-		for idx in u32(0) ..< counts.index_count {
-			byte_order.write_u16_little_endian(index_bytes[:], int(index_cursor + idx) * 2, scratch_indices[idx])
-		}
-		gear_first_index[i] = index_cursor
-		gear_index_count[i] = counts.index_count
-		gear_base_vertex[i] = i32(vertex_cursor)
-		vertex_cursor += counts.vertex_count
-		index_cursor += counts.index_count
 	}
 
-	// Encode one static WebGPU command stream: one render pass with three
-	// Set_Bind_Group + Draw_Indexed pairs, one for each gear.
-	encoder := webgpu_subset.encoder_init(command_bytes[:])
-	clear_color := webgpu_subset.Clear_Color{
-		r_bits = transmute(u32)CLEAR_RED_LINEAR,
-		g_bits = transmute(u32)CLEAR_GREEN_LINEAR,
-		b_bits = transmute(u32)CLEAR_BLUE_LINEAR,
-		a_bits = transmute(u32)CLEAR_ALPHA,
-	}
-	if webgpu_subset.encode_begin_render_pass(&encoder, 1, 2, .Clear, .Store, clear_color) != .None ||
-	   webgpu_subset.encode_set_pipeline(&encoder, 1) != .None ||
-	   webgpu_subset.encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes))) != .None ||
-	   webgpu_subset.encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes))) != .None {
-		system.stop(.Failed)
-	}
-	for i in 0 ..< gears_mesh.SCENE_GEAR_COUNT {
-		if webgpu_subset.encode_set_bind_group(&encoder, 0, u32(i + 1)) != .None ||
-		   webgpu_subset.encode_draw_indexed(&encoder, gear_index_count[i], 1, gear_first_index[i], gear_base_vertex[i], 0) != .None {
-			system.stop(.Failed)
-		}
-	}
-	if webgpu_subset.encode_end_render_pass(&encoder) != .None {
-		system.stop(.Failed)
-	}
-	command_stream := webgpu_subset.encoder_finish(&encoder)
-
-	buffers_desc := [?]webgpu_subset.Buffer_Desc{
-		{size = u64(len(vertex_bytes)), usage = {.Vertex}},
-		{size = u64(len(index_bytes)), usage = {.Index}},
-		{size = webgpu_subset.LIT_UNIFORM_3D_BYTES, usage = {.Uniform}},
-		{size = webgpu_subset.LIT_UNIFORM_3D_BYTES, usage = {.Uniform}},
-		{size = webgpu_subset.LIT_UNIFORM_3D_BYTES, usage = {.Uniform}},
-	}
-	textures_desc := [?]webgpu_subset.Texture_Desc{
-		{width = WIDTH, height = HEIGHT, format = .BGRA8_Unorm, usage = {.Render_Attachment}},
-		{width = WIDTH, height = HEIGHT, format = .Depth24_Plus, usage = {.Render_Attachment}},
-	}
-	pipelines_desc := [?]webgpu_subset.Pipeline_Desc{
-		{
-			topology      = .Triangle_List,
-			color_format  = .BGRA8_Unorm,
-			src_blend     = .One,
-			dst_blend     = .Zero,
-			vertex_stride = webgpu_subset.VERTEX_LIT_3D_STRIDE,
-		},
-	}
-	color_bytes := ([^]u8)(raw_data(picture_pixels[:]))[:WIDTH * HEIGHT * 4]
-	backing_buffers := [?][]u8{
-		vertex_bytes[:],
-		index_bytes[:],
-		uniform_bytes[0][:],
-		uniform_bytes[1][:],
-		uniform_bytes[2][:],
-	}
-	backing_textures := [?]webgpu_subset.Software_Texture_Memory{
-		{color_bytes = color_bytes},
-		{depth_values = depth_values[:]},
-	}
-	pipeline_shaders := [?]webgpu_subset.Software_Shader_Mode{.Lit_Mesh_3D}
-	bind_group_uniforms := [?]u32{3, 4, 5}
-	device := webgpu_subset.Software_Device{
-		resources = webgpu_subset.Resource_Registry{
-			buffers          = buffers_desc[:],
-			textures         = textures_desc[:],
-			pipelines        = pipelines_desc[:],
-			bind_group_count = gears_mesh.SCENE_GEAR_COUNT,
-		},
-		buffers             = backing_buffers[:],
-		textures            = backing_textures[:],
-		pipeline_shaders    = pipeline_shaders[:],
-		bind_group_uniforms = bind_group_uniforms[:],
-	}
-
-	picture = {pixels = raw_data(picture_pixels[:]), width = WIDTH, height = HEIGHT, stride = WIDTH}
-	picture_memories[0] = picture_pixels[:]
-	drawing = interface.window_drawing_of_picture(records_now[:], records_before[:], picture_memories[:])
-
-	light_direction := gears_mesh.scene_light_direction()
-	frame: u64
-	start_ms := system.time()
-	last_phase: u64
 	for {
-		for _ in interface.window_next_event(&drawing, &window) {}
-		now := system.time()
-		elapsed_ms := now - start_ms
-		phase := elapsed_ms / FRAME_PERIOD_MILLISECONDS
-		if frame > 0 && phase == last_phase && !display.picture_owed(&window) {
-			_ = display.wait(&window, start_ms + (phase + 1) * FRAME_PERIOD_MILLISECONDS)
-			continue
+		// Coalesce all pending input and resize events before rendering.
+		resize_pending := false
+		resize_w, resize_h := 0, 0
+		for event in display.next_event(&window) {
+			#partial switch event.kind {
+			case .Resized:
+				resize_pending = true
+				resize_w = event.width
+				resize_h = event.height
+			case .Key:
+				if !event.pressed {
+					continue
+				}
+				if event.code == display.KEY_UP {
+					rotx += ARROW_STEP_TURNS
+				} else if event.code == display.KEY_DOWN {
+					rotx -= ARROW_STEP_TURNS
+				} else if event.code == display.KEY_LEFT {
+					roty += ARROW_STEP_TURNS
+				} else if event.code == display.KEY_RIGHT {
+					roty -= ARROW_STEP_TURNS
+				} else if event.code == display.KEY_SPACE || event.character == ' ' {
+					paused = !paused
+				} else if event.character == 'r' || event.character == 'R' {
+					rotx = DEFAULT_ROTX_TURNS
+					roty = DEFAULT_ROTY_TURNS
+				}
+			case .Pointer:
+				left_down := (event.buttons & display.BUTTON_LEFT) != 0
+				if left_down {
+					if dragging {
+						dx := event.x - last_mouse_x
+						dy := event.y - last_mouse_y
+						roty += f64(dx) * 0.002
+						rotx += f64(dy) * 0.002
+					}
+					dragging = true
+					last_mouse_x = event.x
+					last_mouse_y = event.y
+				} else {
+					dragging = false
+				}
+			case .Close_Asked:
+				system.stop(.Done)
+			}
 		}
-		if !display.canvas_wait(&window) {
-			_ = display.wait(&window, system.time() + FRAME_PERIOD_MILLISECONDS)
-			continue
+		if resize_pending {
+			_ = display.surface_resize(&window, resize_w, resize_h)
 		}
 
-		angle_turns := f64(elapsed_ms) / f64(REVOLUTION_MILLISECONDS)
-		scene_tilt := gears_mesh.scene_tilt_matrix(angle_turns)
-		for i in 0 ..< gears_mesh.SCENE_GEAR_COUNT {
-			uniform := gears_mesh.gear_uniform_for_angle(
-				gears_mesh.SCENE_GEARS[i],
-				angle_turns,
-				view_projection,
-				scene_tilt,
-				light_direction,
-			)
-			_ = webgpu_subset.lit_uniform_3d_encode(uniform, uniform_bytes[i][:], 0)
+		now_ms := system.time()
+		dt_ms := now_ms - last_tick_ms
+		last_tick_ms = now_ms
+		if !paused {
+			anim_ms += dt_ms
 		}
 
-		_, exec_refusal := webgpu_subset.software_3d_execute(command_stream, device)
-		if exec_refusal != .None {
-			system.stop(.Failed)
+		if display.canvas_wait(&window) {
+			canvas := window.canvas
+			if canvas.width > 0 && canvas.height > 0 && canvas.width <= LARGEST_WIDTH && canvas.height <= LARGEST_HEIGHT {
+				driver_angle := f64(anim_ms) / REVOLUTION_MS
+				_ = render_gears_scene(canvas, depth_buffer[:], &gear_meshes, driver_angle, rotx, roty)
+				fps_counter_record(&fps, now_ms)
+				draw_hud_overlay(canvas, fps.display_fps, fps.display_ms_x10, paused)
+				_ = display.present(&window)
+				if !logged {
+					system.log_fact(.Info, Running{})
+					logged = true
+				}
+			}
 		}
 
-		interface.show_picture(&drawing, &window, picture, u32(frame) + 1)
-		if frame == 0 {
-			system.log_fact(.Info, Running{})
-		}
-		last_phase = phase
-		frame += 1
-		_ = display.wait(&window, start_ms + (phase + 1) * FRAME_PERIOD_MILLISECONDS)
+		// Pace frames cleanly when running, or sleep longer while paused.
+		next_wake := now_ms + (u64(50) if paused else FRAME_PERIOD_MS)
+		_ = display.wait(&window, next_wake)
 	}
 }

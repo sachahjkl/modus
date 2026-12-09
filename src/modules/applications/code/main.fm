@@ -42,8 +42,9 @@ CARET_WIDTH :: 2
 // PS/2 Set 1 scan code for F2 (immediately precedes display.KEY_F3 = 0x3D).
 KEY_F2 :: 0x3C
 
-// Plan value: private store object name for the binary Formula AST module.
-CODEBASE_OBJECT_NAME :: "codebase.ast"
+// Plan value: private store object name for the binary Formula AST module
+// (distinct from the obsolete pre-Formula "codebase.ast" format).
+CODEBASE_OBJECT_NAME :: "formula_module.ast"
 
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}

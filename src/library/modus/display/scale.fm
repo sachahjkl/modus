@@ -12,6 +12,7 @@
 // pointer, a size that Resized asks for and the size limits are logical
 // pixels, which mean the same at each scale.
 
+#import "base:intrinsics"
 #import "modus:contract/call_outcome"
 #import "modus:contract/enum_word"
 #import "modus:contract/errors"
@@ -364,11 +365,61 @@ surface_size_of :: proc "contextless" (width, height: int, scale: scale_factor.S
 	return int(scale_factor.screen_pixel_of_logical_pixel(i32(width), scale)), int(scale_factor.screen_pixel_of_logical_pixel(i32(height), scale))
 }
 
+// pending_resized_queued reports whether a Resized event is already waiting
+// in early_records or the completions ring without consuming it.
+@(private)
+pending_resized_queued :: proc "contextless" (window: ^Window) -> bool {
+	for i in 0 ..< window.early_count {
+		rec := window.early_records[(window.early_first + i) % EARLY_RECORD_CAPACITY]
+		if rec.kind == u32(Event_Kind.Resized) {
+			return true
+		}
+	}
+	q := &window.ring.completions
+	if q.counters != nil && q.records != nil {
+		read := intrinsics.atomic_load_explicit(&q.counters.read, .Acquire)
+		write := intrinsics.atomic_load_explicit(&q.counters.write, .Acquire)
+		cap := q.mask + 1
+		count := write - read
+		if count <= cap {
+			for i in u32(0) ..< count {
+				if q.records[(read + i) & q.mask].kind == u32(Event_Kind.Resized) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// rescale_deferred_now reports whether starting a Steady -> Releasing rescale
+// must wait:
+//   1. Before the first Present of serial 1, releasing serial 1 triggers
+//      compositor window_unmade (aborted open) and destroys the window.
+//   2. For a resizable window with a queued or active Resized request (such as
+//      initial tiling right after open), letting surface_resize run first
+//      avoids declining the tiled size; rescale_step rescales the resized
+//      surface automatically upon Resize_Taken.
+@(private)
+rescale_deferred_now :: proc "contextless" (window: ^Window) -> bool {
+	if window.rescale.serial == 1 && window.presented_serial == 0 {
+		return true
+	}
+	if window.resizable && (window.resize_asked || pending_resized_queued(window)) {
+		return true
+	}
+	return false
+}
+
 // rescale_take gives one input to the machine of a window and does what it
 // asks. A record that the full command ring does not take waits as the due
 // action, which rescale_due_run sends at the next read of the events.
 @(private)
 rescale_take :: proc "contextless" (window: ^Window, input: Rescale_Input) {
+	if input.kind == .Scale_Named && window.rescale.phase == .Steady && input.scale != window.rescale.scale && rescale_deferred_now(window) {
+		window.rescale.wanted = input.scale
+		return
+	}
 	offered := window.rescale
 	resize_end := resize_end_of(offered, input)
 	action, refused := rescale_step(&window.rescale, input)
@@ -425,6 +476,12 @@ rescale_take :: proc "contextless" (window: ^Window, input: Rescale_Input) {
 // declined one.
 @(private)
 rescale_due_run :: proc "contextless" (window: ^Window) {
+	if !window.decline_due && window.rescale_due == .None && window.rescale.phase == .Steady && window.rescale.wanted != window.rescale.scale && !rescale_deferred_now(window) {
+		action, _ := rescale_step(&window.rescale, {kind = .Scale_Named, scale = window.rescale.wanted})
+		if action != .None {
+			window.rescale_due = action
+		}
+	}
 	if window.decline_due {
 		if ring.count(&window.ring.commands) == ring.capacity(&window.ring.commands) {
 			return

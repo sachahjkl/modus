@@ -620,6 +620,67 @@ venus_capset_config_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_dec, Validation_Problem.Invalid_Venus_Capset)
 }
 
+@(test)
+display_resize_event_and_record_roundtrip :: proc(t: ^testing.T) {
+	// VIRTIO_GPU_EVENT_DISPLAY bit detection.
+	testing.expect(t, !display_event_pending(0))
+	testing.expect(t, !display_event_pending(0xFFFF_FFFE))
+	testing.expect(t, display_event_pending(EVENT_DISPLAY))
+	testing.expect(t, display_event_pending(EVENT_DISPLAY | 0x8))
+
+	// Valid live resize bounds: 320..4096 x 200..2160.
+	testing.expect(t, display_resize_dimensions_valid(320, 200))
+	testing.expect(t, display_resize_dimensions_valid(2560, 1440))
+	testing.expect(t, display_resize_dimensions_valid(3840, 2160))
+	testing.expect(t, display_resize_dimensions_valid(4096, 2160))
+	testing.expect(t, !display_resize_dimensions_valid(0, 0))
+	testing.expect(t, !display_resize_dimensions_valid(319, 200))
+	testing.expect(t, !display_resize_dimensions_valid(320, 199))
+	testing.expect(t, !display_resize_dimensions_valid(4097, 2160))
+	testing.expect(t, !display_resize_dimensions_valid(4096, 2161))
+
+	// Primary enabled scanout selection.
+	info: Display_Info_Response
+	_, _, _, none_ok := display_info_primary_mode(info, 4)
+	testing.expect(t, !none_ok)
+	info.displays[1] = {rect = {x = 0, y = 0, width = 2560, height = 1440}, enabled = 1}
+	scanout, w, h, mode_ok := display_info_primary_mode(info, 4)
+	testing.expect(t, mode_ok)
+	testing.expect_value(t, scanout, u32(1))
+	testing.expect_value(t, w, u32(2560))
+	testing.expect_value(t, h, u32(1440))
+
+	// Service_Status word decoding includes Display_Changed.
+	st, st_ok := service_status_of_ring_word(u32(Service_Status.Display_Changed))
+	testing.expect(t, st_ok)
+	testing.expect_value(t, st, Service_Status.Display_Changed)
+	_, bad_st := service_status_of_ring_word(99)
+	testing.expect(t, !bad_st)
+
+	// Display_Changed ring record encode / decode roundtrip.
+	kind, tag, values, enc_ok := display_changed_record_encode(3840, 2160, 0)
+	testing.expect(t, enc_ok)
+	testing.expect_value(t, kind, u32(Service_Status.Display_Changed))
+	testing.expect_value(t, tag, DISPLAY_CHANGED_EVENT_TAG)
+	dec_w, dec_h, dec_s, dec_ok := display_changed_record_decode(kind, tag, values)
+	testing.expect(t, dec_ok)
+	testing.expect_value(t, dec_w, u32(3840))
+	testing.expect_value(t, dec_h, u32(2160))
+	testing.expect_value(t, dec_s, u32(0))
+
+	// Refusals: out-of-range dimensions, non-zero tag, wrong status kind, bad scanout id.
+	_, _, _, bad_enc := display_changed_record_encode(100, 100, 0)
+	testing.expect(t, !bad_enc)
+	_, _, _, bad_scanout_enc := display_changed_record_encode(1920, 1080, MAX_SCANOUTS)
+	testing.expect(t, !bad_scanout_enc)
+	_, _, _, bad_tag := display_changed_record_decode(kind, 1, values)
+	testing.expect(t, !bad_tag)
+	_, _, _, bad_kind := display_changed_record_decode(u32(Service_Status.Ok), tag, values)
+	testing.expect(t, !bad_kind)
+	_, _, _, bad_vals := display_changed_record_decode(kind, tag, {0 = 5000, 1 = 2160, 2 = 0})
+	testing.expect(t, !bad_vals)
+}
+
 run_virtio_gpu_test :: proc() -> int {
 	state: _ft.T
 	border_enum_refusals(&state)
@@ -632,5 +693,6 @@ run_virtio_gpu_test :: proc() -> int {
 	a_present_list_gives_back_its_rectangles(&state)
 	set_scanout_blob_refusals_and_roundtrip(&state)
 	venus_capset_config_roundtrip_and_refusals(&state)
+	display_resize_event_and_record_roundtrip(&state)
 	return state.failed
 }

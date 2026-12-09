@@ -40,6 +40,16 @@ CONFIG_TOTAL_SIZE :: 16
 // Format property: VIRTIO_GPU_EVENT_DISPLAY bit in events_read / events_clear.
 EVENT_DISPLAY :: u32(1 << 0)
 
+// Valid live host-window resize bounds (width 320..4096, height 200..2160).
+DISPLAY_RESIZE_MIN_WIDTH :: u32(320)
+DISPLAY_RESIZE_MAX_WIDTH :: u32(4096)
+DISPLAY_RESIZE_MIN_HEIGHT :: u32(200)
+DISPLAY_RESIZE_MAX_HEIGHT :: u32(2160)
+
+// Tag carried by unsolicited Display_Changed event records on the completion ring.
+// Client command tags start at 1 and never use 0.
+DISPLAY_CHANGED_EVENT_TAG :: u32(0)
+
 // Exact wire sizes and strict protocol bounds in bytes or counts.
 CTRL_HEADER_SIZE :: 24
 RECT_SIZE :: 16
@@ -331,13 +341,16 @@ present_list_decode :: proc "contextless" (list: []u8, count: u64, width, height
 }
 
 // Completion status words of the client service ring of the GPU device service.
+// Display_Changed is an unsolicited event record (tag 0) carrying values[0]=width,
+// values[1]=height, values[2]=scanout_id when the host display geometry changes.
 Service_Status :: enum u32 {
-	Ok             = 0,
-	Bad_Command    = 1,
-	Out_Of_Range   = 2,
-	No_Framebuffer = 3,
-	Device_Error   = 4,
-	Unsupported    = 5,
+	Ok              = 0,
+	Bad_Command     = 1,
+	Out_Of_Range    = 2,
+	No_Framebuffer  = 3,
+	Device_Error    = 4,
+	Unsupported     = 5,
+	Display_Changed = 6,
 }
 
 // Decoded 24-byte control queue header (virtio_gpu_ctrl_hdr).
@@ -588,6 +601,65 @@ service_command_of_ring_word :: proc "contextless" (word: u32) -> (command: Serv
 		return .None, false
 	}
 	return decoded, true
+}
+
+// service_status_of_ring_word decodes a client service ring completion status word.
+service_status_of_ring_word :: proc "contextless" (word: u32) -> (status: Service_Status, ok: bool) {
+	return enum_word.member_of_word(Service_Status, u64(word))
+}
+
+// display_event_pending reports whether events_read carries VIRTIO_GPU_EVENT_DISPLAY.
+display_event_pending :: proc "contextless" (events_read: u32) -> bool {
+	return (events_read & EVENT_DISPLAY) != 0
+}
+
+// display_resize_dimensions_valid checks whether a live host display resize
+// target stays within 320..4096 x 200..2160.
+display_resize_dimensions_valid :: proc "contextless" (width, height: u32) -> bool {
+	return width >= DISPLAY_RESIZE_MIN_WIDTH &&
+		width <= DISPLAY_RESIZE_MAX_WIDTH &&
+		height >= DISPLAY_RESIZE_MIN_HEIGHT &&
+		height <= DISPLAY_RESIZE_MAX_HEIGHT
+}
+
+// display_info_primary_mode selects the first enabled scanout with non-zero
+// dimensions from a decoded Display_Info_Response.
+display_info_primary_mode :: proc "contextless" (info: Display_Info_Response, num_scanouts: u32) -> (scanout: u32, width: u32, height: u32, ok: bool) {
+	limit := min(num_scanouts, u32(MAX_SCANOUTS))
+	for index in u32(0) ..< limit {
+		entry := info.displays[index]
+		if entry.enabled != 0 && entry.rect.width > 0 && entry.rect.height > 0 {
+			return index, entry.rect.width, entry.rect.height, true
+		}
+	}
+	return 0, 0, 0, false
+}
+
+// display_changed_record_encode builds the completion ring fields for an
+// unsolicited Display_Changed event. Dimensions outside the live resize bounds
+// or scanout ids past MAX_SCANOUTS are refused.
+display_changed_record_encode :: proc "contextless" (width, height: u32, scanout_id: u32 = 0) -> (kind: u32, tag: u32, values: [7]u64, ok: bool) {
+	if !display_resize_dimensions_valid(width, height) || scanout_id >= u32(MAX_SCANOUTS) {
+		return 0, 0, {}, false
+	}
+	return u32(Service_Status.Display_Changed), DISPLAY_CHANGED_EVENT_TAG, {0 = u64(width), 1 = u64(height), 2 = u64(scanout_id)}, true
+}
+
+// display_changed_record_decode validates and decodes an unsolicited
+// Display_Changed event record from the completion ring.
+display_changed_record_decode :: proc "contextless" (kind: u32, tag: u32, values: [7]u64) -> (width: u32, height: u32, scanout_id: u32, ok: bool) {
+	if kind != u32(Service_Status.Display_Changed) || tag != DISPLAY_CHANGED_EVENT_TAG {
+		return 0, 0, 0, false
+	}
+	if values[0] > u64(DISPLAY_RESIZE_MAX_WIDTH) || values[1] > u64(DISPLAY_RESIZE_MAX_HEIGHT) || values[2] >= u64(MAX_SCANOUTS) {
+		return 0, 0, 0, false
+	}
+	w := u32(values[0])
+	h := u32(values[1])
+	if !display_resize_dimensions_valid(w, h) {
+		return 0, 0, 0, false
+	}
+	return w, h, u32(values[2]), true
 }
 
 // command_type_is_error reports whether a decoded command type is a VirtIO-GPU error response.

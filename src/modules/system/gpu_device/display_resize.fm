@@ -1,0 +1,85 @@
+// Live VirtIO-GPU display configuration event handling and resize state
+// machine for `gpu_device`. Pure helpers keep event detection, dimension
+// validation, and completion record emission unit-testable without MMIO.
+#module gpu_device_service
+
+#import "modus:contract/ring"
+#import "modus:contract/virtio_gpu"
+
+// Fallback poll interval (ms) if a VirtIO-GPU device refuses MSI-X vector 0
+// for COMMON_CONFIG_VECTOR.
+DISPLAY_EVENT_POLL_FALLBACK_MS :: u64(200)
+
+// Display_Resize_State tracks the active scanout geometry and any pending
+// Display_Changed event waiting for room in the client completion ring.
+Display_Resize_State :: struct {
+	active_scanout_id:  u32,
+	display_width:      u32,
+	display_height:     u32,
+	pending_change:     bool,
+	pending_scanout_id: u32,
+	pending_width:      u32,
+	pending_height:     u32,
+}
+
+// display_event_step inspects events_read and returns the bitmask to write to
+// events_clear along with whether the service must issue GET_DISPLAY_INFO.
+display_event_step :: proc "contextless" (events_read: u32) -> (clear_mask: u32, should_query: bool) {
+	if !virtio_gpu.display_event_pending(events_read) {
+		return 0, false
+	}
+	return virtio_gpu.EVENT_DISPLAY, true
+}
+
+// display_resize_apply_info updates Display_Resize_State from a decoded
+// Display_Info_Response. When emit_event is true (runtime resize), only valid
+// live resize dimensions (320..4096 x 200..2160) that differ from the current
+// mode update state and queue a Display_Changed completion record.
+display_resize_apply_info :: proc "contextless" (
+	state: ^Display_Resize_State,
+	info: virtio_gpu.Display_Info_Response,
+	num_scanouts: u32,
+	emit_event: bool,
+) -> (changed: bool) {
+	if state == nil {
+		return false
+	}
+	scanout, width, height, found := virtio_gpu.display_info_primary_mode(info, num_scanouts)
+	if !found {
+		return false
+	}
+	if emit_event {
+		if !virtio_gpu.display_resize_dimensions_valid(width, height) {
+			return false
+		}
+		if scanout == state.active_scanout_id && width == state.display_width && height == state.display_height {
+			return false
+		}
+		state.active_scanout_id = scanout
+		state.display_width = width
+		state.display_height = height
+		state.pending_change = true
+		state.pending_scanout_id = scanout
+		state.pending_width = width
+		state.pending_height = height
+		return true
+	}
+	state.active_scanout_id = scanout
+	state.display_width = width
+	state.display_height = height
+	return true
+}
+
+// display_resize_take_event encodes and consumes a pending Display_Changed
+// ring record for the client completion ring.
+display_resize_take_event :: proc "contextless" (state: ^Display_Resize_State) -> (record: ring.Record, ok: bool) {
+	if state == nil || !state.pending_change {
+		return {}, false
+	}
+	state.pending_change = false
+	kind, tag, values, encoded := virtio_gpu.display_changed_record_encode(state.pending_width, state.pending_height, state.pending_scanout_id)
+	if !encoded {
+		return {}, false
+	}
+	return ring.Record{kind = kind, tag = tag, values = values}, true
+}

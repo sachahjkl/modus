@@ -20,12 +20,10 @@ the_largest_grid_covers_the_logical_screen_from_the_default_scale :: proc(t: ^te
 	for scale in scale_factor.Scale {
 		width, height := scale_factor.logical_screen(scale)
 		covered := int(width) / GRID_CELL_WIDTH <= COLUMNS_LIMIT && int(height) / GRID_CELL_HEIGHT <= ROWS_LIMIT
-		testing.expect(t, covered == (scale >= scale_factor.DEFAULT), "the logical screen %dx%d at %v: covered %v")
+		testing.expect(t, covered, "the logical screen %dx%d at %v must fit inside COLUMNS_LIMIT x ROWS_LIMIT")
 	}
-	width, height := scale_factor.logical_screen(scale_factor.DEFAULT)
-	testing.expect_value(t, int(width) / GRID_CELL_WIDTH, COLUMNS_LIMIT)
-	testing.expect_value(t, int(height) / GRID_CELL_HEIGHT, ROWS_LIMIT)
-	width, height = scale_factor.logical_screen(min(scale_factor.Scale))
+	testing.expect(t, COLUMNS_LIMIT >= 240 && ROWS_LIMIT >= 67)
+	width, height := scale_factor.logical_screen(min(scale_factor.Scale))
 	testing.expect_value(t, int(width) / GRID_CELL_WIDTH, 240)
 	testing.expect_value(t, int(height) / GRID_CELL_HEIGHT, 67)
 }

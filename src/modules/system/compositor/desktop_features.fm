@@ -1375,6 +1375,8 @@ desktop_workspace_show_index :: proc "contextless" (ws: int) -> bool {
 		return false
 	}
 	layout_commands_apply(&cmds)
+	ipc_planes_notify_hotkey(9, 0, i32(ws)) // Wm_Hotkey_Id.Switch_Workspace
+	ipc_planes_publish_current_wm_state()
 	return true
 }
 

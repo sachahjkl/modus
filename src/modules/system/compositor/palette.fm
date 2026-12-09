@@ -511,6 +511,7 @@ App_Icon_Kind :: enum u8 {
 	Grants   = 13,
 	Debugger = 14,
 	Browser  = 15,
+	Gears    = 16,
 }
 
 App_Metadata :: struct {
@@ -539,6 +540,7 @@ PALETTE_APP_METADATA := [?]App_Metadata {
 	{module_name = "grants", display_name = "Grants", description = "Review and manage active application permissions", category = "System", icon_kind = .Grants, accent = 0x22C55E},
 	{module_name = "debugger_window", display_name = "Debugger", description = "Inspect running processes, registers, and faults", category = "Development", icon_kind = .Debugger, accent = 0xEF4444},
 	{module_name = "browser", display_name = "Browser", description = "Browse web pages and local documentation", category = "Productivity", icon_kind = .Browser, accent = 0x0EA5E9},
+	{module_name = "gears", display_name = "3D Gears", description = "Real-time 3D shaded spinning gears benchmark", category = "Demos", icon_kind = .Gears, accent = 0xEF4444},
 }
 
 PALETTE_MODE_HEADER_HEIGHT :: 32
@@ -924,6 +926,18 @@ palette_app_icon_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y:
 		bar.icon_records(table, x, y, .Debugger, fg, ac)
 	case .Browser:
 		bar.icon_records(table, x, y, .Globe, fg, ac)
+	case .Gears:
+		// Crisp 8-tooth gear silhouette: cardinal + diagonal teeth, outer ring, and hub bore.
+		interface.draw_rectangle(table, x + 7, y + 1, 2, 2, ac)
+		interface.draw_rectangle(table, x + 7, y + 13, 2, 2, ac)
+		interface.draw_rectangle(table, x + 1, y + 7, 2, 2, ac)
+		interface.draw_rectangle(table, x + 13, y + 7, 2, 2, ac)
+		interface.draw_rectangle(table, x + 3, y + 3, 2, 2, ac)
+		interface.draw_rectangle(table, x + 11, y + 3, 2, 2, ac)
+		interface.draw_rectangle(table, x + 3, y + 11, 2, 2, ac)
+		interface.draw_rectangle(table, x + 11, y + 11, 2, 2, ac)
+		interface.draw_outline(table, x + 3, y + 3, 10, 10, 2, ac)
+		interface.draw_outline(table, x + 6, y + 6, 4, 4, 1, fg)
 	case .Generic:
 		bar.icon_records(table, x, y, .Window, fg, ac)
 	}

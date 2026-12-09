@@ -1582,26 +1582,13 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 		}
 		hint_left = x
 	}
-	// Status bar interactive pills at the right, leaving clearance for the
-	// bottom-right window resize grip so nothing ever clips or overlaps it.
+	// Show Follow pill only when scrolled back; Ctrl+Shift+P remains a keyboard shortcut without a status-bar button.
 	STATUS_RIGHT_CLEARANCE :: 22 // Plan value: 11 px resize grip + 2 px border + 9 px margin.
-	PILL_HEIGHT :: 18 // Plan value: 14 px caption text + 2 px top/bottom padding inside the 24 px status band.
+	PILL_HEIGHT :: 18
 	pill_y := bar_y + (bar_h - PILL_HEIGHT) / 2
 	right_cursor := width - STATUS_RIGHT_CLEARANCE
 	palette_pill_area = {}
 	follow_pill_area = {}
-	palette_label := "Ctrl+Shift+P"
-	palette_pill_w := interface.text_measured_width(table, interface.FONT_CAPTION, palette_label) + 14
-	if right_cursor - palette_pill_w > hint_left + 12 {
-		palette_pill_area = {right_cursor - palette_pill_w, pill_y, palette_pill_w, PILL_HEIGHT}
-		right_cursor = palette_pill_area.x - 6
-		hot := !term_ctx_menu.open && !term_palette.open && frame.input.pointer_known && interface.area_contains(palette_pill_area, frame.input.pointer_x, frame.input.pointer_y)
-		pill_bg := hot ? graphics.shade(graphics.colors.track, 128) : graphics.colors.track
-		interface.draw_rectangle(table, palette_pill_area.x, palette_pill_area.y, palette_pill_area.width, palette_pill_area.height, pill_bg)
-		interface.draw_outline(table, palette_pill_area.x, palette_pill_area.y, palette_pill_area.width, palette_pill_area.height, 1, hot ? graphics.colors.title : graphics.colors.not_usable)
-		cap_y := palette_pill_area.y + (PILL_HEIGHT - interface.line_height(interface.FONT_CAPTION)) / 2
-		interface.draw_text(table, palette_pill_area.x + 7, cap_y, palette_label, hot ? graphics.colors.text_strong : graphics.colors.dim, interface.FONT_CAPTION)
-	}
 	if !follow {
 		follow_label := "Follow"
 		follow_pill_w := interface.text_measured_width(table, interface.FONT_CAPTION, follow_label) + 14

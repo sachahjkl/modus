@@ -994,8 +994,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		plan_difference_reading_wait(&wait) // powerbox_dialog.odin
 		window_events_wait(&wait) // window_events.odin
 		// Pace frames by display readiness (src/md/infrastructure/whole_frame.md):
-		// draw immediately when damaged unless a VirtIO-GPU scanout present is in flight.
-		draw_ready := damage_count > 0 && !(gpu_attached && gpu_in_flight)
+		// draw immediately when damaged unless a VirtIO-GPU scanout present or resize attach is in flight.
+		draw_ready := damage_count > 0 && !gpu_scanout_busy()
 		deadline := draw_ready ? u64(0) : next_second_of_bar(system.time())
 		deadline = powerbox_picker_wait(&wait, deadline) // powerbox_picker.odin
 		if wake := pointer_wake(); wake != 0 {
@@ -1337,7 +1337,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 		}
 		_ = browser_resize_poll()
-		if damage_count > 0 && !(gpu_attached && gpu_in_flight) {
+		if damage_count > 0 && !gpu_scanout_busy() {
 			draw(now)
 			browser_resize_ack_after_frame()
 			frames += 1
@@ -1792,7 +1792,6 @@ raise :: proc "contextless" (position: int) -> bool {
 	}
 	if at == order_count - 1 {
 		tiling_notify_focus_changed(index)
-		ipc_planes_notify_focus_changed(index)
 		return true
 	}
 	pointer_lock_release(.Focus_Lost)

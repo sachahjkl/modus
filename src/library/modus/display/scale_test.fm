@@ -505,6 +505,60 @@ clamp_take_releases_once_and_declines_the_rest :: proc(t: ^testing.T) {
 	testing.expect(t, !more && window.rescale_due == .None)
 }
 
+// A Scale_Named arriving before the first Present of serial 1 must not send
+// Surface_Release(1) (which the compositor treats as an aborted open), and a
+// Scale_Named arriving with a Resized already queued for a resizable window
+// must defer until the resize finishes so tiled startup sizes are not declined.
+@(test)
+scale_named_deferred_before_first_present_and_with_queued_resized :: proc(t: ^testing.T) {
+	ring_memory := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(ring.PAGE_COUNT * ring.PAGE_SIZE)))[:int(ring.PAGE_COUNT * ring.PAGE_SIZE)]
+	defer _rt.heap_free(raw_data(ring_memory))
+	opened, opened_ok := ring.open(raw_data(ring_memory), ring.PAGE_COUNT)
+	testing.expect(t, opened_ok)
+
+	// Case 1: serial 1 with presented_serial == 0 defers Scale_Named until first Present.
+	window: Window
+	window.ring = opened
+	window.rescale = {phase = .Steady, scale = .Ten_Eighths, wanted = .Ten_Eighths, serial = 1}
+	window.presented_serial = 0
+	rescale_take(&window, {kind = .Scale_Named, scale = .Eight_Eighths})
+	testing.expect_value(t, window.rescale.phase, Rescale_Phase.Steady)
+	testing.expect_value(t, window.rescale.wanted, scale_factor.Scale.Eight_Eighths)
+	_, has_cmd := ring.pop(&window.ring.commands)
+	testing.expect(t, !has_cmd)
+
+	// Once the first Present has occurred, rescale_due_run sends Surface_Release(1).
+	window.presented_serial = 1
+	rescale_due_run(&window)
+	testing.expect_value(t, window.rescale.phase, Rescale_Phase.Releasing)
+	rel, has_rel := ring.pop(&window.ring.commands)
+	testing.expect(t, has_rel && rel.kind == u32(Command.Surface_Release) && rel.values[0] == 1)
+
+	// Case 2: resizable window with a Resized queued in completions defers Scale_Named
+	// so surface_resize runs in Steady, then Resize_Taken triggers the rescale.
+	opened2, opened2_ok := ring.open(raw_data(ring_memory), ring.PAGE_COUNT)
+	testing.expect(t, opened2_ok)
+	opened2.head^ = {}
+	window2: Window
+	window2.ring = opened2
+	window2.resizable = true
+	window2.rescale = {phase = .Steady, scale = .Ten_Eighths, wanted = .Ten_Eighths, serial = 1}
+	window2.presented_serial = 1
+	testing.expect(t, ring.push(&window2.ring.completions, ring.Record{kind = u32(Event_Kind.Resized), values = {0 = 480, 1 = 1020}}))
+	rescale_take(&window2, {kind = .Scale_Named, scale = .Eight_Eighths})
+	testing.expect_value(t, window2.rescale.phase, Rescale_Phase.Steady)
+	testing.expect_value(t, window2.rescale.wanted, scale_factor.Scale.Eight_Eighths)
+	_, has_cmd2 := ring.pop(&window2.ring.commands)
+	testing.expect(t, !has_cmd2)
+
+	// Pop Resized and simulate surface_resize -> Resize_Offered -> Resize_Taken.
+	_, _ = ring.pop(&window2.ring.completions)
+	_, _ = rescale_step(&window2.rescale, {kind = .Resize_Offered})
+	testing.expect_value(t, window2.rescale.phase, Rescale_Phase.Resizing)
+	action, refused := rescale_step(&window2.rescale, {kind = .Resize_Taken, serial = 2})
+	testing.expect(t, !refused && action == .Release && window2.rescale.phase == .Releasing)
+}
+
 run_scale_test :: proc() -> int {
 	state: _ft.T
 	a_due_decline_goes_before_the_due_action(&state)
@@ -520,5 +574,6 @@ run_scale_test :: proc() -> int {
 	a_clamp_releases_then_offers(&state)
 	a_fixed_window_refuses_each_clamp_that_is_none(&state)
 	clamp_take_releases_once_and_declines_the_rest(&state)
+	scale_named_deferred_before_first_present_and_with_queued_resized(&state)
 	return state.failed
 }

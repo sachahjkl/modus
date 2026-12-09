@@ -60,6 +60,14 @@ Scanout_Bound :: struct {
 	height:      u64,
 }
 
+// The host display geometry changed via VIRTIO_GPU_EVENT_DISPLAY.
+@(log_fact = "gpu_device: display {scanout} resized to {width} x {height}")
+Display_Resized :: struct {
+	scanout: u64,
+	width:   u64,
+	height:  u64,
+}
+
 // The first frame of a scanout: its rectangles went to the device in one
 // batch, which the device used whole (src/md/infrastructure/whole_frame.md,
 // "The screen through the scanout of the virtual GPU").

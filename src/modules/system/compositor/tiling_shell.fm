@@ -213,6 +213,11 @@ tiling_work_rect :: proc "contextless" () -> Tiling_Rect {
 tiling_shell_init :: proc "contextless" () {
 	layout_controller = tiling_controller_init(&tiling_controller_state)
 	tiling_in_vm = settings.in_virtual_machine()
+	if tiling_session_i3 {
+		for ws in 0 ..< TILING_WORKSPACE_COUNT {
+			tiling_controller_state.manager.workspaces[ws].mode = .Tiling
+		}
+	}
 	tiling_shell_ready = true
 	tiling_notify_work_area_changed()
 }
@@ -608,11 +613,7 @@ tiling_session_mode_apply :: proc "contextless" (floating_desktop: bool) {
 	m := &tiling_controller_state.manager
 	target := floating_desktop ? Tiling_Mode.Floating : Tiling_Mode.Tiling
 	for ws in 0 ..< TILING_WORKSPACE_COUNT {
-		if floating_desktop {
-			m.workspaces[ws].mode = .Floating
-		} else {
-			m.workspaces[ws].mode = ws == 0 ? .Tiling : .Floating
-		}
+		m.workspaces[ws].mode = target
 	}
 	tiling_notify_work_area_changed()
 	cmds: Layout_Command_List
@@ -1161,13 +1162,19 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 
 	cmds: Layout_Command_List
 	handled := false
+	wm_hotkey_id: u32
+	wm_hotkey_arg0: i32
 
 	// Mod+1..9: switch workspace; Mod+Shift+1..9: move focused window to workspace.
 	if ws, is_ws := tiling_workspace_of_key(code, character); is_ws && !ctrl {
 		if !shift {
+			// desktop_workspace_show_index notifies wm and session_bus on actual switch.
 			_ = desktop_workspace_show_index(ws)
 		} else if front, ok := front_window_shown(); ok {
-			_ = desktop_window_workspace_move_index(front, ws)
+			if desktop_window_workspace_move_index(front, ws) {
+				wm_hotkey_id = 10 // Wm_Hotkey_Id.Move_Workspace
+				wm_hotkey_arg0 = i32(ws)
+			}
 		}
 		handled = true
 	} else if dir, is_dir := tiling_direction_of_key(code, character); is_dir {
@@ -1194,6 +1201,7 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 				layout_commands_apply(&cmds)
 			}
 		}
+		wm_hotkey_id = 2 // Wm_Hotkey_Id.Toggle_Float
 		handled = true
 	} else if mode, is_pal := tiling_palette_shortcut_mode(code, character, modifiers); is_pal {
 		// Mod+D opens Apps launcher mode; Mod+P opens Commands palette mode.
@@ -1209,12 +1217,14 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			if !shift {
 				tiling_controller_set_split(&tiling_controller_state, .Horizontal, &cmds)
 				layout_commands_apply(&cmds)
+				wm_hotkey_id = 4 // Wm_Hotkey_Id.Split_H
 				handled = true
 			}
 		case 'v', 'V':
 			if !shift {
 				tiling_controller_set_split(&tiling_controller_state, .Vertical, &cmds)
 				layout_commands_apply(&cmds)
+				wm_hotkey_id = 5 // Wm_Hotkey_Id.Split_V
 				handled = true
 			}
 		case 'e', 'E':
@@ -1245,6 +1255,7 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			if !shift {
 				tiling_controller_toggle_mode(&tiling_controller_state, &cmds)
 				layout_commands_apply(&cmds)
+				wm_hotkey_id = 6 // Wm_Hotkey_Id.Cycle_Mode
 				handled = true
 			}
 		case 'f', 'F':
@@ -1252,6 +1263,7 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 				if front, ok := front_window_shown(); ok {
 					_ = tiling_toggle_fullscreen_window(front)
 				}
+				wm_hotkey_id = 3 // Wm_Hotkey_Id.Toggle_Fullscreen
 				handled = true
 			}
 		case 'q', 'Q':
@@ -1259,6 +1271,7 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 				if front, ok := front_window_shown(); ok {
 					window_close_ask(&clients[front])
 				}
+				wm_hotkey_id = 1 // Wm_Hotkey_Id.Close_Focused
 				handled = true
 			}
 		}
@@ -1269,11 +1282,13 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 			tiling_super_chord_used = true
 		}
 		tiling_kept_key = code
-		focused_sid: u64
-		if front, ok := front_window_shown(); ok {
-			focused_sid = clients[front].window_serial
+		if wm_hotkey_id != 0 {
+			focused_sid: u64
+			if front, ok := front_window_shown(); ok {
+				focused_sid = clients[front].window_serial
+			}
+			ipc_planes_notify_hotkey(wm_hotkey_id, focused_sid, wm_hotkey_arg0)
 		}
-		ipc_planes_notify_hotkey(code, focused_sid)
 		ipc_planes_publish_current_wm_state()
 		return true
 	}
@@ -1627,7 +1642,7 @@ ipc_planes_publish_current_wm_state :: proc "contextless" () {
 		mode_word = .Stacked
 	}
 	snap := bus.Wm_State_Snapshot {
-		active_workspace = u8(ws),
+		active_workspace = u8(ws + 1),
 		mode             = mode_word,
 		occupied_mask    = mask,
 		modifier_is_alt  = tiling_active_modifier() == .Alt,
@@ -1671,13 +1686,13 @@ ipc_planes_notify_surface_unmapped :: proc "contextless" (surface_id: u64) {
 }
 
 ipc_planes_notify_focus_changed :: proc "contextless" (index: int) {
-	if index < 0 || index >= CLIENT_CAPACITY || !clients[index].created {
+	if layout_applying || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created {
 		return
 	}
 	if ipc_planes_wm_connected() {
 		_ = ipc_planes_publish_surface_event({
 			kind       = .Client_Request,
-			binding_id = 5,
+			binding_id = 4, // Wm_Client_Request.Focus
 			surface_id = clients[index].window_serial,
 			serial     = ipc_planes_next_serial(),
 		})
@@ -1685,7 +1700,7 @@ ipc_planes_notify_focus_changed :: proc "contextless" (index: int) {
 	ipc_planes_publish_current_wm_state()
 }
 
-ipc_planes_notify_hotkey :: proc "contextless" (binding_id: u32, surface_id: u64) {
+ipc_planes_notify_hotkey :: proc "contextless" (binding_id: u32, surface_id: u64, arg0: i32 = 0) {
 	if !ipc_planes_wm_connected() {
 		return
 	}
@@ -1693,6 +1708,7 @@ ipc_planes_notify_hotkey :: proc "contextless" (binding_id: u32, surface_id: u64
 		kind       = .Hotkey,
 		binding_id = binding_id,
 		surface_id = surface_id,
+		arg0       = arg0,
 		serial     = ipc_planes_next_serial(),
 	})
 }
@@ -1709,11 +1725,21 @@ ipc_planes_apply_wm_commands :: proc "contextless" (batch: []wmp.Layout_Tx_Comma
 		case .None, .Begin_Tx:
 		case .Set_Visibility:
 			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 {
-				_ = layout_command_push(&cmds, {
-					kind    = .Set_Window_Visibility,
-					window  = idx,
-					visible = cmd.visible,
-				})
+				// Never let an external WM unhide the boot-hidden console before user launch,
+				// or corrupt tiling_hidden for windows on inactive workspaces.
+				if clients[idx].workspace_index != desktop_workspace_index {
+					break
+				}
+				if cmd.visible && clients[idx].tiling_hidden && system.name_of(clients[idx].title[:]) == "console" {
+					break
+				}
+				if clients[idx].tiling_hidden != !cmd.visible {
+					_ = layout_command_push(&cmds, {
+						kind    = .Set_Window_Visibility,
+						window  = idx,
+						visible = cmd.visible,
+					})
+				}
 			}
 		case .Set_Geometry:
 			// Only apply external WM geometry for windows not already managed by
@@ -1734,17 +1760,21 @@ ipc_planes_apply_wm_commands :: proc "contextless" (batch: []wmp.Layout_Tx_Comma
 			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 {
 				if cmd.decoration == .Client {
 					tiling_client_apply_csd(&clients[idx])
-				} else {
+				} else if clients[idx].decoration != .Server {
 					clients[idx].decoration = .Server
 					damage_window(&clients[idx])
 				}
 			}
 		case .Set_Focus:
 			if idx := ipc_planes_find_client_by_surface(cmd.surface_id); idx >= 0 {
-				_ = layout_command_push(&cmds, {
-					kind   = .Set_Focus,
-					window = idx,
-				})
+				// Only apply focus within the active workspace when not already focused,
+				// preventing stale WM transactions from yanking workspace or ping-ponging.
+				if clients[idx].workspace_index == desktop_workspace_index && window_shown(&clients[idx]) && !window_in_front(idx) {
+					_ = layout_command_push(&cmds, {
+						kind   = .Set_Focus,
+						window = idx,
+					})
+				}
 			}
 		case .Commit_Tx:
 			if cmds.count > 0 {

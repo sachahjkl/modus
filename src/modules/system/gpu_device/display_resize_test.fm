@@ -1,0 +1,104 @@
+// Pure-Formula unit tests for live VIRTIO_GPU_EVENT_DISPLAY detection,
+// Display_Changed ring event encoding, and scanout resize reallocation sizing.
+#module gpu_device_service
+
+#import "modus:contract/virtio_gpu"
+
+@(private = "file")
+display_event_step_detects_and_clears_event_display :: proc() -> int {
+	clear_mask, should_query := display_event_step(0)
+	if clear_mask != 0 || should_query do return 1
+
+	clear_mask, should_query = display_event_step(0xFFFF_FFFE)
+	if clear_mask != 0 || should_query do return 2
+
+	clear_mask, should_query = display_event_step(virtio_gpu.EVENT_DISPLAY)
+	if clear_mask != virtio_gpu.EVENT_DISPLAY || !should_query do return 3
+
+	clear_mask, should_query = display_event_step(virtio_gpu.EVENT_DISPLAY | 0x4)
+	if clear_mask != virtio_gpu.EVENT_DISPLAY || !should_query do return 4
+	return 0
+}
+
+@(private = "file")
+display_resize_state_emits_coalesces_and_validates :: proc() -> int {
+	state: Display_Resize_State
+
+	// Initial boot query sets geometry without emitting Display_Changed.
+	boot_info: virtio_gpu.Display_Info_Response
+	boot_info.displays[0] = {rect = {x = 0, y = 0, width = 1280, height = 800}, enabled = 1}
+	if !display_resize_apply_info(&state, boot_info, 1, false) do return 10
+	if state.display_width != 1280 || state.display_height != 800 || state.pending_change do return 11
+
+	// Identical runtime query emits nothing.
+	if display_resize_apply_info(&state, boot_info, 1, true) do return 12
+	if state.pending_change do return 13
+
+	// Out-of-bounds runtime resize (too small or too large) is ignored; geometry stays intact.
+	too_small: virtio_gpu.Display_Info_Response
+	too_small.displays[0] = {rect = {x = 0, y = 0, width = 319, height = 200}, enabled = 1}
+	if display_resize_apply_info(&state, too_small, 1, true) do return 14
+	if state.display_width != 1280 || state.display_height != 800 || state.pending_change do return 15
+
+	too_large: virtio_gpu.Display_Info_Response
+	too_large.displays[0] = {rect = {x = 0, y = 0, width = 4097, height = 2160}, enabled = 1}
+	if display_resize_apply_info(&state, too_large, 1, true) do return 16
+	if state.display_width != 1280 || state.display_height != 800 || state.pending_change do return 17
+
+	// Rapid host window resizes coalesce to the latest valid mode (2560x1440 -> 3840x2160).
+	qhd_info: virtio_gpu.Display_Info_Response
+	qhd_info.displays[0] = {rect = {x = 0, y = 0, width = 2560, height = 1440}, enabled = 1}
+	if !display_resize_apply_info(&state, qhd_info, 1, true) do return 18
+	if !state.pending_change || state.pending_width != 2560 || state.pending_height != 1440 do return 19
+
+	uhd_info: virtio_gpu.Display_Info_Response
+	uhd_info.displays[0] = {rect = {x = 0, y = 0, width = 3840, height = 2160}, enabled = 1}
+	if !display_resize_apply_info(&state, uhd_info, 1, true) do return 20
+	if !state.pending_change || state.pending_width != 3840 || state.pending_height != 2160 do return 21
+
+	record, ok := display_resize_take_event(&state)
+	if !ok || state.pending_change do return 22
+	w, h, s, dec_ok := virtio_gpu.display_changed_record_decode(record.kind, record.tag, record.values)
+	if !dec_ok || w != 3840 || h != 2160 || s != 0 do return 23
+
+	// Second take returns nothing until another resize occurs.
+	if _, again := display_resize_take_event(&state); again do return 24
+	return 0
+}
+
+@(private = "file")
+scanout_resize_reallocation_sizes_and_present_list :: proc() -> int {
+	modes := [4][2]u32{
+		{1280, 800},
+		{2560, 1440},
+		{3840, 2160},
+		{1024, 768},
+	}
+	list_page: [virtio_gpu.PRESENT_LIST_PAGE_BYTES]u8
+	for mode in modes {
+		w, h := mode[0], mode[1]
+		bytes, bytes_ok := virtio_gpu.framebuffer_bytes_with_list(w, h)
+		offset, offset_ok := virtio_gpu.present_list_offset(w, h)
+		if !bytes_ok || !offset_ok do return 30
+		if offset < u64(w) * u64(h) * 4 do return 31
+		if bytes != offset + virtio_gpu.PRESENT_LIST_PAGE_BYTES do return 32
+
+		// Full-screen damage rectangle fits the reallocated scanout dimensions.
+		rects := [1]virtio_gpu.Rect{{x = 0, y = 0, width = w, height = h}}
+		if virtio_gpu.present_list_encode(list_page[:], rects[:], w, h) != .None do return 33
+		decoded, dec_prob := virtio_gpu.present_list_decode(list_page[:], 1, w, h)
+		if dec_prob != .None || decoded[0].width != w || decoded[0].height != h do return 34
+
+		// Rectangle exceeding the resized scanout bounds is refused.
+		oob := [1]virtio_gpu.Rect{{x = 0, y = 0, width = w + 1, height = h}}
+		if virtio_gpu.present_list_encode(list_page[:], oob[:], w, h) == .None do return 35
+	}
+	return 0
+}
+
+run_display_resize_tests :: proc() -> int {
+	if rc := display_event_step_detects_and_clears_event_display(); rc != 0 do return rc
+	if rc := display_resize_state_emits_coalesces_and_validates(); rc != 0 do return rc
+	if rc := scanout_resize_reallocation_sizes_and_present_list(); rc != 0 do return rc
+	return 0
+}
