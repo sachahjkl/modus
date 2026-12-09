@@ -188,6 +188,10 @@ Edit_Menu_Action :: enum u32 {
 	Move_Lines_Down = 14,
 	Toggle_Comment  = 15,
 	Toggle_Wrap     = 16,
+	Save            = 17,
+	Copy            = 18,
+	Cut             = 19,
+	Paste           = 20,
 }
 
 edit_ctx_menu: interface.Context_Menu_State
@@ -195,9 +199,14 @@ edit_palette: interface.Command_Palette_State
 
 edit_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 	interface.command_palette_close(&edit_palette)
-	items: [14]interface.Context_Menu_Item
+	has_sel := text_model.selection_count(&text) > 0
+	items: [18]interface.Context_Menu_Item
 	n := 0
-	items[n] = {id = u32(Edit_Menu_Action.Select_All), label = "Select all", shortcut = "Ctrl+A"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Copy), label = "Copy", shortcut = "Ctrl+C", disabled = !has_sel}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Cut), label = "Cut", shortcut = "Ctrl+X", disabled = !has_sel}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Paste), label = "Paste", shortcut = "Ctrl+V"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Save), label = "Save", shortcut = "Ctrl+S", disabled = !keeping || waiting_kind == .None, separator_before = true}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Select_All), label = "Select all", shortcut = "Ctrl+A", separator_before = true}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Find), label = "Find", shortcut = "Ctrl+F"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Replace), label = "Replace", shortcut = "Ctrl+R"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Go_To_Line), label = "Go to line", shortcut = "Ctrl+G"}; n += 1
@@ -220,8 +229,9 @@ edit_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 
 edit_palette_open :: proc "contextless" (h: int) {
 	interface.context_menu_close(&edit_ctx_menu)
-	items: [16]interface.Command_Palette_Item
+	items: [17]interface.Command_Palette_Item
 	n := 0
+	items[n] = {id = u32(Edit_Menu_Action.Save), label = "Save now", category = "File", shortcut = "Ctrl+S", disabled = !keeping || waiting_kind == .None}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Find), label = "Find in document", category = "Search", shortcut = "Ctrl+F"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Replace), label = "Replace in document", category = "Search", shortcut = "Ctrl+R"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Go_To_Line), label = "Go to line", category = "Navigate", shortcut = "Ctrl+G"}; n += 1
@@ -244,13 +254,21 @@ edit_palette_open :: proc "contextless" (h: int) {
 	interface.command_palette_open(&edit_palette, "Editor commands", items[:n], h)
 }
 
-edit_menu_action_run :: proc "contextless" (action_word: u32, h: int) {
+edit_menu_action_run :: proc "contextless" (window: ^display.Window, action_word: u32, h: int) {
 	action, ok := enum_word.member_of_word(Edit_Menu_Action, u64(action_word))
 	if !ok {
 		return
 	}
 	switch action {
 	case .None:
+	case .Save:
+		group_commit()
+	case .Copy:
+		_ = display.clipboard_request(window, .Copy)
+	case .Cut:
+		_ = display.clipboard_request(window, .Cut)
+	case .Paste:
+		_ = display.clipboard_request(window, .Paste)
 	case .Select_All:
 		key_run({character = 'a', modifiers = display.MODIFIER_CONTROL})
 	case .Find:
@@ -1159,6 +1177,9 @@ field_key_run :: proc "contextless" (press: interface.Key_Press) -> (taken: bool
 	}
 	if control {
 		switch press.character {
+		case 's', 'S':
+			group_commit()
+			return true
 		case 'f', 'F':
 			find_open(false)
 			return true
@@ -1244,6 +1265,8 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		// The character of a letter depends on the layout of the
 		// keyboard: the editor compares the character, not the code.
 		switch press.character {
+		case 's', 'S':
+			group_commit()
 		case 'a', 'A':
 			text_model.text_select_all(&text)
 			scroll_to_caret()
@@ -1808,9 +1831,9 @@ state_words :: proc "contextless" () -> (words: string, color: graphics.Color) {
 		return "", {}
 	}
 	if waiting_kind != .None {
-		return "a change waits", tokens.warning
+		return "Unsaved (Ctrl+S)", tokens.warning
 	}
-	return "kept", tokens.expected
+	return "Saved", tokens.expected
 }
 
 // layout_build makes the layout tree of the window at its size, and solves
@@ -2116,7 +2139,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if edit_palette.open {
 					res := interface.command_palette_pointer(&edit_palette, place.x, place.y, left_pressed, event.wheel, window.width, window.height)
 					if res.triggered {
-						edit_menu_action_run(res.triggered_id, window.height)
+						edit_menu_action_run(&window, res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
 					window_memory.drawing.input.wheel -= event.wheel
@@ -2126,7 +2149,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if edit_ctx_menu.open {
 					res := interface.context_menu_pointer(&edit_ctx_menu, place.x, place.y, left_pressed)
 					if res.triggered {
-						edit_menu_action_run(res.triggered_id, window.height)
+						edit_menu_action_run(&window, res.triggered_id, window.height)
 					}
 					window_memory.drawing.input.pressed = false
 					window_memory.drawing.input.wheel -= event.wheel
@@ -2156,7 +2179,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if edit_palette.open {
 					consumed, act := interface.command_palette_handle_key(&edit_palette, event.code, event.character, true, event.modifiers, window.height)
 					if act != 0 {
-						edit_menu_action_run(act, window.height)
+						edit_menu_action_run(&window, act, window.height)
 					}
 					if consumed {
 						continue
@@ -2165,7 +2188,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if edit_ctx_menu.open {
 					consumed, act := interface.context_menu_handle_key(&edit_ctx_menu, event.code, event.character, true, event.modifiers)
 					if act != 0 {
-						edit_menu_action_run(act, window.height)
+						edit_menu_action_run(&window, act, window.height)
 					}
 					if consumed {
 						continue
