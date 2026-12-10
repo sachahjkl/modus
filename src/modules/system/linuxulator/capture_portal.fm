@@ -25,8 +25,6 @@ CAPTURE_STATE_REVOKED         :: i64(3)
 
 // Plan value: bounded concurrent capture portal sessions per Linuxulator process.
 CAPTURE_PORTAL_CAPACITY       :: 2
-// Format property: holds one 320x180 RGB24 binary PPM frame (172815 bytes) with headroom.
-CAPTURE_FRAME_BUFFER_BYTES    :: 192 * 1024
 // Plan value: inline chunk size per `capture_read_frame` IPC call (fits inside
 // `isolated.REGION_PAGES * 4096` = 64 KiB call region without out-of-band memory objects).
 CAPTURE_IPC_CHUNK_BYTES       :: 48 * 1024
@@ -44,29 +42,30 @@ Capture_Portal_Ops :: struct {
 	user_data:  rawptr,
 	request:    proc "contextless" (user_data: rawptr, process_name: string, target_window: string) -> i64,
 	state:      proc "contextless" (user_data: rawptr, session_id: i64) -> i64,
-	read_frame: proc "contextless" (user_data: rawptr, session_id: i64, out: []u8) -> (n: int, ok: bool),
+	read_chunk: proc "contextless" (user_data: rawptr, session_id: i64, offset: u64, out: []u8) -> (written: int, ok: bool),
 	stop:       proc "contextless" (user_data: rawptr, session_id: i64),
 	poll_wait:  proc "contextless" (user_data: rawptr),
 }
 
 // Per-open-session capture portal state stored in `Capture_Portal_Pool`.
 Capture_Portal_Slot :: struct {
-	in_use:       bool,
-	refcount:     u16,
-	revoked:      bool,
-	session_id:   i64,
-	frame_len:    u32,
-	frame_offset: u32,
+	in_use:        bool,
+	refcount:      u16,
+	revoked:       bool,
+	session_id:    i64,
+	stream_offset: u64,
+	chunk_len:     u32,
+	chunk_offset:  u32,
 }
 
 Capture_Portal_Pool :: struct {
 	slots: [CAPTURE_PORTAL_CAPACITY]Capture_Portal_Slot,
 }
 
-// Module-static frame staging buffers (192 KiB per slot) kept outside
+// Module-static chunk staging buffers (48 KiB per slot) kept outside
 // `Linuxulator_Runtime` so stack-allocated test runtimes and fork copies stay small.
 @(private = "file")
-capture_portal_frame_bufs: [CAPTURE_PORTAL_CAPACITY][CAPTURE_FRAME_BUFFER_BYTES]u8
+capture_portal_chunk_bufs: [CAPTURE_PORTAL_CAPACITY][CAPTURE_IPC_CHUNK_BYTES]u8
 
 capture_portal_pool_init :: proc "contextless" (pool: ^Capture_Portal_Pool) {
 	for i in 0 ..< CAPTURE_PORTAL_CAPACITY {
@@ -124,7 +123,7 @@ capture_portal_open :: proc "contextless" (
 	if access != .Read_Only {
 		return i64(linux_elf.Linux_Errno.EACCES)
 	}
-	if rt.capture.request == nil || rt.capture.state == nil || rt.capture.read_frame == nil {
+	if rt.capture.request == nil || rt.capture.state == nil || rt.capture.read_chunk == nil {
 		return i64(linux_elf.Linux_Errno.EACCES)
 	}
 
@@ -174,9 +173,11 @@ capture_portal_open :: proc "contextless" (
 	return fd
 }
 
-// capture_portal_read_into_guest serves up to `count` bytes from the current
-// live PPM frame into guest memory at `buf_ptr`. When the buffer is empty it
-// fetches a fresh frame from the backend; if revoked or failed it returns `-EPERM`.
+// capture_portal_read_into_guest streams up to `count` bytes of the current
+// live PPM frame into guest memory at `buf_ptr` in 48 KiB chunks with no
+// frame-size limit. When a frame ends (`written == 0`), it resets
+// `stream_offset` to 0 and starts the next live frame seamlessly; if revoked
+// or failed it returns `-EPERM`.
 capture_portal_read_into_guest :: proc "contextless" (
 	rt: ^Linuxulator_Runtime,
 	portal_index: u16,
@@ -197,33 +198,48 @@ capture_portal_read_into_guest :: proc "contextless" (
 		return 0
 	}
 
-	// If continuing a partially-read frame, check revocation once per read() syscall.
-	if slot.frame_offset > 0 && slot.frame_offset < slot.frame_len {
+	// If continuing a partially-consumed chunk, check revocation once per read() syscall.
+	if slot.chunk_offset < slot.chunk_len {
 		if rt.capture.state != nil && rt.capture.state(rt.capture.user_data, slot.session_id) != CAPTURE_STATE_ACTIVE {
 			slot.revoked = true
-			slot.frame_offset = 0
-			slot.frame_len = 0
+			slot.chunk_offset = 0
+			slot.chunk_len = 0
+			slot.stream_offset = 0
 			return i64(linux_elf.Linux_Errno.EPERM)
 		}
 	}
 
-	frame_buf := capture_portal_frame_bufs[int(portal_index)][:]
-	if slot.frame_offset >= slot.frame_len {
-		slot.frame_offset = 0
-		slot.frame_len = 0
-		if rt.capture.read_frame == nil {
+	chunk_buf := capture_portal_chunk_bufs[int(portal_index)][:]
+	if slot.chunk_offset >= slot.chunk_len {
+		slot.chunk_offset = 0
+		slot.chunk_len = 0
+		if rt.capture.read_chunk == nil {
 			slot.revoked = true
 			return i64(linux_elf.Linux_Errno.EPERM)
 		}
-		got, ok := rt.capture.read_frame(rt.capture.user_data, slot.session_id, frame_buf)
-		if !ok || got <= 0 || got > CAPTURE_FRAME_BUFFER_BYTES {
+		got, ok := rt.capture.read_chunk(rt.capture.user_data, slot.session_id, slot.stream_offset, chunk_buf)
+		if !ok || got < 0 || got > CAPTURE_IPC_CHUNK_BYTES {
 			slot.revoked = true
+			slot.stream_offset = 0
 			return i64(linux_elf.Linux_Errno.EPERM)
 		}
-		slot.frame_len = u32(got)
+		if got == 0 {
+			if slot.stream_offset == 0 {
+				slot.revoked = true
+				return i64(linux_elf.Linux_Errno.EPERM)
+			}
+			slot.stream_offset = 0
+			got, ok = rt.capture.read_chunk(rt.capture.user_data, slot.session_id, 0, chunk_buf)
+			if !ok || got <= 0 || got > CAPTURE_IPC_CHUNK_BYTES {
+				slot.revoked = true
+				return i64(linux_elf.Linux_Errno.EPERM)
+			}
+		}
+		slot.stream_offset += u64(got)
+		slot.chunk_len = u32(got)
 	}
 
-	avail := u64(slot.frame_len - slot.frame_offset)
+	avail := u64(slot.chunk_len - slot.chunk_offset)
 	to_copy := count
 	if to_copy > avail {
 		to_copy = avail
@@ -235,21 +251,21 @@ capture_portal_read_into_guest :: proc "contextless" (
 		if step > SYSCALL_IO_CHUNK {
 			step = SYSCALL_IO_CHUNK
 		}
-		src_start := int(slot.frame_offset)
+		src_start := int(slot.chunk_offset)
 		src_end := src_start + int(step)
-		if !write_guest_bytes(rt, buf_ptr + written, frame_buf[src_start:src_end]) {
+		if !write_guest_bytes(rt, buf_ptr + written, chunk_buf[src_start:src_end]) {
 			if written > 0 {
 				return i64(written)
 			}
 			return i64(linux_elf.Linux_Errno.EFAULT)
 		}
-		slot.frame_offset += u32(step)
+		slot.chunk_offset += u32(step)
 		written += step
 	}
 
-	if slot.frame_offset >= slot.frame_len {
-		slot.frame_offset = 0
-		slot.frame_len = 0
+	if slot.chunk_offset >= slot.chunk_len {
+		slot.chunk_offset = 0
+		slot.chunk_len = 0
 	}
 	return i64(written)
 }
@@ -377,47 +393,39 @@ live_capture_state :: proc "contextless" (user_data: rawptr, session_id: i64) ->
 }
 
 @(private = "file")
-live_capture_read_frame :: proc "contextless" (user_data: rawptr, session_id: i64, out: []u8) -> (int, bool) {
+live_capture_read_chunk :: proc "contextless" (user_data: rawptr, session_id: i64, offset: u64, out: []u8) -> (int, bool) {
 	portal := (^Live_Capture_Portal)(user_data)
 	if !live_capture_connect(portal) {
 		return 0, false
 	}
-	total := 0
-	for total < len(out) {
-		remaining := len(out) - total
-		chunk_cap := remaining
-		if chunk_cap > CAPTURE_IPC_CHUNK_BYTES {
-			chunk_cap = CAPTURE_IPC_CHUNK_BYTES
-		}
-		args: [3]isolated.Argument
-		args[0] = {presence = .Given, integer = u64(session_id)}
-		args[1] = {presence = .Given, integer = u64(total)}
-		args[2].table = {records = out[total : total + chunk_cap], count = 0}
-		error: errors.Error_Record
-		value, outcome := system.call_isolated(
-			&portal.connection,
-			portal.compositor_file,
-			portal.export_read_frame,
-			args[:],
-			&error,
-			deadline = system.time() + CAPTURE_CALL_BOUND_MS,
-		)
-		if outcome != .Succeeded || value < 0 {
-			return 0, false
-		}
-		got := int(args[2].table.count)
-		if got == 0 {
-			break
-		}
-		if got > chunk_cap {
-			got = chunk_cap
-		}
-		total += got
-		if got < chunk_cap {
-			break
-		}
+	chunk_cap := len(out)
+	if chunk_cap > CAPTURE_IPC_CHUNK_BYTES {
+		chunk_cap = CAPTURE_IPC_CHUNK_BYTES
 	}
-	return total, total > 0
+	if chunk_cap == 0 {
+		return 0, true
+	}
+	args: [3]isolated.Argument
+	args[0] = {presence = .Given, integer = u64(session_id)}
+	args[1] = {presence = .Given, integer = offset}
+	args[2].table = {records = out[:chunk_cap], count = 0}
+	error: errors.Error_Record
+	value, outcome := system.call_isolated(
+		&portal.connection,
+		portal.compositor_file,
+		portal.export_read_frame,
+		args[:],
+		&error,
+		deadline = system.time() + CAPTURE_CALL_BOUND_MS,
+	)
+	if outcome != .Succeeded || value < 0 {
+		return 0, false
+	}
+	got := int(args[2].table.count)
+	if got > chunk_cap {
+		got = chunk_cap
+	}
+	return got, true
 }
 
 @(private = "file")
@@ -450,7 +458,7 @@ live_capture_portal_ops :: proc "contextless" (portal: ^Live_Capture_Portal) -> 
 		user_data  = portal,
 		request    = live_capture_request,
 		state      = live_capture_state,
-		read_frame = live_capture_read_frame,
+		read_chunk = live_capture_read_chunk,
 		stop       = live_capture_stop,
 		poll_wait  = live_capture_poll_wait,
 	}

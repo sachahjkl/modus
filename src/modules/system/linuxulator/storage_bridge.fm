@@ -217,11 +217,20 @@ storage_fs_write :: proc "contextless" (user_data: rawptr, rel_path: string, off
 			return 0, storage_status_to_errno(wst)
 		}
 	}
-	_, cst := storage.commit(fs.client, parent, leaf)
-	if cst != .Ok {
-		return 0, storage_status_to_errno(cst)
-	}
 	return len(data), linux_elf.Linux_Errno(0)
+}
+
+@(private = "file")
+storage_fs_sync :: proc "contextless" (user_data: rawptr, rel_path: string) -> linux_elf.Linux_Errno {
+	fs := (^Storage_Workspace_Fs)(user_data)
+	chain: Storage_Walk_Chain
+	parent, leaf, ok := storage_walk_parent(fs, rel_path, &chain)
+	if !ok {
+		return .ENOENT
+	}
+	defer storage_walk_close(fs.client, &chain)
+	_, cst := storage.commit(fs.client, parent, leaf)
+	return storage_status_to_errno(cst)
 }
 
 @(private = "file")
@@ -357,5 +366,6 @@ storage_workspace_fs_ops :: proc "contextless" (fs: ^Storage_Workspace_Fs) -> Wo
 		list_dir      = storage_fs_list_dir,
 		rename_path   = storage_fs_rename,
 		truncate_file = storage_fs_truncate,
+		sync_file     = storage_fs_sync,
 	}
 }

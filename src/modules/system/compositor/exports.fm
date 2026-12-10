@@ -1171,7 +1171,7 @@ capture_request_export :: proc "c" (process_name: ^string, target_window: ^strin
 	target_kind := capture_session.Capture_Target_Kind.Output
 	target_id: u64 = 0
 	resource_buf: [POWERBOX_TEXT_LIMIT]u8
-	resource_text := "Full desktop (320x180 RGB24) — read-only frames"
+	resource_text := "Full desktop (native RGB24) — read-only frames"
 	if target_window != nil && len(target_window^) > 0 {
 		found_id, found := capture_find_window_by_name(target_window^)
 		if !found {
@@ -1212,11 +1212,9 @@ capture_state_export :: proc "c" (session_id: i64, error: ^errors.Error_Record) 
 	return .Succeeded, i64(s.state)
 }
 
-// capture_read_frame streams a 320x180 RGB24 binary PPM frame (172815 bytes)
-// into `out` starting at `offset` for an Active capture session and returns the
-// bytes written in this chunk. Calling with `offset == 0` snapshots a fresh
-// frame; subsequent calls with increasing `offset` read the remaining bytes
-// inline within the 64 KiB call region. Refuses non-Active sessions.
+// capture_read_frame streams a native 1:1 RGB24 binary PPM frame into `out`
+// starting at `offset` for an Active capture session and returns the bytes
+// written in this chunk (0 at end of frame). Refuses non-Active sessions.
 @(export, link_name = "capture_read_frame")
 capture_read_frame_export :: proc "c" (session_id: i64, offset: i64, out: ^system.Bytes_To_Append, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if session_id < 1 {

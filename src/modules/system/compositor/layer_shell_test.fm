@@ -269,11 +269,20 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 	wide_grant_display = {}
 	wide_grant_screen_waits = false
 
-	// Backing desktop framebuffer filled with RGB(0x11, 0x22, 0x33).
+	// Place pointer at (10, 10) to verify cursor compositing in full-desktop capture.
+	old_px, old_py := pointer_x, pointer_y
+	defer {
+		pointer_x = old_px
+		pointer_y = old_py
+	}
+	pointer_x, pointer_y = 10, 10
+
+	// Backing desktop framebuffer filled with RGB(0x11, 0x22, 0x33), with a distinct last pixel.
 	fb_pixels: [64 * 36]graphics.Color
 	for &p in fb_pixels {
 		p = graphics.rgb(0x11, 0x22, 0x33)
 	}
+	fb_pixels[64 * 36 - 1] = graphics.rgb(0xAA, 0xBB, 0xCC)
 	old_frame := frame
 	defer frame = old_frame
 	frame = graphics.Canvas{pixels = raw_data(fb_pixels[:]), width = 64, height = 36, stride = 64}
@@ -311,27 +320,51 @@ screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
 	testing.expect_value(t, st_val, i64(capture_session.Capture_Session_State.Active))
 	testing.expect(t, capture_session.capture_indicator_required(&capture_sessions))
 
-	// Stream the full 172815-byte PPM frame in 48 KiB inline chunks.
-	full_ppm: [CAPTURE_SNAPSHOT_BYTES]u8
+	// Stream the full native 64x36 PPM frame across multiple unaligned chunks (1000 bytes each).
+	EXPECTED_HEADER :: "P6\n64 36\n255\n"
+	EXPECTED_BYTES :: len(EXPECTED_HEADER) + 64 * 36 * 3
+	full_ppm: [EXPECTED_BYTES]u8
 	total := 0
-	for total < CAPTURE_SNAPSHOT_BYTES {
-		out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+	chunks := 0
+	for {
+		out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:1000]), capacity = 1000}
 		ro, n := capture_read_frame_export(sid, i64(total), &out, &err)
 		testing.expect_value(t, ro, call_outcome.Call_Outcome.Succeeded)
 		if ro != .Succeeded || n <= 0 {
 			break
 		}
 		testing.expect(t, int(out.count) == int(n))
+		testing.expect(t, total + int(n) <= EXPECTED_BYTES)
 		copy(full_ppm[total : total + int(n)], chunk_buf[:int(n)])
 		total += int(n)
+		chunks += 1
 	}
-	testing.expect_value(t, total, CAPTURE_SNAPSHOT_BYTES)
-	testing.expect_value(t, string(full_ppm[:len(CAPTURE_SNAPSHOT_HEADER)]), CAPTURE_SNAPSHOT_HEADER)
-	// First RGB pixel matches 0x11, 0x22, 0x33.
-	px0 := len(CAPTURE_SNAPSHOT_HEADER)
+	testing.expect(t, chunks > 1, "frame must stream across multiple chunks")
+	testing.expect_value(t, total, EXPECTED_BYTES)
+	testing.expect_value(t, string(full_ppm[:len(EXPECTED_HEADER)]), EXPECTED_HEADER)
+	// First RGB pixel matches 0x11, 0x22, 0x33 and last pixel matches 0xAA, 0xBB, 0xCC.
+	px0 := len(EXPECTED_HEADER)
 	testing.expect_value(t, full_ppm[px0 + 0], u8(0x11))
 	testing.expect_value(t, full_ppm[px0 + 1], u8(0x22))
 	testing.expect_value(t, full_ppm[px0 + 2], u8(0x33))
+	// Cursor outline ('X' -> black) at (ptr_sx, ptr_sy) and interior ('.' -> white) at (ptr_sx + 2, ptr_sy + 4).
+	ptr_sx, ptr_sy := pointer_screen_place()
+	cur_outline := px0 + (ptr_sy * 64 + ptr_sx) * 3
+	testing.expect_value(t, full_ppm[cur_outline + 0], u8(0x00))
+	testing.expect_value(t, full_ppm[cur_outline + 1], u8(0x00))
+	testing.expect_value(t, full_ppm[cur_outline + 2], u8(0x00))
+	cur_fill := px0 + ((ptr_sy + 4) * 64 + (ptr_sx + 2)) * 3
+	testing.expect_value(t, full_ppm[cur_fill + 0], u8(0xFF))
+	testing.expect_value(t, full_ppm[cur_fill + 1], u8(0xFF))
+	testing.expect_value(t, full_ppm[cur_fill + 2], u8(0xFF))
+	testing.expect_value(t, full_ppm[EXPECTED_BYTES - 3], u8(0xAA))
+	testing.expect_value(t, full_ppm[EXPECTED_BYTES - 2], u8(0xBB))
+	testing.expect_value(t, full_ppm[EXPECTED_BYTES - 1], u8(0xCC))
+	// Reading at EOF returns 0 bytes.
+	out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:1000]), capacity = 1000}
+	eof_out, eof_n := capture_read_frame_export(sid, i64(EXPECTED_BYTES), &out, &err)
+	testing.expect_value(t, eof_out, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, eof_n, i64(0))
 
 	// Clicking SHARING · Stop revokes all sessions and clears the indicator.
 	revoked := capture_sessions_revoke_all()
@@ -354,6 +387,14 @@ screen_capture_specific_window_unoccluded_private_canvas :: proc(t: ^testing.T) 
 	plan_difference_dialog = {}
 	wide_grant_display = {}
 	wide_grant_screen_waits = false
+
+	// Keep pointer outside the target window first to verify pure green unoccluded pixels.
+	old_px, old_py := pointer_x, pointer_y
+	defer {
+		pointer_x = old_px
+		pointer_y = old_py
+	}
+	pointer_x, pointer_y = 500, 500
 
 	// Composited desktop framebuffer is solid red (simulating an overlapping window).
 	fb_pixels: [64 * 36]graphics.Color
@@ -389,18 +430,45 @@ screen_capture_specific_window_unoccluded_private_canvas :: proc(t: ^testing.T) 
 	powerbox_prompt.shown_milliseconds = 0
 	testing.expect(t, powerbox_prompt_decide(true, powerbox.CONSENT_ARM_MILLISECONDS + 1))
 
-	// Read first chunk of the PPM frame and verify pure green pixels (zero occlusion / zero cutouts).
-	chunk_buf: [4096]u8
-	out := system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
-	ro, n := capture_read_frame_export(sid, 0, &out, &err)
-	testing.expect_value(t, ro, call_outcome.Call_Outcome.Succeeded)
-	testing.expect(t, n == len(chunk_buf))
-	testing.expect_value(t, string(chunk_buf[:len(CAPTURE_SNAPSHOT_HEADER)]), CAPTURE_SNAPSHOT_HEADER)
-	for px := len(CAPTURE_SNAPSHOT_HEADER); px + 2 < int(n); px += 3 {
-		testing.expect_value(t, chunk_buf[px + 0], u8(0x00))
-		testing.expect_value(t, chunk_buf[px + 1], u8(0xFF))
-		testing.expect_value(t, chunk_buf[px + 2], u8(0x00))
+	// Stream the full native 32x18 window PPM across multiple chunks and verify pure green pixels (zero overlap).
+	WIN_HEADER :: "P6\n32 18\n255\n"
+	WIN_BYTES :: len(WIN_HEADER) + 32 * 18 * 3
+	win_ppm: [WIN_BYTES]u8
+	chunk_buf: [500]u8
+	total := 0
+	for {
+		out := system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+		ro, n := capture_read_frame_export(sid, i64(total), &out, &err)
+		testing.expect_value(t, ro, call_outcome.Call_Outcome.Succeeded)
+		if ro != .Succeeded || n <= 0 {
+			break
+		}
+		testing.expect(t, total + int(n) <= WIN_BYTES)
+		copy(win_ppm[total : total + int(n)], chunk_buf[:int(n)])
+		total += int(n)
 	}
+	testing.expect_value(t, total, WIN_BYTES)
+	testing.expect_value(t, string(win_ppm[:len(WIN_HEADER)]), WIN_HEADER)
+	for px := len(WIN_HEADER); px + 2 < WIN_BYTES; px += 3 {
+		testing.expect_value(t, win_ppm[px + 0], u8(0x00))
+		testing.expect_value(t, win_ppm[px + 1], u8(0xFF))
+		testing.expect_value(t, win_ppm[px + 2], u8(0x00))
+	}
+
+	// Move pointer inside the window content area and verify cursor is composited at window-local physical coords.
+	_, _, cx, cy, _, _, _, _ := window_content_box(&clients[0])
+	pointer_x, pointer_y = cx + 4, cy + 4
+	win_ptr_x, win_ptr_y := pointer_screen_place()
+	rel_x := win_ptr_x - screen_pixel_of(cx)
+	rel_y := win_ptr_y - screen_pixel_of(cy)
+	out_cur := system.Bytes_To_Append{bytes = raw_data(win_ppm[:]), capacity = u64(len(win_ppm))}
+	ro_cur, n_cur := capture_read_frame_export(sid, 0, &out_cur, &err)
+	testing.expect_value(t, ro_cur, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, int(n_cur), WIN_BYTES)
+	win_cur_px := len(WIN_HEADER) + (rel_y * 32 + rel_x) * 3
+	testing.expect_value(t, win_ppm[win_cur_px + 0], u8(0x00))
+	testing.expect_value(t, win_ppm[win_cur_px + 1], u8(0x00))
+	testing.expect_value(t, win_ppm[win_cur_px + 2], u8(0x00))
 
 	// Stop session via capture_stop export.
 	stop_out, stop_val := capture_stop_export(sid, &err)

@@ -15,7 +15,7 @@ MAX_PATH_DEPTH :: 16
 // Plan value: maximum iovec count accepted in one syscall (matches Linux UIO_MAXIOV).
 MAX_IOV_COUNT :: 1024
 // Plan value: bounded transfer chunk for stack-based guest memory copies.
-SYSCALL_IO_CHUNK :: 512
+SYSCALL_IO_CHUNK :: 16384
 
 // Default virtual address ranges for brk and mmap (plan values).
 DEFAULT_BRK_BASE :: u64(0x0000_0000_0080_0000)
@@ -69,6 +69,7 @@ Workspace_Fs_Ops :: struct {
 	rename_path:   proc "contextless" (user_data: rawptr, old_rel: string, new_rel: string) -> linux_elf.Linux_Errno,
 	truncate_file: proc "contextless" (user_data: rawptr, rel_path: string, new_size: u64) -> linux_elf.Linux_Errno,
 	readlink:      proc "contextless" (user_data: rawptr, rel_path: string, out: ^[MAX_PATH_BYTES]u8) -> (length: int, err: linux_elf.Linux_Errno),
+	sync_file:     proc "contextless" (user_data: rawptr, rel_path: string) -> linux_elf.Linux_Errno,
 }
 
 // Orthogonal clock and entropy backend.
@@ -1204,6 +1205,13 @@ linuxulator_syscall :: proc "contextless" (
 	case .Openat:
 		return handle_openat(rt, i64(a1), a2, a3)
 	case .Close:
+		if rt.fs.sync_file != nil {
+			if slot, ok := fd_get(&rt.fd_table, i64(a1)); ok {
+				if wf, is_wf := slot^.(Fd_Workspace_File); is_wf && wf.access != .Read_Only {
+					_ = rt.fs.sync_file(rt.fs.user_data, string(wf.path[:wf.path_length]))
+				}
+			}
+		}
 		if !fd_close_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(a1), &rt.portals, &rt.capture) {
 			return i64(linux_elf.Linux_Errno.EBADF)
 		}

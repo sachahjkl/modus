@@ -691,28 +691,38 @@ mock_capture_state :: proc "contextless" (user_data: rawptr, session_id: i64) ->
 }
 
 @(private = "file")
-mock_capture_read_frame :: proc "contextless" (user_data: rawptr, session_id: i64, out: []u8) -> (int, bool) {
+mock_capture_read_chunk :: proc "contextless" (user_data: rawptr, session_id: i64, offset: u64, out: []u8) -> (int, bool) {
 	m := (^Mock_Capture_Backend)(user_data)
 	if session_id != m.active_session || m.revoked || !m.approve_consent {
 		return 0, false
 	}
-	header :: "P6\n320 180\n255\n"
-	frame_bytes :: len(header) + 320 * 180 * 3
-	if len(out) < frame_bytes {
-		return 0, false
+	// Simulated 400x200 RGB24 PPM frame = 240015 bytes (>200 KiB, spans 5 x 48 KiB chunks).
+	header :: "P6\n400 200\n255\n"
+	frame_bytes :: len(header) + 400 * 200 * 3
+	if offset == 0 {
+		m.frame_counter += 1
 	}
-	for i in 0 ..< len(header) {
-		out[i] = header[i]
+	if offset >= u64(frame_bytes) {
+		return 0, true
 	}
-	m.frame_counter += 1
+	avail := frame_bytes - int(offset)
+	n := len(out)
+	if n > avail {
+		n = avail
+	}
 	fill := u8(0x20 + m.frame_counter)
 	if m.last_window_len > 0 {
 		fill = u8(0xA0 + m.frame_counter)
 	}
-	for i in len(header) ..< frame_bytes {
-		out[i] = fill
+	for i in 0 ..< n {
+		pos := int(offset) + i
+		if pos < len(header) {
+			out[i] = header[pos]
+		} else {
+			out[i] = fill
+		}
 	}
-	return frame_bytes, true
+	return n, true
 }
 
 @(private = "file")
@@ -752,7 +762,7 @@ test_capture_portal_desktop_and_window :: proc(t: ^testing.T) {
 		user_data  = &mock,
 		request    = mock_capture_request,
 		state      = mock_capture_state,
-		read_frame = mock_capture_read_frame,
+		read_chunk = mock_capture_read_chunk,
 		stop       = mock_capture_stop,
 	}
 
@@ -780,20 +790,38 @@ test_capture_portal_desktop_and_window :: proc(t: ^testing.T) {
 	// Writing to capture portal FD must fail with -EBADF.
 	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Write), u64(fd), guest_base + 0x100, 4, 0, 0, 0), i64(linux_elf.Linux_Errno.EBADF))
 
-	// Read full 172815-byte PPM frame in two chunks to verify offset tracking & reset.
-	ppm_header :: "P6\n320 180\n255\n"
-	ppm_total :: len(ppm_header) + 320 * 180 * 3
-	n1 := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x1000, 4096, 0, 0, 0)
-	testing.expect_value(t, n1, i64(4096))
+	// Stream full 240015-byte (>200 KiB) PPM frame: read 15-byte header byte-by-byte,
+	// then stream all 240000 pixel bytes across multiple 48 KiB chunks.
+	ppm_header :: "P6\n400 200\n255\n"
+	ppm_pixels :: 400 * 200 * 3
+	for i in 0 ..< len(ppm_header) {
+		hb := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x1000 + u64(i), 1, 0, 0, 0)
+		testing.expect_value(t, hb, i64(1))
+	}
 	testing.expect(t, string(mem_buf[0x1000 : 0x1000 + len(ppm_header)]) == ppm_header, "PPM header mismatch")
-	testing.expect_value(t, mem_buf[0x1000 + len(ppm_header)], u8(0x21))
 
-	n2 := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x2000, u64(ppm_total), 0, 0, 0)
-	testing.expect_value(t, n2, i64(ppm_total - 4096))
+	streamed := 0
+	chunks := 0
+	for streamed < ppm_pixels {
+		want := u64(ppm_pixels - streamed)
+		if want > CAPTURE_IPC_CHUNK_BYTES {
+			want = CAPTURE_IPC_CHUNK_BYTES
+		}
+		got := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x2000, want, 0, 0, 0)
+		testing.expect(t, got > 0, "multi-chunk stream read must return bytes")
+		testing.expect_value(t, mem_buf[0x2000], u8(0x21))
+		testing.expect_value(t, mem_buf[0x2000 + int(got) - 1], u8(0x21))
+		streamed += int(got)
+		chunks += 1
+	}
+	testing.expect_value(t, streamed, ppm_pixels)
+	testing.expect(t, chunks >= 5, "240 KiB frame must span at least 5 x 48 KiB chunks")
 
-	// Next read fetches a fresh frame (frame_counter increments -> pixel 0x22).
+	// Next read hits end-of-frame (written == 0), resets stream_offset = 0, and
+	// seamlessly starts frame 2 (frame_counter increments -> pixel 0x22).
 	n3 := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x1000, 64, 0, 0, 0)
 	testing.expect_value(t, n3, i64(64))
+	testing.expect(t, string(mem_buf[0x1000 : 0x1000 + len(ppm_header)]) == ppm_header, "frame 2 PPM header mismatch")
 	testing.expect_value(t, mem_buf[0x1000 + len(ppm_header)], u8(0x22))
 
 	// Revocation mid-stream -> next read() must return -EPERM.

@@ -141,7 +141,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// process without a virtual machine, translating Linux syscalls onto its
 	// terminal, private mutable storage workspace, and compositor capture portal
 	// (src/md/features/linuxulator.md).
-	{name = "linuxulator", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {store_blocks = 8192, callable = {0 = "compositor"}}},
+	{name = "linuxulator", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {store_blocks = 24576, callable = {0 = "compositor"}}},
 	// A developer tool: it reads the reports of the machine and the names
 	// of the modules, and serves the same facts (docs/TOOLS.md).
 	{name = "inspect", scope = .Session, grants = {.Inspect, .Image, .Serve, .Debug_Image}},
