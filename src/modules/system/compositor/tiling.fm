@@ -4,6 +4,8 @@
 // override, fullscreen toggle, directional focus, directional swap, and split resize.
 #module compositor
 
+#import "internal:compositor/bar"
+
 TILING_WORKSPACE_COUNT :: 9
 TILING_MAX_WINDOWS :: 128
 // A binary tree with N leaves has at most 2*N - 1 nodes; 256 nodes hold up to
@@ -928,26 +930,90 @@ tiling_i3bar_rect :: proc "contextless" (screen_width, screen_height: int) -> Ti
 	return {0, max(0, screen_height - h), max(0, screen_width), h}
 }
 
+// tiling_resize_split_for_edge adjusts the ancestor BSP split bounding the
+// focused tiled window on the grabbed edge (want_right_child = true for Left/Top,
+// false for Right/Bottom). If no split exists on that outer edge, falls back to
+// the nearest ancestor split on the same axis (negating delta for Left/Top so
+// dragging outward still grows the focused pane).
+@(private = "file")
+tiling_resize_split_for_edge :: proc "contextless" (
+	m: ^Tiling_Manager,
+	ws: int,
+	axis: Split_Direction,
+	want_right_child: bool,
+	delta_ratio: f32,
+) -> bool {
+	if !tiling_valid_workspace(ws) || delta_ratio == 0 {
+		return false
+	}
+	w := &m.workspaces[ws]
+	if w.mode != .Tiling || w.focused_window == TILING_NO_WINDOW {
+		return false
+	}
+	leaf := tiling_find_leaf(m, ws, w.focused_window)
+	if leaf == TILING_NO_NODE {
+		return false
+	}
+	first_axis_split := TILING_NO_NODE
+	edge_split := TILING_NO_NODE
+	child := leaf
+	cur := m.nodes[leaf].parent
+	for cur != TILING_NO_NODE {
+		if m.nodes[cur].kind == .Split && m.nodes[cur].direction == axis {
+			if first_axis_split == TILING_NO_NODE {
+				first_axis_split = cur
+			}
+			is_right := m.nodes[cur].right == child
+			if is_right == want_right_child {
+				edge_split = cur
+				break
+			}
+		}
+		child = cur
+		cur = m.nodes[cur].parent
+	}
+	target := edge_split
+	signed := delta_ratio
+	if target == TILING_NO_NODE {
+		target = first_axis_split
+		if target == TILING_NO_NODE {
+			return false
+		}
+		if want_right_child {
+			signed = -delta_ratio
+		}
+	}
+	next_ratio := clamp(m.nodes[target].ratio + signed, TILING_MIN_RATIO, TILING_MAX_RATIO)
+	if next_ratio == m.nodes[target].ratio {
+		return false
+	}
+	m.nodes[target].ratio = next_ratio
+	return true
+}
+
 // tiling_mod_right_drag_step adjusts the focused tiled window's enclosing
-// horizontal and/or vertical BSP splits proportionally to pointer delta (dx, dy).
+// horizontal and/or vertical BSP splits proportionally to pointer delta (dx, dy)
+// according to which edges were grabbed at Mod+Right-press.
 tiling_mod_right_drag_step :: proc "contextless" (
 	m: ^Tiling_Manager,
 	ws: int,
 	dx, dy: int,
 	work_area: Tiling_Rect,
+	edges: bar.Resize_Edges = {.Right, .Bottom},
 ) -> bool {
+	active_edges := edges == {} ? bar.Resize_Edges{.Right, .Bottom} : edges
 	changed := false
-	if dx != 0 && work_area.width > 0 {
-		dir := dx > 0 ? Tiling_Direction.Right : Tiling_Direction.Left
-		mag := f32(dx > 0 ? dx : -dx) / f32(work_area.width)
-		if mag > 0 && tiling_resize_split(m, ws, dir, mag) {
+	if dx != 0 && work_area.width > 0 && (.Left in active_edges || .Right in active_edges) {
+		delta_x := f32(dx) / f32(work_area.width)
+		want_left := .Left in active_edges && .Right not_in active_edges
+		if tiling_resize_split_for_edge(m, ws, .Horizontal, want_left, delta_x) {
 			changed = true
 		}
 	}
-	if dy != 0 && work_area.height > 0 {
-		dir := dy > 0 ? Tiling_Direction.Down : Tiling_Direction.Up
-		mag := f32(dy > 0 ? dy : -dy) / f32(work_area.height)
-		if mag > 0 && tiling_resize_split(m, ws, dir, mag) {
+	if dy != 0 && work_area.height > 0 && (.Top in active_edges || .Bottom in active_edges) {
+		delta_y := f32(dy) / f32(work_area.height)
+		want_top := .Top in active_edges && .Bottom not_in active_edges
+		if tiling_resize_split_for_edge(m, ws, .Vertical, want_top, delta_y) {
 			changed = true
 		}
 	}

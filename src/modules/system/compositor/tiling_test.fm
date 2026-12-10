@@ -2,6 +2,7 @@
 #module compositor
 
 _ft :: #import "std:testing"
+#import "internal:compositor/bar"
 #import "internal:compositor/palette"
 #import "modus:contract/draw_record"
 #import "modus:contract/ring"
@@ -1486,6 +1487,367 @@ tiling_bsp_divider_hit_test_and_ratio :: proc(t: ^testing.T) {
 	testing.expect(t, !miss)
 }
 
+@(test)
+tiling_directional_drag_edges_and_resize :: proc(t: ^testing.T) {
+	// 1. All 9 zones of tiling_drag_edges_for_point on [100, 50, 300, 300],
+	//    plus all 4 quadrants of the center cell.
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 120, 70), bar.Resize_Edges{.Left, .Top})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 250, 70), bar.Resize_Edges{.Top})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 380, 70), bar.Resize_Edges{.Right, .Top})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 120, 200), bar.Resize_Edges{.Left})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 380, 200), bar.Resize_Edges{.Right})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 120, 330), bar.Resize_Edges{.Left, .Bottom})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 250, 330), bar.Resize_Edges{.Bottom})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 380, 330), bar.Resize_Edges{.Right, .Bottom})
+	// Center cell resolves to quadrant.
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 220, 180), bar.Resize_Edges{.Left, .Top})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 280, 180), bar.Resize_Edges{.Right, .Top})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 220, 220), bar.Resize_Edges{.Left, .Bottom})
+	testing.expect_value(t, tiling_drag_edges_for_point(100, 50, 300, 300, 280, 220), bar.Resize_Edges{.Right, .Bottom})
+
+	// 2. Directional floating resize anchors the opposite edge(s).
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_screen := screen
+	saved_ready, saved_i3 := tiling_shell_ready, tiling_session_i3
+	saved_c0 := clients[0]
+	saved_drag := mod_right_drag
+	defer {
+		desktop_width, desktop_height = saved_w, saved_h
+		screen = saved_screen
+		tiling_shell_ready, tiling_session_i3 = saved_ready, saved_i3
+		clients[0] = saved_c0
+		mod_right_drag = saved_drag
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 720
+	screen.width, screen.height = 1280, 720
+	tiling_shell_reset()
+	tiling_shell_init()
+	tiling_session_i3 = true
+
+	ring_buf: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	r0, r0_ok := ring.open(&ring_buf[0], ring.PAGE_COUNT)
+	testing.expect(t, r0_ok)
+	clients[0] = {
+		created       = true,
+		resizable     = true,
+		ring          = r0,
+		decoration    = .Client,
+		x             = 300,
+		y             = 200,
+		width         = 400,
+		height        = 300,
+		wanted_width  = 400,
+		wanted_height = 300,
+		size_limits   = {least_width = 120, least_height = 80, largest_width = 1920, largest_height = 1080},
+	}
+	tiling_controller_state.manager.window_present[0] = true
+	tiling_controller_state.manager.floating[0] = true
+
+	// Left drag: dx = -80 grows left by 80 and anchors right edge at 300 + 400 = 700.
+	tiling_floating_resize_by(&clients[0], -80, 0, {.Left})
+	testing.expect(t, clients[0].resize_pending_place)
+	testing.expect_value(t, clients[0].resize_pending_x, 220)
+	testing.expect_value(t, clients[0].resize_pending_y, 200)
+	testing.expect_value(t, clients[0].resize_asked_width, 480)
+	testing.expect_value(t, clients[0].resize_asked_height, 300)
+	testing.expect_value(t, clients[0].resize_pending_x + clients[0].resize_asked_width, 700)
+
+	// Top drag: dy = -60 grows up by 60 and anchors bottom edge at 200 + 300 = 500.
+	clients[0].resize_asked = false
+	clients[0].resize_pending_place = false
+	tiling_floating_resize_by(&clients[0], 0, -60, {.Top})
+	testing.expect_value(t, clients[0].resize_pending_x, 300)
+	testing.expect_value(t, clients[0].resize_pending_y, 140)
+	testing.expect_value(t, clients[0].resize_asked_width, 400)
+	testing.expect_value(t, clients[0].resize_asked_height, 360)
+	testing.expect_value(t, clients[0].resize_pending_y + clients[0].resize_asked_height, 500)
+
+	// Top-Left corner drag: (-50, -40) anchors bottom-right corner at (700, 500).
+	clients[0].resize_asked = false
+	clients[0].resize_pending_place = false
+	tiling_floating_resize_by(&clients[0], -50, -40, {.Left, .Top})
+	testing.expect_value(t, clients[0].resize_pending_x, 250)
+	testing.expect_value(t, clients[0].resize_pending_y, 160)
+	testing.expect_value(t, clients[0].resize_asked_width, 450)
+	testing.expect_value(t, clients[0].resize_asked_height, 340)
+	testing.expect_value(t, clients[0].resize_pending_x + clients[0].resize_asked_width, 700)
+	testing.expect_value(t, clients[0].resize_pending_y + clients[0].resize_asked_height, 500)
+
+	// Mod+Right-press records edges from the 3x3 grid.
+	clients[0].resize_asked = false
+	tiling_mod_right_drag_begin(0, 320, 220) // top-left zone of [300, 200, 400, 300]
+	testing.expect_value(t, mod_right_drag.edges, bar.Resize_Edges{.Left, .Top})
+
+	// 3. Directional tiled resize adjusts the grabbed edge's split divider.
+	m: Tiling_Manager
+	tiling_init(&m)
+	work := Tiling_Rect{0, 0, 1000, 600}
+	testing.expect(t, tiling_insert(&m, 0, 1))
+	tiling_set_next_split(&m, 0, .Horizontal)
+	testing.expect(t, tiling_insert(&m, 0, 2))
+	tiling_set_next_split(&m, 0, .Horizontal)
+	testing.expect(t, tiling_insert(&m, 0, 3))
+	// Tree is [1 | [2 | 3]]; focus middle pane 2.
+	m.workspaces[0].focused_window = 2
+	root := m.workspaces[0].root
+	inner := m.nodes[root].right
+	root_before := m.nodes[root].ratio
+	inner_before := m.nodes[inner].ratio
+
+	// Grabbing .Left on middle pane 2 and dragging left (dx < 0) moves root divider left.
+	testing.expect(t, tiling_mod_right_drag_step(&m, 0, -100, 0, work, {.Left}))
+	testing.expect(t, m.nodes[root].ratio < root_before)
+	testing.expect_value(t, m.nodes[inner].ratio, inner_before)
+
+	// Grabbing .Right on middle pane 2 and dragging right (dx > 0) moves inner divider right.
+	root_after_left := m.nodes[root].ratio
+	testing.expect(t, tiling_mod_right_drag_step(&m, 0, 100, 0, work, {.Right}))
+	testing.expect_value(t, m.nodes[root].ratio, root_after_left)
+	testing.expect(t, m.nodes[inner].ratio > inner_before)
+
+	// Vertical split [10 / 20], focus bottom pane 20: grabbing .Top and dragging up grows pane 20 upward.
+	mv: Tiling_Manager
+	tiling_init(&mv)
+	testing.expect(t, tiling_insert(&mv, 0, 10))
+	tiling_set_next_split(&mv, 0, .Vertical)
+	testing.expect(t, tiling_insert(&mv, 0, 20))
+	vroot := mv.workspaces[0].root
+	vbefore := mv.nodes[vroot].ratio
+	testing.expect(t, !tiling_mod_right_drag_step(&mv, 0, 100, 0, work, {.Top})) // horizontal ignored for .Top-only
+	testing.expect(t, tiling_mod_right_drag_step(&mv, 0, 0, -60, work, {.Top}))
+	testing.expect(t, mv.nodes[vroot].ratio < vbefore)
+}
+
+@(test)
+tiling_workspace_switch_preserves_floating_and_bsp_geometry :: proc(t: ^testing.T) {
+	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	saved_i3 := tiling_session_i3
+	saved_ws, saved_ws_shown := desktop_workspace_index, desktop_workspace_shown
+	saved_ctrl, saved_layout := tiling_controller_state, layout_controller
+	saved_clients := clients
+	saved_order, saved_order_count := order, order_count
+	saved_screen := screen
+	saved_w, saved_h := desktop_width, desktop_height
+	defer {
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_feat
+		tiling_session_i3 = saved_i3
+		desktop_workspace_index = saved_ws
+		desktop_workspace_shown = saved_ws_shown
+		tiling_controller_state = saved_ctrl
+		layout_controller = saved_layout
+		clients = saved_clients
+		order = saved_order
+		order_count = saved_order_count
+		screen = saved_screen
+		desktop_width, desktop_height = saved_w, saved_h
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 720
+	screen = {width = 1280, height = 720, stride = 1280}
+	clients = {}
+	order = {}
+	order_count = 0
+	desktop_features_ready = true
+	tiling_shell_reset()
+	tiling_shell_init()
+	tiling_session_i3 = true
+	desktop_workspace_index = 0
+	desktop_workspace_shown = .One
+
+	ring0, ring1, ring2: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	r0, ok0 := ring.open(&ring0[0], ring.PAGE_COUNT)
+	r1, ok1 := ring.open(&ring1[0], ring.PAGE_COUNT)
+	r2, ok2 := ring.open(&ring2[0], ring.PAGE_COUNT)
+	testing.expect(t, ok0 && ok1 && ok2)
+
+	// Two tiled windows (0, 1) and one partially-offscreen floating window (2) on WS 0.
+	clients[0] = {created = true, resizable = true, ring = r0, window_serial = 101, workspace_index = 0, width = 500, height = 400, wanted_width = 500, wanted_height = 400}
+	clients[1] = {created = true, resizable = true, ring = r1, window_serial = 102, workspace_index = 0, width = 500, height = 400, wanted_width = 500, wanted_height = 400}
+	clients[2] = {created = true, resizable = true, ring = r2, window_serial = 103, workspace_index = 0, decoration = .Client, x = -120, y = 140, width = 520, height = 340, wanted_width = 520, wanted_height = 340}
+	order[0] = 0
+	order[1] = 1
+	order[2] = 2
+	order_count = 3
+	tiling_notify_window_opened(0)
+	tiling_notify_window_opened(1)
+	// Set custom split ratio 0.65 and reflow.
+	root := tiling_controller_state.manager.workspaces[0].root
+	testing.expect(t, tiling_set_split_ratio(&tiling_controller_state.manager, root, 0.65))
+	tiling_notify_work_area_changed()
+	// Open floating window 2 and place it partially offscreen (still reachable).
+	tiling_controller_state.manager.floating[2] = true
+	testing.expect(t, tiling_insert(&tiling_controller_state.manager, 0, 2))
+	clients[2].x = -120
+	clients[2].y = 140
+
+	rect0_before := clients[0].tiling_rect
+	rect1_before := clients[1].tiling_rect
+	ratio_before := tiling_controller_state.manager.nodes[root].ratio
+
+	// Switch WS 0 -> WS 1.
+	testing.expect(t, desktop_workspace_show_index(1))
+	testing.expect_value(t, desktop_workspace_index, 1)
+
+	// External WM attempts to clobber tracked floating window 2 and tiled window 0:
+	// compositor's tiling_controller_state is single authority, so both are ignored.
+	clobber_batch := [?]wmp.Layout_Tx_Command{
+		{op = .Begin_Tx, tx_id = 10, workspace = 0},
+		{op = .Set_Geometry, tx_id = 10, surface_id = 103, x = 50, y = 50, width = 800, height = 600, workspace = 0},
+		{op = .Set_Visibility, tx_id = 10, surface_id = 103, visible = false, workspace = 0},
+		{op = .Set_Geometry, tx_id = 10, surface_id = 101, x = 0, y = 0, width = 300, height = 300, workspace = 0},
+		{op = .Commit_Tx, tx_id = 10, workspace = 0},
+	}
+	ipc_planes_apply_wm_commands(clobber_batch[:])
+	testing.expect_value(t, clients[2].x, -120)
+	testing.expect_value(t, clients[2].y, 140)
+	testing.expect_value(t, clients[2].width, 520)
+	testing.expect_value(t, clients[2].height, 340)
+	testing.expect(t, !clients[2].tiling_hidden)
+
+	// Switch WS 1 -> WS 0: exact floating geometry and exact BSP rects/ratio preserved.
+	testing.expect(t, desktop_workspace_show_index(0))
+	testing.expect_value(t, desktop_workspace_index, 0)
+	testing.expect_value(t, clients[2].x, -120)
+	testing.expect_value(t, clients[2].y, 140)
+	testing.expect_value(t, clients[2].width, 520)
+	testing.expect_value(t, clients[2].height, 340)
+	testing.expect_value(t, clients[0].tiling_rect, rect0_before)
+	testing.expect_value(t, clients[1].tiling_rect, rect1_before)
+	testing.expect_value(t, tiling_controller_state.manager.nodes[root].ratio, ratio_before)
+
+	// tiling_refit_after_answer keeps reachable partially-offscreen floating window in place.
+	tiling_refit_after_answer(&clients[2])
+	testing.expect_value(t, clients[2].x, -120)
+	testing.expect_value(t, clients[2].y, 140)
+}
+
+@(test)
+tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing.T) {
+	saved_ready, saved_feat := tiling_shell_ready, desktop_features_ready
+	saved_i3 := tiling_session_i3
+	saved_ws, saved_ws_shown := desktop_workspace_index, desktop_workspace_shown
+	saved_ctrl, saved_layout := tiling_controller_state, layout_controller
+	saved_clients := clients
+	saved_order, saved_order_count := order, order_count
+	saved_screen := screen
+	saved_w, saved_h := desktop_width, desktop_height
+	defer {
+		tiling_shell_ready = saved_ready
+		desktop_features_ready = saved_feat
+		tiling_session_i3 = saved_i3
+		desktop_workspace_index = saved_ws
+		desktop_workspace_shown = saved_ws_shown
+		tiling_controller_state = saved_ctrl
+		layout_controller = saved_layout
+		clients = saved_clients
+		order = saved_order
+		order_count = saved_order_count
+		screen = saved_screen
+		desktop_width, desktop_height = saved_w, saved_h
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 1280, 720
+	screen = {width = 1280, height = 720, stride = 1280}
+	clients = {}
+	order = {}
+	order_count = 0
+	desktop_features_ready = true
+	tiling_shell_reset()
+	tiling_shell_init()
+	tiling_session_i3 = true
+	desktop_workspace_index = 0
+	desktop_workspace_shown = .One
+
+	ring0, ring1: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+	r0, ok0 := ring.open(&ring0[0], ring.PAGE_COUNT)
+	r1, ok1 := ring.open(&ring1[0], ring.PAGE_COUNT)
+	testing.expect(t, ok0 && ok1)
+
+	clients[0] = {created = true, resizable = true, ring = r0, workspace_index = 0, width = 520, height = 340, wanted_width = 520, wanted_height = 340, size_limits = {least_width = 120, least_height = 80, largest_width = 1920, largest_height = 1080}}
+	clients[1] = {created = true, resizable = true, ring = r1, workspace_index = 0, width = 520, height = 340, wanted_width = 520, wanted_height = 340, size_limits = {least_width = 120, least_height = 80, largest_width = 1920, largest_height = 1080}}
+	order[0] = 0
+	order[1] = 1
+	order_count = 2
+	tiling_notify_window_opened(0)
+	tiling_notify_window_opened(1)
+	clients[0].resize_asked = false
+	clients[1].resize_asked = false
+	bsp0 := clients[0].tiling_rect
+	bsp1 := clients[1].tiling_rect
+	work := tiling_work_rect() // {0, 0, 1280, 696}
+
+	// 1. Tiling -> Tabbed: active tab (win 1) gets exact tabbed content rect, win 0 hidden, retries reset.
+	clients[0].tiling_decline_retries = 2
+	clients[1].tiling_decline_retries = 2
+	tiling_set_workspace_mode(0, .Tabbed)
+	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, Tiling_Mode.Tabbed)
+	testing.expect(t, clients[0].tiling_hidden)
+	testing.expect(t, !clients[1].tiling_hidden)
+	testing.expect_value(t, clients[0].tiling_decline_retries, 0)
+	testing.expect_value(t, clients[1].tiling_decline_retries, 0)
+	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{TILING_GAP_OUTER, TILING_GAP_OUTER + TILING_TAB_HEIGHT, work.width - 2 * TILING_GAP_OUTER, work.height - 2 * TILING_GAP_OUTER - TILING_TAB_HEIGHT})
+
+	// 2. Tabbed -> Stacked: active tab (win 1) gets exact stacked content rect (2 header rows).
+	clients[1].resize_asked = false
+	tiling_set_workspace_mode(0, .Stacked)
+	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, Tiling_Mode.Stacked)
+	testing.expect(t, clients[0].tiling_hidden)
+	testing.expect(t, !clients[1].tiling_hidden)
+	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{TILING_GAP_OUTER, TILING_GAP_OUTER + 2 * TILING_TAB_HEIGHT, work.width - 2 * TILING_GAP_OUTER, work.height - 2 * TILING_GAP_OUTER - 2 * TILING_TAB_HEIGHT})
+
+	// 3. Stacked -> Floating: clears tiling state and places windows cleanly centered/cascaded inside work.
+	clients[0].resize_asked = false
+	clients[1].resize_asked = false
+	tiling_set_workspace_mode(0, .Floating)
+	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, Tiling_Mode.Floating)
+	testing.expect(t, !clients[0].tiling_hidden && !clients[1].tiling_hidden)
+	testing.expect_value(t, clients[0].tiling_rect, Tiling_Rect{})
+	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{})
+	testing.expect(t, !clients[0].tiling_refit_due && !clients[1].tiling_refit_due)
+	testing.expect_value(t, clients[0].tiling_decline_retries, 0)
+	testing.expect_value(t, clients[1].tiling_decline_retries, 0)
+	// Window 0 was placed at centered wanted size, not stuck at old BSP/stacked tile rect.
+	testing.expect(t, clients[0].x >= work.x && clients[0].y >= work.y)
+	testing.expect(t, clients[0].x != bsp0.x || clients[0].y != bsp0.y)
+
+	// 4. Move/resize win 0 in Floating mode, switch Floating -> Tiling -> Floating:
+	//    exact saved_float_rect is preserved and restored!
+	clients[0].resize_asked = false
+	clients[0].resize_pending_place = false
+	clients[0].x = 180
+	clients[0].y = 110
+	clients[0].width = 500
+	clients[0].height = 320
+	outer0_w, outer0_h := window_outer_size(&clients[0])
+
+	tiling_set_workspace_mode(0, .Tiling)
+	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, Tiling_Mode.Tiling)
+	testing.expect(t, clients[0].has_saved_float_rect)
+	testing.expect_value(t, clients[0].saved_float_rect, Tiling_Rect{180, 110, outer0_w, outer0_h})
+	testing.expect(t, !clients[0].tiling_hidden && !clients[1].tiling_hidden)
+	testing.expect_value(t, clients[0].tiling_rect, bsp0)
+	testing.expect_value(t, clients[1].tiling_rect, bsp1)
+
+	// Simulate tile resize completion, then return to Floating -> restores exact saved_float_rect.
+	clients[0].resize_asked = false
+	clients[0].resize_pending_place = false
+	clients[0].x, clients[0].y = bsp0.x, bsp0.y
+	chrome_w, chrome_h := window_chrome_of(&clients[0])
+	clients[0].width = bsp0.width - chrome_w
+	clients[0].height = bsp0.height - chrome_h
+	tiling_set_workspace_mode(0, .Floating)
+	testing.expect(t, clients[0].resize_pending_place)
+	testing.expect_value(t, clients[0].resize_pending_x, 180)
+	testing.expect_value(t, clients[0].resize_pending_y, 110)
+	testing.expect_value(t, clients[0].resize_asked_width, 500)
+	testing.expect_value(t, clients[0].resize_asked_height, 320)
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -1509,5 +1871,8 @@ run_tiling_test :: proc() -> int {
 	palette_drag_resize_clamping_rows_and_persistence(&state)
 	tiling_alt_workspaces_and_ipc_no_pingpong(&state)
 	tiling_bsp_divider_hit_test_and_ratio(&state)
+	tiling_directional_drag_edges_and_resize(&state)
+	tiling_workspace_switch_preserves_floating_and_bsp_geometry(&state)
+	tiling_layout_mode_transitions_preserve_and_restore_geometry(&state)
 	return state.failed
 }

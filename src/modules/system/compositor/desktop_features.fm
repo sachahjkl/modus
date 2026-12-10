@@ -677,10 +677,7 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 				target = front
 			}
 			if target >= 0 {
-				cmds: Layout_Command_List
-				if tiling_controller_toggle_floating(&tiling_controller_state, target, &cmds) {
-					layout_commands_apply(&cmds)
-				}
+				_ = tiling_toggle_window_floating(target)
 			}
 		case .Window_Toggle_Fullscreen:
 			target := -1
@@ -1392,6 +1389,7 @@ desktop_workspace_show_index :: proc "contextless" (ws: int) -> bool {
 	if ws == desktop_workspace_index {
 		return true
 	}
+	tiling_controller_state.work_area = tiling_work_rect()
 	cmds: Layout_Command_List
 	if !tiling_controller_switch_workspace(&tiling_controller_state, ws, &cmds) {
 		return false

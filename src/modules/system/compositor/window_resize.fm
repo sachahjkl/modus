@@ -332,6 +332,7 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	client.width, client.height = width, height
 	if !tiling_window_is_tiled_client(client) {
 		client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_work_box())
+		tiling_save_float_rect(client)
 	}
 	damage_window(client)
 	// The line of a new surface, as surface_create writes it: a reader of

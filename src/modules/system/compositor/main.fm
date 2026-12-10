@@ -370,6 +370,9 @@ Client :: struct {
 	fs_saved_valid:  bool,
 	fs_saved_x, fs_saved_y: int,
 	fs_saved_width, fs_saved_height: int,
+	// Saved floating outer geometry across layout mode transitions and float toggles.
+	saved_float_rect:     Tiling_Rect,
+	has_saved_float_rect: bool,
 	// A restore came while a request of the window waited for its answer:
 	// the saved size is asked when that request ends.
 	restore_size_due: bool,
@@ -1934,10 +1937,16 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			} else {
 				clients[dragging].x, clients[dragging].y = bar.dragged_window_place(pointer_x, pointer_y, drag_x, drag_y, window_frame_of(&clients[dragging]), desktop_work_box())
 			}
+			if !tiling_window_is_tiled(dragging) {
+				tiling_save_float_rect(&clients[dragging])
+			}
 			damage_window(&clients[dragging])
 		} else {
 			// The input put the window down: the log has its new place.
 			client := &clients[dragging]
+			if !tiling_window_is_tiled(dragging) {
+				tiling_save_float_rect(client)
+			}
 			system.log_fact(.Info, Window_Moved{x = u64(max(client.x, 0)), y = u64(client.y), window = window_field(client.title[:])})
 			system.log_fact(.Info, Window_Move_Measured{frames = move_frames, time_per_frame = value_kinds.Time_In_Microseconds(move_time / max(move_frames, 1) / 1000), longest_frame = value_kinds.Time_In_Microseconds(move_longest / 1000), window = window_field(client.title[:])})
 			move_frames, move_time, move_longest = 0, 0, 0
