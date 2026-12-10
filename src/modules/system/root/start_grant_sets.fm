@@ -134,11 +134,14 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	//   mounting a persistent Linux workstation rootfs.
 	// - **guest_net**: optional Network_Device frame ring (slot 12, service on
 	//   slot 13) for bridging VirtIO-Net L2 Ethernet frames to Modus's frame service.
-	{name = "linux", scope = .Session, grants = {.Terminal, .Store}, terms = {store_blocks = 8192, display_window = true, guest_disk = true, guest_net = true}},
+	// - **Image** and **Connect** (`compositor`): screen-capture portal device
+	//   (`/dev/modus/capture`) with Powerbox consent and revocation.
+	{name = "linux", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {store_blocks = 8192, callable = {0 = "compositor"}, display_window = true, guest_disk = true, guest_net = true}},
 	// Runs unmodified static/dynamic x86-64 Linux ELF64 binaries inside a Modus
 	// process without a virtual machine, translating Linux syscalls onto its
-	// terminal and private mutable storage workspace (src/md/features/linuxulator.md).
-	{name = "linuxulator", scope = .Session, grants = {.Terminal, .Store}, terms = {store_blocks = 8192}},
+	// terminal, private mutable storage workspace, and compositor capture portal
+	// (src/md/features/linuxulator.md).
+	{name = "linuxulator", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {store_blocks = 8192, callable = {0 = "compositor"}}},
 	// A developer tool: it reads the reports of the machine and the names
 	// of the modules, and serves the same facts (docs/TOOLS.md).
 	{name = "inspect", scope = .Session, grants = {.Inspect, .Image, .Serve, .Debug_Image}},

@@ -55,7 +55,7 @@ handle_mmap :: proc "contextless" (
 				file_path_buf[i] = s.path[i]
 			}
 		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_Dir,
-			Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+			Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 			return i64(linux_elf.Linux_Errno.ENODEV)
 		}
 	}
@@ -285,7 +285,7 @@ handle_pread64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr
 		return ret
 	case Fd_Workspace_Dir:
 		return i64(linux_elf.Linux_Errno.EISDIR)
-	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		return i64(linux_elf.Linux_Errno.ESPIPE)
 	}
 	return i64(linux_elf.Linux_Errno.EBADF)
@@ -311,7 +311,7 @@ handle_pwrite64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_pt
 		return ret
 	case Fd_Workspace_Dir:
 		return i64(linux_elf.Linux_Errno.EISDIR)
-	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		return i64(linux_elf.Linux_Errno.ESPIPE)
 	}
 	return i64(linux_elf.Linux_Errno.EBADF)
@@ -426,7 +426,7 @@ handle_statx :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_p
 			if rt.fs.stat_path != nil {
 				wst = rt.fs.stat_path(rt.fs.user_data, fd_workspace_dir_path(&s))
 			}
-		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 			wst = Workspace_Stat{kind = .File, ino = u64(dirfd) + 1}
 		}
 	} else {
@@ -476,7 +476,7 @@ handle_getdents64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, dirp
 	case Fd_Workspace_Dir:
 		dir = &s
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
-		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		return i64(linux_elf.Linux_Errno.ENOTDIR)
 	}
 
@@ -560,12 +560,12 @@ handle_fcntl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, cmd: u64,
 		if arg >= FD_TABLE_CAPACITY {
 			return i64(linux_elf.Linux_Errno.EINVAL)
 		}
-		return fd_dup_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, fd, int(arg), false)
+		return fd_dup_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, fd, int(arg), false, &rt.portals)
 	case linux_elf.F_DUPFD_CLOEXEC:
 		if arg >= FD_TABLE_CAPACITY {
 			return i64(linux_elf.Linux_Errno.EINVAL)
 		}
-		return fd_dup_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, fd, int(arg), true)
+		return fd_dup_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, fd, int(arg), true, &rt.portals)
 	case linux_elf.F_GETFD:
 		return rt.fd_table.cloexec[int(fd)] ? i64(linux_elf.FD_CLOEXEC) : 0
 	case linux_elf.F_SETFD:
@@ -591,7 +591,7 @@ handle_fcntl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, cmd: u64,
 			}
 		case Fd_Std_Out, Fd_Std_Err, Fd_Pipe_Write:
 			flags |= linux_elf.O_WRONLY
-		case Fd_Std_In, Fd_Pipe_Read, Fd_Workspace_Dir, Fd_Epoll, Fd_Closed:
+		case Fd_Std_In, Fd_Pipe_Read, Fd_Workspace_Dir, Fd_Epoll, Fd_Closed, Fd_Capture_Portal:
 			flags |= linux_elf.O_RDONLY
 		case Fd_Socket:
 			flags |= linux_elf.O_RDWR
@@ -603,7 +603,7 @@ handle_fcntl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, cmd: u64,
 		case Fd_Workspace_File:
 			s.append = (arg & linux_elf.O_APPEND) != 0
 		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_Dir,
-			Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+			Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		}
 		return 0
 	}
@@ -635,7 +635,7 @@ handle_ioctl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, req: u64,
 				return i64(linux_elf.Linux_Errno.EFAULT)
 			}
 			return 0
-		case Fd_Closed, Fd_Workspace_File, Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		case Fd_Closed, Fd_Workspace_File, Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		}
 	}
 	return i64(linux_elf.Linux_Errno.ENOTTY)
@@ -684,7 +684,7 @@ handle_fchdir :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> i64 {
 		rt.cwd_length = 1 + s.path_length
 		return 0
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
-		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		return i64(linux_elf.Linux_Errno.ENOTDIR)
 	}
 	return i64(linux_elf.Linux_Errno.EBADF)
@@ -874,7 +874,7 @@ handle_ftruncate :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, new_s
 		}
 		return i64(rt.fs.truncate_file(rt.fs.user_data, fd_workspace_path(&s), new_size))
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_Dir,
-		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
 	return i64(linux_elf.Linux_Errno.EBADF)
@@ -978,6 +978,15 @@ fd_ready_mask :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> (even
 			mask |= linux_elf.EPOLLOUT
 		}
 		return mask, true
+	case Fd_Capture_Portal:
+		if int(s.portal_index) >= CAPTURE_PORTAL_CAPACITY {
+			return linux_elf.EPOLLERR, true
+		}
+		cp := &rt.portals.slots[int(s.portal_index)]
+		if !cp.in_use || cp.revoked {
+			return linux_elf.EPOLLERR | linux_elf.EPOLLHUP, true
+		}
+		return linux_elf.EPOLLIN, true
 	}
 	return 0, false
 }
@@ -1046,7 +1055,7 @@ handle_epoll_ctl :: proc "contextless" (rt: ^Linuxulator_Runtime, epfd: i64, op:
 	case Fd_Epoll:
 		ep_idx = s.epoll_index
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
-		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Socket:
+		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Socket, Fd_Capture_Portal:
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
 	if _, t_ok := fd_get(&rt.fd_table, target_fd); !t_ok {
@@ -1117,7 +1126,7 @@ handle_epoll_wait :: proc "contextless" (rt: ^Linuxulator_Runtime, epfd: i64, ev
 	case Fd_Epoll:
 		ep_idx = s.epoll_index
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
-		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Socket:
+		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Socket, Fd_Capture_Portal:
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
 	ep := &rt.epolls.instances[int(ep_idx)]
@@ -1186,7 +1195,7 @@ get_socket_slot :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> (sk
 		}
 		return &rt.sockets.sockets[int(s.socket_index)], s.socket_index, linux_elf.Linux_Errno(0)
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File,
-		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll:
+		Fd_Workspace_Dir, Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Capture_Portal:
 		return nil, 0, .ENOTSOCK
 	}
 	return nil, 0, .EBADF
@@ -1453,7 +1462,7 @@ handle_execve :: proc "contextless" (rt: ^Linuxulator_Runtime, path_ptr: u64, ar
 	}
 
 	// Close O_CLOEXEC descriptors and reset non-ignored signal handlers.
-	fd_close_cloexec(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets)
+	fd_close_cloexec(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, &rt.portals, &rt.capture)
 	signal_state_reset_on_exec(&rt.signals)
 	for i in 0 ..< abs_len {
 		rt.exec_path[i] = abs_buf[i]

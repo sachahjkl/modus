@@ -1,0 +1,3 @@
+type: Added
+
+**Screen-capture permission prompt and Linux `/dev/modus/capture` portal.** Added `Screen_Capture` consent prompts to the Powerbox trusted display (`500 ms` arm delay) and four `compositor` capture portal exports supporting both full-desktop recording (excluding `.Overlay` security layers) and unoccluded specific-window recording directly from the target window's private canvas. Exposed `/dev/modus/capture` and `/dev/modus/capture/<window>` in `linuxulator` so unmodified Linux binaries request user consent, stream live PPM frames, and stop immediately when revoked from the tray `SHARING · Stop` indicator.

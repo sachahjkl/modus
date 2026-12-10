@@ -126,7 +126,7 @@ item_rights_valid :: proc "contextless" (kind: Request_Item_Kind, rights_word: u
 	case .Store_Share:
 		_, ok := store_access_mode_from_word(rights_word)
 		return ok
-	case .Service_Connection:
+	case .Service_Connection, .Screen_Capture:
 		return rights_word == 1
 	}
 	return false

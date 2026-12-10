@@ -3,12 +3,16 @@
 
 #import "internal:compositor/bar"
 #import "internal:compositor/layer_layout"
+#import "modus:contract/call_outcome"
 #import "modus:contract/capture_session"
+#import "modus:contract/errors"
+#import "modus:contract/powerbox"
 #import "modus:contract/ring"
 wmp :: #import "modus:contract/wm_protocol"
 #import "modus:display"
 #import "modus:graphics"
 #import "modus:interface"
+#import "modus:system"
 #import "std:testing"
 
 @(private = "file")
@@ -257,6 +261,155 @@ layer_alpha_blit_preserves_transparent_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, dst_pixels[3], graphics.Color(0x007F7F7F))
 }
 
+@(test)
+screen_capture_powerbox_lifecycle_and_ppm_snapshot :: proc(t: ^testing.T) {
+	test_reset_compositor_layer_env()
+	powerbox_prompt = {}
+	plan_difference_dialog = {}
+	wide_grant_display = {}
+	wide_grant_screen_waits = false
+
+	// Backing desktop framebuffer filled with RGB(0x11, 0x22, 0x33).
+	fb_pixels: [64 * 36]graphics.Color
+	for &p in fb_pixels {
+		p = graphics.rgb(0x11, 0x22, 0x33)
+	}
+	old_frame := frame
+	defer frame = old_frame
+	frame = graphics.Canvas{pixels = raw_data(fb_pixels[:]), width = 64, height = 36, stride = 64}
+
+	// Request full-desktop screen capture via exported procedure.
+	proc_name := "linux"
+	empty_target := ""
+	err: errors.Error_Record
+	outcome, sid := capture_request_export(&proc_name, &empty_target, &err)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
+	testing.expect(t, sid > 0, "capture_request must return session_id > 0")
+	testing.expect(t, powerbox_prompt.open && powerbox_prompt.kind == .Screen_Capture)
+	testing.expect_value(t, powerbox_prompt.capture_session_id, u64(sid))
+
+	// State must be Pending_Consent (1) and SHARING indicator not yet required.
+	st_outcome, st_val := capture_state_export(sid, &err)
+	testing.expect_value(t, st_outcome, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, st_val, i64(capture_session.Capture_Session_State.Pending_Consent))
+	testing.expect(t, !capture_session.capture_indicator_required(&capture_sessions))
+
+	// Reading a frame while Pending_Consent must be refused.
+	chunk_buf: [49152]u8
+	out := system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+	read_outcome, _ := capture_read_frame_export(sid, 0, &out, &err)
+	testing.expect_value(t, read_outcome, call_outcome.Call_Outcome.Wrong_State)
+
+	// Approve consent via Powerbox dialog after the consent arm time.
+	powerbox_prompt.shown_milliseconds = 0
+	testing.expect(t, powerbox_prompt_decide(true, powerbox.CONSENT_ARM_MILLISECONDS + 1))
+	testing.expect(t, !powerbox_prompt.open)
+
+	// Session is now Active (2) and SHARING indicator is mandatory.
+	st_outcome, st_val = capture_state_export(sid, &err)
+	testing.expect_value(t, st_outcome, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, st_val, i64(capture_session.Capture_Session_State.Active))
+	testing.expect(t, capture_session.capture_indicator_required(&capture_sessions))
+
+	// Stream the full 172815-byte PPM frame in 48 KiB inline chunks.
+	full_ppm: [CAPTURE_SNAPSHOT_BYTES]u8
+	total := 0
+	for total < CAPTURE_SNAPSHOT_BYTES {
+		out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+		ro, n := capture_read_frame_export(sid, i64(total), &out, &err)
+		testing.expect_value(t, ro, call_outcome.Call_Outcome.Succeeded)
+		if ro != .Succeeded || n <= 0 {
+			break
+		}
+		testing.expect(t, int(out.count) == int(n))
+		copy(full_ppm[total : total + int(n)], chunk_buf[:int(n)])
+		total += int(n)
+	}
+	testing.expect_value(t, total, CAPTURE_SNAPSHOT_BYTES)
+	testing.expect_value(t, string(full_ppm[:len(CAPTURE_SNAPSHOT_HEADER)]), CAPTURE_SNAPSHOT_HEADER)
+	// First RGB pixel matches 0x11, 0x22, 0x33.
+	px0 := len(CAPTURE_SNAPSHOT_HEADER)
+	testing.expect_value(t, full_ppm[px0 + 0], u8(0x11))
+	testing.expect_value(t, full_ppm[px0 + 1], u8(0x22))
+	testing.expect_value(t, full_ppm[px0 + 2], u8(0x33))
+
+	// Clicking SHARING · Stop revokes all sessions and clears the indicator.
+	revoked := capture_sessions_revoke_all()
+	testing.expect_value(t, revoked, 1)
+	st_outcome, st_val = capture_state_export(sid, &err)
+	testing.expect_value(t, st_outcome, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, st_val, i64(capture_session.Capture_Session_State.Revoked))
+	testing.expect(t, !capture_session.capture_indicator_required(&capture_sessions))
+
+	// Subsequent frame reads must be refused.
+	out = system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+	read_outcome, _ = capture_read_frame_export(sid, 0, &out, &err)
+	testing.expect_value(t, read_outcome, call_outcome.Call_Outcome.Wrong_State)
+}
+
+@(test)
+screen_capture_specific_window_unoccluded_private_canvas :: proc(t: ^testing.T) {
+	test_reset_compositor_layer_env()
+	powerbox_prompt = {}
+	plan_difference_dialog = {}
+	wide_grant_display = {}
+	wide_grant_screen_waits = false
+
+	// Composited desktop framebuffer is solid red (simulating an overlapping window).
+	fb_pixels: [64 * 36]graphics.Color
+	for &p in fb_pixels {
+		p = graphics.rgb(0xFF, 0x00, 0x00)
+	}
+	old_frame := frame
+	defer frame = old_frame
+	frame = graphics.Canvas{pixels = raw_data(fb_pixels[:]), width = 64, height = 36, stride = 64}
+
+	// Target window "console" has its own private backing canvas filled with solid green.
+	win_pixels: [32 * 18]graphics.Color
+	for &p in win_pixels {
+		p = graphics.rgb(0x00, 0xFF, 0x00)
+	}
+	test_set_client_name(&clients[0], "console")
+	clients[0].created = true
+	clients[0].window_serial = 101
+	clients[0].surface = graphics.Canvas{pixels = raw_data(win_pixels[:]), width = 32, height = 18, stride = 32}
+
+	// Overlapping window "settings" on top.
+	test_set_client_name(&clients[1], "settings")
+	clients[1].created = true
+	clients[1].window_serial = 102
+
+	proc_name := "linux"
+	target := "console"
+	err: errors.Error_Record
+	outcome, sid := capture_request_export(&proc_name, &target, &err)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
+	testing.expect(t, sid > 0)
+
+	powerbox_prompt.shown_milliseconds = 0
+	testing.expect(t, powerbox_prompt_decide(true, powerbox.CONSENT_ARM_MILLISECONDS + 1))
+
+	// Read first chunk of the PPM frame and verify pure green pixels (zero occlusion / zero cutouts).
+	chunk_buf: [4096]u8
+	out := system.Bytes_To_Append{bytes = raw_data(chunk_buf[:]), capacity = u64(len(chunk_buf))}
+	ro, n := capture_read_frame_export(sid, 0, &out, &err)
+	testing.expect_value(t, ro, call_outcome.Call_Outcome.Succeeded)
+	testing.expect(t, n == len(chunk_buf))
+	testing.expect_value(t, string(chunk_buf[:len(CAPTURE_SNAPSHOT_HEADER)]), CAPTURE_SNAPSHOT_HEADER)
+	for px := len(CAPTURE_SNAPSHOT_HEADER); px + 2 < int(n); px += 3 {
+		testing.expect_value(t, chunk_buf[px + 0], u8(0x00))
+		testing.expect_value(t, chunk_buf[px + 1], u8(0xFF))
+		testing.expect_value(t, chunk_buf[px + 2], u8(0x00))
+	}
+
+	// Stop session via capture_stop export.
+	stop_out, stop_val := capture_stop_export(sid, &err)
+	testing.expect_value(t, stop_out, call_outcome.Call_Outcome.Succeeded)
+	testing.expect_value(t, stop_val, i64(1))
+	_, st_val := capture_state_export(sid, &err)
+	testing.expect_value(t, st_val, i64(capture_session.Capture_Session_State.Revoked))
+}
+
 run_layer_shell_test :: proc() -> int {
 	state: testing.T
 	layer_unprivileged_app_refused(&state)
@@ -265,5 +418,7 @@ run_layer_shell_test :: proc() -> int {
 	layer_exclusive_keyboard_grab_and_crash_restoration(&state)
 	layer_capture_overlay_exclusion_and_sharing_indicator(&state)
 	layer_alpha_blit_preserves_transparent_pixels(&state)
+	screen_capture_powerbox_lifecycle_and_ppm_snapshot(&state)
+	screen_capture_specific_window_unoccluded_private_canvas(&state)
 	return state.failed
 }

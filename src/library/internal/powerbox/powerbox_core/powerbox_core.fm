@@ -414,6 +414,7 @@ register_start_grant :: proc "contextless" (
 		if int(item.service_name_length) > powerbox.MAX_NAME_BYTES || !powerbox.service_name_is_requestable(item.service_name_bytes[:item.service_name_length]) {
 			return 0, false
 		}
+	case .Screen_Capture:
 	}
 	for &slot in state.held_grants {
 		if !slot.active {
@@ -476,6 +477,8 @@ register_always_grant :: proc "contextless" (
 		if int(item.service_name_length) > powerbox.MAX_NAME_BYTES || !powerbox.service_name_is_requestable(item.service_name_bytes[:item.service_name_length]) {
 			return false
 		}
+	case .Screen_Capture:
+		return false
 	}
 
 	module_rows := 0
@@ -540,7 +543,7 @@ grant_covers_item :: proc "contextless" (grant: ^Held_Grant, item: ^powerbox.Req
 			return false
 		}
 		return store_mode_covers(grant.store_access, asked_mode)
-	case .Service_Connection:
+	case .Service_Connection, .Screen_Capture:
 		return powerbox.request_item_same_target(&grant.target_item, item)
 	}
 	return false
@@ -553,7 +556,7 @@ always_row_covers_item :: proc "contextless" (row: ^Always_Grant_Row, item: ^pow
 		return false
 	}
 	switch kind {
-	case .None, .Plan_Difference:
+	case .None, .Plan_Difference, .Screen_Capture:
 		return false
 	case .Network_Endpoint:
 		if !powerbox.request_item_same_target(&row.target_item, item) {
@@ -1227,6 +1230,7 @@ resolve_answer :: proc "contextless" (
 				store_access, _ = powerbox.store_access_mode_from_word(req_item.store_access_word)
 			case .Service_Connection:
 			case .Plan_Difference:
+			case .Screen_Capture:
 			}
 
 			effective_duration := duration

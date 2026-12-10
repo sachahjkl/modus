@@ -202,6 +202,7 @@ Request_Item_Kind :: enum u64 {
 	Store_Share        = 2,
 	Service_Connection = 3,
 	Plan_Difference    = 4,
+	Screen_Capture     = 5,
 }
 
 // Closed set of grant durations. Zero means unset; ordinary items require a
@@ -631,6 +632,13 @@ grant_reason_allowed_for_kind :: proc "contextless" (kind: Request_Item_Kind, re
 		}
 	case .Plan_Difference:
 		return false
+	case .Screen_Capture:
+		switch reason {
+		case .Use:
+			return true
+		case .None, .Open, .Save, .Fetch, .Send, .Serve:
+			return false
+		}
 	}
 	return false
 }
@@ -816,6 +824,8 @@ request_item_same_target :: proc "contextless" (first, second: ^Request_Item) ->
 		return bytes_equal(first.service_name_bytes[:first.service_name_length], second.service_name_bytes[:second.service_name_length])
 	case .Plan_Difference:
 		return true
+	case .Screen_Capture:
+		return true
 	}
 	return false
 }
@@ -898,6 +908,15 @@ validate_single_request_item :: proc "contextless" (item: ^Request_Item, module_
 		}
 		if item.plan_hash == (blake3.Hash{}) {
 			return .Invalid_Host
+		}
+		return .None
+	case .Screen_Capture:
+		duration, duration_ok := grant_duration_from_word(item.duration_word)
+		if !duration_ok {
+			return .Invalid_Duration
+		}
+		if module_origin == .Boot_Image && duration == .Always {
+			return .Always_Forbidden_For_Boot_Module
 		}
 		return .None
 	}
@@ -1315,7 +1334,7 @@ answer_record_validate :: proc "contextless" (dialog: ^Dialog_Record, answer: ^G
 							return .Picker_Selection_Invalid, index
 						}
 					}
-				case .Network_Endpoint, .Service_Connection:
+				case .Network_Endpoint, .Service_Connection, .Screen_Capture:
 					if item_ans.picker_selected {
 						return .Picker_Selection_Invalid, index
 					}

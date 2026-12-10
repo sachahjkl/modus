@@ -259,6 +259,10 @@ retain_all_fds_for_fork :: proc "contextless" (rt: ^Linuxulator_Runtime) {
 			if int(s.socket_index) < SOCKET_POOL_CAPACITY {
 				rt.sockets.sockets[int(s.socket_index)].refcount += 1
 			}
+		case Fd_Capture_Portal:
+			if int(s.portal_index) < CAPTURE_PORTAL_CAPACITY {
+				rt.portals.slots[int(s.portal_index)].refcount += 1
+			}
 		case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Workspace_Dir:
 		}
 	}
@@ -268,7 +272,7 @@ retain_all_fds_for_fork :: proc "contextless" (rt: ^Linuxulator_Runtime) {
 close_all_fds_on_exit :: proc "contextless" (rt: ^Linuxulator_Runtime) {
 	for i in 0 ..< FD_TABLE_CAPACITY {
 		if !fd_is_closed(rt.fd_table.slots[i]) {
-			_ = fd_close_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(i))
+			_ = fd_close_full(&rt.fd_table, &rt.pipes, &rt.epolls, &rt.sockets, i64(i), &rt.portals, &rt.capture)
 		}
 	}
 }
@@ -446,6 +450,8 @@ live_storage_client: storage.Client
 live_storage_fs: Storage_Workspace_Fs
 @(private = "file")
 live_terminal: terminal.Terminal
+@(private = "file")
+live_capture_portal: Live_Capture_Portal
 
 @(private = "file")
 live_write_terminal :: proc "contextless" (user_data: rawptr, data: []u8) -> int {
@@ -517,10 +523,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			write_stderr = live_write_terminal,
 		}
 	}
+	if live_capture_portal_init(&live_capture_portal, ctx) {
+		live_runtime.capture = live_capture_portal_ops(&live_capture_portal)
+	}
 
 	argv := [1]string{"/program"}
 	envp := [1]string{"HOME=/"}
 	res := linuxulator_execute_elf(&live_space, &live_runtime, elf_bytes, argv[:], envp[:], 10_000_000)
+	close_all_fds_on_exit(&live_runtime)
 	if res.elf_error != .None {
 		system.log_fact(.Error, Elf_Load_Failed{error_code = u32(res.elf_error)})
 		system.stop(.Failed)

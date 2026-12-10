@@ -67,6 +67,10 @@ Fd_Socket :: struct {
 	socket_index: u16,
 }
 
+Fd_Capture_Portal :: struct {
+	portal_index: u16,
+}
+
 Fd_Slot :: union #no_nil {
 	Fd_Closed,
 	Fd_Std_In,
@@ -78,6 +82,7 @@ Fd_Slot :: union #no_nil {
 	Fd_Pipe_Write,
 	Fd_Epoll,
 	Fd_Socket,
+	Fd_Capture_Portal,
 }
 
 Fd_Table :: struct {
@@ -175,7 +180,7 @@ fd_is_closed :: proc "contextless" (slot: Fd_Slot) -> bool {
 	case Fd_Closed:
 		return true
 	case Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Workspace_Dir,
-		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket:
+		Fd_Pipe_Read, Fd_Pipe_Write, Fd_Epoll, Fd_Socket, Fd_Capture_Portal:
 		return false
 	}
 	return true
@@ -227,6 +232,7 @@ fd_retain_resources :: proc "contextless" (
 	pipes: ^Pipe_Pool,
 	epolls: ^Epoll_Pool,
 	sockets: ^Socket_Pool,
+	portals: ^Capture_Portal_Pool,
 	slot: Fd_Slot,
 ) {
 	switch s in slot {
@@ -246,6 +252,10 @@ fd_retain_resources :: proc "contextless" (
 		if sockets != nil && int(s.socket_index) < SOCKET_POOL_CAPACITY {
 			sockets.sockets[int(s.socket_index)].refcount += 1
 		}
+	case Fd_Capture_Portal:
+		if portals != nil && int(s.portal_index) < CAPTURE_PORTAL_CAPACITY {
+			portals.slots[int(s.portal_index)].refcount += 1
+		}
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Workspace_Dir:
 	}
 }
@@ -255,6 +265,8 @@ fd_release_resources :: proc "contextless" (
 	pipes: ^Pipe_Pool,
 	epolls: ^Epoll_Pool,
 	sockets: ^Socket_Pool,
+	portals: ^Capture_Portal_Pool,
+	capture: ^Capture_Portal_Ops,
 	slot: Fd_Slot,
 ) {
 	switch s in slot {
@@ -298,6 +310,20 @@ fd_release_resources :: proc "contextless" (
 				sk^ = {}
 			}
 		}
+	case Fd_Capture_Portal:
+		if portals != nil && int(s.portal_index) < CAPTURE_PORTAL_CAPACITY {
+			cp := &portals.slots[int(s.portal_index)]
+			if cp.refcount > 0 {
+				cp.refcount -= 1
+			}
+			if cp.refcount == 0 && cp.in_use {
+				sid := cp.session_id
+				cp^ = {}
+				if capture != nil && capture.stop != nil && sid > 0 {
+					capture.stop(capture.user_data, sid)
+				}
+			}
+		}
 	case Fd_Closed, Fd_Std_In, Fd_Std_Out, Fd_Std_Err, Fd_Workspace_File, Fd_Workspace_Dir:
 	}
 }
@@ -308,6 +334,8 @@ fd_close_full :: proc "contextless" (
 	epolls: ^Epoll_Pool,
 	sockets: ^Socket_Pool,
 	fd: i64,
+	portals: ^Capture_Portal_Pool = nil,
+	capture: ^Capture_Portal_Ops = nil,
 ) -> bool {
 	if fd < 0 || fd >= FD_TABLE_CAPACITY {
 		return false
@@ -316,7 +344,7 @@ fd_close_full :: proc "contextless" (
 	if fd_is_closed(slot) {
 		return false
 	}
-	fd_release_resources(pipes, epolls, sockets, slot)
+	fd_release_resources(pipes, epolls, sockets, portals, capture, slot)
 	table.slots[int(fd)] = Fd_Closed{}
 	table.cloexec[int(fd)] = false
 	table.nonblock[int(fd)] = false
@@ -332,10 +360,12 @@ fd_close_cloexec :: proc "contextless" (
 	pipes: ^Pipe_Pool,
 	epolls: ^Epoll_Pool,
 	sockets: ^Socket_Pool,
+	portals: ^Capture_Portal_Pool = nil,
+	capture: ^Capture_Portal_Ops = nil,
 ) {
 	for i in 0 ..< FD_TABLE_CAPACITY {
 		if !fd_is_closed(table.slots[i]) && table.cloexec[i] {
-			_ = fd_close_full(table, pipes, epolls, sockets, i64(i))
+			_ = fd_close_full(table, pipes, epolls, sockets, i64(i), portals, capture)
 		}
 	}
 }
@@ -348,6 +378,7 @@ fd_dup_full :: proc "contextless" (
 	old_fd: i64,
 	min_fd: int = 0,
 	cloexec: bool = false,
+	portals: ^Capture_Portal_Pool = nil,
 ) -> i64 {
 	src, ok := fd_get(table, old_fd)
 	if !ok {
@@ -359,7 +390,7 @@ fd_dup_full :: proc "contextless" (
 	if !alloc_ok {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
-	fd_retain_resources(pipes, epolls, sockets, copied)
+	fd_retain_resources(pipes, epolls, sockets, portals, copied)
 	return new_fd
 }
 
@@ -376,6 +407,8 @@ fd_dup3_full :: proc "contextless" (
 	new_fd: i64,
 	cloexec: bool,
 	allow_same: bool,
+	portals: ^Capture_Portal_Pool = nil,
+	capture: ^Capture_Portal_Ops = nil,
 ) -> i64 {
 	src, ok := fd_get(table, old_fd)
 	if !ok {
@@ -393,12 +426,12 @@ fd_dup3_full :: proc "contextless" (
 	copied := src^
 	nb := table.nonblock[int(old_fd)]
 	if !fd_is_closed(table.slots[int(new_fd)]) {
-		_ = fd_close_full(table, pipes, epolls, sockets, new_fd)
+		_ = fd_close_full(table, pipes, epolls, sockets, new_fd, portals, capture)
 	}
 	table.slots[int(new_fd)] = copied
 	table.cloexec[int(new_fd)] = cloexec
 	table.nonblock[int(new_fd)] = nb
-	fd_retain_resources(pipes, epolls, sockets, copied)
+	fd_retain_resources(pipes, epolls, sockets, portals, copied)
 	return new_fd
 }
 

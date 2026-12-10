@@ -638,6 +638,195 @@ test_e2e_fork_wait4_execve_and_pt_interp :: proc(t: ^testing.T) {
 	testing.expect_value(t, pres.exit_code, i64(77))
 }
 
+@(private = "file")
+Mock_Capture_Backend :: struct {
+	next_session:      i64,
+	last_process:      [32]u8,
+	last_process_len:  int,
+	last_window:       [64]u8,
+	last_window_len:   int,
+	pending_polls:     int,
+	approve_consent:   bool,
+	active_session:    i64,
+	revoked:           bool,
+	frame_counter:     int,
+	stop_called:       int,
+	last_stopped_id:   i64,
+}
+
+@(private = "file")
+mock_capture_request :: proc "contextless" (user_data: rawptr, process_name: string, target_window: string) -> i64 {
+	m := (^Mock_Capture_Backend)(user_data)
+	m.next_session += 1
+	sid := m.next_session
+	m.active_session = sid
+	m.revoked = false
+	pn := min(len(process_name), len(m.last_process))
+	for i in 0 ..< pn {
+		m.last_process[i] = process_name[i]
+	}
+	m.last_process_len = pn
+	wn := min(len(target_window), len(m.last_window))
+	for i in 0 ..< wn {
+		m.last_window[i] = target_window[i]
+	}
+	m.last_window_len = wn
+	return sid
+}
+
+@(private = "file")
+mock_capture_state :: proc "contextless" (user_data: rawptr, session_id: i64) -> i64 {
+	m := (^Mock_Capture_Backend)(user_data)
+	if session_id != m.active_session {
+		return CAPTURE_STATE_FREE
+	}
+	if m.revoked {
+		return CAPTURE_STATE_REVOKED
+	}
+	if m.pending_polls > 0 {
+		m.pending_polls -= 1
+		return CAPTURE_STATE_PENDING_CONSENT
+	}
+	return m.approve_consent ? CAPTURE_STATE_ACTIVE : CAPTURE_STATE_REVOKED
+}
+
+@(private = "file")
+mock_capture_read_frame :: proc "contextless" (user_data: rawptr, session_id: i64, out: []u8) -> (int, bool) {
+	m := (^Mock_Capture_Backend)(user_data)
+	if session_id != m.active_session || m.revoked || !m.approve_consent {
+		return 0, false
+	}
+	header :: "P6\n320 180\n255\n"
+	frame_bytes :: len(header) + 320 * 180 * 3
+	if len(out) < frame_bytes {
+		return 0, false
+	}
+	for i in 0 ..< len(header) {
+		out[i] = header[i]
+	}
+	m.frame_counter += 1
+	fill := u8(0x20 + m.frame_counter)
+	if m.last_window_len > 0 {
+		fill = u8(0xA0 + m.frame_counter)
+	}
+	for i in len(header) ..< frame_bytes {
+		out[i] = fill
+	}
+	return frame_bytes, true
+}
+
+@(private = "file")
+mock_capture_stop :: proc "contextless" (user_data: rawptr, session_id: i64) {
+	m := (^Mock_Capture_Backend)(user_data)
+	m.stop_called += 1
+	m.last_stopped_id = session_id
+	if session_id == m.active_session {
+		m.revoked = true
+	}
+}
+
+@(test)
+test_capture_portal_desktop_and_window :: proc(t: ^testing.T) {
+	guest_bytes :: 256 * 1024
+	mem_buf := ([^]u8)(_rt.heap_alloc(guest_bytes))[:guest_bytes]
+	defer _rt.heap_free(raw_data(mem_buf))
+	for &b in mem_buf {
+		b = 0
+	}
+
+	guest_base := u64(0x10000)
+	flat := Flat_Guest_Mem{base = guest_base, buf = mem_buf}
+	mock := Mock_Capture_Backend{
+		pending_polls   = 2,
+		approve_consent = false,
+	}
+
+	rt: Linuxulator_Runtime
+	linuxulator_runtime_init(&rt)
+	rt.guest_mem = Guest_Memory_Ops{
+		user_data   = &flat,
+		read_bytes  = flat_guest_read,
+		write_bytes = flat_guest_write,
+	}
+	rt.capture = Capture_Portal_Ops{
+		user_data  = &mock,
+		request    = mock_capture_request,
+		state      = mock_capture_state,
+		read_frame = mock_capture_read_frame,
+		stop       = mock_capture_stop,
+	}
+
+	// 1. Refused consent on /dev/modus/capture must return -EACCES.
+	write_cstr(mem_buf, 0x100, "/dev/modus/capture")
+	refused_fd := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Openat), u64(linux_elf.AT_FDCWD), guest_base + 0x100, linux_elf.O_RDONLY, 0, 0, 0)
+	testing.expect_value(t, refused_fd, i64(linux_elf.Linux_Errno.EACCES))
+	testing.expect(t, string(mock.last_process[:mock.last_process_len]) == "linux", "process_name must be linux")
+	testing.expect_value(t, mock.last_window_len, 0)
+
+	// Non-read-only open must be refused with -EACCES.
+	mock.approve_consent = true
+	rw_fd := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Openat), u64(linux_elf.AT_FDCWD), guest_base + 0x100, linux_elf.O_RDWR, 0, 0, 0)
+	testing.expect_value(t, rw_fd, i64(linux_elf.Linux_Errno.EACCES))
+
+	// 2. Approved consent on /dev/modus/capture (full desktop): read full PPM frame,
+	//    fetch second frame, revoke -> -EPERM, close -> capture_stop.
+	mock.pending_polls = 2
+	mock.approve_consent = true
+	fd := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Openat), u64(linux_elf.AT_FDCWD), guest_base + 0x100, linux_elf.O_RDONLY, 0, 0, 0)
+	testing.expect(t, fd >= 3, "approved /dev/modus/capture must return valid FD")
+	desktop_sid := mock.active_session
+	testing.expect_value(t, mock.last_window_len, 0)
+
+	// Writing to capture portal FD must fail with -EBADF.
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Write), u64(fd), guest_base + 0x100, 4, 0, 0, 0), i64(linux_elf.Linux_Errno.EBADF))
+
+	// Read full 172815-byte PPM frame in two chunks to verify offset tracking & reset.
+	ppm_header :: "P6\n320 180\n255\n"
+	ppm_total :: len(ppm_header) + 320 * 180 * 3
+	n1 := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x1000, 4096, 0, 0, 0)
+	testing.expect_value(t, n1, i64(4096))
+	testing.expect(t, string(mem_buf[0x1000 : 0x1000 + len(ppm_header)]) == ppm_header, "PPM header mismatch")
+	testing.expect_value(t, mem_buf[0x1000 + len(ppm_header)], u8(0x21))
+
+	n2 := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x2000, u64(ppm_total), 0, 0, 0)
+	testing.expect_value(t, n2, i64(ppm_total - 4096))
+
+	// Next read fetches a fresh frame (frame_counter increments -> pixel 0x22).
+	n3 := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x1000, 64, 0, 0, 0)
+	testing.expect_value(t, n3, i64(64))
+	testing.expect_value(t, mem_buf[0x1000 + len(ppm_header)], u8(0x22))
+
+	// Revocation mid-stream -> next read() must return -EPERM.
+	mock.revoked = true
+	revoked_r := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(fd), guest_base + 0x1000, 64, 0, 0, 0)
+	testing.expect_value(t, revoked_r, i64(linux_elf.Linux_Errno.EPERM))
+
+	// close(fd) must call capture_stop(desktop_sid).
+	stops_before := mock.stop_called
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Close), u64(fd), 0, 0, 0, 0, 0), i64(0))
+	testing.expect_value(t, mock.stop_called, stops_before + 1)
+	testing.expect_value(t, mock.last_stopped_id, desktop_sid)
+
+	// 3. Specific window capture on /dev/modus/capture/console.
+	write_cstr(mem_buf, 0x200, "/dev/modus/capture/console")
+	mock.pending_polls = 1
+	mock.approve_consent = true
+	win_fd := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Openat), u64(linux_elf.AT_FDCWD), guest_base + 0x200, linux_elf.O_RDONLY, 0, 0, 0)
+	testing.expect(t, win_fd >= 3, "approved /dev/modus/capture/console must return valid FD")
+	win_sid := mock.active_session
+	testing.expect(t, string(mock.last_window[:mock.last_window_len]) == "console", "target_window must be console")
+
+	wn := linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Read), u64(win_fd), guest_base + 0x1000, 64, 0, 0, 0)
+	testing.expect_value(t, wn, i64(64))
+	testing.expect(t, string(mem_buf[0x1000 : 0x1000 + len(ppm_header)]) == ppm_header, "window PPM header mismatch")
+	testing.expect_value(t, mem_buf[0x1000 + len(ppm_header)], u8(0xA3))
+
+	stops_before = mock.stop_called
+	testing.expect_value(t, linuxulator_syscall(&rt, u64(linux_elf.Linux_Syscall.Close), u64(win_fd), 0, 0, 0, 0, 0), i64(0))
+	testing.expect_value(t, mock.stop_called, stops_before + 1)
+	testing.expect_value(t, mock.last_stopped_id, win_sid)
+}
+
 run_linuxulator_test :: proc() -> int {
 	state: testing.T
 	test_tlb_cached_address_space(&state)
@@ -645,5 +834,6 @@ run_linuxulator_test :: proc() -> int {
 	test_file_backed_mmap_and_mremap(&state)
 	test_e2e_x86_64_linux_elf_execution(&state)
 	test_e2e_fork_wait4_execve_and_pt_interp(&state)
+	test_capture_portal_desktop_and_window(&state)
 	return state.failed
 }

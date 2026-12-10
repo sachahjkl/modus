@@ -1,0 +1,457 @@
+// Screen-capture portal device (`/dev/modus/capture` and
+// `/dev/modus/capture/<window>`) for Modus Linuxulator
+// (src/md/features/linuxulator.md).
+//
+// Translates Linux `openat` / `read` / `close` calls on `/dev/modus/capture`
+// onto the Modus compositor's Powerbox-gated screen-capture exports
+// (`capture_request`, `capture_state`, `capture_read_frame`, `capture_stop`).
+// Uses an injectable `Capture_Portal_Ops` vtable so host unit tests exercise
+// consent refusal, approval, PPM frame streaming, revocation, and window
+// targeting without a live compositor.
+#module linuxulator
+
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/linux_elf"
+#import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:system"
+
+// Compositor capture session states (matches compositor `capture_state` export).
+CAPTURE_STATE_FREE            :: i64(0)
+CAPTURE_STATE_PENDING_CONSENT :: i64(1)
+CAPTURE_STATE_ACTIVE          :: i64(2)
+CAPTURE_STATE_REVOKED         :: i64(3)
+
+// Plan value: bounded concurrent capture portal sessions per Linuxulator process.
+CAPTURE_PORTAL_CAPACITY       :: 2
+// Format property: holds one 320x180 RGB24 binary PPM frame (172815 bytes) with headroom.
+CAPTURE_FRAME_BUFFER_BYTES    :: 192 * 1024
+// Plan value: inline chunk size per `capture_read_frame` IPC call (fits inside
+// `isolated.REGION_PAGES * 4096` = 64 KiB call region without out-of-band memory objects).
+CAPTURE_IPC_CHUNK_BYTES       :: 48 * 1024
+// Plan value: bounded consent poll iterations (~30 s at 50 ms per poll in live mode).
+CAPTURE_CONSENT_MAX_POLLS     :: 600
+CAPTURE_CONSENT_POLL_MS       :: u64(50)
+// Plan value: timeout per isolated IPC call to compositor.
+CAPTURE_CALL_BOUND_MS         :: u64(2000)
+
+CAPTURE_PORTAL_PATH_ROOT      :: "/dev/modus/capture"
+CAPTURE_PORTAL_PATH_PREFIX    :: "/dev/modus/capture/"
+
+// Injectable backend for `/dev/modus/capture` (live compositor IPC or host test mock).
+Capture_Portal_Ops :: struct {
+	user_data:  rawptr,
+	request:    proc "contextless" (user_data: rawptr, process_name: string, target_window: string) -> i64,
+	state:      proc "contextless" (user_data: rawptr, session_id: i64) -> i64,
+	read_frame: proc "contextless" (user_data: rawptr, session_id: i64, out: []u8) -> (n: int, ok: bool),
+	stop:       proc "contextless" (user_data: rawptr, session_id: i64),
+	poll_wait:  proc "contextless" (user_data: rawptr),
+}
+
+// Per-open-session capture portal state stored in `Capture_Portal_Pool`.
+Capture_Portal_Slot :: struct {
+	in_use:       bool,
+	refcount:     u16,
+	revoked:      bool,
+	session_id:   i64,
+	frame_len:    u32,
+	frame_offset: u32,
+}
+
+Capture_Portal_Pool :: struct {
+	slots: [CAPTURE_PORTAL_CAPACITY]Capture_Portal_Slot,
+}
+
+// Module-static frame staging buffers (192 KiB per slot) kept outside
+// `Linuxulator_Runtime` so stack-allocated test runtimes and fork copies stay small.
+@(private = "file")
+capture_portal_frame_bufs: [CAPTURE_PORTAL_CAPACITY][CAPTURE_FRAME_BUFFER_BYTES]u8
+
+capture_portal_pool_init :: proc "contextless" (pool: ^Capture_Portal_Pool) {
+	for i in 0 ..< CAPTURE_PORTAL_CAPACITY {
+		pool.slots[i] = {}
+	}
+}
+
+capture_portal_alloc :: proc "contextless" (pool: ^Capture_Portal_Pool, session_id: i64) -> (index: u16, ok: bool) {
+	for i in 0 ..< CAPTURE_PORTAL_CAPACITY {
+		if !pool.slots[i].in_use {
+			pool.slots[i] = Capture_Portal_Slot{
+				in_use     = true,
+				refcount   = 1,
+				session_id = session_id,
+			}
+			return u16(i), true
+		}
+	}
+	return 0, false
+}
+
+// capture_portal_parse_path matches `/dev/modus/capture` (full desktop, empty
+// `target_window`) and `/dev/modus/capture/<window>` (single-segment window target).
+capture_portal_parse_path :: proc "contextless" (abs_path: string) -> (target_window: string, matched: bool) {
+	if abs_path == CAPTURE_PORTAL_PATH_ROOT {
+		return "", true
+	}
+	prefix := CAPTURE_PORTAL_PATH_PREFIX
+	if len(abs_path) > len(prefix) && abs_path[:len(prefix)] == prefix {
+		rest := abs_path[len(prefix):]
+		for i in 0 ..< len(rest) {
+			if rest[i] == '/' {
+				return "", false
+			}
+		}
+		return rest, true
+	}
+	return "", false
+}
+
+// capture_portal_open handles `openat` for `/dev/modus/capture` and
+// `/dev/modus/capture/<window>`. Triggers Powerbox consent via `capture_request`,
+// polls `capture_state` with a bounded wait, and returns a new portal FD or `-EACCES`.
+capture_portal_open :: proc "contextless" (
+	rt: ^Linuxulator_Runtime,
+	target_window: string,
+	access: Fd_Access_Mode,
+	want_dir: bool,
+	cloexec: bool,
+	nonblock: bool,
+) -> i64 {
+	if want_dir {
+		return i64(linux_elf.Linux_Errno.ENOTDIR)
+	}
+	if access != .Read_Only {
+		return i64(linux_elf.Linux_Errno.EACCES)
+	}
+	if rt.capture.request == nil || rt.capture.state == nil || rt.capture.read_frame == nil {
+		return i64(linux_elf.Linux_Errno.EACCES)
+	}
+
+	session_id := rt.capture.request(rt.capture.user_data, "linux", target_window)
+	if session_id <= 0 {
+		return i64(linux_elf.Linux_Errno.EACCES)
+	}
+
+	approved := false
+	for _ in 0 ..< CAPTURE_CONSENT_MAX_POLLS {
+		st := rt.capture.state(rt.capture.user_data, session_id)
+		if st == CAPTURE_STATE_ACTIVE {
+			approved = true
+			break
+		}
+		if st == CAPTURE_STATE_REVOKED || st == CAPTURE_STATE_FREE || st < 0 {
+			break
+		}
+		if rt.capture.poll_wait != nil {
+			rt.capture.poll_wait(rt.capture.user_data)
+		}
+	}
+
+	if !approved {
+		if rt.capture.stop != nil {
+			rt.capture.stop(rt.capture.user_data, session_id)
+		}
+		return i64(linux_elf.Linux_Errno.EACCES)
+	}
+
+	portal_idx, alloc_ok := capture_portal_alloc(&rt.portals, session_id)
+	if !alloc_ok {
+		if rt.capture.stop != nil {
+			rt.capture.stop(rt.capture.user_data, session_id)
+		}
+		return i64(linux_elf.Linux_Errno.EMFILE)
+	}
+
+	fd, fd_ok := fd_alloc(&rt.fd_table, Fd_Capture_Portal{portal_index = portal_idx}, cloexec, nonblock)
+	if !fd_ok {
+		rt.portals.slots[int(portal_idx)] = {}
+		if rt.capture.stop != nil {
+			rt.capture.stop(rt.capture.user_data, session_id)
+		}
+		return i64(linux_elf.Linux_Errno.EMFILE)
+	}
+	return fd
+}
+
+// capture_portal_read_into_guest serves up to `count` bytes from the current
+// live PPM frame into guest memory at `buf_ptr`. When the buffer is empty it
+// fetches a fresh frame from the backend; if revoked or failed it returns `-EPERM`.
+capture_portal_read_into_guest :: proc "contextless" (
+	rt: ^Linuxulator_Runtime,
+	portal_index: u16,
+	buf_ptr: u64,
+	count: u64,
+) -> i64 {
+	if int(portal_index) >= CAPTURE_PORTAL_CAPACITY {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	slot := &rt.portals.slots[int(portal_index)]
+	if !slot.in_use {
+		return i64(linux_elf.Linux_Errno.EBADF)
+	}
+	if slot.revoked {
+		return i64(linux_elf.Linux_Errno.EPERM)
+	}
+	if count == 0 {
+		return 0
+	}
+
+	// If continuing a partially-read frame, check revocation once per read() syscall.
+	if slot.frame_offset > 0 && slot.frame_offset < slot.frame_len {
+		if rt.capture.state != nil && rt.capture.state(rt.capture.user_data, slot.session_id) != CAPTURE_STATE_ACTIVE {
+			slot.revoked = true
+			slot.frame_offset = 0
+			slot.frame_len = 0
+			return i64(linux_elf.Linux_Errno.EPERM)
+		}
+	}
+
+	frame_buf := capture_portal_frame_bufs[int(portal_index)][:]
+	if slot.frame_offset >= slot.frame_len {
+		slot.frame_offset = 0
+		slot.frame_len = 0
+		if rt.capture.read_frame == nil {
+			slot.revoked = true
+			return i64(linux_elf.Linux_Errno.EPERM)
+		}
+		got, ok := rt.capture.read_frame(rt.capture.user_data, slot.session_id, frame_buf)
+		if !ok || got <= 0 || got > CAPTURE_FRAME_BUFFER_BYTES {
+			slot.revoked = true
+			return i64(linux_elf.Linux_Errno.EPERM)
+		}
+		slot.frame_len = u32(got)
+	}
+
+	avail := u64(slot.frame_len - slot.frame_offset)
+	to_copy := count
+	if to_copy > avail {
+		to_copy = avail
+	}
+
+	written := u64(0)
+	for written < to_copy {
+		step := to_copy - written
+		if step > SYSCALL_IO_CHUNK {
+			step = SYSCALL_IO_CHUNK
+		}
+		src_start := int(slot.frame_offset)
+		src_end := src_start + int(step)
+		if !write_guest_bytes(rt, buf_ptr + written, frame_buf[src_start:src_end]) {
+			if written > 0 {
+				return i64(written)
+			}
+			return i64(linux_elf.Linux_Errno.EFAULT)
+		}
+		slot.frame_offset += u32(step)
+		written += step
+	}
+
+	if slot.frame_offset >= slot.frame_len {
+		slot.frame_offset = 0
+		slot.frame_len = 0
+	}
+	return i64(written)
+}
+
+// --- Live Modus compositor IPC backend ---
+
+Live_Capture_Portal :: struct {
+	root_ring:         ring.Ring,
+	has_root:          bool,
+	image:             []u8,
+	compositor_file:   []u8,
+	connection:        system.Call_Connection,
+	connected:         bool,
+	connect_tag:       u32,
+	export_request:    u32,
+	export_state:      u32,
+	export_read_frame: u32,
+	export_stop:       u32,
+}
+
+// live_capture_portal_init maps the granted boot image and opens the granted
+// root ring when the process holds `.Image` and `.Connect`.
+live_capture_portal_init :: proc "contextless" (portal: ^Live_Capture_Portal, ctx: ^system.Context) -> bool {
+	portal^ = {}
+	if ctx == nil {
+		return false
+	}
+	if ctx.handles[system.GRANT_IMAGE] == 0 || ctx.values[system.GRANT_VALUE_IMAGE_SIZE] == 0 {
+		return false
+	}
+	if ctx.handles[system.GRANT_ROOT] == 0 {
+		return false
+	}
+	address, mem_status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
+	if mem_status != .Succeeded {
+		return false
+	}
+	portal.image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	opened, ring_status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
+	if ring_status != .Succeeded {
+		return false
+	}
+	portal.root_ring = opened
+	portal.has_root = true
+	return true
+}
+
+@(private = "file")
+live_capture_connect :: proc "contextless" (portal: ^Live_Capture_Portal) -> bool {
+	if portal == nil {
+		return false
+	}
+	if portal.connected {
+		return true
+	}
+	if !portal.has_root || len(portal.image) == 0 {
+		return false
+	}
+	portal.compositor_file = system.image_find(portal.image, "compositor")
+	if portal.compositor_file == nil {
+		return false
+	}
+	portal.export_request = module.export_find(portal.compositor_file, "capture_request")
+	portal.export_state = module.export_find(portal.compositor_file, "capture_state")
+	portal.export_read_frame = module.export_find(portal.compositor_file, "capture_read_frame")
+	portal.export_stop = module.export_find(portal.compositor_file, "capture_stop")
+	if portal.export_request == 0 || portal.export_state == 0 || portal.export_read_frame == 0 || portal.export_stop == 0 {
+		return false
+	}
+	portal.connect_tag += 1
+	conn, outcome := system.service_connection(&portal.root_ring, portal.connect_tag, "compositor")
+	if outcome != .Succeeded {
+		return false
+	}
+	portal.connection = conn
+	portal.connected = true
+	return true
+}
+
+@(private = "file")
+live_capture_request :: proc "contextless" (user_data: rawptr, process_name: string, target_window: string) -> i64 {
+	portal := (^Live_Capture_Portal)(user_data)
+	if !live_capture_connect(portal) {
+		return 0
+	}
+	args: [2]isolated.Argument
+	args[0].text = transmute([]u8)process_name
+	args[1].text = transmute([]u8)target_window
+	error: errors.Error_Record
+	value, outcome := system.call_isolated(
+		&portal.connection,
+		portal.compositor_file,
+		portal.export_request,
+		args[:],
+		&error,
+		deadline = system.time() + CAPTURE_CALL_BOUND_MS,
+	)
+	if outcome != .Succeeded || value <= 0 {
+		return 0
+	}
+	return value
+}
+
+@(private = "file")
+live_capture_state :: proc "contextless" (user_data: rawptr, session_id: i64) -> i64 {
+	portal := (^Live_Capture_Portal)(user_data)
+	if !live_capture_connect(portal) {
+		return CAPTURE_STATE_REVOKED
+	}
+	args: [1]isolated.Argument
+	args[0] = {presence = .Given, integer = u64(session_id)}
+	error: errors.Error_Record
+	value, outcome := system.call_isolated(
+		&portal.connection,
+		portal.compositor_file,
+		portal.export_state,
+		args[:],
+		&error,
+		deadline = system.time() + CAPTURE_CALL_BOUND_MS,
+	)
+	if outcome != .Succeeded {
+		return CAPTURE_STATE_REVOKED
+	}
+	return value
+}
+
+@(private = "file")
+live_capture_read_frame :: proc "contextless" (user_data: rawptr, session_id: i64, out: []u8) -> (int, bool) {
+	portal := (^Live_Capture_Portal)(user_data)
+	if !live_capture_connect(portal) {
+		return 0, false
+	}
+	total := 0
+	for total < len(out) {
+		remaining := len(out) - total
+		chunk_cap := remaining
+		if chunk_cap > CAPTURE_IPC_CHUNK_BYTES {
+			chunk_cap = CAPTURE_IPC_CHUNK_BYTES
+		}
+		args: [3]isolated.Argument
+		args[0] = {presence = .Given, integer = u64(session_id)}
+		args[1] = {presence = .Given, integer = u64(total)}
+		args[2].table = {records = out[total : total + chunk_cap], count = 0}
+		error: errors.Error_Record
+		value, outcome := system.call_isolated(
+			&portal.connection,
+			portal.compositor_file,
+			portal.export_read_frame,
+			args[:],
+			&error,
+			deadline = system.time() + CAPTURE_CALL_BOUND_MS,
+		)
+		if outcome != .Succeeded || value < 0 {
+			return 0, false
+		}
+		got := int(args[2].table.count)
+		if got == 0 {
+			break
+		}
+		if got > chunk_cap {
+			got = chunk_cap
+		}
+		total += got
+		if got < chunk_cap {
+			break
+		}
+	}
+	return total, total > 0
+}
+
+@(private = "file")
+live_capture_stop :: proc "contextless" (user_data: rawptr, session_id: i64) {
+	portal := (^Live_Capture_Portal)(user_data)
+	if !live_capture_connect(portal) {
+		return
+	}
+	args: [1]isolated.Argument
+	args[0] = {presence = .Given, integer = u64(session_id)}
+	error: errors.Error_Record
+	_, _ = system.call_isolated(
+		&portal.connection,
+		portal.compositor_file,
+		portal.export_stop,
+		args[:],
+		&error,
+		deadline = system.time() + CAPTURE_CALL_BOUND_MS,
+	)
+}
+
+@(private = "file")
+live_capture_poll_wait :: proc "contextless" (_: rawptr) {
+	wait := system.wait_begin()
+	system.wait_end(&wait, system.time() + CAPTURE_CONSENT_POLL_MS)
+}
+
+live_capture_portal_ops :: proc "contextless" (portal: ^Live_Capture_Portal) -> Capture_Portal_Ops {
+	return Capture_Portal_Ops{
+		user_data  = portal,
+		request    = live_capture_request,
+		state      = live_capture_state,
+		read_frame = live_capture_read_frame,
+		stop       = live_capture_stop,
+		poll_wait  = live_capture_poll_wait,
+	}
+}

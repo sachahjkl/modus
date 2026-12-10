@@ -1,6 +1,7 @@
 #module compositor
 
 #import "internal:compositor/bar"
+#import "modus:contract/capture_session"
 #import "modus:contract/chosen_values"
 #import "modus:contract/desktop_shell"
 #import "modus:contract/call_outcome"
@@ -1148,5 +1149,111 @@ assistive_magnify_end_export :: proc "c" (error: ^errors.Error_Record) -> (outco
 		return .Succeeded, 0
 	}
 	assistive_magnify_stop()
+	return .Succeeded, 1
+}
+
+// capture_request opens a powerbox-mediated screen capture session in
+// Pending_Consent state and displays the unforgeable trusted-display consent
+// dialog. When target_window is empty, the session targets the full composited
+// desktop (excluding .Overlay layers); when non-empty, it targets the matching
+// window's private unoccluded backing canvas. Returns session_id > 0.
+@(export, link_name = "capture_request")
+capture_request_export :: proc "c" (process_name: ^string, target_window: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if process_name == nil || len(process_name^) == 0 {
+		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, 1)
+	}
+	if plan_difference_dialog.open || wide_grant_trusted_surface_open() || wide_grant_screen_waits || powerbox_prompt.open {
+		return call_outcome.fail(error, .Callee_Busy, .Busy, .Requests, 0, 1, 1)
+	}
+	caller := system.service_caller()
+	caller_id := caller != nil && caller.ring_memory != 0 ? u64(caller.ring_memory) : u64(1)
+
+	target_kind := capture_session.Capture_Target_Kind.Output
+	target_id: u64 = 0
+	resource_buf: [POWERBOX_TEXT_LIMIT]u8
+	resource_text := "Full desktop (320x180 RGB24) — read-only frames"
+	if target_window != nil && len(target_window^) > 0 {
+		found_id, found := capture_find_window_by_name(target_window^)
+		if !found {
+			return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Records, 2)
+		}
+		target_kind = .Window
+		target_id = found_id
+		w := system.Writer{buffer = resource_buf[:]}
+		system.write_part(&w, "Window: ")
+		system.write_part(&w, target_window^)
+		system.write_part(&w, " — unoccluded read-only frames")
+		resource_text = system.written(&w)
+	}
+
+	session_id, req_ok := capture_session.capture_request(&capture_sessions, caller_id, target_kind, target_id, false)
+	if !req_ok {
+		return call_outcome.fail(error, .Callee_Busy, .Full, .Records, 0, 0, capture_session.MAX_CAPTURE_SESSIONS)
+	}
+	prompt_id := powerbox_prompt_open(.Screen_Capture, process_name^, resource_text, 0, session_id)
+	if prompt_id == 0 {
+		_ = capture_session.capture_revoke(&capture_sessions, session_id)
+		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, 1)
+	}
+	return .Succeeded, i64(session_id)
+}
+
+// capture_state returns the Capture_Session_State word of session_id:
+// 0 = Free/Not found, 1 = Pending_Consent, 2 = Active, 3 = Revoked.
+@(export, link_name = "capture_state")
+capture_state_export :: proc "c" (session_id: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if session_id < 1 {
+		return .Succeeded, i64(capture_session.Capture_Session_State.Free)
+	}
+	s, ok := capture_session.capture_find(&capture_sessions, u64(session_id))
+	if !ok {
+		return .Succeeded, i64(capture_session.Capture_Session_State.Free)
+	}
+	return .Succeeded, i64(s.state)
+}
+
+// capture_read_frame streams a 320x180 RGB24 binary PPM frame (172815 bytes)
+// into `out` starting at `offset` for an Active capture session and returns the
+// bytes written in this chunk. Calling with `offset == 0` snapshots a fresh
+// frame; subsequent calls with increasing `offset` read the remaining bytes
+// inline within the 64 KiB call region. Refuses non-Active sessions.
+@(export, link_name = "capture_read_frame")
+capture_read_frame_export :: proc "c" (session_id: i64, offset: i64, out: ^system.Bytes_To_Append, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if session_id < 1 {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Records, 1, session_id)
+	}
+	if offset < 0 {
+		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, 2, offset)
+	}
+	if out == nil || out.bytes == nil {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .Bytes, 3)
+	}
+	s, ok := capture_session.capture_find(&capture_sessions, u64(session_id))
+	if !ok || s.state != .Active {
+		return call_outcome.fail(error, .Wrong_State, .Refused, .Records, 1, session_id)
+	}
+	free := out.count < out.capacity ? out.capacity - out.count : 0
+	dst := out.bytes[out.count : out.count + free]
+	written, snap_ok := capture_session_read_ppm_chunk(u64(session_id), int(offset), dst)
+	if !snap_ok {
+		return call_outcome.fail(error, .Wrong_State, .Refused, .Records, 1, session_id)
+	}
+	out.count += u64(written)
+	return .Succeeded, i64(written)
+}
+
+// capture_stop revokes a capture session and updates the bar indicator.
+@(export, link_name = "capture_stop")
+capture_stop_export :: proc "c" (session_id: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if session_id < 1 {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Records, 1, session_id)
+	}
+	if capture_session.capture_revoke(&capture_sessions, u64(session_id)) {
+		if powerbox_prompt.open && powerbox_prompt.kind == .Screen_Capture && powerbox_prompt.capture_session_id == u64(session_id) {
+			powerbox_prompt.open = false
+			damage_whole_screen()
+		}
+		damage_bar()
+	}
 	return .Succeeded, 1
 }

@@ -10,6 +10,7 @@
 
 #import "base:intrinsics"
 #import "internal:compositor/bar"
+#import "modus:contract/capture_session"
 #import "modus:contract/enum_word"
 op :: #import "modus:contract/operation"
 pr :: #import "modus:contract/plans_recipes"
@@ -45,8 +46,9 @@ Powerbox_Prompt_State :: struct {
 	// names come from the powerbox by pages (powerbox_picker.odin).
 	picker_selected: int,
 	picker_first:    int,
-	last_decision:   powerbox.Item_Decision,
+	last_decision:      powerbox.Item_Decision,
 	shown_milliseconds: u64, // When the dialog showed: a grant counts only after the arm time of the principal.
+	capture_session_id: u64, // Non-zero when kind == .Screen_Capture.
 }
 
 
@@ -64,7 +66,7 @@ trusted_dialog_open :: proc "contextless" () -> bool {
 	return powerbox_prompt.open || plan_difference_dialog.open || wide_grant_trusted_surface_open()
 }
 
-powerbox_prompt_open :: proc "contextless" (kind: powerbox.Request_Item_Kind, process_name, resource_text: string, principal: u64 = 0) -> u64 {
+powerbox_prompt_open :: proc "contextless" (kind: powerbox.Request_Item_Kind, process_name, resource_text: string, principal: u64 = 0, capture_session_id: u64 = 0) -> u64 {
 	if len(process_name) == 0 || len(resource_text) == 0 {
 		return 0
 	}
@@ -74,13 +76,14 @@ powerbox_prompt_open :: proc "contextless" (kind: powerbox.Request_Item_Kind, pr
 	id := powerbox_next_id
 	powerbox_next_id += 1
 	powerbox_prompt = {
-		open          = true,
-		request_id    = id,
-		kind          = kind,
-		process_len   = min(len(process_name), POWERBOX_TEXT_LIMIT),
-		resource_len  = min(len(resource_text), POWERBOX_TEXT_LIMIT),
-		last_decision = .None,
+		open               = true,
+		request_id         = id,
+		kind               = kind,
+		process_len        = min(len(process_name), POWERBOX_TEXT_LIMIT),
+		resource_len       = min(len(resource_text), POWERBOX_TEXT_LIMIT),
+		last_decision      = .None,
 		shown_milliseconds = system.time(),
+		capture_session_id = capture_session_id,
 	}
 	if kind == .Store_Share {
 		// The stores of the principal, from the powerbox, shown only to the
@@ -94,14 +97,15 @@ powerbox_prompt_open :: proc "contextless" (kind: powerbox.Request_Item_Kind, pr
 	return id
 }
 
-powerbox_prompt_decide :: proc "contextless" (allow: bool) -> bool {
+powerbox_prompt_decide :: proc "contextless" (allow: bool, now_ms: u64 = 0) -> bool {
 	if !powerbox_prompt.open {
 		return false
 	}
 	// The arm time of the principal holds for this door as for the
 	// difference of a plan: a grant before it is no act, and the dialog takes
 	// the key. A refusal counts at once: it gives nothing.
-	if allow && !powerbox.consent_armed(powerbox_prompt.shown_milliseconds, system.time(), display_choices_in_force.consent_arm_milliseconds) {
+	now := now_ms != 0 ? now_ms : system.time()
+	if allow && !powerbox.consent_armed(powerbox_prompt.shown_milliseconds, now, display_choices_in_force.consent_arm_milliseconds) {
 		return true
 	}
 	if powerbox_prompt.kind == .Store_Share {
@@ -113,6 +117,14 @@ powerbox_prompt_decide :: proc "contextless" (allow: bool) -> bool {
 			return true
 		}
 		powerbox_picker_close()
+	}
+	if powerbox_prompt.kind == .Screen_Capture && powerbox_prompt.capture_session_id != 0 {
+		if allow {
+			_ = capture_session.capture_approve(&capture_sessions, powerbox_prompt.capture_session_id)
+		} else {
+			_ = capture_session.capture_revoke(&capture_sessions, powerbox_prompt.capture_session_id)
+		}
+		damage_bar()
 	}
 	powerbox_prompt.open = false
 	powerbox_prompt.last_decision = allow ? .Granted : .Refused
@@ -616,7 +628,13 @@ powerbox_dialog_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	x := max(0, (desktop_width - width) / 2)
 	y := max(desktop_work_top() + 16, min((desktop_height - height) / 2, desktop_work_bottom() - height - 16))
 
-	trusted_card_records(table, x, y, width, height, is_picker ? "TRUSTED STORE PICKER" : "TRUSTED GRANT REQUEST")
+	header := "TRUSTED GRANT REQUEST"
+	if is_picker {
+		header = "TRUSTED STORE PICKER"
+	} else if powerbox_prompt.kind == .Screen_Capture {
+		header = "Screen capture request"
+	}
+	trusted_card_records(table, x, y, width, height, header)
 
 	// The asker and what it asks for.
 	text_room := width - 2 * POWERBOX_MARGIN

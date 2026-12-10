@@ -81,6 +81,8 @@ capture_mark_drawn: bool
 // Resets the powerbox-mediated screen capture session table.
 capture_sessions_reset :: proc "contextless" () {
 	capture_sessions = {}
+	capture_portal_ppm_session = 0
+	capture_portal_ppm_len = 0
 }
 
 // Reports whether surfaces at `level` may appear in screen capture frames.
@@ -808,4 +810,200 @@ capture_popover_records :: proc "contextless" (frame: ^interface.Frame) {
 		btn_text_w := interface.text_measured_width(table, interface.FONT_INTERFACE, bar.VIEWER_DISCONNECT_LABEL)
 		interface.draw_text(table, btn_x + max((btn_w - btn_text_w) / 2, 0), btn_y + (btn_h - graphics.CELL_HEIGHT) / 2, bar.VIEWER_DISCONNECT_LABEL, graphics.COLOR_WHITE, interface.FONT_INTERFACE)
 	}
+}
+
+CAPTURE_SNAPSHOT_WIDTH :: 320
+CAPTURE_SNAPSHOT_HEIGHT :: 180
+CAPTURE_SNAPSHOT_HEADER :: "P6\n320 180\n255\n"
+CAPTURE_SNAPSHOT_BYTES :: len(CAPTURE_SNAPSHOT_HEADER) + CAPTURE_SNAPSHOT_WIDTH * CAPTURE_SNAPSHOT_HEIGHT * 3
+
+@(private = "file")
+capture_ascii_equal_ci :: proc "contextless" (a, b: string) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		ca := a[i]
+		cb := b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+capture_point_excluded :: proc "contextless" (x, y: int, excluded: []capture_filter.Rect) -> bool {
+	for r in excluded {
+		if x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height {
+			return true
+		}
+	}
+	return false
+}
+
+// Downscales `src` to 320x180 RGB24 via nearest-neighbor sampling and writes a
+// standard binary PPM (`P6\n320 180\n255\n` + 172800 bytes) into `out`.
+// Pixels inside any rect in `excluded` are masked to black (0, 0, 0).
+capture_canvas_to_ppm :: proc "contextless" (src: graphics.Canvas, out: []u8, excluded: []capture_filter.Rect = nil) -> (written: int, ok: bool) {
+	if len(out) < CAPTURE_SNAPSHOT_BYTES || src.pixels == nil || src.width <= 0 || src.height <= 0 || src.stride < src.width {
+		return 0, false
+	}
+	header := CAPTURE_SNAPSHOT_HEADER
+	pos := copy(out[:len(header)], header)
+	for dy in 0 ..< CAPTURE_SNAPSHOT_HEIGHT {
+		sy := (dy * src.height) / CAPTURE_SNAPSHOT_HEIGHT
+		row_base := sy * src.stride
+		for dx in 0 ..< CAPTURE_SNAPSHOT_WIDTH {
+			sx := (dx * src.width) / CAPTURE_SNAPSHOT_WIDTH
+			color: graphics.Color = 0
+			if !capture_point_excluded(sx, sy, excluded) {
+				color = src.pixels[row_base + sx]
+			}
+			out[pos + 0] = u8((color >> 16) & 0xFF)
+			out[pos + 1] = u8((color >> 8) & 0xFF)
+			out[pos + 2] = u8(color & 0xFF)
+			pos += 3
+		}
+	}
+	return pos, true
+}
+
+// Captures the composited desktop framebuffer (excluding .Overlay layers and
+// capture-excluded windows such as unlock) into a 320x180 binary PPM in `out`.
+capture_snapshot_ppm :: proc "contextless" (out: []u8) -> (written: int, ok: bool) {
+	src := frame
+	if src.pixels == nil {
+		src = screen
+	}
+	if src.pixels == nil || src.width <= 0 || src.height <= 0 {
+		return 0, false
+	}
+	excluded: [CLIENT_CAPACITY + layer_layout.MAX_LAYER_SURFACES]capture_filter.Rect
+	excluded_count := 0
+	for &client in clients {
+		if client.ring_memory == 0 || !client.created || !window_shown(&client) || !client.exclude_from_capture {
+			continue
+		}
+		outer_w, outer_h := window_outer_size(&client)
+		box := screen_rectangle_of(client.x, client.y, outer_w, outer_h)
+		w := box.right - box.left
+		h := box.bottom - box.top
+		if w > 0 && h > 0 && excluded_count < len(excluded) {
+			excluded[excluded_count] = {x = box.left, y = box.top, width = w, height = h}
+			excluded_count += 1
+		}
+	}
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		s := &layer_surfaces[i]
+		if !s.entry.active || !s.entry.mapped {
+			continue
+		}
+		if capture_session.capture_layer_allowed(s.entry.config.level) {
+			continue
+		}
+		box := screen_rectangle_of(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+		w := box.right - box.left
+		h := box.bottom - box.top
+		if w > 0 && h > 0 && excluded_count < len(excluded) {
+			excluded[excluded_count] = {x = box.left, y = box.top, width = w, height = h}
+			excluded_count += 1
+		}
+	}
+	return capture_canvas_to_ppm(src, out, excluded[:excluded_count])
+}
+
+// Finds a capturable window matching `target_window` by given name or title.
+capture_find_window_by_name :: proc "contextless" (target_window: string) -> (target_id: u64, ok: bool) {
+	if len(target_window) == 0 {
+		return 0, false
+	}
+	for i in 0 ..< CLIENT_CAPACITY {
+		client := &clients[i]
+		if !client.created || client.exclude_from_capture {
+			continue
+		}
+		given := string(client.given_name[:client.given_name_length])
+		title := system.name_of(client.title[:])
+		if (len(given) > 0 && capture_ascii_equal_ci(given, target_window)) || (len(title) > 0 && capture_ascii_equal_ci(title, target_window)) {
+			id := client.window_serial != 0 ? client.window_serial : u64(i + 1)
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+// Captures a specific window directly from its own private unoccluded backing
+// canvas (`client.surface`), so overlapping windows never appear or leave cutouts.
+capture_window_snapshot_ppm :: proc "contextless" (target_id: u64, out: []u8) -> (written: int, ok: bool) {
+	if target_id == 0 {
+		return 0, false
+	}
+	for i in 0 ..< CLIENT_CAPACITY {
+		client := &clients[i]
+		if !client.created || client.exclude_from_capture {
+			continue
+		}
+		id := client.window_serial != 0 ? client.window_serial : u64(i + 1)
+		if id == target_id {
+			return capture_canvas_to_ppm(client.surface, out)
+		}
+	}
+	return 0, false
+}
+
+// Reads one 320x180 binary PPM frame for an Active capture session and records
+// the delivered frame on the session.
+capture_session_read_ppm :: proc "contextless" (session_id: u64, out: []u8) -> (written: int, ok: bool) {
+	s, found := capture_session.capture_find(&capture_sessions, session_id)
+	if !found || s.state != .Active {
+		return 0, false
+	}
+	switch s.target_kind {
+	case .Output, .Region:
+		written, ok = capture_snapshot_ppm(out)
+	case .Window:
+		written, ok = capture_window_snapshot_ppm(s.target_id, out)
+	}
+	if ok {
+		_ = capture_session.capture_record_frame(&capture_sessions, session_id)
+	}
+	return written, ok
+}
+
+capture_portal_ppm_buf: [CAPTURE_SNAPSHOT_BYTES]u8
+capture_portal_ppm_session: u64
+capture_portal_ppm_len: int
+
+// Reads a slice of a 320x180 binary PPM frame for an Active session starting
+// at `offset`. Calling with `offset == 0` snapshots a fresh frame so inline
+// IPC calls (<= 64 KiB call region) can stream a 172815-byte frame in chunks.
+capture_session_read_ppm_chunk :: proc "contextless" (session_id: u64, offset: int, out: []u8) -> (written: int, ok: bool) {
+	if offset < 0 {
+		return 0, false
+	}
+	s, found := capture_session.capture_find(&capture_sessions, session_id)
+	if !found || s.state != .Active {
+		return 0, false
+	}
+	if offset == 0 || capture_portal_ppm_session != session_id || capture_portal_ppm_len == 0 {
+		n, snap_ok := capture_session_read_ppm(session_id, capture_portal_ppm_buf[:])
+		if !snap_ok {
+			return 0, false
+		}
+		capture_portal_ppm_session = session_id
+		capture_portal_ppm_len = n
+	}
+	if offset >= capture_portal_ppm_len {
+		return 0, true
+	}
+	chunk := min(len(out), capture_portal_ppm_len - offset)
+	copy(out[:chunk], capture_portal_ppm_buf[offset : offset + chunk])
+	return chunk, true
 }

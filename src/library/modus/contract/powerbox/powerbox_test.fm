@@ -137,7 +137,7 @@ make_valid_dialog :: proc(origin: Module_Origin = .Disk_Module) -> Dialog_Record
 
 @(test)
 border_enum_parsers_refuse_zero_out_of_range_and_max_words :: proc(t: ^testing.T) {
-	for bad in ([?]u64{0, u64(Request_Item_Kind.Plan_Difference) + 1, 255, max(u64)}) {
+	for bad in ([?]u64{0, u64(Request_Item_Kind.Screen_Capture) + 1, 255, max(u64)}) {
 		kind, ok := request_item_kind_from_word(bad)
 		testing.expect(t, !ok && kind == .None, "kind word must be refused")
 	}
