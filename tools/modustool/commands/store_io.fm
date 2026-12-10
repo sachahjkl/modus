@@ -1,0 +1,764 @@
+// Pure-Formula read-only Modus Store inspector and exporter:
+//   - `modustool store-list <disk.img> [store_name]`
+//   - `modustool store-export <disk.img> <store_name> <object_name> <out_path>`
+//
+// Locates the `GUID_MODUS_STORE` GPT partition via `modus:contract/gpt_disk`
+// (falling back to offset 0 for raw Modus Store disk images), mounts the
+// highest-generation valid `store.Root` read-only via `modus:contract/store`,
+// and verifies every block check and BLAKE3 chaining value while walking or
+// streaming objects to the host filesystem.
+#module commands
+
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/gpt_disk"
+#import "modus:contract/store"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+
+@(private = "file")
+STORE_IO_BLKGETSIZE64 :: u64(0x80081272)
+@(private = "file")
+STORE_IO_SYS_PREAD64 :: uintptr(17)
+@(private = "file")
+STORE_IO_SYS_PWRITE64 :: uintptr(18)
+@(private = "file")
+STORE_IO_LOCAL_ARENA_BYTES :: 4 * 1024 * 1024
+
+@(private = "file")
+Store_Disk :: struct {
+	fd:          i32,
+	part_offset: i64,
+	disk_blocks: u64,
+	root:        store.Root,
+	root_place:  u64,
+	is_gpt:      bool,
+}
+
+@(private = "file")
+store_pread_all :: proc "contextless" (fd: i32, buf: []u8, offset: i64) -> bool {
+	read_so_far := 0
+	for read_so_far < len(buf) {
+		n := i64(intrinsics.syscall(
+			STORE_IO_SYS_PREAD64,
+			uintptr(fd),
+			uintptr(&buf[read_so_far]),
+			uintptr(len(buf) - read_so_far),
+			uintptr(offset + i64(read_so_far)),
+		))
+		if n == i64(linux.EINTR) do continue
+		if n <= 0 do return false
+		read_so_far += int(n)
+	}
+	return true
+}
+
+@(private = "file")
+store_pwrite_all :: proc "contextless" (fd: i32, data: []u8, offset: i64) -> bool {
+	written := 0
+	for written < len(data) {
+		n := i64(intrinsics.syscall(
+			STORE_IO_SYS_PWRITE64,
+			uintptr(fd),
+			uintptr(&data[written]),
+			uintptr(len(data) - written),
+			uintptr(offset + i64(written)),
+		))
+		if n == i64(linux.EINTR) do continue
+		if n <= 0 do return false
+		written += int(n)
+	}
+	return true
+}
+
+@(private = "file")
+store_read_block :: proc "contextless" (disk: ^Store_Disk, block_num: u64, buf: []u8) -> bool {
+	if len(buf) != store.BLOCK_SIZE || block_num >= disk.disk_blocks {
+		return false
+	}
+	off := disk.part_offset + i64(block_num) * store.BLOCK_SIZE
+	return store_pread_all(disk.fd, buf, off)
+}
+
+@(private = "file")
+store_read_checked_block :: proc "contextless" (disk: ^Store_Disk, ptr: store.Pointer, buf: []u8) -> bool {
+	if ptr.block < 2 || ptr.block >= disk.disk_blocks {
+		return false
+	}
+	if !store_read_block(disk, ptr.block, buf) {
+		return false
+	}
+	return store.check(buf) == ptr.check
+}
+
+@(private = "file")
+store_disk_close :: proc(disk: ^Store_Disk) {
+	if disk.fd >= 0 {
+		_ = linux.file_close(disk.fd)
+		disk.fd = -1
+	}
+}
+
+@(private = "file")
+store_disk_open :: proc(disk_path: string) -> (disk: Store_Disk, err_msg: string, ok: bool) {
+	disk.fd = -1
+	if len(disk_path) == 0 || len(disk_path) >= 1024 {
+		return disk, "disk path is empty or too long", false
+	}
+
+	cpath: [1024]u8
+	for i in 0 ..< len(disk_path) do cpath[i] = disk_path[i]
+	cpath[len(disk_path)] = 0
+
+	fd_raw := linux.file_open(&cpath[0], linux.O_RDONLY | linux.O_CLOEXEC, 0)
+	if fd_raw < 0 {
+		return disk, "cannot open disk image for reading", false
+	}
+	disk.fd = i32(fd_raw)
+
+	st: linux.File_Status
+	if linux.file_status_fd(disk.fd, &st) != 0 {
+		store_disk_close(&disk)
+		return disk, "cannot stat disk image", false
+	}
+
+	disk_bytes: u64
+	if (st.mode & linux.S_IFMT) == linux.S_IFBLK {
+		if linux.descriptor_ioctl(disk.fd, STORE_IO_BLKGETSIZE64, u64(uintptr(&disk_bytes))) != 0 || disk_bytes == 0 {
+			store_disk_close(&disk)
+			return disk, "cannot query block device size", false
+		}
+	} else {
+		if st.size <= 0 {
+			store_disk_close(&disk)
+			return disk, "disk image is empty", false
+		}
+		disk_bytes = u64(st.size)
+	}
+
+	// Detect GPT and locate the MODUS_STORE partition; fall back to offset 0 for raw images.
+	part_offset := i64(0)
+	part_bytes := disk_bytes
+	if disk_bytes >= u64(gpt_disk.GPT_HEAD_BYTES + gpt_disk.GPT_TAIL_BYTES) &&
+	   disk_bytes % gpt_disk.GPT_SECTOR_SIZE == 0 {
+		head_buf: [gpt_disk.GPT_HEAD_BYTES]u8
+		tail_buf: [gpt_disk.GPT_TAIL_BYTES]u8
+		tail_off := i64(disk_bytes) - i64(gpt_disk.GPT_TAIL_BYTES)
+		if store_pread_all(disk.fd, head_buf[:], 0) && store_pread_all(disk.fd, tail_buf[:], tail_off) {
+			layout, verr := gpt_disk.gpt_validate_regions(head_buf[:], tail_buf[:], disk_bytes / gpt_disk.GPT_SECTOR_SIZE)
+			if verr == .None {
+				disk.is_gpt = true
+				found_store := false
+				for i in 0 ..< layout.partition_count {
+					p := layout.partitions[i]
+					if gpt_disk.gpt_guid_equal(p.type_guid, gpt_disk.GUID_MODUS_STORE) {
+						part_offset = i64(p.first_lba) * gpt_disk.GPT_SECTOR_SIZE
+						part_bytes = (p.last_lba - p.first_lba + 1) * gpt_disk.GPT_SECTOR_SIZE
+						found_store = true
+						break
+					}
+				}
+				if !found_store {
+					store_disk_close(&disk)
+					return disk, "GPT disk image has no MODUS_STORE partition", false
+				}
+			}
+		}
+	}
+
+	disk.part_offset = part_offset
+	disk.disk_blocks = part_bytes / store.BLOCK_SIZE
+	if disk.disk_blocks < store.DISK_BLOCKS_MIN {
+		store_disk_close(&disk)
+		return disk, "MODUS_STORE region is smaller than 2 blocks", false
+	}
+
+	// Read both root block slots (blocks 0 and 1) and pick the highest valid generation.
+	roots: [2]store.Root
+	zero := [2]bool{true, true}
+	for slot in 0 ..< 2 {
+		buf: [store.BLOCK_SIZE]u8
+		if !store_read_block(&disk, u64(slot), buf[:]) {
+			store_disk_close(&disk)
+			return disk, "failed to read Modus Store root block", false
+		}
+		for b in buf {
+			if b != 0 {
+				zero[slot] = false
+				break
+			}
+		}
+		intrinsics.mem_copy_non_overlapping(&roots[slot], &buf[0], store.BLOCK_SIZE)
+	}
+
+	valid := [2]bool{
+		store.root_valid(&roots[0], disk.disk_blocks),
+		store.root_valid(&roots[1], disk.disk_blocks),
+	}
+	if !valid[0] && !valid[1] {
+		r0 := store.root_format_reading(&roots[0])
+		r1 := store.root_format_reading(&roots[1])
+		store_disk_close(&disk)
+		if r0.refusal == .Other_Version || r1.refusal == .Other_Version {
+			return disk, "Modus Store superblock uses an unsupported format version", false
+		}
+		if zero[0] && zero[1] {
+			return disk, "Modus Store partition is empty (unformatted)", false
+		}
+		return disk, "no valid Modus Store superblock found in root blocks 0 or 1", false
+	}
+
+	chosen := 0
+	if valid[1] && (!valid[0] || roots[1].generation > roots[0].generation) {
+		chosen = 1
+	}
+	disk.root = roots[chosen]
+	disk.root_place = u64(chosen)
+	if disk.root.disk_blocks < disk.disk_blocks {
+		disk.disk_blocks = disk.root.disk_blocks
+	}
+	return disk, "", true
+}
+
+@(private = "file")
+store_cell_name_len :: proc "contextless" (name: ^[store.NAME_CAPACITY]u8) -> int {
+	n := 0
+	for n < store.NAME_CAPACITY && name[n] != 0 {
+		n += 1
+	}
+	return n
+}
+
+@(private = "file")
+store_find_block :: proc(disk: ^Store_Disk, store_name: string) -> (sb: store.Store_Block, err_msg: string, ok: bool) {
+	if len(store_name) == 0 || len(store_name) > store.NAME_CAPACITY {
+		return sb, "invalid store name", false
+	}
+	page_buf: [store.BLOCK_SIZE]u8
+	for page_idx in u64(0) ..< disk.root.store_page_count {
+		if page_idx >= store.STORE_PAGE_CAPACITY do break
+		ptr := disk.root.store_pages[page_idx]
+		if !store_read_checked_block(disk, ptr, page_buf[:]) {
+			return sb, "failed to read or verify store table page", false
+		}
+		page := (^store.Store_Table_Page)(&page_buf[0])
+		if page.kind != u32(store.Block_Kind.Store_Table_Page) {
+			return sb, "corrupt store table page block kind", false
+		}
+		for i in 0 ..< store.STORES_OF_A_PAGE {
+			cell := &page.cells[i]
+			if cell.name[0] == 0 do continue
+			if store.cell_uses_encrypted_layout(cell.name) do continue
+			nlen := store_cell_name_len(&cell.name)
+			if string(cell.name[:nlen]) == store_name {
+				sb_buf: [store.BLOCK_SIZE]u8
+				if !store_read_checked_block(disk, cell.store, sb_buf[:]) {
+					return sb, "failed to read or verify store block", false
+				}
+				intrinsics.mem_copy_non_overlapping(&sb, &sb_buf[0], store.BLOCK_SIZE)
+				return sb, "", true
+			}
+		}
+	}
+	return sb, "store not found", false
+}
+
+@(private = "file")
+store_compare_bytes :: proc "contextless" (a, b: []u8) -> int {
+	limit := len(a) if len(a) < len(b) else len(b)
+	for i in 0 ..< limit {
+		if a[i] != b[i] {
+			return -1 if a[i] < b[i] else 1
+		}
+	}
+	if len(a) < len(b) do return -1
+	if len(a) > len(b) do return 1
+	return 0
+}
+
+@(private = "file")
+store_tree_record_size :: proc "contextless" (level: u32) -> int {
+	return size_of(store.Entry_Name) + (size_of(store.Entry) if level == 0 else size_of(store.Pointer))
+}
+
+@(private = "file")
+store_tree_capacity :: proc "contextless" (level: u32) -> int {
+	return store.LEAF_CAPACITY if level == 0 else store.BRANCH_CAPACITY
+}
+
+@(private = "file")
+store_tree_key_at :: proc "contextless" (node: ^[store.BLOCK_SIZE]u8, level: u32, idx: int) -> []u8 {
+	rsize := store_tree_record_size(level)
+	off := store.TREE_HEADER_SIZE + idx * rsize
+	return node[off : off + size_of(store.Entry_Name)]
+}
+
+@(private = "file")
+store_tree_entry_at :: proc "contextless" (node: ^[store.BLOCK_SIZE]u8, idx: int) -> store.Entry {
+	rsize := store_tree_record_size(0)
+	off := store.TREE_HEADER_SIZE + idx * rsize + size_of(store.Entry_Name)
+	entry: store.Entry
+	intrinsics.mem_copy_non_overlapping(&entry, &node[off], size_of(store.Entry))
+	return entry
+}
+
+@(private = "file")
+store_tree_child_at :: proc "contextless" (node: ^[store.BLOCK_SIZE]u8, idx: int) -> store.Pointer {
+	rsize := store_tree_record_size(1)
+	off := store.TREE_HEADER_SIZE + idx * rsize + size_of(store.Entry_Name)
+	ptr: store.Pointer
+	intrinsics.mem_copy_non_overlapping(&ptr, &node[off], size_of(store.Pointer))
+	return ptr
+}
+
+@(private = "file")
+store_tree_lookup :: proc(disk: ^Store_Disk, root: store.Pointer, name: string) -> (entry: store.Entry, found: bool, err_msg: string) {
+	if root.block == 0 {
+		return entry, false, ""
+	}
+	if refusal, _, _ := store.name_refusal(name); refusal != .None {
+		return entry, false, "invalid entry name"
+	}
+	target_key := store.entry_name(name)
+	ptr := root
+	node_buf: [store.BLOCK_SIZE]u8
+	expected_level := -1
+
+	for depth in 0 ..< store.TREE_DEPTH_LIMIT {
+		_ = depth
+		if !store_read_checked_block(disk, ptr, node_buf[:]) {
+			return entry, false, "failed to read or verify B+ tree node"
+		}
+		head := (^store.Tree_Header)(&node_buf[0])
+		if head.kind != u32(store.Block_Kind.Tree_Node) ||
+		   head.level >= store.TREE_DEPTH_LIMIT ||
+		   head.count == 0 ||
+		   int(head.count) > store_tree_capacity(head.level) {
+			return entry, false, "corrupt B+ tree node header"
+		}
+		if expected_level >= 0 && int(head.level) != expected_level {
+			return entry, false, "B+ tree node level mismatch"
+		}
+
+		if head.level == 0 {
+			low := 0
+			high := int(head.count)
+			for low < high {
+				mid := (low + high) / 2
+				cmp := store_compare_bytes(store_tree_key_at(&node_buf, 0, mid), target_key[:])
+				if cmp < 0 {
+					low = mid + 1
+				} else {
+					high = mid
+				}
+			}
+			if low < int(head.count) && store_compare_bytes(store_tree_key_at(&node_buf, 0, low), target_key[:]) == 0 {
+				return store_tree_entry_at(&node_buf, low), true, ""
+			}
+			return entry, false, ""
+		}
+
+		// Branch node: find the last child whose separator key <= target_key.
+		low := 1
+		high := int(head.count)
+		for low < high {
+			mid := (low + high) / 2
+			if store_compare_bytes(store_tree_key_at(&node_buf, head.level, mid), target_key[:]) <= 0 {
+				low = mid + 1
+			} else {
+				high = mid
+			}
+		}
+		child_idx := low - 1
+		ptr = store_tree_child_at(&node_buf, child_idx)
+		expected_level = int(head.level) - 1
+	}
+	return entry, false, "B+ tree exceeded depth limit"
+}
+
+@(private = "file")
+store_resolve_path :: proc(disk: ^Store_Disk, tree_root: store.Pointer, object_path: string) -> (entry: store.Entry, err_msg: string, ok: bool) {
+	trimmed := trim_right_bytes(trim_left_bytes(object_path, "/"), "/")
+	if len(trimmed) == 0 {
+		return entry, "object name is empty", false
+	}
+
+	cur_root := tree_root
+	pos := 0
+	nesting := 0
+	for pos < len(trimmed) {
+		if nesting > store.NESTING_LIMIT {
+			return entry, "object path exceeds tree nesting limit", false
+		}
+		seg_start := pos
+		for pos < len(trimmed) && trimmed[pos] != '/' {
+			pos += 1
+		}
+		seg := trimmed[seg_start:pos]
+		for pos < len(trimmed) && trimmed[pos] == '/' {
+			pos += 1
+		}
+		is_last := pos >= len(trimmed)
+
+		found_entry, found, lerr := store_tree_lookup(disk, cur_root, seg)
+		if len(lerr) > 0 {
+			return entry, lerr, false
+		}
+		if !found {
+			return entry, "object not found in store", false
+		}
+		kind, kok := store.entry_kind_of_word(found_entry.kind)
+		if !kok {
+			return entry, "corrupt entry kind in store", false
+		}
+		if is_last {
+			if kind != .Object {
+				return entry, "target entry is a tree, not an object", false
+			}
+			return found_entry, "", true
+		}
+		if kind != .Tree {
+			return entry, "intermediate path segment is not a tree", false
+		}
+		cur_root = found_entry.pointer
+		nesting += 1
+	}
+	return entry, "object not found in store", false
+}
+
+@(private = "file")
+store_walk_tree_node :: proc(
+	arena: ^memory.Arena,
+	disk: ^Store_Disk,
+	ptr: store.Pointer,
+	prefix: string,
+	depth: int,
+	expected_level: int,
+	nesting: int,
+	count: ^u64,
+) -> (err_msg: string, ok: bool) {
+	if ptr.block == 0 do return "", true
+	if depth >= store.TREE_DEPTH_LIMIT {
+		return "B+ tree exceeded depth limit", false
+	}
+	node_buf: [store.BLOCK_SIZE]u8
+	if !store_read_checked_block(disk, ptr, node_buf[:]) {
+		return "failed to read or verify B+ tree node", false
+	}
+	head := (^store.Tree_Header)(&node_buf[0])
+	if head.kind != u32(store.Block_Kind.Tree_Node) ||
+	   head.level >= store.TREE_DEPTH_LIMIT ||
+	   head.count == 0 ||
+	   int(head.count) > store_tree_capacity(head.level) {
+		return "corrupt B+ tree node header", false
+	}
+	if expected_level >= 0 && int(head.level) != expected_level {
+		return "B+ tree node level mismatch", false
+	}
+
+	if head.level > 0 {
+		for i in 0 ..< int(head.count) {
+			child := store_tree_child_at(&node_buf, i)
+			cerr, cok := store_walk_tree_node(arena, disk, child, prefix, depth + 1, int(head.level) - 1, nesting, count)
+			if !cok do return cerr, false
+		}
+		return "", true
+	}
+
+	for i in 0 ..< int(head.count) {
+		key_bytes := store_tree_key_at(&node_buf, 0, i)
+		key: store.Entry_Name
+		copy(key[:], key_bytes)
+		name := store.name_of(&key)
+		entry := store_tree_entry_at(&node_buf, i)
+		kind, kok := store.entry_kind_of_word(entry.kind)
+		if !kok do return "corrupt entry kind in leaf", false
+
+		mark := memory.arena_mark(arena)
+		full_name := name
+		if len(prefix) > 0 {
+			joined, jok := fmt_arena(arena, "{}/{}", prefix, name)
+			if jok do full_name = joined
+		}
+
+		switch kind {
+		case .Object:
+			out_fmt(arena, "{}\t{}\n", full_name, entry.size)
+			count^ += 1
+		case .Tree:
+			if nesting < store.NESTING_LIMIT && entry.pointer.block != 0 {
+				terr, tok := store_walk_tree_node(arena, disk, entry.pointer, full_name, 0, -1, nesting + 1, count)
+				if !tok {
+					memory.arena_reset(arena, mark)
+					return terr, false
+				}
+			}
+		case .None, .Release:
+		}
+		memory.arena_reset(arena, mark)
+	}
+	return "", true
+}
+
+@(private = "file")
+Object_Node_Cache :: struct {
+	blocks: [store.OBJECT_LEVEL_LIMIT]u64,
+	nodes:  [store.OBJECT_LEVEL_LIMIT]store.Object_Node,
+}
+
+@(private = "file")
+store_load_object_node :: proc(
+	disk: ^Store_Disk,
+	cache: ^Object_Node_Cache,
+	ptr: store.Pointer,
+	level: int,
+) -> (node: ^store.Object_Node, err_msg: string, ok: bool) {
+	slot := level - 1
+	if cache.blocks[slot] == ptr.block && ptr.block != 0 {
+		return &cache.nodes[slot], "", true
+	}
+	buf: [store.BLOCK_SIZE]u8
+	if !store_read_checked_block(disk, ptr, buf[:]) {
+		return nil, "failed to read or verify object node", false
+	}
+	intrinsics.mem_copy_non_overlapping(&cache.nodes[slot], &buf[0], store.BLOCK_SIZE)
+	loaded := &cache.nodes[slot]
+	if loaded.header.kind != u32(store.Block_Kind.Object_Node) || int(loaded.header.level) != level {
+		cache.blocks[slot] = 0
+		return nil, "corrupt object node header", false
+	}
+	cache.blocks[slot] = ptr.block
+	return loaded, "", true
+}
+
+@(private = "file")
+store_export_object_to_file :: proc(disk: ^Store_Disk, entry: store.Entry, out_path: string) -> (err_msg: string, ok: bool) {
+	if len(out_path) == 0 || len(out_path) >= 1024 {
+		return "output path is empty or too long", false
+	}
+	cout: [1024]u8
+	for i in 0 ..< len(out_path) do cout[i] = out_path[i]
+	cout[len(out_path)] = 0
+
+	out_fd_raw := linux.file_open(&cout[0], linux.O_WRONLY | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
+	if out_fd_raw < 0 {
+		return "cannot open output file for writing", false
+	}
+	out_fd := i32(out_fd_raw)
+	defer _ = linux.file_close(out_fd)
+
+	size := entry.size
+	if size == 0 {
+		return "", true
+	}
+
+	levels := store.object_levels(size)
+	total_blocks := store.object_blocks(size)
+	block_buf: [store.BLOCK_SIZE]u8
+	zero_buf: [store.BLOCK_SIZE]u8
+	cache: Object_Node_Cache
+
+	for blk_idx in u64(0) ..< total_blocks {
+		out_off := i64(blk_idx * store.BLOCK_SIZE)
+		remaining := size - blk_idx * store.BLOCK_SIZE
+		part := int(remaining) if remaining < store.BLOCK_SIZE else store.BLOCK_SIZE
+
+		if entry.pointer.block == 0 {
+			if !store_pwrite_all(out_fd, zero_buf[:part], out_off) {
+				return "failed writing zero block to output file", false
+			}
+			continue
+		}
+
+		if levels == 0 {
+			if !store_read_block(disk, entry.pointer.block, block_buf[:]) {
+				return "failed reading single-block object data", false
+			}
+			val := blake3.subtree_chaining_value(block_buf[:], 0)
+			if store.value_check(val) != entry.pointer.check {
+				return "single-block object data check mismatch", false
+			}
+			if blake3.hash(block_buf[:size]) != entry.hash {
+				return "single-block object BLAKE3 hash mismatch", false
+			}
+			if !store_pwrite_all(out_fd, block_buf[:part], out_off) {
+				return "failed writing object data to output file", false
+			}
+			continue
+		}
+
+		ptr := entry.pointer
+		base := u64(0)
+		is_hole := false
+		expected_val: store.Block_Value
+		data_ptr: store.Pointer
+
+		for level := levels; level >= 1; level -= 1 {
+			node, nerr, nok := store_load_object_node(disk, &cache, ptr, level)
+			if !nok do return nerr, false
+			span := store.object_span(level - 1)
+			place := (blk_idx - base) / span
+			if place >= store.OBJECT_FANOUT {
+				return "object block index out of node span", false
+			}
+			child := node.children[place]
+			if child.block == 0 {
+				is_hole = true
+				break
+			}
+			if level == 1 {
+				data_ptr = {block = child.block, check = child.check}
+				expected_val = child.value
+				break
+			}
+			ptr = {block = child.block, check = child.check}
+			base += place * span
+		}
+
+		if is_hole {
+			if !store_pwrite_all(out_fd, zero_buf[:part], out_off) {
+				return "failed writing hole block to output file", false
+			}
+			continue
+		}
+
+		if !store_read_block(disk, data_ptr.block, block_buf[:]) {
+			return "failed reading object data block", false
+		}
+		val := blake3.subtree_chaining_value(block_buf[:], blk_idx * 4)
+		if store.value_check(val) != data_ptr.check || val != expected_val {
+			return "object data block BLAKE3 check mismatch", false
+		}
+		if !store_pwrite_all(out_fd, block_buf[:part], out_off) {
+			return "failed writing object data to output file", false
+		}
+	}
+	return "", true
+}
+
+// ============================================================================
+// Public CLI Commands: `store-list` and `store-export`
+// ============================================================================
+
+// Lists all stores (when `store_name` is empty) or all objects in `store_name`
+// on `disk_path` (GPT `GUID_MODUS_STORE` partition or raw Modus Store image).
+command_store_list :: proc(disk_path: string, store_name: string) -> int {
+	slab, alloc_ok := os.memory_allocate(STORE_IO_LOCAL_ARENA_BYTES)
+	if !alloc_ok {
+		err_str("modustool: store-list: cannot allocate working arena\n")
+		return EXIT_FAILURE
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	disk, oerr, ook := store_disk_open(disk_path)
+	if !ook {
+		err_fmt(&arena, "modustool: store-list: {}: {}\n", disk_path, oerr)
+		return EXIT_FAILURE
+	}
+	defer store_disk_close(&disk)
+
+	if len(store_name) == 0 {
+		// List all stores in the store table.
+		page_buf: [store.BLOCK_SIZE]u8
+		for page_idx in u64(0) ..< disk.root.store_page_count {
+			if page_idx >= store.STORE_PAGE_CAPACITY do break
+			ptr := disk.root.store_pages[page_idx]
+			if !store_read_checked_block(&disk, ptr, page_buf[:]) {
+				err_str("modustool: store-list: failed to read store table page\n")
+				return EXIT_FAILURE
+			}
+			page := (^store.Store_Table_Page)(&page_buf[0])
+			if page.kind != u32(store.Block_Kind.Store_Table_Page) {
+				err_str("modustool: store-list: corrupt store table page\n")
+				return EXIT_FAILURE
+			}
+			for i in 0 ..< store.STORES_OF_A_PAGE {
+				cell := &page.cells[i]
+				if cell.name[0] == 0 do continue
+				if store.cell_uses_encrypted_layout(cell.name) {
+					out_fmt(&arena, "<encrypted>\t{} blocks\n", cell.used)
+					continue
+				}
+				nlen := store_cell_name_len(&cell.name)
+				out_fmt(&arena, "{}\t{} blocks\n", string(cell.name[:nlen]), cell.used)
+			}
+		}
+		return EXIT_OK
+	}
+
+	sb, serr, sok := store_find_block(&disk, store_name)
+	if !sok {
+		err_fmt(&arena, "modustool: store-list: store `{}`: {}\n", store_name, serr)
+		return EXIT_FAILURE
+	}
+
+	count := u64(0)
+	werr, wok := store_walk_tree_node(&arena, &disk, sb.tree, "", 0, -1, 0, &count)
+	if !wok {
+		err_fmt(&arena, "modustool: store-list: {}: {}\n", store_name, werr)
+		return EXIT_FAILURE
+	}
+	return EXIT_OK
+}
+
+// Exports `(store_name, object_name)` from `disk_path` to `out_path` on the host.
+command_store_export :: proc(disk_path: string, store_name: string, object_name: string, out_path: string) -> int {
+	slab, alloc_ok := os.memory_allocate(STORE_IO_LOCAL_ARENA_BYTES)
+	if !alloc_ok {
+		err_str("modustool: store-export: cannot allocate working arena\n")
+		return EXIT_FAILURE
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	disk, oerr, ook := store_disk_open(disk_path)
+	if !ook {
+		err_fmt(&arena, "modustool: store-export: {}: {}\n", disk_path, oerr)
+		return EXIT_FAILURE
+	}
+	defer store_disk_close(&disk)
+
+	sb, serr, sok := store_find_block(&disk, store_name)
+	if !sok {
+		err_fmt(&arena, "modustool: store-export: store `{}`: {}\n", store_name, serr)
+		return EXIT_FAILURE
+	}
+
+	entry, rerr, rok := store_resolve_path(&disk, sb.tree, object_name)
+	if !rok {
+		err_fmt(&arena, "modustool: store-export: `{}/{}`: {}\n", store_name, object_name, rerr)
+		return EXIT_FAILURE
+	}
+
+	eerr, eok := store_export_object_to_file(&disk, entry, out_path)
+	if !eok {
+		err_fmt(&arena, "modustool: store-export: `{}`: {}\n", out_path, eerr)
+		return EXIT_FAILURE
+	}
+
+	out_fmt(&arena, "modustool: exported `{}/{}` ({} bytes) -> `{}`\n", store_name, object_name, entry.size, out_path)
+	return EXIT_OK
+}
+
+cmd_store_list :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	_ = arena
+	if len(opts.positional) < 1 || len(opts.positional) > 2 {
+		err_str("modustool: usage: modustool store-list <disk.img> [store_name]\n")
+		return EXIT_USAGE
+	}
+	store_name := opts.positional[1] if len(opts.positional) >= 2 else ""
+	return command_store_list(opts.positional[0], store_name)
+}
+
+cmd_store_export :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	_ = arena
+	if len(opts.positional) != 4 {
+		err_str("modustool: usage: modustool store-export <disk.img> <store_name> <object_name> <out_path>\n")
+		return EXIT_USAGE
+	}
+	return command_store_export(opts.positional[0], opts.positional[1], opts.positional[2], opts.positional[3])
+}

@@ -15,8 +15,8 @@ site_rt :: #import "site/rt"
 MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 
 // Command summary table shown in the site's reference page for modustool.
-site_tool_commands :: proc() -> [24]site_foundation.Command {
-	return [24]site_foundation.Command{
+site_tool_commands :: proc() -> [26]site_foundation.Command {
+	return [26]site_foundation.Command{
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},
 		{name = "check", about = "run static repository checks"},
@@ -29,6 +29,8 @@ site_tool_commands :: proc() -> [24]site_foundation.Command {
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
 		{name = "browser-machine", about = "build and boot the WebAssembly browser machine"},
 		{name = "install", about = "write a bootable GPT + FAT32 ESP + Modus Store disk image"},
+		{name = "store-list", about = "list stores or objects inside a Modus Store disk image"},
+		{name = "store-export", about = "export an object from a Modus Store disk image to the host"},
 		{name = "build", about = "build kernel.module, modules, signed boot.image, and BOOTX64.EFI"},
 		{name = "boot", about = "build the UEFI boot program BOOTX64.EFI"},
 		{name = "kernel", about = "build kernel.module and verify zero SIMD instructions"},
@@ -94,6 +96,9 @@ print_help :: proc() {
 	commands.out_str("                                       Build and boot the WebAssembly browser machine\n")
 	commands.out_str("  install --out=PATH [--size-mib=512] [--boot-image=PATH] [--efi=PATH] [--linux-rootfs=PATH] [--yes-wipe-device] [--update-esp]\n")
 	commands.out_str("                                       Write a bootable GPT + FAT32 ESP + Modus Store disk image or block device\n")
+	commands.out_str("  store-list <disk.img> [store_name]   List stores or objects inside a Modus Store disk image\n")
+	commands.out_str("  store-export <disk.img> <store_name> <object_name> <out_path>\n")
+	commands.out_str("                                       Export an object from a Modus Store disk image to the host\n")
 	commands.out_str("  build [--release|--debug] [--clean] [--jobs N] [--modules=a,b]\n")
 	commands.out_str("                                       Build kernel.module, modules, signed boot.image, BOOTX64.EFI\n")
 	commands.out_str("  boot [--release|--debug] [--clean]   Build Formula BOOTX64.EFI via formula:pe\n")
@@ -186,6 +191,10 @@ main :: proc() -> int {
 		return commands.cmd_browser_machine(&arena, opts)
 	case .Install:
 		return commands.cmd_install(&arena, opts)
+	case .Store_List:
+		return commands.cmd_store_list(&arena, opts)
+	case .Store_Export:
+		return commands.cmd_store_export(&arena, opts)
 	case .Self_Test:
 		commands.out_str("modustool: run unit tests with `formula test tools/modustool/tests`\n")
 		return commands.EXIT_OK

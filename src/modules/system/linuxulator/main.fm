@@ -14,7 +14,7 @@ sm :: #import "modus:contract/software_machine"
 terminal :: #import "modus:terminal"
 
 // Stated budget for the Linuxulator process (plan value).
-MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 1}
+MODULE_BUDGET :: system.Stated_Budget{processes = 1, threads = 1, working_memory_pages = 512}
 
 // Default user stack geometry for executed Linux ELF64 images (plan values).
 LINUX_STACK_TOP :: u64(0x0000_0000_7FFF_0000)
@@ -26,7 +26,7 @@ LINUX_INTERP_LOAD_BIAS :: u64(0x0000_0000_2000_0000)
 // Step slice per `processor_run` call before checking runtime state (plan value).
 LINUX_EXEC_STEP_SLICE :: u64(100_000)
 // Arena and ELF scratch sizes for the live Modus process (plan values).
-LIVE_ARENA_BYTES :: 512 * 1024
+LIVE_ARENA_BYTES :: 1024 * 1024
 LIVE_ELF_MAX_BYTES :: 128 * 1024
 
 @(log_fact = "linuxulator: started elf binary with entry {entry} and initial rsp {rsp}")
@@ -488,16 +488,27 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Refused)
 	}
 	live_storage_client = store_client
-	place, place_status := storage.open_store(&live_storage_client, "linuxulator")
-	if place_status != .Ok {
-		system.log_fact(.Error, Program_Missing{status = u64(place_status)})
-		system.stop(.Failed)
-	}
+	place := storage.ROOT
+
+	has_capture := live_capture_portal_init(&live_capture_portal, ctx)
 
 	elf_bytes, read_outcome, read_status := storage.read_whole(&live_storage_client, place, "program", live_elf_room, nil)
 	if read_outcome != .Read || read_status != .Ok {
-		system.log_fact(.Error, Program_Missing{status = u64(read_status)})
-		system.stop(.Failed)
+		image := live_capture_portal.image
+		if len(image) == 0 && ctx != nil && ctx.handles[system.GRANT_IMAGE] != 0 && ctx.values[system.GRANT_VALUE_IMAGE_SIZE] != 0 {
+			if addr, mstatus := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); mstatus == .Succeeded {
+				image = ([^]u8)(addr)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+			}
+		}
+		if len(image) > 0 {
+			if res_entry := system.image_resource_find(image, "linux_recorder.elf"); res_entry != nil {
+				elf_bytes = image[res_entry.offset:][:res_entry.size]
+			}
+		}
+		if len(elf_bytes) == 0 {
+			system.log_fact(.Error, Program_Missing{status = u64(read_status)})
+			system.stop(.Failed)
+		}
 	}
 
 	if !address_space_init(&live_space, live_arena[:]) {
@@ -523,13 +534,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			write_stderr = live_write_terminal,
 		}
 	}
-	if live_capture_portal_init(&live_capture_portal, ctx) {
+	if has_capture {
 		live_runtime.capture = live_capture_portal_ops(&live_capture_portal)
 	}
 
 	argv := [1]string{"/program"}
 	envp := [1]string{"HOME=/"}
-	res := linuxulator_execute_elf(&live_space, &live_runtime, elf_bytes, argv[:], envp[:], 10_000_000)
+	res := linuxulator_execute_elf(&live_space, &live_runtime, elf_bytes, argv[:], envp[:], 500_000_000)
 	close_all_fds_on_exit(&live_runtime)
 	if res.elf_error != .None {
 		system.log_fact(.Error, Elf_Load_Failed{error_code = u32(res.elf_error)})

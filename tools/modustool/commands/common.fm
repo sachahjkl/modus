@@ -54,6 +54,8 @@ Cli_Command :: enum u8 {
 	Machine,
 	Browser_Machine,
 	Install,
+	Store_List,
+	Store_Export,
 }
 
 // Parsed CLI options shared across subcommands.
@@ -554,6 +556,10 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Browser_Machine
 	case "install":
 		opts.command = .Install
+	case "store-list":
+		opts.command = .Store_List
+	case "store-export":
+		opts.command = .Store_Export
 	case:
 		msg := format.to_string("unknown command `{}`", cmd, allocator = memory.arena_allocator(arena))
 		if len(msg) > 0 {
