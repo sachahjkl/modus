@@ -49,26 +49,6 @@ Cycles_Read :: #type proc "contextless" () -> u64
 // gave none. The tests give their own.
 Processor_Read :: #type proc "contextless" () -> (value: u64, ok: bool)
 
-// One instruction of the processor as a template: the value, and the carry
-// flag of the processor, which says if the value is good. Volatile: each
-// use runs the instruction again. An inline instruction that the compiler
-// took as a pure function kept one value for a loop (a machine test found
-// rdrand with 1 good value and 255 "repeated" ones).
-processor_seed_value :: #asm() -> (value: u64, good: bool) [
-	good = %flags.c,
-	#volatile,
-] {
-	rdseed value
-}
-
-// processor_random_value is rdrand, as processor_seed_value is rdseed.
-processor_random_value :: #asm() -> (value: u64, good: bool) [
-	good = %flags.c,
-	#volatile,
-] {
-	rdrand value
-}
-
 // rdseed_read reads one value of rdseed. A value 0 is refused.
 rdseed_read :: proc "contextless" () -> (value: u64, ok: bool) {
 	value, ok = processor_seed_value()
@@ -79,20 +59,6 @@ rdseed_read :: proc "contextless" () -> (value: u64, ok: bool) {
 rdrand_read :: proc "contextless" () -> (value: u64, ok: bool) {
 	value, ok = processor_random_value()
 	return value, ok && value != 0
-}
-
-// processor_features says if the processor has rdrand (CPUID 1, ECX bit
-// 30) and rdseed (CPUID 7, EBX bit 18). An instruction that the processor
-// does not have stops the process: it is run only when present.
-processor_features :: proc "contextless" () -> (rdrand, rdseed: bool) {
-	highest, _, _, _ := intrinsics.x86_cpuid(0, 0)
-	_, _, features, _ := intrinsics.x86_cpuid(1, 0)
-	rdrand = features >> 30 & 1 == 1
-	if highest >= 7 {
-		_, extended, _, _ := intrinsics.x86_cpuid(7, 0)
-		rdseed = extended >> 18 & 1 == 1
-	}
-	return
 }
 
 // processor_values reads PROCESSOR_VALUES good values. A value that is 0

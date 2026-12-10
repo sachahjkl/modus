@@ -360,17 +360,6 @@ master_volume_valid :: proc "contextless" (volume: u32) -> Master_Volume {
 	return volume
 }
 
-// in_virtual_machine reports whether the CPU advertises a hypervisor via
-// CPUID leaf 1 ECX bit 31 (hypervisor present bit).
-in_virtual_machine :: proc "contextless" () -> bool {
-	highest, _, _, _ := intrinsics.x86_cpuid(0, 0)
-	if highest < 1 {
-		return false
-	}
-	_, _, ecx, _ := intrinsics.x86_cpuid(1, 0)
-	return (ecx >> 31) & 1 == 1
-}
-
 // tiling_modifier_resolve turns a Tiling_Modifier setting into the concrete
 // modifier (.Super or .Alt), resolving .Auto to .Alt in a virtual machine and
 // .Super on bare metal.

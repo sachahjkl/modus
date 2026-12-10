@@ -37,7 +37,6 @@ info :: #import "modus:contract/boot_info"
 #import "modus:interface"
 #import "modus:mark"
 op :: #import "modus:contract/operation"
-#import "base:intrinsics"
 
 WIDTH :: 976 // The logical size of the panel: the size of the display at scale 1.
 HEIGHT :: 708 // Logical pixels: the panel at scale 1 leaves a bar and a title on a screen of 768 lines.
@@ -425,30 +424,6 @@ fact :: proc "contextless" (area: Area, y: int, name: string, value: ^Text, colo
 }
 
 FACT_VALUE :: 120 // The x of the value of a fact, in its card.
-
-// processor_name reads the name that the processor gives of itself.
-processor_name :: proc "contextless" () -> (name: [48]u8) {
-	highest, _, _, _ := intrinsics.x86_cpuid(0x8000_0000, 0)
-	if highest < 0x8000_0004 {
-		return
-	}
-	for leaf in u32(0) ..< 3 {
-		a, b, c, d := intrinsics.x86_cpuid(0x8000_0002 + leaf, 0)
-		for word, index in ([4]u32{a, b, c, d}) {
-			for byte in u32(0) ..< 4 {
-				name[int(leaf) * 16 + index * 4 + int(byte)] = u8(word >> (byte * 8))
-			}
-		}
-	}
-	name[len(name) - 1] = 0
-	// The name can start with spaces.
-	first := 0
-	for first < len(name) && name[first] == ' ' {
-		first += 1
-	}
-	intrinsics.mem_copy(&name[0], &name[first], len(name) - first)
-	return
-}
 
 // stage_color gives the color of a stage: the color of the party that
 // does it (the firmware, the boot program, the kernel), in one of four

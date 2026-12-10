@@ -53,6 +53,7 @@ These are the points that an agent gets wrong most often.
 13. **No text over another text, and no cut text, in any picture or page.** A text has a box. Compute its width from the font before you place it.
 14. **No backward compatibility.** Change a format in place and remove the old path.
 15. **A client depends on a role contract, never on the module of its holder.** No code, test or step names the module that holds a role, compiles in its private part, or waits for a fact that only it writes, unless it tests that one holder. See [features/roles_and_contracts.md](features/roles_and_contracts.md).
+16. **An x86 instruction lives in a file whose name ends with `_amd64.fm`.** The compiler refuses an `x86_*` intrinsic or a `#asm` procedure in a scope that other architectures build. Put only the instruction and its smallest wrapper in that file. The portable rest of the package stays in its other files.
 
 ## The rules of this folder
 

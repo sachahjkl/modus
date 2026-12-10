@@ -1,0 +1,16 @@
+#module settings
+
+#import "base:intrinsics"
+
+// The hypervisor bit is read with CPUID, an instruction of x86-64.
+
+// in_virtual_machine reports whether the CPU advertises a hypervisor via
+// CPUID leaf 1 ECX bit 31 (hypervisor present bit).
+in_virtual_machine :: proc "contextless" () -> bool {
+	highest, _, _, _ := intrinsics.x86_cpuid(0, 0)
+	if highest < 1 {
+		return false
+	}
+	_, _, ecx, _ := intrinsics.x86_cpuid(1, 0)
+	return (ecx >> 31) & 1 == 1
+}

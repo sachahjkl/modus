@@ -1,0 +1,40 @@
+#module random
+
+#import "base:intrinsics"
+
+// The sources of entropy of the processor: rdseed, rdrand, and the CPUID
+// bits that say if the processor has them. They exist only on x86-64.
+
+// One instruction of the processor as a template: the value, and the carry
+// flag of the processor, which says if the value is good. Volatile: each
+// use runs the instruction again. An inline instruction that the compiler
+// took as a pure function kept one value for a loop (a machine test found
+// rdrand with 1 good value and 255 "repeated" ones).
+processor_seed_value :: #asm() -> (value: u64, good: bool) [
+	good = %flags.c,
+	#volatile,
+] {
+	rdseed value
+}
+
+// processor_random_value is rdrand, as processor_seed_value is rdseed.
+processor_random_value :: #asm() -> (value: u64, good: bool) [
+	good = %flags.c,
+	#volatile,
+] {
+	rdrand value
+}
+
+// processor_features says if the processor has rdrand (CPUID 1, ECX bit
+// 30) and rdseed (CPUID 7, EBX bit 18). An instruction that the processor
+// does not have stops the process: it is run only when present.
+processor_features :: proc "contextless" () -> (rdrand, rdseed: bool) {
+	highest, _, _, _ := intrinsics.x86_cpuid(0, 0)
+	_, _, features, _ := intrinsics.x86_cpuid(1, 0)
+	rdrand = features >> 30 & 1 == 1
+	if highest >= 7 {
+		_, extended, _, _ := intrinsics.x86_cpuid(7, 0)
+		rdseed = extended >> 18 & 1 == 1
+	}
+	return
+}

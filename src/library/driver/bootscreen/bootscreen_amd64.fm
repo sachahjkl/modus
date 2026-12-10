@@ -1,0 +1,29 @@
+#module bootscreen
+
+#import "base:intrinsics"
+
+// The name of the processor comes from CPUID, an instruction of x86-64.
+
+// processor_name reads the name that the processor gives of itself.
+processor_name :: proc "contextless" () -> (name: [48]u8) {
+	highest, _, _, _ := intrinsics.x86_cpuid(0x8000_0000, 0)
+	if highest < 0x8000_0004 {
+		return
+	}
+	for leaf in u32(0) ..< 3 {
+		a, b, c, d := intrinsics.x86_cpuid(0x8000_0002 + leaf, 0)
+		for word, index in ([4]u32{a, b, c, d}) {
+			for byte in u32(0) ..< 4 {
+				name[int(leaf) * 16 + index * 4 + int(byte)] = u8(word >> (byte * 8))
+			}
+		}
+	}
+	name[len(name) - 1] = 0
+	// The name can start with spaces.
+	first := 0
+	for first < len(name) && name[first] == ' ' {
+		first += 1
+	}
+	intrinsics.mem_copy(&name[0], &name[first], len(name) - first)
+	return
+}

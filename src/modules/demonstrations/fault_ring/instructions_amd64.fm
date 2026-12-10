@@ -1,0 +1,22 @@
+#module fault_ring
+
+// The instructions of x86-64 that two cases run to cause their fault.
+
+// The divide error comes from the instruction div itself. A division that
+// the compiler writes is guarded: it tests the divisor first and runs an
+// invalid instruction for a zero, so the processor never sees the division.
+divide_in_registers :: #asm(low: u64, high: u64, divisor: u64) -> (quotient: u64, remainder: u64) [
+	low -> quotient   = %rax,
+	high -> remainder = %rdx,
+	#volatile,
+	#clobber memory,
+	#clobber %flags,
+] {
+	div divisor
+}
+
+// cli is privileged for a process (its I/O privilege level is 0): the
+// processor gives a protection fault with the error code 0.
+interrupts_off :: #asm() [#volatile, #clobber memory, #clobber %flags] {
+	cli
+}

@@ -1,0 +1,11 @@
+#module compositor
+
+#import "base:intrinsics"
+
+// processor_copy_features_read says if the processor copies fast with
+// rep movsb: ERMS (CPUID 7, EBX bit 9) and FSRM (CPUID 7, EDX bit 4).
+// CPUID exists only on x86-64.
+processor_copy_features_read :: proc "contextless" () -> (erms, fsrm: bool) {
+	_, ebx, _, edx := intrinsics.x86_cpuid(7, 0)
+	return ebx >> 9 & 1 != 0, edx >> 4 & 1 != 0
+}

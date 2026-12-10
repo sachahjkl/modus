@@ -736,24 +736,6 @@ SERIAL_PORT_CAN_TAKE_A_BYTE :: 0x20
 // hold the boot: after this count of reads the byte is dropped.
 SERIAL_PORT_WAIT_LIMIT :: 100_000
 
-serial_port_write_in_registers :: #asm(port: u16, value: u8) -> (port_after: u16, value_after: u8) [
-	port -> port_after   = %dx,
-	value -> value_after = %al,
-	#volatile,
-	#clobber memory,
-] {
-	out
-}
-
-serial_port_read_in_registers :: #asm(port: u16, before: u8) -> (port_after: u16, value: u8) [
-	port -> port_after = %dx,
-	before -> value    = %al,
-	#volatile,
-	#clobber memory,
-] {
-	in
-}
-
 // serial_port_print writes ASCII text on the serial port with the
 // instructions of the processor, not through the console of the firmware:
 // the text does not reach the screen.

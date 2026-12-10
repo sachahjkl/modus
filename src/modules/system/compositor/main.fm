@@ -2743,8 +2743,8 @@ memory_measure :: proc "contextless" () {
 			system.log_fact(.Info, Fill_Unaligned_Measured{time_8 = times[0], time_64 = times[1], time_512 = times[2], time_4096 = times[3], time_65536 = times[4], time_3145600 = times[5]})
 		}
 	}
-	_, ebx, _, edx := intrinsics.x86_cpuid(7, 0)
-	system.log_fact(.Info, Processor_Copy_Features{erms = value_kinds.text_field(ebx >> 9 & 1 != 0 ? "yes" : "no", YES_NO_FIELD_BYTES), fsrm = value_kinds.text_field(edx >> 4 & 1 != 0 ? "yes" : "no", YES_NO_FIELD_BYTES)})
+	erms, fsrm := processor_copy_features_read()
+	system.log_fact(.Info, Processor_Copy_Features{erms = value_kinds.text_field(erms ? "yes" : "no", YES_NO_FIELD_BYTES), fsrm = value_kinds.text_field(fsrm ? "yes" : "no", YES_NO_FIELD_BYTES)})
 }
 
 // loop_copy copies count bytes 16 at a time, with no call of memcpy: the

@@ -1337,7 +1337,7 @@ The small instructions of the kernel (ports, MSR, `cr3`) are `asm` templates; th
 
 An instruction template is an `asm` procedure of Odin (release `dev-2026-11a`). Its parameters and results are values in registers. The specification block between `[` and `]` pins a parameter to a register (`port = %dx`), ties an input to an output in one register (`count -> count_left = %rcx`), and declares the effects: `#volatile` (the compiler never removes the template, never merges two calls, and keeps their order) and `#clobber memory` (the compiler keeps each load and store on its side). The compiler checks each instruction against its table of the forms of x86-64, and writes the template into the LLVM IR as inline assembler at each call. So a template costs no call, no return, and no move of its arguments into the registers of the calling convention.
 
-The syntax comes from the tests of the compiler (`tests/internal/test_asm_*.odin` in the source of the release) and from its checker (`src/check_asm.cpp`), and from the templates of other packages: `rdrand` and `rdseed` (`src/library/modus/random/entropy.fm`), `cpuid` and `xgetbv` (`src/library/modus/instruction_sets`).
+The syntax comes from the tests of the compiler (`tests/internal/test_asm_*.odin` in the source of the release) and from its checker (`src/check_asm.cpp`), and from the templates of other packages: `rdrand` and `rdseed` (`src/library/modus/random/entropy_amd64.fm`), `cpuid` and `xgetbv` (`src/library/modus/instruction_sets`).
 
 ### 2. The templates of the kernel
 
