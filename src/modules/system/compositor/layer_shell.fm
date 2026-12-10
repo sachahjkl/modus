@@ -1,0 +1,559 @@
+// Modus Layer-Shell (`modus.layer.v1`) compositor runtime engine
+// (src/md/features/layer_shell_and_notifications.md).
+//
+// Manages privileged shell layer surfaces across the 4 layer bands
+// (Background, Bottom, Top, Overlay) around normal windows, computes exclusive
+// work-area insets via internal:compositor/layer_layout, routes click-through
+// pointer hit-testing and exclusive/on-demand keyboard grabs, and composites
+// Top/Overlay surfaces with straight alpha blending.
+#module compositor
+
+#import "internal:compositor/bar"
+#import "internal:compositor/layer_layout"
+#import "modus:contract/ring"
+wmp :: #import "modus:contract/wm_protocol"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:system"
+
+Layer_Surface :: struct {
+	entry:               layer_layout.Layer_Entry,
+	client_index:        int, // Index into clients[], or -1 when free.
+	rect:                wmp.Layer_Rect, // Solved logical screen rect.
+	custom_input_region: bool, // False: full solved rect; True: client-provided Layer_Input_Region.
+	pending_region:      wmp.Layer_Input_Region,
+	pending_region_next: int,
+}
+
+layer_surfaces: [layer_layout.MAX_LAYER_SURFACES]Layer_Surface
+layer_work_area: wmp.Layer_Rect
+layer_work_area_valid: bool
+layer_next_serial: u64
+layer_on_demand_focus: int = -1
+layer_keyboard_focus: int = -1
+layer_pointer_grab: int = -1
+layer_refused_count: u64
+
+// Resets all layer-shell runtime state (used at session reset and in host tests).
+layer_shell_reset :: proc "contextless" () {
+	for &s in layer_surfaces {
+		s = {client_index = -1}
+	}
+	layer_work_area = {}
+	layer_work_area_valid = false
+	layer_next_serial = 0
+	layer_on_demand_focus = -1
+	layer_keyboard_focus = -1
+	layer_pointer_grab = -1
+	layer_refused_count = 0
+}
+
+// Reports whether client is authorized to use modus.layer.v1 commands.
+// Disk processes are never allowed; only boot/system clients with explicit
+// CLIENT_LAYER_SHELL privilege or a root-assigned module name in the trusted
+// shell allowlist {"shell", "notifications", "powerbox"} are accepted.
+layer_client_allowed :: proc "contextless" (client: ^Client) -> bool {
+	if client == nil || client.from_disk {
+		return false
+	}
+	if client.layer_allowed {
+		return true
+	}
+	name := string(client.given_name[:client.given_name_length])
+	return name == "shell" || name == "notifications" || name == "powerbox"
+}
+
+// Finds the active Layer_Surface slot owned by client_index, or -1.
+layer_find_by_client :: proc "contextless" (client_index: int) -> int {
+	if client_index < 0 || client_index >= CLIENT_CAPACITY {
+		return -1
+	}
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		if layer_surfaces[i].entry.active && layer_surfaces[i].client_index == client_index {
+			return i
+		}
+	}
+	return -1
+}
+
+// Finds an existing slot for client_index or allocates a free slot.
+@(private = "file")
+layer_find_or_alloc :: proc "contextless" (client_index: int) -> int {
+	if existing := layer_find_by_client(client_index); existing >= 0 {
+		return existing
+	}
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		if !layer_surfaces[i].entry.active {
+			layer_surfaces[i] = {client_index = client_index}
+			return i
+		}
+	}
+	return -1
+}
+
+// Removes client_index from normal-window stacking order and tiling tree when
+// it transitions into a Layer-Shell surface.
+@(private = "file")
+layer_detach_normal_window :: proc "contextless" (client_index: int) {
+	for pos in 0 ..< order_count {
+		if order[pos] == client_index {
+			copy(order[pos:order_count - 1], order[pos + 1:order_count])
+			order_count -= 1
+			break
+		}
+	}
+	for pos in 0 ..< opened_count {
+		if opened[pos] == client_index {
+			copy(opened[pos:opened_count - 1], opened[pos + 1:opened_count])
+			opened_count -= 1
+			break
+		}
+	}
+	tiling_notify_window_closed(client_index)
+}
+
+// Recomputes all layer surface screen rectangles, work_area insets, and
+// keyboard focus target. Notifies tiling_shell whenever work_area changes.
+layer_recompute :: proc "contextless" () {
+	entries: [layer_layout.MAX_LAYER_SURFACES]layer_layout.Layer_Entry
+	rects: [layer_layout.MAX_LAYER_SURFACES]wmp.Layer_Rect
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		entries[i] = layer_surfaces[i].entry
+	}
+
+	out_w := i32(max(desktop_width, 0))
+	out_h := i32(max(desktop_height, 0))
+	new_work := layer_layout.layer_solve(out_w, out_h, entries[:], rects[:])
+
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		s := &layer_surfaces[i]
+		old_rect := s.rect
+		s.rect = rects[i]
+		if s.entry.active && s.entry.mapped {
+			if !s.custom_input_region {
+				s.entry.input_region = {
+					count = 1,
+					rects = {0 = {x = 0, y = 0, width = s.rect.width, height = s.rect.height}},
+				}
+			}
+			if s.client_index >= 0 && s.client_index < CLIENT_CAPACITY {
+				clients[s.client_index].x = int(s.rect.x)
+				clients[s.client_index].y = int(s.rect.y)
+			}
+		}
+		if old_rect != s.rect {
+			if old_rect.width > 0 && old_rect.height > 0 {
+				damage_add(int(old_rect.x), int(old_rect.y), int(old_rect.width), int(old_rect.height))
+			}
+			if s.rect.width > 0 && s.rect.height > 0 {
+				damage_add(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+			}
+		}
+	}
+
+	if layer_on_demand_focus >= 0 {
+		od := &layer_surfaces[layer_on_demand_focus]
+		if !od.entry.active || !od.entry.mapped || od.entry.config.kb_interactivity != .On_Demand {
+			layer_on_demand_focus = -1
+		}
+	}
+	kb_idx, kb_grabs := layer_layout.layer_keyboard_target(entries[:], layer_on_demand_focus)
+	layer_keyboard_focus = kb_grabs ? kb_idx : -1
+
+	work_changed := !layer_work_area_valid || new_work != layer_work_area
+	layer_work_area = new_work
+	layer_work_area_valid = true
+	if work_changed {
+		tiling_notify_work_area_changed()
+		damage_whole_screen()
+	}
+}
+
+// Handles Command.Layer_Configure, Command.Layer_Set_Input_Region, and
+// Command.Layer_Set_Mapped from a client ring. Refuses unprivileged clients.
+layer_command :: proc "contextless" (client_index: int, command: display.Command, record: ring.Record) -> bool {
+	if client_index < 0 || client_index >= CLIENT_CAPACITY {
+		layer_refused_count += 1
+		return false
+	}
+	client := &clients[client_index]
+	if !layer_client_allowed(client) {
+		client.commands_refused += 1
+		layer_refused_count += 1
+		return false
+	}
+
+	switch command {
+	case .Layer_Configure:
+		cfg, ok := display.layer_config_of_values(record.values)
+		if !ok {
+			client.commands_refused += 1
+			layer_refused_count += 1
+			return false
+		}
+		slot := layer_find_or_alloc(client_index)
+		if slot < 0 {
+			client.commands_refused += 1
+			layer_refused_count += 1
+			return false
+		}
+		s := &layer_surfaces[slot]
+		was_layer := client.is_layer_surface
+		client.is_layer_surface = true
+		client.decoration = .Client
+		if !was_layer {
+			layer_detach_normal_window(client_index)
+		}
+		s.client_index = client_index
+		s.entry.active = true
+		s.entry.id = client.window_serial != 0 ? client.window_serial : u64(client_index + 1)
+		s.entry.config = cfg
+		layer_recompute()
+		return true
+
+	case .Layer_Set_Input_Region:
+		slot := layer_find_by_client(client_index)
+		if slot < 0 {
+			client.commands_refused += 1
+			layer_refused_count += 1
+			return false
+		}
+		total_count, first, rects, part_len, last, ok := display.layer_input_region_part_of_values(record.values)
+		if !ok {
+			client.commands_refused += 1
+			layer_refused_count += 1
+			return false
+		}
+		s := &layer_surfaces[slot]
+		if first == 0 {
+			s.pending_region = {count = u8(total_count)}
+			s.pending_region_next = 0
+		} else if first != s.pending_region_next || u8(total_count) != s.pending_region.count {
+			s.pending_region = {}
+			s.pending_region_next = 0
+			client.commands_refused += 1
+			layer_refused_count += 1
+			return false
+		}
+		for i in 0 ..< part_len {
+			s.pending_region.rects[first + i] = rects[i]
+		}
+		s.pending_region_next = first + part_len
+		if last {
+			s.entry.input_region = s.pending_region
+			s.custom_input_region = true
+			s.pending_region = {}
+			s.pending_region_next = 0
+		}
+		return true
+
+	case .Layer_Set_Mapped:
+		slot := layer_find_by_client(client_index)
+		if slot < 0 {
+			client.commands_refused += 1
+			layer_refused_count += 1
+			return false
+		}
+		mapped, ok := display.layer_mapped_of_values(record.values)
+		if !ok {
+			client.commands_refused += 1
+			layer_refused_count += 1
+			return false
+		}
+		s := &layer_surfaces[slot]
+		was_mapped := s.entry.mapped
+		if mapped && !was_mapped {
+			layer_next_serial += 1
+			s.entry.map_serial = layer_next_serial
+		}
+		s.entry.mapped = mapped
+		if !mapped {
+			if layer_pointer_grab == slot {
+				layer_pointer_grab = -1
+			}
+			if layer_on_demand_focus == slot {
+				layer_on_demand_focus = -1
+			}
+		}
+		layer_recompute()
+		if mapped && s.rect.width > 0 && s.rect.height > 0 {
+			damage_add(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+		}
+		return true
+
+	case .None, .Surface_Create, .Present, .Pointer_Shape, .Act_Names, .Picture_Due, .Resizable,
+		.Surface_Resize, .Surface_Rescale, .Surface_Release, .Surface_Declined, .Resize_Declined,
+		.Copy, .Copy_Declined, .Paste_Taken, .Capture_Size_Ask, .Capture_Open, .Capture_Taken,
+		.Capture_Close, .Capture_Viewers, .Remote_Key, .Remote_Pointer, .Screen_Size_Set,
+		.Pointer_Lock, .Close_Ready, .Clipboard_Mode, .Clipboard_Request:
+		return false
+	}
+	return false
+}
+
+// Reclaims all layer surfaces owned by client_index on disconnect or crash,
+// immediately restoring work_area and releasing any keyboard grab.
+layer_client_remove :: proc "contextless" (client_index: int) {
+	if client_index < 0 || client_index >= CLIENT_CAPACITY {
+		return
+	}
+	removed := false
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		s := &layer_surfaces[i]
+		if !s.entry.active || s.client_index != client_index {
+			continue
+		}
+		if s.rect.width > 0 && s.rect.height > 0 {
+			damage_add(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+		}
+		if layer_pointer_grab == i {
+			layer_pointer_grab = -1
+		}
+		if layer_on_demand_focus == i {
+			layer_on_demand_focus = -1
+		}
+		s^ = {client_index = -1}
+		removed = true
+	}
+	if removed {
+		layer_recompute()
+	}
+}
+
+// Intersects base work rect with the active layer-shell exclusive work area.
+layer_intersect_work_rect :: proc "contextless" (base: Tiling_Rect) -> Tiling_Rect {
+	if !layer_work_area_valid {
+		return base
+	}
+	left := max(base.x, int(layer_work_area.x))
+	top := max(base.y, int(layer_work_area.y))
+	right := min(base.x + base.width, int(layer_work_area.x + layer_work_area.width))
+	bottom := min(base.y + base.height, int(layer_work_area.y + layer_work_area.height))
+	return {
+		x      = left,
+		y      = top,
+		width  = max(right - left, 0),
+		height = max(bottom - top, 0),
+	}
+}
+
+// Intersects base bar.Box work area with the active layer-shell work area.
+layer_intersect_work_box :: proc "contextless" (base: bar.Box) -> bar.Box {
+	r := layer_intersect_work_rect({base.x, base.y, base.width, base.height})
+	return {r.x, r.y, r.width, r.height}
+}
+
+// Hit-tests logical screen point (x, y) against all mapped layer surfaces
+// using internal:compositor/layer_layout.layer_hit_test.
+layer_hit_test_screen :: proc "contextless" (x, y: int) -> (slot: int, hit: bool) {
+	entries: [layer_layout.MAX_LAYER_SURFACES]layer_layout.Layer_Entry
+	rects: [layer_layout.MAX_LAYER_SURFACES]wmp.Layer_Rect
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		entries[i] = layer_surfaces[i].entry
+		rects[i] = layer_surfaces[i].rect
+	}
+	return layer_layout.layer_hit_test(entries[:], rects[:], i32(x), i32(y))
+}
+
+// Returns the client index that currently holds layer keyboard focus, or -1.
+layer_keyboard_focus_client :: proc "contextless" () -> int {
+	if layer_keyboard_focus < 0 || layer_keyboard_focus >= layer_layout.MAX_LAYER_SURFACES {
+		return -1
+	}
+	s := &layer_surfaces[layer_keyboard_focus]
+	if !s.entry.active || !s.entry.mapped || s.client_index < 0 || s.client_index >= CLIENT_CAPACITY {
+		return -1
+	}
+	return s.client_index
+}
+
+// Routes a key event to the active layer keyboard target (if any).
+// Returns true when a layer surface consumed the key.
+layer_key_event :: proc "contextless" (values: [7]u64) -> bool {
+	client_index := layer_keyboard_focus_client()
+	if client_index < 0 {
+		return false
+	}
+	send(&clients[client_index], .Key, quality_key_values(client_index, values))
+	return true
+}
+
+// Delivers a pointer event to layer surface at slot in surface-local coordinates.
+@(private = "file")
+layer_send_pointer :: proc "contextless" (slot: int, x, y: int, buttons: u32, wheel: int) {
+	s := &layer_surfaces[slot]
+	if s.client_index < 0 || s.client_index >= CLIENT_CAPACITY {
+		return
+	}
+	client := &clients[s.client_index]
+	lx := x - int(s.rect.x)
+	ly := y - int(s.rect.y)
+	if buttons != 0 {
+		client.last_pointer_input_ms = tiling_now_ms()
+	}
+	client.pointer_over = true
+	send(client, .Pointer, {0 = u64(i64(lx)), 1 = u64(i64(ly)), 2 = u64(buttons), 3 = u64(i64(wheel))})
+}
+
+// Routes pointer motion/press/release through layer_layout.layer_hit_test
+// before normal windows. Overlay and Top surfaces always win when hit;
+// Bottom and Background surfaces win only when no normal window or bar lies
+// above them; points outside Input_Region click straight through.
+layer_pointer_event :: proc "contextless" (x, y: int, buttons: u32, pressed, right_pressed: bool, wheel: int) -> bool {
+	if layer_pointer_grab >= 0 && layer_pointer_grab < layer_layout.MAX_LAYER_SURFACES {
+		s := &layer_surfaces[layer_pointer_grab]
+		if s.entry.active && s.entry.mapped {
+			layer_send_pointer(layer_pointer_grab, x, y, buttons, wheel)
+			if buttons == 0 {
+				layer_pointer_grab = -1
+			}
+			return true
+		}
+		layer_pointer_grab = -1
+	}
+
+	slot, hit := layer_hit_test_screen(x, y)
+	if hit {
+		s := &layer_surfaces[slot]
+		above_windows := s.entry.config.level == .Overlay || s.entry.config.level == .Top
+		if !above_windows {
+			i3_session := tiling_session_is_i3()
+			in_bar := i3_session ? tiling_i3bar_contains(x, y) : bar.inside_bar(bar_layout, x, y)
+			if in_bar || window_position_at(x, y) >= 0 {
+				hit = false
+			}
+		}
+	}
+
+	if hit {
+		s := &layer_surfaces[slot]
+		if pressed || right_pressed {
+			layer_pointer_grab = slot
+			if s.entry.config.kb_interactivity == .On_Demand {
+				layer_on_demand_focus = slot
+				layer_recompute()
+			}
+		}
+		layer_send_pointer(slot, x, y, buttons, wheel)
+		return true
+	}
+
+	// Click-through: release On_Demand focus when the user clicks outside layer surfaces.
+	if (pressed || right_pressed) && layer_on_demand_focus >= 0 {
+		layer_on_demand_focus = -1
+		layer_recompute()
+	}
+	return false
+}
+
+// Blits src onto dst using straight 0xAARRGGBB alpha blending.
+// alpha == 0 leaves dst untouched; alpha == 255 overwrites dst directly.
+layer_blit_alpha :: proc "contextless" (dst: graphics.Canvas, src: graphics.Canvas) {
+	w := min(dst.width, src.width)
+	h := min(dst.height, src.height)
+	if w <= 0 || h <= 0 || dst.pixels == nil || src.pixels == nil {
+		return
+	}
+	for row in 0 ..< h {
+		drow := dst.pixels[row * dst.stride:]
+		srow := src.pixels[row * src.stride:]
+		for col in 0 ..< w {
+			sp := srow[col]
+			a := sp >> 24
+			if a == 0 {
+				continue
+			}
+			if a == 255 {
+				drow[col] = sp & 0x00FFFFFF
+				continue
+			}
+			dp := drow[col]
+			inv := 255 - a
+			sr := (sp >> 16) & 0xFF
+			sg := (sp >> 8) & 0xFF
+			sb := sp & 0xFF
+			dr := (dp >> 16) & 0xFF
+			dg := (dp >> 8) & 0xFF
+			db := dp & 0xFF
+			or := (sr * a + dr * inv + 127) / 255
+			og := (sg * a + dg * inv + 127) / 255
+			ob := (sb * a + db * inv + 127) / 255
+			drow[col] = (or << 16) | (og << 8) | ob
+		}
+	}
+}
+
+// Composites all active, mapped layer surfaces in `band` onto `frame` across
+// `areas`, ordered by ascending map_serial (oldest back, newest front).
+// Top and Overlay bands use alpha-aware blitting; Background and Bottom copy.
+layer_composite_band :: proc "contextless" (band: wmp.Layer_Level, areas: []Rectangle) {
+	if frame.pixels == nil || len(areas) == 0 {
+		return
+	}
+	ordered: [layer_layout.MAX_LAYER_SURFACES]int
+	count := 0
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		s := &layer_surfaces[i]
+		if !s.entry.active || !s.entry.mapped || s.entry.config.level != band {
+			continue
+		}
+		if s.client_index < 0 || s.client_index >= CLIENT_CAPACITY {
+			continue
+		}
+		client := &clients[s.client_index]
+		if !client.created || client.presents == 0 || client.surface.pixels == nil {
+			continue
+		}
+		ordered[count] = i
+		count += 1
+	}
+	if count == 0 {
+		return
+	}
+	// Insertion sort by ascending map_serial so newer surfaces draw on top.
+	for i in 1 ..< count {
+		key := ordered[i]
+		key_serial := layer_surfaces[key].entry.map_serial
+		j := i - 1
+		for j >= 0 && layer_surfaces[ordered[j]].entry.map_serial > key_serial {
+			ordered[j + 1] = ordered[j]
+			j -= 1
+		}
+		ordered[j + 1] = key
+	}
+
+	alpha_blend := band == .Top || band == .Overlay
+	for idx in ordered[:count] {
+		s := &layer_surfaces[idx]
+		client := &clients[s.client_index]
+		box := screen_rectangle_of(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+		origin_x := box.left
+		origin_y := box.top
+		for area in areas {
+			left := max(max(box.left, area.left), 0)
+			top := max(max(box.top, area.top), 0)
+			right := min(min(box.right, area.right), frame.width)
+			bottom := min(min(box.bottom, area.bottom), frame.height)
+			if right <= left || bottom <= top {
+				continue
+			}
+			src_x := left - origin_x
+			src_y := top - origin_y
+			if src_x < 0 || src_y < 0 || src_x >= client.surface.width || src_y >= client.surface.height {
+				continue
+			}
+			blit_w := min(right - left, client.surface.width - src_x)
+			blit_h := min(bottom - top, client.surface.height - src_y)
+			if blit_w <= 0 || blit_h <= 0 {
+				continue
+			}
+			dst_view := graphics.view(frame, left, top, blit_w, blit_h)
+			src_view := graphics.view(client.surface, src_x, src_y, blit_w, blit_h)
+			if alpha_blend {
+				layer_blit_alpha(dst_view, src_view)
+			} else {
+				graphics.copy(dst_view, 0, 0, src_view)
+			}
+		}
+	}
+}

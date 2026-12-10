@@ -334,6 +334,10 @@ Client :: struct {
 	// The window is masked out of every screen capture (`remote_display` and
 	// `Screen_View`), as its Client_Add says: every window of `unlock`.
 	exclude_from_capture: bool,
+	// The process holds explicit CLIENT_LAYER_SHELL privilege from Client_Add.
+	layer_allowed:        bool,
+	// True once the client has configured a Layer-Shell surface (modus.layer.v1).
+	is_layer_surface:     bool,
 	// The id of the window in the bound of a wide grant: never given to
 	// another window in this run (wide_grant_screen.odin, window_serial_next).
 	window_serial:     u64,
@@ -487,6 +491,8 @@ damage_screen_add :: proc "contextless" (x, y, width, height: int) {
 // session ends while a machine window remains connected to this display holder.
 session_reset :: proc "contextless" () {
 	pointer_lock_release(.Focus_Lost)
+	layer_shell_reset()
+	capture_sessions_reset()
 	clipboard_reset()
 	desktop_notifications_reset()
 	_ = bar.notification_history_clear(&notification_history)
@@ -1156,6 +1162,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					window_switcher_cancel()
 				case pointer_lock_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3]), record.values):
 					// Pointer-locked window: Super or Ctrl+Shift+Escape releases lock; other keys bypass desktop shortcuts.
+				case layer_key_event(record.values):
+					// An active Exclusive or On_Demand Layer-Shell surface holds keyboard focus.
 				case window_switcher_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3])):
 					// Alt+Tab, and each key while its card is open: the card
 					// holds the keys until the release of Alt, and does not
@@ -1326,7 +1334,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						// Hidden (off-workspace or minimized) windows still advance
 						// their shown picture and counter above, but must not dirty
 						// the active screen or trigger redundant GPU flushes.
-						if window_shown(&client) {
+						if client.is_layer_surface {
+							if slot := layer_find_by_client(index); slot >= 0 {
+								s := &layer_surfaces[slot]
+								if s.entry.mapped && s.rect.width > 0 && s.rect.height > 0 {
+									if damage_add(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height)) {
+										client.present_waits = true
+									}
+								}
+							}
+						} else if window_shown(&client) {
 							box := surface_screen_box(&client)
 							changed := bar.Screen_Box{max(box.left + left, box.left), max(box.top + top, box.top), min(box.left + left + changed_width, box.right), min(box.top + top + changed_height, box.bottom)}
 							if changed.left < changed.right && changed.top < changed.bottom && damage_rectangle_add(changed.left, changed.top, changed.right - changed.left, changed.bottom - changed.top) {
@@ -1370,6 +1387,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					}
 				case .Clipboard_Request:
 					clipboard_request_take(index, record)
+				case .Layer_Configure, .Layer_Set_Input_Region, .Layer_Set_Mapped:
+					_ = layer_command(index, command, record)
 				}
 			}
 			// The process can wait until this loop took its last picture
@@ -1544,6 +1563,7 @@ client_add :: proc "contextless" (record: ring.Record) {
 		client_flags := record.values[display.CLIENT_ADD_LOCAL_INPUT_ONLY]
 		client.local_input_only = client_flags & display.CLIENT_LOCAL_INPUT_ONLY != 0
 		client.exclude_from_capture = client_flags & display.CLIENT_EXCLUDE_FROM_CAPTURE != 0
+		client.layer_allowed = client_flags & display.CLIENT_LAYER_SHELL != 0
 		client.window_serial = window_serial_next() // wide_grant_screen.odin
 		nickname := process_page.nickname_of({record.values[1], record.values[2], record.values[3]})
 		client.given_name_length = copy(client.given_name[:], process_page.nickname_text(&nickname))
@@ -1573,6 +1593,8 @@ client_remove :: proc "contextless" (memory: system.Handle) {
 			system.log_fact(.Info, Window_Closed_After_Refused_Close_Answers{window = window_field(client.title[:]), refused = client.close.answers_refused})
 		}
 		clipboard_client_remove(index) // clipboard.odin
+		layer_client_remove(index) // layer_shell.fm
+		capture_sessions_client_removed(client.window_serial) // capture.fm
 		if capture.client == index {
 			capture_end("its service stopped") // capture.odin
 		}
@@ -1661,10 +1683,12 @@ window_unmade :: proc "contextless" (index: int) {
 	was_unlock := is_unlock_client(&clients[index])
 	window_leave(index)
 	client := &clients[index]
+	layer_client_remove(index)
 	kept := Client {
 		ring_memory      = client.ring_memory,
 		ring             = client.ring,
 		capture_allowed  = client.capture_allowed,
+		layer_allowed    = client.layer_allowed,
 		from_disk        = client.from_disk,
 		nickname         = client.nickname,
 		hash_prefix      = client.hash_prefix,
@@ -1785,6 +1809,10 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 		} else {
 			client.x, client.y = bar.new_window_place(bar.CASCADE_X, bar.CASCADE_Y, frame, client.height, desktop_work_box())
 		}
+	}
+	if client.is_layer_surface {
+		layer_recompute()
+		return
 	}
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
@@ -2009,6 +2037,12 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		return
 	}
 	if tiling_mod_right_drag_move(pointer_x, pointer_y, buttons & display.BUTTON_RIGHT != 0) {
+		return
+	}
+	// Route pointer hit-testing through Layer-Shell (modus.layer.v1) before
+	// normal windows so points inside Input_Region hit the layer surface and
+	// points outside Input_Region click straight through to windows behind it.
+	if layer_pointer_event(pointer_x, pointer_y, buttons, pressed, right_pressed, wheel) {
 		return
 	}
 	// The start menu: its button opens it. A press on a line
@@ -2474,10 +2508,16 @@ draw_areas :: proc "contextless" (areas: []Rectangle) {
 		graphics.copy(canvas, -area.left, -area.top, background)
 	}
 
-	// The windows, the bar and the menus: one draw table for the frame
-	// (screen_build), each record cut to each area. The drawing module
-	// draws in the coordinates of its canvas: the canvas is the whole
-	// frame, so the records stay in the coordinates of the screen.
+	// Strict 5-band Z-order compositing:
+	// Band 1 & 2: Background and Bottom layer-shell surfaces behind normal windows.
+	if capture_layer_included(.Background) {
+		layer_composite_band(.Background, areas)
+	}
+	if capture_layer_included(.Bottom) {
+		layer_composite_band(.Bottom, areas)
+	}
+
+	// Band 3: Normal windows, bar, and menus (screen_build), then palette.
 	screen_draw(areas)
 
 	if palette_is_open() {
@@ -2488,8 +2528,19 @@ draw_areas :: proc "contextless" (areas: []Rectangle) {
 		screen_draw_part(&palette_now, 0, palette_now.record_count, nil, frame, rectangles[:count])
 	}
 
-	// The copy of the screen holds no pointer: it runs before the pointer.
+	// Band 4: Top layer-shell surfaces (alpha-aware blitting, allowed in capture).
+	if capture_layer_included(.Top) {
+		layer_composite_band(.Top, areas)
+	}
+
+	// The copy of the screen holds no pointer and never includes .Overlay surfaces.
 	capture_after_draw(areas) // capture.odin
+
+	// Band 5: Overlay layer-shell surfaces (alpha-aware blitting, strictly excluded
+	// from screen capture via capture_session.capture_layer_allowed(.Overlay) == false).
+	if !capture_layer_included(.Overlay) {
+		layer_composite_band(.Overlay, areas)
+	}
 
 	for area in areas {
 		canvas := graphics.view(frame, area.left, area.top, area.right - area.left, area.bottom - area.top)
@@ -3022,7 +3073,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	for position in 0 ..< order_count {
 		win_idx := order[position]
 		client := &clients[win_idx]
-		if !window_shown(client) {
+		if !window_shown(client) || client.is_layer_surface {
 			continue
 		}
 		is_unlock := is_unlock_client(client)
@@ -3208,9 +3259,9 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 desktop_work_box :: proc "contextless" () -> bar.Box {
 	if tiling_session_is_i3() {
 		r := tiling_i3_work_rect(desktop_width, desktop_height)
-		return {r.x, r.y, r.width, r.height}
+		return layer_intersect_work_box({r.x, r.y, r.width, r.height})
 	}
-	return bar.work_box(bar_layout)
+	return layer_intersect_work_box(bar.work_box(bar_layout))
 }
 
 // The outer boxes of the shown windows, for the place of a new window.

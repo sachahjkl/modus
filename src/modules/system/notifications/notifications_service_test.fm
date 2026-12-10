@@ -1,0 +1,162 @@
+#module notifications_service
+
+#import "std:testing"
+notif :: #import "modus:contract/notifications"
+wm_protocol :: #import "modus:contract/wm_protocol"
+
+@(test)
+notifications_post_rate_limit_and_card_cap :: proc(t: ^testing.T) {
+	s: Service_State
+	state_init(&s)
+
+	source := notif.source_of_caller_name("clock")
+	label := transmute([]u8)string("clock")
+	title := transmute([]u8)string("Timer finished")
+	body := transmute([]u8)string("5 minutes elapsed")
+
+	// Empty title is refused.
+	empty_res := state_post(&s, source, .Normal, 1000, 0, nil, body, label, notif.CARDS_PER_SOURCE_LIMIT)
+	testing.expect(t, empty_res == -i64(notif.Notification_Refusal.Empty_Title), "empty title must be refused")
+
+	// First post succeeds with positive ID.
+	id1 := state_post(&s, source, .Normal, 1000, 0, title, body, label, notif.CARDS_PER_SOURCE_LIMIT)
+	testing.expect(t, id1 > 0, "first post must succeed")
+	testing.expect_value(t, s.history_count, u32(1))
+	testing.expect_value(t, s.unread_count, u32(1))
+
+	// Posting again within RATE_INTERVAL_MILLISECONDS is rate-limited.
+	rate_res := state_post(&s, source, .Normal, 1000 + notif.RATE_INTERVAL_MILLISECONDS - 1, 0, title, body, label, notif.CARDS_PER_SOURCE_LIMIT)
+	testing.expect(t, rate_res == -i64(notif.Notification_Refusal.Rate_Limited), "rapid second post must be rate-limited")
+
+	// Posting after rate interval succeeds up to CARDS_PER_SOURCE_LIMIT (3).
+	id2 := state_post(&s, source, .Normal, 2000, 0, title, body, label, notif.CARDS_PER_SOURCE_LIMIT)
+	id3 := state_post(&s, source, .Normal, 3000, 0, title, body, label, notif.CARDS_PER_SOURCE_LIMIT)
+	testing.expect(t, id2 > id1 && id3 > id2, "2nd and 3rd posts must succeed")
+
+	// 4th active card from the same source is refused with Source_Full.
+	cap_res := state_post(&s, source, .Normal, 4000, 0, title, body, label, notif.CARDS_PER_SOURCE_LIMIT)
+	testing.expect(t, cap_res == -i64(notif.Notification_Refusal.Source_Full), "4th active card for same source must hit 3-card cap")
+
+	// Dismissing one card frees a slot for the source.
+	d_res := state_dismiss(&s, u64(id1))
+	testing.expect_value(t, d_res, i64(1))
+	id4 := state_post(&s, source, .Normal, 4000, 0, title, body, label, notif.CARDS_PER_SOURCE_LIMIT)
+	testing.expect(t, id4 > id3, "post must succeed after dismissing one card")
+}
+
+@(test)
+notifications_dnd_suppression_and_status_packing :: proc(t: ^testing.T) {
+	s: Service_State
+	state_init(&s)
+
+	title := transmute([]u8)string("Build done")
+	crit_title := transmute([]u8)string("Battery critical")
+
+	// Initial status: 0 unread, DND off.
+	testing.expect_value(t, state_status(&s), i64(0))
+
+	// Post 1 normal notification -> unread = 1, DND = 0.
+	id1 := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 1000, 0, title, nil)
+	testing.expect(t, id1 > 0, "normal post before DND must succeed")
+	testing.expect_value(t, state_status(&s), i64(1))
+
+	// Enable DND -> unread = 1, DND bit (1 << 32) set.
+	testing.expect_value(t, state_set_dnd(&s, true), i64(1))
+	expected_dnd := i64(u64(1) | (u64(1) << 32))
+	testing.expect_value(t, state_status(&s), expected_dnd)
+
+	// Normal and Low notifications are suppressed under DND.
+	sup_norm := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 2000, 0, title, nil)
+	testing.expect(t, sup_norm == -i64(notif.Notification_Refusal.Suppressed), "normal notification must be suppressed under DND")
+	sup_low := state_post(&s, notif.PRINCIPAL_SOURCE, .Low, 2000, 0, title, nil)
+	testing.expect(t, sup_low == -i64(notif.Notification_Refusal.Suppressed), "low notification must be suppressed under DND")
+
+	// Critical notifications bypass DND.
+	id_crit := state_post(&s, notif.PRINCIPAL_SOURCE, .Critical, 2000, 0, crit_title, nil)
+	testing.expect(t, id_crit > id1, "critical notification must bypass DND")
+	expected_after_crit := i64(u64(2) | (u64(1) << 32))
+	testing.expect_value(t, state_status(&s), expected_after_crit)
+
+	// Opening Notification Center clears unread count while preserving DND bit.
+	testing.expect_value(t, state_toggle_center(&s), i64(1))
+	testing.expect_value(t, state_status(&s), i64(u64(1) << 32))
+
+	// Disabling DND clears bit 32.
+	testing.expect_value(t, state_set_dnd(&s, false), i64(0))
+	testing.expect_value(t, state_status(&s), i64(0))
+}
+
+@(test)
+notifications_dismiss_and_clear_history :: proc(t: ^testing.T) {
+	s: Service_State
+	state_init(&s)
+
+	title := transmute([]u8)string("Notice")
+	id1 := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 1000, 0, title, nil)
+	id2 := state_post(&s, notif.PRINCIPAL_SOURCE, .Normal, 2000, 0, title, nil)
+	testing.expect(t, id1 > 0 && id2 > 0, "posts must succeed")
+	testing.expect_value(t, s.history_count, u32(2))
+	testing.expect_value(t, s.unread_count, u32(2))
+
+	// Dismissing id1 marks it read and removes it from active queue.
+	testing.expect_value(t, state_dismiss(&s, u64(id1)), i64(1))
+	testing.expect_value(t, s.unread_count, u32(1))
+
+	// Dismissing the same ID again returns Not_Found.
+	again := state_dismiss(&s, u64(id1))
+	testing.expect(t, again == -i64(notif.Notification_Refusal.Not_Found), "dismissing unknown id must return Not_Found")
+
+	// Clear history empties both active queue and history ring.
+	cleared := state_clear_history(&s)
+	testing.expect_value(t, cleared, i64(2))
+	testing.expect_value(t, s.history_count, u32(0))
+	testing.expect_value(t, s.unread_count, u32(0))
+
+	visible: [TOAST_VISIBLE_LIMIT]int
+	testing.expect_value(t, state_visible_toasts(&s, &visible), 0)
+}
+
+@(test)
+notifications_toast_input_region_click_through :: proc(t: ^testing.T) {
+	// 0 visible toasts -> count == 0 (100% click-through).
+	r0 := toast_input_region(0)
+	testing.expect_value(t, r0.count, u8(0))
+	testing.expect(t, !wm_protocol.layer_input_region_contains(&r0, 50, 50), "empty toast stack must be click-through")
+
+	// 2 visible toasts -> exactly 2 rects; points inside hit, gap & space below pass through.
+	r2 := toast_input_region(2)
+	testing.expect_value(t, r2.count, u8(2))
+
+	// Inside card 0.
+	c0_x := i32(TOAST_PAD_X + 10)
+	c0_y := i32(TOAST_PAD_TOP + 10)
+	testing.expect(t, wm_protocol.layer_input_region_contains(&r2, c0_x, c0_y), "point inside toast 0 must hit")
+
+	// Gap between card 0 and card 1 is click-through.
+	gap_y := i32(TOAST_PAD_TOP + TOAST_CARD_HEIGHT + 2)
+	testing.expect(t, !wm_protocol.layer_input_region_contains(&r2, c0_x, gap_y), "gap between toasts must be click-through")
+
+	// Inside card 1.
+	c1_y := i32(TOAST_PAD_TOP + TOAST_CARD_HEIGHT + TOAST_CARD_GAP + 10)
+	testing.expect(t, wm_protocol.layer_input_region_contains(&r2, c0_x, c1_y), "point inside toast 1 must hit")
+
+	// Empty space below card 1 (where card 2 would be) is 100% click-through.
+	below_y := i32(TOAST_PAD_TOP + 2 * (TOAST_CARD_HEIGHT + TOAST_CARD_GAP) + 10)
+	testing.expect(t, !wm_protocol.layer_input_region_contains(&r2, c0_x, below_y), "empty space below visible toasts must be click-through")
+
+	// Left margin outside card is click-through.
+	testing.expect(t, !wm_protocol.layer_input_region_contains(&r2, 2, c0_y), "left margin must be click-through")
+
+	// Clamps above TOAST_VISIBLE_LIMIT (3).
+	r5 := toast_input_region(5)
+	testing.expect_value(t, r5.count, u8(TOAST_VISIBLE_LIMIT))
+}
+
+run_notifications_service_tests :: proc() -> int {
+	t: testing.T
+	notifications_post_rate_limit_and_card_cap(&t)
+	notifications_dnd_suppression_and_status_packing(&t)
+	notifications_dismiss_and_clear_history(&t)
+	notifications_toast_input_region_click_through(&t)
+	return t.failed
+}

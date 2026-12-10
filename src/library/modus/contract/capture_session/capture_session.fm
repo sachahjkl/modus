@@ -1,0 +1,204 @@
+// Pure freestanding, zero-allocation state machine for powerbox-mediated
+// screen capture sessions (src/md/features/layer_shell_and_notifications.md).
+//
+// Import layer rule: this contract imports only contract packages, calls no
+// kernel operation, and allocates no memory.
+#module capture_session
+
+#import "modus:contract/enum_word"
+#import "modus:contract/wm_protocol"
+
+MAX_CAPTURE_SESSIONS :: 8
+
+Capture_Target_Kind :: enum u8 {
+	Output = 1,
+	Window = 2,
+	Region = 3,
+}
+
+Capture_Session_State :: enum u8 {
+	Free            = 0,
+	Pending_Consent = 1,
+	Active          = 2,
+	Revoked         = 3,
+}
+
+Capture_Session :: struct {
+	id:               u64,
+	caller_id:        u64,
+	target_kind:      Capture_Target_Kind,
+	target_id:        u64,
+	include_audio:    bool,
+	audio_link_id:    u32,
+	state:            Capture_Session_State,
+	frames_delivered: u64,
+}
+
+Capture_Session_Table :: struct {
+	sessions: [MAX_CAPTURE_SESSIONS]Capture_Session,
+	next_id:  u64,
+}
+
+capture_target_kind_from_word :: proc "contextless" (word: u8) -> (kind: Capture_Target_Kind, ok: bool) {
+	return enum_word.member_of_word(Capture_Target_Kind, u64(word))
+}
+
+capture_session_state_from_word :: proc "contextless" (word: u8) -> (state: Capture_Session_State, ok: bool) {
+	return enum_word.member_of_word(Capture_Session_State, u64(word))
+}
+
+// Requests a new capture session in Pending_Consent state.
+// Reuses a Free slot first, or a Revoked slot if all slots have been used.
+capture_request :: proc "contextless" (
+	table: ^Capture_Session_Table,
+	caller_id: u64,
+	target_kind: Capture_Target_Kind,
+	target_id: u64,
+	include_audio: bool,
+) -> (session_id: u64, ok: bool) {
+	if table == nil || caller_id == 0 {
+		return 0, false
+	}
+	if _, valid_kind := capture_target_kind_from_word(u8(target_kind)); !valid_kind {
+		return 0, false
+	}
+	slot := -1
+	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+		if table.sessions[i].state == .Free {
+			slot = i
+			break
+		}
+		if slot < 0 && table.sessions[i].state == .Revoked {
+			slot = i
+		}
+	}
+	if slot < 0 {
+		return 0, false
+	}
+	table.next_id += 1
+	if table.next_id == 0 {
+		table.next_id = 1
+	}
+	id := table.next_id
+	table.sessions[slot] = Capture_Session {
+		id               = id,
+		caller_id        = caller_id,
+		target_kind      = target_kind,
+		target_id        = target_id,
+		include_audio    = include_audio,
+		audio_link_id    = 0,
+		state            = .Pending_Consent,
+		frames_delivered = 0,
+	}
+	return id, true
+}
+
+// Transitions a Pending_Consent session to Active after principal approval.
+// Revoked or already-Active sessions cannot be approved.
+capture_approve :: proc "contextless" (
+	table: ^Capture_Session_Table,
+	session_id: u64,
+	audio_link_id: u32 = 0,
+) -> bool {
+	if table == nil || session_id == 0 {
+		return false
+	}
+	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+		s := &table.sessions[i]
+		if s.id == session_id && s.state == .Pending_Consent {
+			s.state = .Active
+			s.audio_link_id = s.include_audio ? audio_link_id : 0
+			return true
+		}
+	}
+	return false
+}
+
+// Revokes a Pending_Consent or Active session.
+capture_revoke :: proc "contextless" (table: ^Capture_Session_Table, session_id: u64) -> bool {
+	if table == nil || session_id == 0 {
+		return false
+	}
+	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+		s := &table.sessions[i]
+		if s.id == session_id && (s.state == .Pending_Consent || s.state == .Active) {
+			s.state = .Revoked
+			s.audio_link_id = 0
+			return true
+		}
+	}
+	return false
+}
+
+// Revokes all Pending_Consent and Active sessions belonging to caller_id.
+// Returns the number of sessions revoked.
+capture_revoke_all_for_caller :: proc "contextless" (table: ^Capture_Session_Table, caller_id: u64) -> int {
+	if table == nil || caller_id == 0 {
+		return 0
+	}
+	revoked := 0
+	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+		s := &table.sessions[i]
+		if s.caller_id == caller_id && (s.state == .Pending_Consent || s.state == .Active) {
+			s.state = .Revoked
+			s.audio_link_id = 0
+			revoked += 1
+		}
+	}
+	return revoked
+}
+
+// Returns the number of currently Active capture sessions.
+capture_active_count :: proc "contextless" (table: ^Capture_Session_Table) -> int {
+	if table == nil {
+		return 0
+	}
+	count := 0
+	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+		if table.sessions[i].state == .Active {
+			count += 1
+		}
+	}
+	return count
+}
+
+// Returns true if and only if at least one capture session is Active.
+capture_indicator_required :: proc "contextless" (table: ^Capture_Session_Table) -> bool {
+	return capture_active_count(table) > 0
+}
+
+// Returns false for .Overlay (and any unknown level) so security pickers,
+// consent prompts, and lock screens are never captured.
+capture_layer_allowed :: proc "contextless" (level: wm_protocol.Layer_Level) -> bool {
+	switch level {
+	case .Background, .Bottom, .Top:
+		return true
+	case .Overlay:
+		return false
+	}
+	return false
+}
+
+// Looks up a session by id (excluding Free slots).
+capture_find :: proc "contextless" (table: ^Capture_Session_Table, session_id: u64) -> (session: ^Capture_Session, ok: bool) {
+	if table == nil || session_id == 0 {
+		return nil, false
+	}
+	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+		s := &table.sessions[i]
+		if s.state != .Free && s.id == session_id {
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+// Increments frames_delivered for an Active session.
+capture_record_frame :: proc "contextless" (table: ^Capture_Session_Table, session_id: u64) -> bool {
+	s, ok := capture_find(table, session_id)
+	if !ok || s.state != .Active {
+		return false
+	}
+	s.frames_delivered += 1
+	return true
+}

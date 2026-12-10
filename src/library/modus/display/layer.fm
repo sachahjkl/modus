@@ -1,0 +1,178 @@
+// Client helpers and wire codecs for Modus Layer-Shell (`modus.layer.v1`,
+// src/md/features/layer_shell_and_notifications.md).
+//
+// Zero-allocation request encoding over the existing display window command
+// ring, backward-compatible with normal windows.
+#module display
+
+#import "modus:contract/byte_order"
+#import "modus:contract/ring"
+#import "modus:contract/wm_protocol"
+#import "modus:system"
+
+// Number of Layer_Rect entries carried in one Layer_Set_Input_Region ring record.
+LAYER_INPUT_RECTS_PER_PART :: 3
+LAYER_INPUT_REGION_MAX_PARTS :: (wm_protocol.LAYER_INPUT_RECT_LIMIT + LAYER_INPUT_RECTS_PER_PART - 1) / LAYER_INPUT_RECTS_PER_PART
+#assert(LAYER_INPUT_REGION_MAX_PARTS == 3)
+
+// Encodes cfg into the [7]u64 payload of Command.Layer_Configure.
+// Returns ok = false if cfg fails wm_protocol validation.
+layer_config_to_values :: proc "contextless" (cfg: wm_protocol.Layer_Config) -> (values: [7]u64, ok: bool) {
+	c := cfg
+	buf: [wm_protocol.LAYER_CONFIG_SIZE]u8
+	_, status := wm_protocol.layer_config_encode(&c, buf[:])
+	if status != .Ok {
+		return {}, false
+	}
+	values[0] = byte_order.read_u64_little_endian(buf[:], 0)
+	values[1] = byte_order.read_u64_little_endian(buf[:], 8)
+	values[2] = byte_order.read_u64_little_endian(buf[:], 16)
+	return values, true
+}
+
+// Decodes and validates the [7]u64 payload of Command.Layer_Configure.
+layer_config_of_values :: proc "contextless" (values: [7]u64) -> (cfg: wm_protocol.Layer_Config, ok: bool) {
+	for i in 3 ..< len(values) {
+		if values[i] != 0 {
+			return {}, false
+		}
+	}
+	buf: [wm_protocol.LAYER_CONFIG_SIZE]u8
+	byte_order.write_u64_little_endian(buf[:], 0, values[0])
+	byte_order.write_u64_little_endian(buf[:], 8, values[1])
+	byte_order.write_u64_little_endian(buf[:], 16, values[2])
+	decoded, status := wm_protocol.layer_config_decode(buf[:])
+	if status != .Ok {
+		return {}, false
+	}
+	return decoded, true
+}
+
+// Packs region into 1..3 Command.Layer_Set_Input_Region ring records.
+// count == 0 produces one click-through record with all zero values.
+layer_input_region_parts :: proc "contextless" (
+	region: wm_protocol.Layer_Input_Region,
+	out_parts: ^[LAYER_INPUT_REGION_MAX_PARTS]ring.Record,
+) -> (part_count: int, ok: bool) {
+	if out_parts == nil || int(region.count) > wm_protocol.LAYER_INPUT_RECT_LIMIT {
+		return 0, false
+	}
+	total := int(region.count)
+	for first := 0; first == 0 || first < total; first += LAYER_INPUT_RECTS_PER_PART {
+		rec := ring.Record {
+			kind = u32(Command.Layer_Set_Input_Region),
+		}
+		rec.values[0] = (u64(first) << 32) | u64(total)
+		end := min(first + LAYER_INPUT_RECTS_PER_PART, total)
+		for idx in first ..< end {
+			r := region.rects[idx]
+			slot := idx - first
+			rec.values[1 + slot * 2] = (u64(u32(r.y)) << 32) | u64(u32(r.x))
+			rec.values[2 + slot * 2] = (u64(u32(r.height)) << 32) | u64(u32(r.width))
+		}
+		out_parts[part_count] = rec
+		part_count += 1
+	}
+	return part_count, true
+}
+
+// Decodes and validates one Command.Layer_Set_Input_Region ring record.
+layer_input_region_part_of_values :: proc "contextless" (
+	values: [7]u64,
+) -> (
+	total_count: int,
+	first: int,
+	rects: [LAYER_INPUT_RECTS_PER_PART]wm_protocol.Layer_Rect,
+	part_len: int,
+	last: bool,
+	ok: bool,
+) {
+	total_u32 := u32(values[0] & 0xFFFF_FFFF)
+	first_u32 := u32(values[0] >> 32)
+	if int(total_u32) > wm_protocol.LAYER_INPUT_RECT_LIMIT {
+		return 0, 0, {}, 0, false, false
+	}
+	if int(first_u32) % LAYER_INPUT_RECTS_PER_PART != 0 {
+		return 0, 0, {}, 0, false, false
+	}
+	if first_u32 != 0 && first_u32 >= total_u32 {
+		return 0, 0, {}, 0, false, false
+	}
+	total_count = int(total_u32)
+	first = int(first_u32)
+	part_len = min(LAYER_INPUT_RECTS_PER_PART, total_count - first)
+	for slot in 0 ..< LAYER_INPUT_RECTS_PER_PART {
+		w0 := values[1 + slot * 2]
+		w1 := values[2 + slot * 2]
+		if slot < part_len {
+			rects[slot] = wm_protocol.Layer_Rect {
+				x      = i32(u32(w0 & 0xFFFF_FFFF)),
+				y      = i32(u32(w0 >> 32)),
+				width  = i32(u32(w1 & 0xFFFF_FFFF)),
+				height = i32(u32(w1 >> 32)),
+			}
+		} else if w0 != 0 || w1 != 0 {
+			return 0, 0, {}, 0, false, false
+		}
+	}
+	last = first + LAYER_INPUT_RECTS_PER_PART >= total_count
+	return total_count, first, rects, part_len, last, true
+}
+
+// Decodes and validates the [7]u64 payload of Command.Layer_Set_Mapped.
+layer_mapped_of_values :: proc "contextless" (values: [7]u64) -> (mapped: bool, ok: bool) {
+	if values[0] > 1 {
+		return false, false
+	}
+	for i in 1 ..< len(values) {
+		if values[i] != 0 {
+			return false, false
+		}
+	}
+	return values[0] == 1, true
+}
+
+// Configures window as a Layer-Shell surface with anchor, Z-band level,
+// keyboard interactivity, exclusive zone, size, and margins.
+layer_configure :: proc "contextless" (window: ^Window, cfg: wm_protocol.Layer_Config) -> bool {
+	if window == nil || window.ring.head == nil {
+		return false
+	}
+	values, ok := layer_config_to_values(cfg)
+	if !ok {
+		return false
+	}
+	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Layer_Configure), values = values})
+}
+
+// Sets the local-space pointer hit-test region of a layer surface.
+// Passing region.count == 0 makes the surface fully click-through.
+layer_set_input_region :: proc "contextless" (window: ^Window, region: wm_protocol.Layer_Input_Region) -> bool {
+	if window == nil || window.ring.head == nil {
+		return false
+	}
+	parts: [LAYER_INPUT_REGION_MAX_PARTS]ring.Record
+	part_count, ok := layer_input_region_parts(region, &parts)
+	if !ok {
+		return false
+	}
+	// Check ring room up front so a multi-part region update never sends a partial batch.
+	free_slots := ring.capacity(&window.ring.commands) - ring.count(&window.ring.commands)
+	if free_slots < part_count {
+		return false
+	}
+	for i in 0 ..< part_count {
+		if !system.send(&window.ring.commands, parts[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Maps or unmaps a configured layer surface.
+layer_set_mapped :: proc "contextless" (window: ^Window, mapped: bool) -> bool {
+	if window == nil || window.ring.head == nil {
+		return false
+	}
+	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Layer_Set_Mapped), values = {0 = mapped ? u64(1) : u64(0)}})
+}

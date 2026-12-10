@@ -1,0 +1,224 @@
+// Pure freestanding, zero-allocation Layer-Shell (`modus.layer.v1`) geometry,
+// hit-testing, and keyboard-focus solver
+// (src/md/features/layer_shell_and_notifications.md).
+#module layer_layout
+
+#import "modus:contract/wm_protocol"
+
+MAX_LAYER_SURFACES :: 32
+
+Layer_Entry :: struct {
+	active:       bool,
+	mapped:       bool,
+	id:           u64,
+	map_serial:   u64,
+	config:       wm_protocol.Layer_Config,
+	input_region: wm_protocol.Layer_Input_Region,
+}
+
+// Solves screen rectangles for all active, mapped layer surfaces and computes
+// the remaining output work_area after subtracting positive exclusive zones.
+layer_solve :: proc "contextless" (
+	output_w, output_h: i32,
+	entries: []Layer_Entry,
+	out_rects: []wm_protocol.Layer_Rect,
+) -> (work_area: wm_protocol.Layer_Rect) {
+	for i in 0 ..< len(out_rects) {
+		out_rects[i] = {}
+	}
+	if output_w <= 0 || output_h <= 0 {
+		return {}
+	}
+
+	work_left := i32(0)
+	work_top := i32(0)
+	work_right := output_w
+	work_bottom := output_h
+
+	for i in 0 ..< len(entries) {
+		e := &entries[i]
+		if !e.active || !e.mapped {
+			continue
+		}
+		cfg := e.config
+		anchor := cfg.anchor
+		has_top := .Top in anchor
+		has_bottom := .Bottom in anchor
+		has_left := .Left in anchor
+		has_right := .Right in anchor
+
+		// Negative exclusive_zone opts out of other surfaces' exclusive zones.
+		bx, by, bw, bh: i32
+		if cfg.exclusive_zone < 0 {
+			bx = 0
+			by = 0
+			bw = output_w
+			bh = output_h
+		} else {
+			bx = work_left
+			by = work_top
+			bw = max(work_right - work_left, i32(0))
+			bh = max(work_bottom - work_top, i32(0))
+		}
+
+		ml := i32(cfg.margin_left)
+		mr := i32(cfg.margin_right)
+		mt := i32(cfg.margin_top)
+		mb := i32(cfg.margin_bottom)
+
+		x: i32
+		w := i32(cfg.width)
+		if has_left && has_right {
+			if cfg.width == 0 {
+				x = bx + ml
+				w = max(bw - ml - mr, i32(0))
+			} else {
+				x = bx + ml + (bw - ml - mr - w) / 2
+			}
+		} else if has_left {
+			x = bx + ml
+		} else if has_right {
+			x = bx + bw - mr - w
+		} else {
+			x = bx + (bw - w) / 2
+		}
+
+		y: i32
+		h := i32(cfg.height)
+		if has_top && has_bottom {
+			if cfg.height == 0 {
+				y = by + mt
+				h = max(bh - mt - mb, i32(0))
+			} else {
+				y = by + mt + (bh - mt - mb - h) / 2
+			}
+		} else if has_top {
+			y = by + mt
+		} else if has_bottom {
+			y = by + bh - mb - h
+		} else {
+			y = by + (bh - h) / 2
+		}
+
+		w = max(w, i32(0))
+		h = max(h, i32(0))
+
+		if i < len(out_rects) {
+			out_rects[i] = wm_protocol.Layer_Rect {
+				x      = x,
+				y      = y,
+				width  = w,
+				height = h,
+			}
+		}
+
+		// Accumulate positive exclusive_zone along a single or stretched edge.
+		if cfg.exclusive_zone > 0 {
+			ez := cfg.exclusive_zone
+			if (has_top != has_bottom) && (has_left == has_right) {
+				if has_top {
+					work_top = min(work_top + ez, work_bottom)
+				} else {
+					work_bottom = max(work_bottom - ez, work_top)
+				}
+			} else if (has_left != has_right) && (has_top == has_bottom) {
+				if has_left {
+					work_left = min(work_left + ez, work_right)
+				} else {
+					work_right = max(work_right - ez, work_left)
+				}
+			}
+		}
+	}
+
+	return wm_protocol.Layer_Rect {
+		x      = min(work_left, output_w),
+		y      = min(work_top, output_h),
+		width  = max(work_right - work_left, i32(0)),
+		height = max(work_bottom - work_top, i32(0)),
+	}
+}
+
+// Hit-tests (x, y) against mapped layer surfaces in Z-band order:
+// Overlay -> Top -> Bottom -> Background (newest map_serial first in each band).
+// A surface hits only when (x, y) lies inside its solved rect AND its
+// local-space Layer_Input_Region contains (x - rect.x, y - rect.y).
+layer_hit_test :: proc "contextless" (
+	entries: []Layer_Entry,
+	rects: []wm_protocol.Layer_Rect,
+	x, y: i32,
+) -> (index: int, hit: bool) {
+	count := min(len(entries), len(rects))
+	bands := [4]wm_protocol.Layer_Level{.Overlay, .Top, .Bottom, .Background}
+	px := i64(x)
+	py := i64(y)
+
+	for band in bands {
+		best_idx := -1
+		best_serial := u64(0)
+		for i in 0 ..< count {
+			e := &entries[i]
+			if !e.active || !e.mapped || e.config.level != band {
+				continue
+			}
+			r := rects[i]
+			if r.width <= 0 || r.height <= 0 {
+				continue
+			}
+			rx := i64(r.x)
+			ry := i64(r.y)
+			if px < rx || px >= rx + i64(r.width) || py < ry || py >= ry + i64(r.height) {
+				continue
+			}
+			if !wm_protocol.layer_input_region_contains(&e.input_region, x - r.x, y - r.y) {
+				continue
+			}
+			if best_idx < 0 || e.map_serial >= best_serial {
+				best_idx = i
+				best_serial = e.map_serial
+			}
+		}
+		if best_idx >= 0 {
+			return best_idx, true
+		}
+	}
+	return -1, false
+}
+
+// Selects the layer surface that currently holds keyboard focus, if any.
+// The highest-level mapped .Exclusive surface wins (ties broken by highest
+// map_serial); otherwise on_demand_index wins if still active, mapped, and
+// .On_Demand; otherwise (-1, false) returns focus to normal windows.
+layer_keyboard_target :: proc "contextless" (
+	entries: []Layer_Entry,
+	on_demand_index: int,
+) -> (index: int, grabs: bool) {
+	best_idx := -1
+	best_level := wm_protocol.Layer_Level.Background
+	best_serial := u64(0)
+
+	for i in 0 ..< len(entries) {
+		e := &entries[i]
+		if !e.active || !e.mapped || e.config.kb_interactivity != .Exclusive {
+			continue
+		}
+		if best_idx < 0 ||
+			u8(e.config.level) > u8(best_level) ||
+			(e.config.level == best_level && e.map_serial >= best_serial) {
+			best_idx = i
+			best_level = e.config.level
+			best_serial = e.map_serial
+		}
+	}
+	if best_idx >= 0 {
+		return best_idx, true
+	}
+
+	if on_demand_index >= 0 && on_demand_index < len(entries) {
+		e := &entries[on_demand_index]
+		if e.active && e.mapped && e.config.kb_interactivity == .On_Demand {
+			return on_demand_index, true
+		}
+	}
+	return -1, false
+}

@@ -207,6 +207,58 @@ Layer_Config :: struct {
 #assert(offset_of(Layer_Config, margin_left) == 20)
 #assert(offset_of(Layer_Config, margin_right) == 22)
 
+// Maximum number of local-space input rectangles per layer surface.
+LAYER_INPUT_RECT_LIMIT :: 8
+
+// Signed screen-space or surface-local rectangle in pixels.
+Layer_Rect :: struct {
+	x, y, width, height: i32,
+}
+
+#assert(size_of(Layer_Rect) == 16)
+#assert(offset_of(Layer_Rect, x) == 0)
+#assert(offset_of(Layer_Rect, y) == 4)
+#assert(offset_of(Layer_Rect, width) == 8)
+#assert(offset_of(Layer_Rect, height) == 12)
+
+// Bounded local-space pointer input region for a layer surface.
+// count == 0 means the surface is fully click-through.
+Layer_Input_Region :: struct {
+	count: u8,
+	_pad:  [3]u8,
+	rects: [LAYER_INPUT_RECT_LIMIT]Layer_Rect,
+}
+
+#assert(size_of(Layer_Input_Region) == 4 + LAYER_INPUT_RECT_LIMIT * 16)
+#assert(offset_of(Layer_Input_Region, count) == 0)
+#assert(offset_of(Layer_Input_Region, rects) == 4)
+
+// Reports whether (local_x, local_y) lies inside any valid rectangle of region.
+// Returns false when region is nil or count == 0 (fully click-through).
+layer_input_region_contains :: proc "contextless" (region: ^Layer_Input_Region, local_x, local_y: i32) -> bool {
+	if region == nil || region.count == 0 {
+		return false
+	}
+	limit := int(region.count)
+	if limit > LAYER_INPUT_RECT_LIMIT {
+		limit = LAYER_INPUT_RECT_LIMIT
+	}
+	px := i64(local_x)
+	py := i64(local_y)
+	for i in 0 ..< limit {
+		r := region.rects[i]
+		if r.width <= 0 || r.height <= 0 {
+			continue
+		}
+		rx := i64(r.x)
+		ry := i64(r.y)
+		if px >= rx && px < rx + i64(r.width) && py >= ry && py < ry + i64(r.height) {
+			return true
+		}
+	}
+	return false
+}
+
 // Border parsers and resolvers.
 
 wm_modifier_from_word :: proc "contextless" (word: u8) -> (mod: Wm_Modifier, ok: bool) {

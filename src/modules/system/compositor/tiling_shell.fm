@@ -8,6 +8,7 @@
 
 #import "internal:compositor/bar"
 #import "modus:calendar"
+#import "modus:contract/capture_session"
 #import "modus:contract/date"
 #import "modus:contract/ring"
 bus :: #import "modus:contract/session_bus"
@@ -165,6 +166,7 @@ Tiling_Bar_Hover :: enum u8 {
 	Workspace = 1,
 	Mode      = 2,
 	Tray      = 3,
+	Sharing   = 4,
 }
 
 // The pills of the tray that the bar draws left of the buttons, in the order
@@ -176,11 +178,12 @@ Tiling_Tray_Pill :: enum u8 {
 }
 
 Tiling_Bar_Hits :: struct {
-	ws:         [TILING_WORKSPACE_COUNT]Tiling_Rect, // Non-empty rect means the pill is visible.
-	mode:       Tiling_Rect,
-	tray:       [Tiling_Tray_Pill]Tiling_Rect, // Non-empty rect means the pill is visible.
-	hover:      Tiling_Bar_Hover,
-	hovered_ws: int,
+	ws:           [TILING_WORKSPACE_COUNT]Tiling_Rect, // Non-empty rect means the pill is visible.
+	mode:         Tiling_Rect,
+	tray:         [Tiling_Tray_Pill]Tiling_Rect, // Non-empty rect means the pill is visible.
+	sharing:      Tiling_Rect, // Non-empty rect when mandatory SHARING · Stop pill is visible.
+	hover:        Tiling_Bar_Hover,
+	hovered_ws:   int,
 	hovered_pill: Tiling_Tray_Pill,
 }
 
@@ -228,11 +231,14 @@ tiling_i3bar_contains :: proc "contextless" (x, y: int) -> bool {
 }
 
 tiling_work_rect :: proc "contextless" () -> Tiling_Rect {
+	base: Tiling_Rect
 	if tiling_session_is_i3() {
-		return tiling_i3_work_rect(desktop_width, desktop_height)
+		base = tiling_i3_work_rect(desktop_width, desktop_height)
+	} else {
+		work := bar.work_box(bar_layout)
+		base = {work.x, work.y, work.width, work.height}
 	}
-	work := bar.work_box(bar_layout)
-	return {work.x, work.y, work.width, work.height}
+	return layer_intersect_work_rect(base)
 }
 
 tiling_shell_init :: proc "contextless" () {
@@ -282,8 +288,8 @@ tiling_notify_window_opened :: proc "contextless" (index: int) {
 		return
 	}
 	client := &clients[index]
-	// Keep the modal unlock dialog floating at its own centered size.
-	if is_unlock_client(client) {
+	// Keep the modal unlock dialog and layer-shell surfaces out of the tiling tree.
+	if is_unlock_client(client) || client.is_layer_surface {
 		return
 	}
 	// Defensive state-machine reset for rapid close/reopen slot reuse:
@@ -1832,10 +1838,29 @@ tiling_tray_pill_label :: proc "contextless" (pill: Tiling_Tray_Pill, volume_buf
 // would pass least is left out.
 tiling_tray_pills_records :: proc "contextless" (table: ^interface.Draw_Table, end, least: int) {
 	tiling_bar_hits.tray = {}
+	tiling_bar_hits.sharing = {}
 	bar_rect := tiling_i3bar_rect(desktop_width, desktop_height)
 	PILL_H :: 20
 	pill_y := bar_rect.y + (bar_rect.height - PILL_H) / 2
 	right := end
+
+	// Mandatory red screen-sharing indicator whenever any capture session is Active.
+	if capture_session.capture_indicator_required(&capture_sessions) {
+		SHARING_LABEL :: "SHARING · Stop"
+		label_width := interface.text_measured_width(table, interface.FONT_INTERFACE, SHARING_LABEL)
+		width := label_width + 14
+		x := right - width
+		if x >= least {
+			tiling_bar_hits.sharing = {x, pill_y, width, PILL_H}
+			hovered := tiling_bar_hits.hover == .Sharing
+			fill := hovered ? graphics.Color(0xB81D24) : I3BAR_RESIZE_BG
+			interface.draw_rectangle(table, x, pill_y, width, PILL_H, fill)
+			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, graphics.Color(0xFF4444))
+			interface.draw_text(table, x + 7, pill_y + (PILL_H - graphics.CELL_HEIGHT) / 2, SHARING_LABEL, I3_FOCUSED_TEXT, interface.FONT_INTERFACE)
+			interface.draw_rectangle(table, right + TRAY_BADGE_GAP / 2, pill_y + 2, 1, PILL_H - 4, I3BAR_SEPARATOR)
+			right = x - TRAY_BADGE_GAP
+		}
+	}
 	for index := len(Tiling_Tray_Pill) - 1; index >= 0; index -= 1 {
 		pill := Tiling_Tray_Pill(index)
 		volume_buffer: [5]u8
@@ -1941,12 +1966,16 @@ tiling_bar_pointer_move :: proc "contextless" (x, y: int) {
 	next_hover := Tiling_Bar_Hover.None
 	next_ws := 0
 	next_pill := Tiling_Tray_Pill.Keyboard
-	for pill in Tiling_Tray_Pill {
-		if tiling_rect_contains(tiling_bar_hits.tray[pill], x, y) {
-			next_hover, next_pill = .Tray, pill
+	if tiling_rect_contains(tiling_bar_hits.sharing, x, y) {
+		next_hover = .Sharing
+	} else {
+		for pill in Tiling_Tray_Pill {
+			if tiling_rect_contains(tiling_bar_hits.tray[pill], x, y) {
+				next_hover, next_pill = .Tray, pill
+			}
 		}
 	}
-	if next_hover == .Tray {
+	if next_hover == .Sharing || next_hover == .Tray {
 		// Nothing else of the bar lies under a pill.
 	} else if tiling_rect_contains(tiling_bar_hits.mode, x, y) {
 		next_hover = .Mode
@@ -1983,6 +2012,12 @@ tiling_tray_pill_press :: proc "contextless" (pill: Tiling_Tray_Pill) {
 tiling_bar_press :: proc "contextless" (x, y: int) -> bool {
 	if !tiling_shell_ready || !desktop_features_ready {
 		return false
+	}
+	if tiling_rect_contains(tiling_bar_hits.sharing, x, y) {
+		_ = capture_sessions_revoke_all()
+		tiling_bar_hits.sharing = {}
+		damage_bar()
+		return true
 	}
 	for pill in Tiling_Tray_Pill {
 		if tiling_rect_contains(tiling_bar_hits.tray[pill], x, y) {

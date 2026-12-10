@@ -215,6 +215,18 @@ Command :: enum u32 {
 	// context menu Copy / Cut / Paste). values[0]: Clipboard_Action (1 Copy,
 	// 2 Cut, 3 Paste). Authorized by recent pointer input inside the focused window.
 	Clipboard_Request = 26,
+	// Modus Layer-Shell (`modus.layer.v1`, src/md/features/layer_shell_and_notifications.md).
+	// Only accepted from privileged shell clients; ordinary apps are refused.
+	// Configures anchor, Z-band level, keyboard interactivity, exclusive zone,
+	// size, and margins. values[0..2]: 24-byte canonical Layer_Config; values[3..6]: 0.
+	Layer_Configure        = 27,
+	// Sets the local-space pointer hit-test region of a layer surface in parts of
+	// up to LAYER_INPUT_RECTS_PER_PART (3) rectangles. values[0]: total count (low 32)
+	// and first index (high 32); values[1..6]: packed (x, y) and (width, height) pairs.
+	Layer_Set_Input_Region = 28,
+	// Maps (values[0] == 1) or unmaps (values[0] == 0) a configured layer surface.
+	// values[1..6] must be 0.
+	Layer_Set_Mapped       = 29,
 }
 
 // The longest time from a press of the close button to the stop of the
@@ -310,6 +322,7 @@ CLIENT_CAPTURE :: 1
 CLIENT_ADD_LOCAL_INPUT_ONLY :: 6
 CLIENT_LOCAL_INPUT_ONLY :: 1
 CLIENT_EXCLUDE_FROM_CAPTURE :: 2
+CLIENT_LAYER_SHELL :: 4
 
 // The viewers of the capture face: each viewer that the service of the
 // remote display holds has its place here, by the place of its record.

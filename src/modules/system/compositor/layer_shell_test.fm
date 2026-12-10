@@ -1,0 +1,269 @@
+#+build !freestanding
+#module compositor
+
+#import "internal:compositor/bar"
+#import "internal:compositor/layer_layout"
+#import "modus:contract/capture_session"
+#import "modus:contract/ring"
+wmp :: #import "modus:contract/wm_protocol"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "std:testing"
+
+@(private = "file")
+test_reset_compositor_layer_env :: proc() {
+	clients = {}
+	order = {}
+	order_count = 0
+	opened = {}
+	opened_count = 0
+	desktop_width = 1280
+	desktop_height = 720
+	bar_layout = tiling_i3_tray_layout(bar_layout, desktop_width, desktop_height)
+	tiling_session_i3 = true
+	tiling_shell_reset()
+	tiling_shell_init()
+	desktop_features_ready = true
+	layer_shell_reset()
+	capture_sessions_reset()
+}
+
+@(private = "file")
+test_set_client_name :: proc(client: ^Client, name: string, from_disk := false, layer_allowed := false) {
+	client.given_name_length = copy(client.given_name[:], name)
+	client.from_disk = from_disk
+	client.layer_allowed = layer_allowed
+}
+
+@(test)
+layer_unprivileged_app_refused :: proc(t: ^testing.T) {
+	test_reset_compositor_layer_env()
+
+	// Ordinary app ("console") must be refused from Layer_Configure.
+	test_set_client_name(&clients[0], "console")
+	// Disk process spoofing "shell" must also be refused.
+	test_set_client_name(&clients[1], "shell", from_disk = true)
+	// Trusted allowlist clients ("shell", "notifications", "powerbox") are allowed.
+	test_set_client_name(&clients[2], "shell")
+	test_set_client_name(&clients[3], "notifications")
+	test_set_client_name(&clients[4], "powerbox")
+	// Explicit CLIENT_LAYER_SHELL privilege is allowed.
+	test_set_client_name(&clients[5], "custom_bar", layer_allowed = true)
+
+	cfg := wmp.Layer_Config {
+		anchor         = {.Top, .Left, .Right},
+		level          = .Top,
+		exclusive_zone = 32,
+		height         = 32,
+	}
+	values, enc_ok := display.layer_config_to_values(cfg)
+	testing.expect(t, enc_ok, "Layer_Config must encode cleanly")
+	rec := ring.Record{kind = u32(display.Command.Layer_Configure), values = values}
+
+	testing.expect(t, !layer_command(0, .Layer_Configure, rec), "ordinary app must be refused")
+	testing.expect_value(t, clients[0].commands_refused, u64(1))
+	testing.expect(t, !clients[0].is_layer_surface)
+
+	testing.expect(t, !layer_command(1, .Layer_Configure, rec), "disk process spoofing shell must be refused")
+	testing.expect_value(t, clients[1].commands_refused, u64(1))
+	testing.expect(t, !clients[1].is_layer_surface)
+
+	testing.expect(t, layer_command(2, .Layer_Configure, rec), "trusted shell must succeed")
+	testing.expect(t, clients[2].is_layer_surface)
+	testing.expect(t, layer_command(3, .Layer_Configure, rec), "trusted notifications must succeed")
+	testing.expect(t, layer_command(4, .Layer_Configure, rec), "trusted powerbox must succeed")
+	testing.expect(t, layer_command(5, .Layer_Configure, rec), "explicit layer_allowed client must succeed")
+}
+
+@(test)
+layer_input_region_click_through_and_hit :: proc(t: ^testing.T) {
+	test_reset_compositor_layer_env()
+
+	test_set_client_name(&clients[0], "notifications")
+	cfg := wmp.Layer_Config {
+		anchor           = {.Top, .Right},
+		level            = .Overlay,
+		kb_interactivity = .None,
+		width            = 300,
+		height           = 400,
+		margin_top       = 10,
+		margin_right     = 10,
+	}
+	cfg_vals, cfg_ok := display.layer_config_to_values(cfg)
+	testing.expect(t, cfg_ok)
+	testing.expect(t, layer_command(0, .Layer_Configure, {kind = u32(display.Command.Layer_Configure), values = cfg_vals}))
+
+	// Configure 4 toast rects (tests multi-part wire encoding across 2 ring records).
+	region := wmp.Layer_Input_Region {
+		count = 4,
+		rects = {
+			0 = {x = 10, y = 10, width = 280, height = 60},
+			1 = {x = 10, y = 80, width = 280, height = 60},
+			2 = {x = 10, y = 150, width = 280, height = 60},
+			3 = {x = 10, y = 220, width = 280, height = 60},
+		},
+	}
+	parts: [display.LAYER_INPUT_REGION_MAX_PARTS]ring.Record
+	part_count, parts_ok := display.layer_input_region_parts(region, &parts)
+	testing.expect(t, parts_ok)
+	testing.expect_value(t, part_count, 2)
+	for i in 0 ..< part_count {
+		testing.expect(t, layer_command(0, .Layer_Set_Input_Region, parts[i]))
+	}
+	testing.expect(t, layer_command(0, .Layer_Set_Mapped, {kind = u32(display.Command.Layer_Set_Mapped), values = {0 = 1}}))
+
+	// Solved rect: x = 1280 - 10 - 300 = 970, y = 10, w = 300, h = 400.
+	slot := layer_find_by_client(0)
+	testing.expect(t, slot >= 0)
+	testing.expect_value(t, layer_surfaces[slot].rect, wmp.Layer_Rect{x = 970, y = 10, width = 300, height = 400})
+
+	// Hit inside toast 0 (local 20, 20 -> screen 990, 30) and toast 3 (local 20, 230 -> screen 990, 240).
+	hit_slot, hit := layer_hit_test_screen(990, 30)
+	testing.expect(t, hit && hit_slot == slot, "point inside toast 0 must hit")
+	hit_slot, hit = layer_hit_test_screen(990, 240)
+	testing.expect(t, hit && hit_slot == slot, "point inside toast 3 (part 2) must hit")
+
+	// Transparent gap between toast 0 and toast 1 (local 20, 75 -> screen 990, 85) clicks through!
+	_, hit = layer_hit_test_screen(990, 85)
+	testing.expect(t, !hit, "transparent gap outside Input_Region must click through")
+	// Transparent area below last toast (local 20, 350 -> screen 990, 360) clicks through!
+	_, hit = layer_hit_test_screen(990, 360)
+	testing.expect(t, !hit, "transparent margin below toasts must click through")
+
+	// Empty Input_Region (count == 0) makes the entire overlay click-through.
+	empty_parts: [display.LAYER_INPUT_REGION_MAX_PARTS]ring.Record
+	empty_count, empty_ok := display.layer_input_region_parts({}, &empty_parts)
+	testing.expect(t, empty_ok && empty_count == 1)
+	testing.expect(t, layer_command(0, .Layer_Set_Input_Region, empty_parts[0]))
+	_, hit = layer_hit_test_screen(990, 30)
+	testing.expect(t, !hit, "empty Input_Region must be fully click-through")
+}
+
+@(test)
+layer_exclusive_zone_work_area_and_crash_reclamation :: proc(t: ^testing.T) {
+	test_reset_compositor_layer_env()
+
+	// Baseline i3 work area: 1280 x (720 - 24) = 1280 x 696.
+	base_work := tiling_work_rect()
+	testing.expect_value(t, base_work, Tiling_Rect{0, 0, 1280, 696})
+
+	// Shell registers a 36 px top bar with exclusive_zone = 36.
+	test_set_client_name(&clients[0], "shell")
+	bar_cfg := wmp.Layer_Config {
+		anchor         = {.Top, .Left, .Right},
+		level          = .Top,
+		exclusive_zone = 36,
+		height         = 36,
+	}
+	vals, ok := display.layer_config_to_values(bar_cfg)
+	testing.expect(t, ok)
+	testing.expect(t, layer_command(0, .Layer_Configure, {kind = u32(display.Command.Layer_Configure), values = vals}))
+	testing.expect(t, layer_command(0, .Layer_Set_Mapped, {kind = u32(display.Command.Layer_Set_Mapped), values = {0 = 1}}))
+
+	shrunk_work := tiling_work_rect()
+	testing.expect_value(t, shrunk_work, Tiling_Rect{0, 36, 1280, 660})
+
+	// Simulate shell crash/disconnect: work_area must immediately reclaim the 36 px!
+	layer_client_remove(0)
+	reclaimed_work := tiling_work_rect()
+	testing.expect_value(t, reclaimed_work, Tiling_Rect{0, 0, 1280, 696})
+}
+
+@(test)
+layer_exclusive_keyboard_grab_and_crash_restoration :: proc(t: ^testing.T) {
+	test_reset_compositor_layer_env()
+
+	// No layer keyboard grab initially: focus belongs to normal tiled windows.
+	testing.expect_value(t, layer_keyboard_focus_client(), -1)
+
+	// Powerbox opens an .Overlay surface with .Exclusive keyboard interactivity.
+	test_set_client_name(&clients[2], "powerbox")
+	cfg := wmp.Layer_Config {
+		anchor           = {},
+		level            = .Overlay,
+		kb_interactivity = .Exclusive,
+		width            = 480,
+		height           = 320,
+	}
+	vals, ok := display.layer_config_to_values(cfg)
+	testing.expect(t, ok)
+	testing.expect(t, layer_command(2, .Layer_Configure, {kind = u32(display.Command.Layer_Configure), values = vals}))
+	// Unmapped surface does not grab keyboard focus yet.
+	testing.expect_value(t, layer_keyboard_focus_client(), -1)
+
+	// Mapping grabs keyboard focus atomically.
+	testing.expect(t, layer_command(2, .Layer_Set_Mapped, {kind = u32(display.Command.Layer_Set_Mapped), values = {0 = 1}}))
+	testing.expect_value(t, layer_keyboard_focus_client(), 2)
+
+	// Crash/disconnect of the .Exclusive client atomically returns focus (-1 -> normal windows).
+	layer_client_remove(2)
+	testing.expect_value(t, layer_keyboard_focus_client(), -1)
+}
+
+@(test)
+layer_capture_overlay_exclusion_and_sharing_indicator :: proc(t: ^testing.T) {
+	test_reset_compositor_layer_env()
+
+	// Contract enforcement: .Overlay is NEVER included in screen capture frames.
+	testing.expect(t, !capture_layer_included(.Overlay), ".Overlay must never be captured")
+	testing.expect(t, capture_layer_included(.Background), ".Background may be captured")
+	testing.expect(t, capture_layer_included(.Bottom), ".Bottom may be captured")
+	testing.expect(t, capture_layer_included(.Top), ".Top may be captured")
+
+	// With no active capture session, SHARING indicator is not required and not drawn.
+	testing.expect(t, !capture_session.capture_indicator_required(&capture_sessions))
+	records: [256]interface.Draw_Record
+	text_buf: [2048]u8
+	tbl := interface.Draw_Table{records = records[:], text = text_buf[:]}
+	tiling_i3bar_draw(&tbl, 65_000)
+	testing.expect_value(t, tiling_bar_hits.sharing.width, 0)
+
+	// Request & approve a capture session: indicator becomes mandatory and red pill is drawn.
+	sid, req_ok := capture_session.capture_request(&capture_sessions, 42, .Output, 0, false)
+	testing.expect(t, req_ok)
+	testing.expect(t, !capture_session.capture_indicator_required(&capture_sessions), "Pending_Consent does not show SHARING yet")
+	testing.expect(t, capture_session.capture_approve(&capture_sessions, sid))
+	testing.expect(t, capture_session.capture_indicator_required(&capture_sessions), "Active session requires SHARING indicator")
+
+	tbl = interface.Draw_Table{records = records[:], text = text_buf[:]}
+	tiling_i3bar_draw(&tbl, 65_000)
+	pill := tiling_bar_hits.sharing
+	testing.expect(t, pill.width > 0 && pill.height > 0 && pill.y >= 696, "SHARING · Stop pill must be drawn in bottom i3bar")
+
+	// Clicking the red SHARING · Stop pill revokes all active capture sessions.
+	consumed := tiling_bar_press(pill.x + pill.width / 2, pill.y + pill.height / 2)
+	testing.expect(t, consumed, "clicking SHARING · Stop pill must be consumed")
+	testing.expect_value(t, capture_session.capture_active_count(&capture_sessions), 0)
+	testing.expect(t, !capture_session.capture_indicator_required(&capture_sessions))
+}
+
+@(test)
+layer_alpha_blit_preserves_transparent_pixels :: proc(t: ^testing.T) {
+	dst_pixels := [4]graphics.Color{0x00102030, 0x00102030, 0x00000000, 0x00FFFFFF}
+	src_pixels := [4]graphics.Color{
+		0x00FF0000, // alpha == 0: fully transparent -> keep dst (0x00102030)
+		0xFF112233, // alpha == 255: opaque -> overwrite with 0x00112233
+		0x80FFFFFF, // alpha == 128 over black -> ~0x00808080
+		0x80000000, // alpha == 128 over white -> ~0x007F7F7F
+	}
+	dst := graphics.Canvas{pixels = raw_data(dst_pixels[:]), width = 4, height = 1, stride = 4}
+	src := graphics.Canvas{pixels = raw_data(src_pixels[:]), width = 4, height = 1, stride = 4}
+	layer_blit_alpha(dst, src)
+
+	testing.expect_value(t, dst_pixels[0], graphics.Color(0x00102030))
+	testing.expect_value(t, dst_pixels[1], graphics.Color(0x00112233))
+	testing.expect_value(t, dst_pixels[2], graphics.Color(0x00808080))
+	testing.expect_value(t, dst_pixels[3], graphics.Color(0x007F7F7F))
+}
+
+run_layer_shell_test :: proc() -> int {
+	state: testing.T
+	layer_unprivileged_app_refused(&state)
+	layer_input_region_click_through_and_hit(&state)
+	layer_exclusive_zone_work_area_and_crash_reclamation(&state)
+	layer_exclusive_keyboard_grab_and_crash_restoration(&state)
+	layer_capture_overlay_exclusion_and_sharing_indicator(&state)
+	layer_alpha_blit_preserves_transparent_pixels(&state)
+	return state.failed
+}

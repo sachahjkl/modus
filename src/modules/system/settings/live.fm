@@ -86,6 +86,10 @@ live_compositor_connection: system.Call_Connection
 live_compositor_connected: bool
 live_compositor_file: []u8
 live_compositor_notify: u32
+live_notif_connection: system.Call_Connection
+live_notif_connected: bool
+live_notif_file: []u8
+live_notif_post: u32
 
 // The row buffers belong to the worker thread.
 live_node_rows: [sound_graph.MAX_NODES * size_of(sound_graph.Node_Snapshot)]u8
@@ -271,6 +275,36 @@ live_poll :: proc "contextless" () {
 
 @(private = "file")
 live_notify :: proc "contextless" () {
+	title := "Settings"
+	body := "Test notification from the Settings session actions."
+	// Prefer the standalone Layer-Shell `notifications` service when available.
+	if !live_notif_connected && discovered_has_root && len(live_image) > 0 {
+		live_notif_file = system.image_find(live_image, "notifications")
+		if live_notif_file != nil {
+			live_notif_post = module.export_find(live_notif_file, "post")
+			if live_notif_post != 0 {
+				discovered_connect_tags += 1
+				conn, outcome := system.service_connection(&discovered_root_ring, discovered_connect_tags, "notifications")
+				if outcome == .Succeeded {
+					live_notif_connection = conn
+					live_notif_connected = true
+				}
+			}
+		}
+	}
+	if live_notif_connected {
+		args: [4]isolated.Argument
+		args[0].text = transmute([]u8)title
+		args[1].text = transmute([]u8)body
+		args[2] = {presence = .Given, integer = 2}
+		args[3] = {presence = .Given, integer = 8000}
+		error: errors.Error_Record
+		_, outcome := system.call_isolated(&live_notif_connection, live_notif_file, live_notif_post, args[:], &error, deadline = system.time() + LIVE_CALL_BOUND_MILLISECONDS)
+		if outcome == .Succeeded {
+			live_status_set("Notification sent via notifications service.")
+			return
+		}
+	}
 	if !live_compositor_connected {
 		if !discovered_has_root || len(live_image) == 0 {
 			live_status_set("The compositor is not connected.")
@@ -295,8 +329,6 @@ live_notify :: proc "contextless" () {
 		live_compositor_connection = conn
 		live_compositor_connected = true
 	}
-	title := "Settings"
-	body := "Test notification from the Settings session actions."
 	arguments: [2]isolated.Argument
 	arguments[0].text = transmute([]u8)title
 	arguments[1].text = transmute([]u8)body

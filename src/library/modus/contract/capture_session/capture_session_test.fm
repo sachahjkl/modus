@@ -1,0 +1,111 @@
+#+build !freestanding
+#+build !modus
+#module capture_session
+
+#import "std:testing"
+#import "modus:contract/wm_protocol"
+
+@(test)
+test_capture_session_lifecycle_and_indicator :: proc(t: ^testing.T) {
+	table: Capture_Session_Table
+	testing.expect_value(t, capture_active_count(&table), 0)
+	testing.expect(t, !capture_indicator_required(&table))
+
+	// Request creates a Pending_Consent session; indicator stays off until approved.
+	id, ok := capture_request(&table, 42, .Window, 9001, true)
+	testing.expect(t, ok && id == 1)
+	testing.expect_value(t, capture_active_count(&table), 0)
+	testing.expect(t, !capture_indicator_required(&table))
+	testing.expect(t, !capture_record_frame(&table, id))
+
+	s, found := capture_find(&table, id)
+	testing.expect(t, found && s.state == .Pending_Consent && s.caller_id == 42 && s.target_kind == .Window && s.target_id == 9001 && s.include_audio)
+
+	// Approve transitions to Active and turns on the mandatory capture indicator.
+	testing.expect(t, capture_approve(&table, id, 77))
+	testing.expect_value(t, capture_active_count(&table), 1)
+	testing.expect(t, capture_indicator_required(&table))
+	testing.expect_value(t, s.state, Capture_Session_State.Active)
+	testing.expect_value(t, s.audio_link_id, u32(77))
+
+	// Double-approve is refused.
+	testing.expect(t, !capture_approve(&table, id, 88))
+
+	// Frame delivery increments frames_delivered only while Active.
+	testing.expect(t, capture_record_frame(&table, id))
+	testing.expect(t, capture_record_frame(&table, id))
+	testing.expect_value(t, s.frames_delivered, u64(2))
+
+	// Revoke transitions to Revoked, clears audio_link_id, and turns off indicator.
+	testing.expect(t, capture_revoke(&table, id))
+	testing.expect_value(t, s.state, Capture_Session_State.Revoked)
+	testing.expect_value(t, s.audio_link_id, u32(0))
+	testing.expect_value(t, capture_active_count(&table), 0)
+	testing.expect(t, !capture_indicator_required(&table))
+
+	// Revoked session cannot be re-approved, re-revoked, or receive frames.
+	testing.expect(t, !capture_approve(&table, id, 99))
+	testing.expect(t, !capture_revoke(&table, id))
+	testing.expect(t, !capture_record_frame(&table, id))
+}
+
+@(test)
+test_capture_revoke_all_for_caller_and_capacity :: proc(t: ^testing.T) {
+	table: Capture_Session_Table
+
+	// Invalid arguments refused.
+	_, bad_nil := capture_request(nil, 1, .Output, 0, false)
+	testing.expect(t, !bad_nil)
+	_, bad_caller := capture_request(&table, 0, .Output, 0, false)
+	testing.expect(t, !bad_caller)
+	_, bad_kind := capture_request(&table, 1, Capture_Target_Kind(99), 0, false)
+	testing.expect(t, !bad_kind)
+
+	// Fill all MAX_CAPTURE_SESSIONS slots across two callers.
+	ids: [MAX_CAPTURE_SESSIONS]u64
+	for i in 0 ..< MAX_CAPTURE_SESSIONS {
+		caller := u64(i < 3 ? 100 : 200)
+		id, ok := capture_request(&table, caller, .Output, u64(i), false)
+		testing.expect(t, ok)
+		ids[i] = id
+	}
+	// 9th concurrent session refused when all slots are Pending_Consent or Active.
+	_, full := capture_request(&table, 300, .Region, 1, false)
+	testing.expect(t, !full)
+
+	// Approve one session for caller 100 and one for caller 200.
+	testing.expect(t, capture_approve(&table, ids[0], 55))
+	s0, _ := capture_find(&table, ids[0])
+	// include_audio is false, so audio_link_id stays 0.
+	testing.expect_value(t, s0.audio_link_id, u32(0))
+	testing.expect(t, capture_approve(&table, ids[3], 0))
+	testing.expect_value(t, capture_active_count(&table), 2)
+
+	// Revoke all sessions for caller 100 (1 Active + 2 Pending_Consent = 3).
+	testing.expect_value(t, capture_revoke_all_for_caller(&table, 100), 3)
+	testing.expect_value(t, capture_active_count(&table), 1)
+	testing.expect(t, capture_indicator_required(&table))
+
+	// Revoked slots can now be reused by a new request.
+	new_id, reused := capture_request(&table, 300, .Region, 7, true)
+	testing.expect(t, reused && new_id > ids[MAX_CAPTURE_SESSIONS - 1])
+}
+
+@(test)
+test_capture_layer_allowed_excludes_overlay :: proc(t: ^testing.T) {
+	testing.expect(t, capture_layer_allowed(.Background))
+	testing.expect(t, capture_layer_allowed(.Bottom))
+	testing.expect(t, capture_layer_allowed(.Top))
+	// Overlay surfaces (lock screens, powerbox consent pickers) are NEVER captured.
+	testing.expect(t, !capture_layer_allowed(.Overlay))
+	// Unknown enum values fail closed.
+	testing.expect(t, !capture_layer_allowed(wm_protocol.Layer_Level(99)))
+}
+
+run_capture_session_test :: proc() -> int {
+	state: testing.T
+	test_capture_session_lifecycle_and_indicator(&state)
+	test_capture_revoke_all_for_caller_and_capacity(&state)
+	test_capture_layer_allowed_excludes_overlay(&state)
+	return state.failed
+}

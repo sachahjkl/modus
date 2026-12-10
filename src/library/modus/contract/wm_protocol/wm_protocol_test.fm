@@ -198,11 +198,60 @@ wm {
 	testing.expect_value(t, bad_syn, Wm_Config_Error.Invalid_Syntax)
 }
 
+@(test)
+test_layer_input_region_contains :: proc(t: ^testing.T) {
+	// Nil and empty regions are fully click-through.
+	testing.expect(t, !layer_input_region_contains(nil, 10, 10))
+	empty: Layer_Input_Region
+	testing.expect(t, !layer_input_region_contains(&empty, 0, 0))
+	testing.expect(t, !layer_input_region_contains(&empty, 10, 10))
+
+	// Single rectangle: inclusive left/top, exclusive right/bottom.
+	region := Layer_Input_Region {
+		count = 2,
+		rects = {
+			0 = Layer_Rect{x = 0, y = 0, width = 336, height = 84},
+			1 = Layer_Rect{x = 0, y = 96, width = 336, height = 64},
+		},
+	}
+	testing.expect(t, layer_input_region_contains(&region, 0, 0))
+	testing.expect(t, layer_input_region_contains(&region, 335, 83))
+	testing.expect(t, !layer_input_region_contains(&region, 336, 83))
+	testing.expect(t, !layer_input_region_contains(&region, 100, 84))
+	// Gap between toast cards is click-through.
+	testing.expect(t, !layer_input_region_contains(&region, 100, 90))
+	// Second toast card hits; area below misses.
+	testing.expect(t, layer_input_region_contains(&region, 100, 96))
+	testing.expect(t, layer_input_region_contains(&region, 335, 159))
+	testing.expect(t, !layer_input_region_contains(&region, 100, 160))
+
+	// Degenerate (zero/negative) rects are ignored.
+	degen := Layer_Input_Region {
+		count = 2,
+		rects = {
+			0 = Layer_Rect{x = 0, y = 0, width = 0, height = 50},
+			1 = Layer_Rect{x = 0, y = 0, width = 50, height = -10},
+		},
+	}
+	testing.expect(t, !layer_input_region_contains(&degen, 5, 5))
+
+	// Hostile count above LAYER_INPUT_RECT_LIMIT is safely clamped.
+	clamped := Layer_Input_Region {
+		count = 255,
+		rects = {
+			LAYER_INPUT_RECT_LIMIT - 1 = Layer_Rect{x = 10, y = 20, width = 30, height = 40},
+		},
+	}
+	testing.expect(t, layer_input_region_contains(&clamped, 10, 20))
+	testing.expect(t, !layer_input_region_contains(&clamped, 9, 20))
+}
+
 run_wm_protocol_test :: proc() -> int {
 	state: testing.T
 	test_wm_protocol_enums_and_action_flags(&state)
 	test_surface_event_and_layout_tx_codecs(&state)
 	test_layer_config_codec(&state)
 	test_wm_config_default_and_lex_parser(&state)
+	test_layer_input_region_contains(&state)
 	return state.failed
 }

@@ -19,15 +19,18 @@
 // service draws from its own state: the service names its viewers, and
 // cannot hide the mark.
 
+#import "modus:contract/capture_session"
 #import "modus:contract/memory_screen"
 #import "modus:display"
 #import "modus:graphics"
 #import "modus:interface"
 #import "internal:compositor/bar"
 #import "internal:compositor/capture_filter"
+#import "internal:compositor/layer_layout"
 #import "modus:contract/ring"
 #import "modus:contract/value_kinds"
 #import "modus:contract/wide_grants"
+wmp :: #import "modus:contract/wm_protocol"
 #import "modus:key_path"
 #import "modus:system"
 
@@ -69,10 +72,52 @@ Capture_Face :: struct {
 }
 
 capture := Capture_Face{client = -1, held = -1, last_written = 1}
+capture_sessions: capture_session.Capture_Session_Table
 capture_viewer_popover := bar.Viewer_Popover{hovered_index = -1}
 // Rendered place of the viewer mark in the bar, updated when capture_mark_records draws it.
 capture_mark_x, capture_mark_y, capture_mark_width, capture_mark_height: int
 capture_mark_drawn: bool
+
+// Resets the powerbox-mediated screen capture session table.
+capture_sessions_reset :: proc "contextless" () {
+	capture_sessions = {}
+}
+
+// Reports whether surfaces at `level` may appear in screen capture frames.
+// Always returns false for .Overlay so consent pickers and lock screens are never captured.
+capture_layer_included :: proc "contextless" (level: wmp.Layer_Level) -> bool {
+	return capture_session.capture_layer_allowed(level)
+}
+
+// Revokes every Pending_Consent and Active capture session and ends any open
+// capture face. Invoked when the principal clicks the red `SHARING · Stop` pill.
+capture_sessions_revoke_all :: proc "contextless" () -> int {
+	revoked := 0
+	for i in 0 ..< capture_session.MAX_CAPTURE_SESSIONS {
+		s := &capture_sessions.sessions[i]
+		if s.state == .Pending_Consent || s.state == .Active {
+			if capture_session.capture_revoke(&capture_sessions, s.id) {
+				revoked += 1
+			}
+		}
+	}
+	if capture.client >= 0 {
+		capture_end("principal stopped sharing")
+	} else if revoked > 0 {
+		damage_bar()
+	}
+	return revoked
+}
+
+// Revokes all capture sessions owned by a disconnecting or crashed caller.
+capture_sessions_client_removed :: proc "contextless" (caller_id: u64) {
+	if caller_id == 0 {
+		return
+	}
+	if capture_session.capture_revoke_all_for_caller(&capture_sessions, caller_id) > 0 {
+		damage_bar()
+	}
+}
 
 // capture_is_open says if a client holds the capture face.
 capture_is_open :: proc "contextless" () -> bool {
@@ -130,7 +175,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 		return
 	}
 	switch command {
-	case .None, .Surface_Create, .Present, .Pointer_Shape, .Act_Names, .Picture_Due, .Resizable, .Surface_Resize, .Surface_Rescale, .Surface_Release, .Surface_Declined, .Resize_Declined, .Copy, .Copy_Declined, .Paste_Taken, .Pointer_Lock, .Close_Ready, .Clipboard_Mode, .Clipboard_Request:
+	case .None, .Surface_Create, .Present, .Pointer_Shape, .Act_Names, .Picture_Due, .Resizable, .Surface_Resize, .Surface_Rescale, .Surface_Release, .Surface_Declined, .Resize_Declined, .Copy, .Copy_Declined, .Paste_Taken, .Pointer_Lock, .Close_Ready, .Clipboard_Mode, .Clipboard_Request, .Layer_Configure, .Layer_Set_Input_Region, .Layer_Set_Mapped:
 		// The loop gives this procedure the commands of the two faces only.
 	case .Capture_Size_Ask:
 		send(client, .Capture_Size, {0 = u64(screen.width), 1 = u64(screen.height)})
@@ -351,6 +396,12 @@ capture_open :: proc "contextless" (index: int, record: ring.Record) {
 		interface.damage_add(&capture.changed, whole)
 		send(client, .Capture_Opened, {0 = u64(given)})
 		// The mark of the bar, and a frame that writes the first picture.
+		caller_id := client.window_serial != 0 ? client.window_serial : u64(index + 1)
+		if !reopen {
+			if sid, req_ok := capture_session.capture_request(&capture_sessions, caller_id, .Output, 0, false); req_ok {
+				_ = capture_session.capture_approve(&capture_sessions, sid)
+			}
+		}
 		damage_bar()
 		// The client of a capture face has no window, so it has no title:
 		// the root service allows one process, and the line names none.
@@ -400,7 +451,12 @@ capture_end :: proc "contextless" (why: string) {
 	old_count := capture_viewer_popover.count
 	_ = bar.viewer_popover_sync(&capture_viewer_popover, false, 0, nil, 0)
 	capture_mark_drawn = false
+	ended_client := capture.client
 	capture = {client = -1, held = -1, last_written = 1}
+	if ended_client >= 0 && ended_client < CLIENT_CAPACITY {
+		caller_id := clients[ended_client].window_serial != 0 ? clients[ended_client].window_serial : u64(ended_client + 1)
+		_ = capture_session.capture_revoke_all_for_caller(&capture_sessions, caller_id)
+	}
 	if was_open {
 		damage_capture_popover(old_count)
 	}
@@ -460,9 +516,10 @@ capture_after_draw :: proc "contextless" (areas: []Rectangle) {
 	written := 1 - capture.last_written
 	debt := &capture.debts[written]
 	// Collect outer rectangles of windows excluded from capture (every
-	// surface of `unlock`) so no pixel of them enters Screen_View or
-	// remote_display frames.
-	excluded: [CLIENT_CAPACITY]capture_filter.Rect
+	// surface of `unlock`) and any layer surface disallowed by
+	// capture_session.capture_layer_allowed (.Overlay) so no pixel of them
+	// enters Screen_View or remote_display frames.
+	excluded: [CLIENT_CAPACITY + layer_layout.MAX_LAYER_SURFACES]capture_filter.Rect
 	excluded_count := 0
 	for &client in clients {
 		if client.ring_memory == 0 || !client.created || !window_shown(&client) || !client.exclude_from_capture {
@@ -471,6 +528,22 @@ capture_after_draw :: proc "contextless" (areas: []Rectangle) {
 		outer_w, outer_h := window_outer_size(&client)
 		excluded[excluded_count] = {x = client.x, y = client.y, width = outer_w, height = outer_h}
 		excluded_count += 1
+	}
+	for i in 0 ..< layer_layout.MAX_LAYER_SURFACES {
+		s := &layer_surfaces[i]
+		if !s.entry.active || !s.entry.mapped {
+			continue
+		}
+		if capture_session.capture_layer_allowed(s.entry.config.level) {
+			continue
+		}
+		box := screen_rectangle_of(int(s.rect.x), int(s.rect.y), int(s.rect.width), int(s.rect.height))
+		w := box.right - box.left
+		h := box.bottom - box.top
+		if w > 0 && h > 0 && excluded_count < len(excluded) {
+			excluded[excluded_count] = {x = box.left, y = box.top, width = w, height = h}
+			excluded_count += 1
+		}
 	}
 	picture := capture.pictures[written]
 	picture_total := picture.height * picture.stride

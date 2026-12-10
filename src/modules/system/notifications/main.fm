@@ -1,0 +1,854 @@
+// Standalone desktop notifications service: toast stack, notification center,
+// bounded 64-entry history ring, per-source rate limits, 3-card-per-source cap,
+// Do-Not-Disturb filtering, and click-through input region geometry.
+//
+// Exports (Serve):
+// - post(title, body, urgency, timeout_ms) -> i64
+// - dismiss(id) -> i64
+// - toggle_center() -> i64
+// - set_dnd(enabled) -> i64        (requires Acts_For_Principal)
+// - clear_history() -> i64         (requires Acts_For_Principal)
+// - status() -> i64                (unread_count | (dnd_bit << 32))
+#module notifications_service
+
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+notif :: #import "modus:contract/notifications"
+#import "modus:contract/reference_screen"
+#import "modus:contract/scale_factor"
+wm_protocol :: #import "modus:contract/wm_protocol"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:lucide"
+#import "modus:system"
+
+SURFACE_WIDTH :: 360
+SURFACE_HEIGHT :: 540
+TOP_BAR_MARGIN :: i16(36)
+RIGHT_EDGE_MARGIN :: i16(12)
+
+TOAST_VISIBLE_LIMIT :: 3
+TOAST_PAD_X :: 8
+TOAST_PAD_TOP :: 8
+TOAST_CARD_WIDTH :: SURFACE_WIDTH - 2 * TOAST_PAD_X
+TOAST_CARD_HEIGHT :: 84
+TOAST_CARD_GAP :: 8
+ACCENT_RAIL_WIDTH :: 4
+
+CENTER_HEADER_HEIGHT :: 44
+CENTER_CARD_HEIGHT :: 78
+CENTER_CARD_GAP :: 6
+CENTER_PAD_X :: 10
+CENTER_PAD_Y :: 8
+
+HISTORY_CAPACITY :: 64
+
+MODULE_BUDGET :: system.Stated_Budget{
+	threads       = 1,
+	window_width  = SURFACE_WIDTH,
+	window_height = SURFACE_HEIGHT,
+}
+WINDOW_SCREEN_WIDTH :: min((u64(SURFACE_WIDTH) * u64(scale_factor.LARGEST) + scale_factor.EIGHTHS_OF_ONE / 2) / scale_factor.EIGHTHS_OF_ONE, u64(reference_screen.WIDTH))
+WINDOW_SCREEN_HEIGHT :: min((u64(SURFACE_HEIGHT) * u64(scale_factor.LARGEST) + scale_factor.EIGHTHS_OF_ONE / 2) / scale_factor.EIGHTHS_OF_ONE, u64(reference_screen.HEIGHT))
+WINDOW_PAGES :: (2 * WINDOW_SCREEN_WIDTH * WINDOW_SCREEN_HEIGHT * 4 + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+#assert(WINDOW_PAGES <= module.LARGEST_BUDGET_LEAST_PAGES)
+
+// Negative refusal codes returned by service exports.
+// Notification_Refusal values (1..11) are returned as -i64(refusal).
+REFUSAL_NO_GRANT :: i64(-100)
+REFUSAL_BAD_URGENCY :: i64(-101)
+REFUSAL_MISSING_CALLER :: i64(-102)
+
+FONT_HEADER :: interface.Font{kind = .Interface, size = graphics.TEXT_HEADING * interface.TEXT_SIZE_UNITS, weight = .Bold}
+FONT_TITLE :: interface.Font{kind = .Interface, size = graphics.TEXT_BODY * interface.TEXT_SIZE_UNITS, weight = .Bold}
+FONT_BODY :: interface.Font{kind = .Interface, size = graphics.TEXT_BODY * interface.TEXT_SIZE_UNITS, weight = .Regular}
+FONT_BADGE :: interface.Font{kind = .Interface, size = graphics.TEXT_CAPTION * interface.TEXT_SIZE_UNITS, weight = .Bold}
+
+History_Entry :: struct {
+	occupied:   bool,
+	id:         u64,
+	source_id:  u64,
+	urgency:    notif.Urgency,
+	created_ms: u64,
+	read:       bool,
+	title:      [notif.MAX_TITLE_BYTES]u8,
+	title_len:  u16,
+	body:       [notif.MAX_BODY_BYTES]u8,
+	body_len:   u16,
+	label:      [notif.MAX_LABEL_BYTES]u8,
+	label_len:  u8,
+}
+
+Service_State :: struct {
+	queue:         notif.Notification_Queue,
+	history:       [HISTORY_CAPACITY]History_Entry,
+	history_head:  u32,
+	history_count: u32,
+	center_open:   bool,
+	unread_count:  u32,
+	dirty:         bool,
+}
+
+service_state: Service_State
+service: system.Service
+window_memory: interface.Window_Memory(4096, 262144)
+
+// ============================================================================
+// Pure state machine
+// ============================================================================
+
+state_init :: proc "contextless" (s: ^Service_State) {
+	if s == nil {
+		return
+	}
+	s^ = {}
+	notif.queue_init(&s.queue)
+}
+
+@(private = "file")
+history_push :: proc "contextless" (
+	s: ^Service_State,
+	id: u64,
+	source_id: u64,
+	urgency: notif.Urgency,
+	created_ms: u64,
+	title: []u8,
+	body: []u8,
+	label: []u8,
+) {
+	slot := int(s.history_head % HISTORY_CAPACITY)
+	if s.history[slot].occupied && !s.history[slot].read && s.unread_count > 0 {
+		s.unread_count -= 1
+	}
+	is_read := s.center_open
+	entry := &s.history[slot]
+	entry^ = {
+		occupied   = true,
+		id         = id,
+		source_id  = source_id,
+		urgency    = urgency,
+		created_ms = created_ms,
+		read       = is_read,
+		title_len  = u16(min(len(title), notif.MAX_TITLE_BYTES)),
+		body_len   = u16(min(len(body), notif.MAX_BODY_BYTES)),
+		label_len  = u8(min(len(label), notif.MAX_LABEL_BYTES)),
+	}
+	copy(entry.title[:], title)
+	copy(entry.body[:], body)
+	copy(entry.label[:], label)
+
+	s.history_head = (s.history_head + 1) % HISTORY_CAPACITY
+	if s.history_count < HISTORY_CAPACITY {
+		s.history_count += 1
+	}
+	if !is_read {
+		s.unread_count += 1
+	}
+}
+
+// history_entry_newest_first returns the index in s.history for the offset-th
+// newest entry (0 = most recent).
+history_entry_newest_first :: proc "contextless" (s: ^Service_State, offset: int) -> (index: int, ok: bool) {
+	if s == nil || offset < 0 || u32(offset) >= s.history_count {
+		return 0, false
+	}
+	idx := (int(s.history_head) - 1 - offset + HISTORY_CAPACITY * 2) % HISTORY_CAPACITY
+	if !s.history[idx].occupied {
+		return 0, false
+	}
+	return idx, true
+}
+
+// state_post validates and posts a notification into the active queue and history
+// ring. Returns the positive notification ID on success or a negative refusal code.
+state_post :: proc "contextless" (
+	s: ^Service_State,
+	source_id: u64,
+	urgency: notif.Urgency,
+	now_ms: u64,
+	timeout_ms: u64,
+	title: []u8,
+	body: []u8,
+	label: []u8 = nil,
+	cards_limit := 0,
+) -> i64 {
+	if s == nil {
+		return -i64(notif.Notification_Refusal.Nil_Queue)
+	}
+	effective_timeout := timeout_ms == 0 ? notif.SHOW_MILLISECONDS_DEFAULT : timeout_ms
+	id, refusal := notif.queue_post(&s.queue, source_id, urgency, now_ms, effective_timeout, title, body, label, cards_limit)
+	if refusal != .None {
+		return -i64(refusal)
+	}
+	history_push(s, id, source_id, urgency, now_ms, title, body, label)
+	s.dirty = true
+	return i64(id)
+}
+
+// state_dismiss dismisses an active toast notification by ID.
+// Returns 1 on success or a negative refusal code.
+state_dismiss :: proc "contextless" (s: ^Service_State, id: u64) -> i64 {
+	if s == nil {
+		return -i64(notif.Notification_Refusal.Nil_Queue)
+	}
+	refusal := notif.queue_dismiss(&s.queue, id)
+	if refusal != .None {
+		return -i64(refusal)
+	}
+	for &h in s.history {
+		if h.occupied && h.id == id && !h.read {
+			h.read = true
+			if s.unread_count > 0 {
+				s.unread_count -= 1
+			}
+			break
+		}
+	}
+	s.dirty = true
+	return 1
+}
+
+// state_expire expires active toasts whose deadline has passed.
+state_expire :: proc "contextless" (s: ^Service_State, now_ms: u64) -> int {
+	if s == nil {
+		return 0
+	}
+	removed := notif.queue_expire(&s.queue, now_ms)
+	if removed > 0 {
+		s.dirty = true
+	}
+	return removed
+}
+
+// state_toggle_center toggles the Notification Center panel open or closed.
+// Opening marks all history entries read and clears the unread badge count.
+// Returns 1 when open, 0 when closed.
+state_toggle_center :: proc "contextless" (s: ^Service_State) -> i64 {
+	if s == nil {
+		return 0
+	}
+	s.center_open = !s.center_open
+	if s.center_open {
+		for &h in s.history {
+			if h.occupied {
+				h.read = true
+			}
+		}
+		s.unread_count = 0
+	}
+	s.dirty = true
+	return s.center_open ? 1 : 0
+}
+
+// state_set_dnd enables or disables Do-Not-Disturb filtering.
+// Returns 1 when enabled, 0 when disabled.
+state_set_dnd :: proc "contextless" (s: ^Service_State, enabled: bool) -> i64 {
+	if s == nil {
+		return 0
+	}
+	s.queue.do_not_disturb = enabled
+	s.dirty = true
+	return enabled ? 1 : 0
+}
+
+// state_clear_history clears all active toasts and the 64-entry history ring.
+// Returns the number of history entries cleared.
+state_clear_history :: proc "contextless" (s: ^Service_State) -> i64 {
+	if s == nil {
+		return 0
+	}
+	cleared := i64(s.history_count)
+	for &it in s.queue.items {
+		it.active = false
+	}
+	for &h in s.history {
+		h.occupied = false
+	}
+	s.history_head = 0
+	s.history_count = 0
+	s.unread_count = 0
+	s.dirty = true
+	return cleared
+}
+
+// state_status packs unread_count in bits 0..31 and the DND bit in bit 32.
+state_status :: proc "contextless" (s: ^Service_State) -> i64 {
+	if s == nil {
+		return 0
+	}
+	dnd_bit: u64 = s.queue.do_not_disturb ? 1 : 0
+	return i64(u64(s.unread_count) | (dnd_bit << 32))
+}
+
+// state_visible_toasts returns up to TOAST_VISIBLE_LIMIT indices into
+// s.queue.items ordered newest-first (highest id first).
+state_visible_toasts :: proc "contextless" (s: ^Service_State, out: ^[TOAST_VISIBLE_LIMIT]int) -> int {
+	if s == nil || out == nil {
+		return 0
+	}
+	count := 0
+	for i in 0 ..< notif.MAX_NOTIFICATIONS {
+		it := &s.queue.items[i]
+		if !it.active {
+			continue
+		}
+		// Insertion sort into the top TOAST_VISIBLE_LIMIT slots by descending id.
+		pos := count
+		if pos < TOAST_VISIBLE_LIMIT {
+			out[pos] = i
+			count += 1
+		} else if it.id > s.queue.items[out[TOAST_VISIBLE_LIMIT - 1]].id {
+			pos = TOAST_VISIBLE_LIMIT - 1
+			out[pos] = i
+		} else {
+			continue
+		}
+		for pos > 0 && s.queue.items[out[pos]].id > s.queue.items[out[pos - 1]].id {
+			out[pos], out[pos - 1] = out[pos - 1], out[pos]
+			pos -= 1
+		}
+	}
+	return count
+}
+
+// state_next_expiry_ms finds the earliest expiration timestamp among active toasts.
+state_next_expiry_ms :: proc "contextless" (s: ^Service_State) -> (deadline: u64, has_deadline: bool) {
+	if s == nil {
+		return 0, false
+	}
+	for &it in s.queue.items {
+		if !it.active {
+			continue
+		}
+		if !has_deadline || it.expire_ms < deadline {
+			deadline = it.expire_ms
+			has_deadline = true
+		}
+	}
+	return deadline, has_deadline
+}
+
+// ============================================================================
+// Layer-Shell config and click-through input region geometry
+// ============================================================================
+
+// toast_input_region computes the exact local-space bounding boxes of the 0..3
+// visible toast cards so empty space below and around cards is 100% click-through.
+toast_input_region :: proc "contextless" (visible_count: int) -> wm_protocol.Layer_Input_Region {
+	region: wm_protocol.Layer_Input_Region
+	if visible_count <= 0 {
+		return region
+	}
+	clamped := min(visible_count, TOAST_VISIBLE_LIMIT)
+	region.count = u8(clamped)
+	for i in 0 ..< clamped {
+		region.rects[i] = wm_protocol.Layer_Rect{
+			x      = i32(TOAST_PAD_X),
+			y      = i32(TOAST_PAD_TOP + i * (TOAST_CARD_HEIGHT + TOAST_CARD_GAP)),
+			width  = i32(TOAST_CARD_WIDTH),
+			height = i32(TOAST_CARD_HEIGHT),
+		}
+	}
+	return region
+}
+
+// center_input_region covers the whole surface when the Notification Center is open.
+center_input_region :: proc "contextless" () -> wm_protocol.Layer_Input_Region {
+	region: wm_protocol.Layer_Input_Region
+	region.count = 1
+	region.rects[0] = wm_protocol.Layer_Rect{
+		x      = 0,
+		y      = 0,
+		width  = i32(SURFACE_WIDTH),
+		height = i32(SURFACE_HEIGHT),
+	}
+	return region
+}
+
+// notifications_layer_config returns the Layer-Shell placement for the top-right
+// overlay surface beneath the desktop top bar.
+notifications_layer_config :: proc "contextless" () -> wm_protocol.Layer_Config {
+	return wm_protocol.Layer_Config{
+		anchor           = {.Top, .Right},
+		level            = .Overlay,
+		kb_interactivity = .None,
+		exclusive_zone   = 0,
+		width            = u32(SURFACE_WIDTH),
+		height           = u32(SURFACE_HEIGHT),
+		margin_top       = TOP_BAR_MARGIN,
+		margin_right     = RIGHT_EDGE_MARGIN,
+	}
+}
+
+// Applies the current Layer-Shell placement, click-through Input_Region, and
+// mapped state to the compositor surface.
+@(private = "file")
+apply_layer_config :: proc "contextless" (window: ^display.Window, s: ^Service_State) {
+	if window == nil || s == nil {
+		return
+	}
+	cfg := notifications_layer_config()
+	if s.center_open {
+		cfg.kb_interactivity = .On_Demand
+		_ = display.layer_configure(window, cfg)
+		_ = display.layer_set_input_region(window, center_input_region())
+		_ = display.layer_set_mapped(window, true)
+	} else {
+		visible: [TOAST_VISIBLE_LIMIT]int
+		count := state_visible_toasts(s, &visible)
+		_ = display.layer_configure(window, cfg)
+		_ = display.layer_set_input_region(window, toast_input_region(count))
+		_ = display.layer_set_mapped(window, count > 0)
+	}
+}
+
+// ============================================================================
+// Service exports
+// ============================================================================
+
+@(private = "file")
+acts_for_principal :: proc "contextless" () -> bool {
+	caller := system.service_caller()
+	return caller == nil || caller.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0
+}
+
+@(private = "file")
+copy_fact_bytes :: proc "contextless" (dst: []u8, src: []u8) {
+	n := min(len(dst), len(src))
+	for i in 0 ..< n {
+		dst[i] = src[i]
+	}
+	for i in n ..< len(dst) {
+		dst[i] = 0
+	}
+}
+
+// urgency_of_arg maps an integer export argument to notif.Urgency.
+// 0 defaults to .Normal; 1 = .Low, 2 = .Normal, 3 = .Critical.
+urgency_of_arg :: proc "contextless" (arg: i64) -> (u: notif.Urgency, ok: bool) {
+	if arg == 0 {
+		return .Normal, true
+	}
+	if arg < 0 {
+		return .Normal, false
+	}
+	return notif.urgency_of_word(u64(arg))
+}
+
+// post queues a desktop notification and returns its positive ID, or a negative
+// refusal code on rejection. Open to any caller with Connect to notifications.
+@(export, link_name = "post")
+post_export :: proc "c" (title: ^string, body: ^string, urgency: i64, timeout_ms: i64) -> i64 {
+	if title == nil {
+		return -i64(notif.Notification_Refusal.Empty_Title)
+	}
+	u, u_ok := urgency_of_arg(urgency)
+	if !u_ok {
+		return REFUSAL_BAD_URGENCY
+	}
+	if timeout_ms < 0 {
+		return -i64(notif.Notification_Refusal.Show_Time_Out_Of_Range)
+	}
+
+	// Copy caller strings before validation so a concurrent write to the call
+	// region cannot race with length checks or queue storage.
+	raw_title := title^
+	if len(raw_title) == 0 {
+		return -i64(notif.Notification_Refusal.Empty_Title)
+	}
+	if len(raw_title) > notif.MAX_TITLE_BYTES {
+		return -i64(notif.Notification_Refusal.Title_Too_Long)
+	}
+	title_buf: [notif.MAX_TITLE_BYTES]u8
+	title_len := copy(title_buf[:], raw_title)
+
+	body_buf: [notif.MAX_BODY_BYTES]u8
+	body_len := 0
+	if body != nil {
+		raw_body := body^
+		if len(raw_body) > notif.MAX_BODY_BYTES {
+			return -i64(notif.Notification_Refusal.Body_Too_Long)
+		}
+		body_len = copy(body_buf[:], raw_body)
+	}
+
+	source := notif.PRINCIPAL_SOURCE
+	label: []u8
+	cards_limit := 0
+	if !acts_for_principal() {
+		caller := system.service_caller()
+		if caller == nil {
+			return REFUSAL_MISSING_CALLER
+		}
+		name := system.name_of(caller.caller[:])
+		if len(name) == 0 {
+			return REFUSAL_MISSING_CALLER
+		}
+		source = notif.source_of_caller_name(name)
+		label = transmute([]u8)name
+		cards_limit = notif.CARDS_PER_SOURCE_LIMIT
+	}
+
+	res := state_post(
+		&service_state,
+		source,
+		u,
+		system.time(),
+		u64(timeout_ms),
+		title_buf[:title_len],
+		body_buf[:body_len],
+		label,
+		cards_limit,
+	)
+	if res > 0 {
+		fact := Posted{id = u64(res), urgency = u64(u)}
+		if len(label) > 0 {
+			copy_fact_bytes(fact.source[:], label)
+		} else {
+			copy_fact_bytes(fact.source[:], transmute([]u8)string("principal"))
+		}
+		copy_fact_bytes(fact.title[:], title_buf[:title_len])
+		system.log_fact(.Info, fact)
+	}
+	return res
+}
+
+// dismiss dismisses an active toast notification by ID.
+// Returns 1 on success or a negative refusal code.
+@(export, link_name = "dismiss")
+dismiss_export :: proc "c" (id: i64) -> i64 {
+	if id <= 0 {
+		return -i64(notif.Notification_Refusal.Not_Found)
+	}
+	res := state_dismiss(&service_state, u64(id))
+	if res > 0 {
+		system.log_fact(.Info, Dismissed{id = u64(id)})
+	}
+	return res
+}
+
+// toggle_center opens or closes the Notification Center panel.
+// Returns 1 when open, 0 when closed.
+@(export, link_name = "toggle_center")
+toggle_center_export :: proc "c" () -> i64 {
+	return state_toggle_center(&service_state)
+}
+
+// set_dnd enables (non-zero) or disables (0) Do-Not-Disturb filtering.
+// Requires Acts_For_Principal. Returns 1/0 on success or REFUSAL_NO_GRANT.
+@(export, link_name = "set_dnd")
+set_dnd_export :: proc "c" (enabled: i64) -> i64 {
+	if !acts_for_principal() {
+		return REFUSAL_NO_GRANT
+	}
+	res := state_set_dnd(&service_state, enabled != 0)
+	system.log_fact(.Info, Dnd_Changed{enabled = u64(res)})
+	return res
+}
+
+// clear_history clears all active toasts and the 64-entry history ring.
+// Requires Acts_For_Principal. Returns the cleared count or REFUSAL_NO_GRANT.
+@(export, link_name = "clear_history")
+clear_history_export :: proc "c" () -> i64 {
+	if !acts_for_principal() {
+		return REFUSAL_NO_GRANT
+	}
+	cleared := state_clear_history(&service_state)
+	system.log_fact(.Info, History_Cleared{count = u64(cleared)})
+	return cleared
+}
+
+// status returns unread_count | (dnd_bit << 32).
+@(export, link_name = "status")
+status_export :: proc "c" () -> i64 {
+	return state_status(&service_state)
+}
+
+// ============================================================================
+// UI rendering (modus:interface + modus:lucide)
+// ============================================================================
+
+@(private = "file")
+urgency_accent_color :: proc "contextless" (u: notif.Urgency) -> graphics.Color {
+	switch u {
+	case .Critical:
+		return graphics.colors.failed
+	case .Normal:
+		return graphics.colors.chosen
+	case .Low:
+		return graphics.colors.dim
+	}
+	return graphics.colors.chosen
+}
+
+@(private = "file")
+urgency_icon :: proc "contextless" (u: notif.Urgency) -> rune {
+	switch u {
+	case .Critical:
+		return lucide.ALERT_TRIANGLE
+	case .Normal:
+		return lucide.ALERT_CIRCLE
+	case .Low:
+		return lucide.INFO
+	}
+	return lucide.ALERT_CIRCLE
+}
+
+// draw_wrapped_body draws up to 2 lines of body text inside max_width.
+@(private = "file")
+draw_wrapped_body :: proc "contextless" (table: ^interface.Draw_Table, x, y, max_width: int, body: string, color: graphics.Color) {
+	if len(body) == 0 || max_width <= 0 {
+		return
+	}
+	line1 := interface.text_fit(table, FONT_BODY, body, max_width)
+	// Prefer breaking on a space when the text overflows the first line.
+	if len(line1) < len(body) {
+		cut := len(line1)
+		for cut > 0 && body[cut - 1] != ' ' {
+			cut -= 1
+		}
+		if cut > 0 {
+			line1 = body[:cut]
+		}
+	}
+	interface.draw_text(table, x, y, line1, color, FONT_BODY)
+	if len(line1) < len(body) {
+		rest := body[len(line1):]
+		for len(rest) > 0 && rest[0] == ' ' {
+			rest = rest[1:]
+		}
+		if len(rest) > 0 {
+			line2 := interface.text_fit(table, FONT_BODY, rest, max_width)
+			line_step := interface.line_height(FONT_BODY) + 2
+			interface.draw_text(table, x, y + line_step, line2, color, FONT_BODY)
+		}
+	}
+}
+
+// draw_card renders a single notification card with urgency accent rail,
+// Lucide urgency icon, optional caller badge, bold title, wrapped body,
+// and an optional 'x' dismiss button. Returns true when dismissed.
+@(private = "file")
+draw_card :: proc "contextless" (
+	frame: ^interface.Frame,
+	rect: interface.Area,
+	id: u64,
+	urgency: notif.Urgency,
+	title: string,
+	body: string,
+	label: string,
+	show_dismiss: bool,
+) -> bool {
+	table := frame.table
+	accent := urgency_accent_color(urgency)
+	interface.draw_bordered_box(table, rect.x, rect.y, rect.width, rect.height, graphics.colors.card_top, graphics.colors.edge)
+	// Urgency accent rail along the left edge.
+	interface.draw_rectangle(table, rect.x + 1, rect.y + 1, ACCENT_RAIL_WIDTH, max(rect.height - 2, 0), accent)
+
+	content_x := rect.x + ACCENT_RAIL_WIDTH + 10
+	content_right := rect.x + rect.width - 10
+	dismissed := false
+
+	if show_dismiss {
+		btn_size := 22
+		btn_area := interface.Area{
+			x      = rect.x + rect.width - btn_size - 6,
+			y      = rect.y + 6,
+			width  = btn_size,
+			height = btn_size,
+		}
+		res := interface.button(frame, btn_area, interface.identity_with(interface.identity("notif_dismiss"), int(id)), "")
+		interface.draw_icon(table, btn_area.x + 4, btn_area.y + 4, 14, lucide.X, res.under_pointer ? graphics.colors.text_strong : graphics.colors.dim)
+		if res.activated {
+			dismissed = true
+		}
+		content_right = btn_area.x - 6
+	}
+
+	// Row 1: urgency icon + optional caller badge + bold title.
+	top_y := rect.y + 10
+	icon_size := 16
+	interface.draw_icon(table, content_x, top_y, icon_size, urgency_icon(urgency), accent)
+	tx := content_x + icon_size + 8
+
+	if len(label) > 0 {
+		badge_w := interface.text_measured_width(table, FONT_BADGE, label) + 10
+		badge_h := 18
+		if tx + badge_w + 8 < content_right {
+			interface.draw_bordered_box(table, tx, top_y - 1, badge_w, badge_h, graphics.colors.recess, graphics.colors.edge)
+			interface.draw_text(table, tx + 5, top_y + 1, label, graphics.colors.dim, FONT_BADGE)
+			tx += badge_w + 6
+		}
+	}
+
+	title_room := max(content_right - tx, 0)
+	fitted_title := interface.text_fit(table, FONT_TITLE, title, title_room)
+	interface.draw_text(table, tx, top_y, fitted_title, graphics.colors.text_strong, FONT_TITLE)
+
+	// Row 2+: wrapped body text.
+	body_y := top_y + interface.line_height(FONT_TITLE) + 6
+	body_room := max(content_right - content_x, 0)
+	draw_wrapped_body(table, content_x, body_y, body_room, body, graphics.colors.text)
+	return dismissed
+}
+
+@(private = "file")
+draw_toast_stack :: proc "contextless" (frame: ^interface.Frame) -> bool {
+	visible: [TOAST_VISIBLE_LIMIT]int
+	count := state_visible_toasts(&service_state, &visible)
+	region := toast_input_region(count)
+	changed := false
+	dismiss_id: u64 = 0
+
+	for i in 0 ..< count {
+		it := &service_state.queue.items[visible[i]]
+		r := region.rects[i]
+		area := interface.Area{int(r.x), int(r.y), int(r.width), int(r.height)}
+		title := string(it.title[:it.title_len])
+		body := string(it.body[:it.body_len])
+		label := string(it.label[:it.label_len])
+		if draw_card(frame, area, it.id, it.urgency, title, body, label, true) {
+			dismiss_id = it.id
+		}
+	}
+	if dismiss_id != 0 {
+		if state_dismiss(&service_state, dismiss_id) > 0 {
+			system.log_fact(.Info, Dismissed{id = dismiss_id})
+			changed = true
+		}
+	}
+	return changed
+}
+
+@(private = "file")
+draw_center :: proc "contextless" (frame: ^interface.Frame, window: ^display.Window) -> bool {
+	table := frame.table
+	changed := false
+
+	interface.draw_bordered_box(table, 0, 0, window.width, window.height, graphics.colors.background, graphics.colors.edge)
+
+	// Header row: icon, title, DND toggle, Clear all button, Close button.
+	header_y := 0
+	interface.draw_rectangle(table, 1, 1, max(window.width - 2, 0), CENTER_HEADER_HEIGHT - 1, graphics.colors.card_top)
+	interface.draw_rectangle(table, 1, CENTER_HEADER_HEIGHT, max(window.width - 2, 0), 1, graphics.colors.edge)
+
+	interface.draw_icon(table, 12, header_y + 13, 18, service_state.queue.do_not_disturb ? lucide.EYE_OFF : lucide.INFO, graphics.colors.chosen)
+	interface.draw_text(table, 36, header_y + 13, "Notifications", graphics.colors.text_strong, FONT_HEADER)
+
+	// Close ('x') button on far right.
+	close_area := interface.Area{window.width - 30, header_y + 10, 22, 22}
+	close_res := interface.button(frame, close_area, interface.identity("center_close"), "")
+	interface.draw_icon(table, close_area.x + 4, close_area.y + 4, 14, lucide.X, close_res.under_pointer ? graphics.colors.text_strong : graphics.colors.dim)
+	if close_res.activated {
+		_ = state_toggle_center(&service_state)
+		changed = true
+	}
+
+	// Clear all button.
+	clear_area := interface.Area{close_area.x - 78, header_y + 9, 72, 24}
+	clear_res := interface.button(frame, clear_area, interface.identity("center_clear"), "Clear all")
+	if clear_res.activated {
+		cleared := state_clear_history(&service_state)
+		system.log_fact(.Info, History_Cleared{count = u64(cleared)})
+		changed = true
+	}
+
+	// DND toggle button + switch.
+	dnd_area := interface.Area{clear_area.x - 76, header_y + 9, 70, 24}
+	dnd_res := interface.button(frame, dnd_area, interface.identity("center_dnd"), "")
+	interface.draw_text(table, dnd_area.x + 4, dnd_area.y + 5, "DND", service_state.queue.do_not_disturb ? graphics.colors.chosen : graphics.colors.dim, FONT_BADGE)
+	interface.draw_toggle_switch(table, dnd_area.x + 34, dnd_area.y + 4, 32, 16, service_state.queue.do_not_disturb, dnd_res.under_pointer, false)
+	if dnd_res.activated {
+		res := state_set_dnd(&service_state, !service_state.queue.do_not_disturb)
+		system.log_fact(.Info, Dnd_Changed{enabled = u64(res)})
+		changed = true
+	}
+
+	// History list (newest-first).
+	list_y := CENTER_HEADER_HEIGHT + CENTER_PAD_Y
+	if service_state.history_count == 0 {
+		interface.draw_text(table, CENTER_PAD_X + 6, list_y + 12, "No notifications", graphics.colors.dim, FONT_BODY)
+		return changed
+	}
+
+	card_w := max(window.width - 2 * CENTER_PAD_X, 0)
+	y := list_y
+	for offset in 0 ..< int(service_state.history_count) {
+		if y + CENTER_CARD_HEIGHT > window.height - CENTER_PAD_Y {
+			break
+		}
+		idx, ok := history_entry_newest_first(&service_state, offset)
+		if !ok {
+			break
+		}
+		h := &service_state.history[idx]
+		area := interface.Area{CENTER_PAD_X, y, card_w, CENTER_CARD_HEIGHT}
+		title := string(h.title[:h.title_len])
+		body := string(h.body[:h.body_len])
+		label := string(h.label[:h.label_len])
+		_ = draw_card(frame, area, h.id, h.urgency, title, body, label, false)
+		y += CENTER_CARD_HEIGHT + CENTER_CARD_GAP
+	}
+	return changed
+}
+
+@(private = "file")
+draw :: proc "contextless" (window: ^display.Window) -> bool {
+	frame := interface.window_frame_begin(&window_memory.drawing, window)
+	changed: bool
+	if service_state.center_open {
+		changed = draw_center(&frame, window)
+	} else {
+		changed = draw_toast_stack(&frame)
+	}
+	interface.window_frame_end(&window_memory.drawing, &frame, window)
+	service_state.dirty = false
+	return changed
+}
+
+// ============================================================================
+// Process entry point
+// ============================================================================
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	state_init(&service_state)
+	service, _ = system.service_open(ctx)
+
+	window, has_window := display.open(ctx, SURFACE_WIDTH, SURFACE_HEIGHT, "notifications")
+	if has_window {
+		apply_layer_config(&window, &service_state)
+		_ = draw(&window)
+	}
+	system.log_fact(.Info, Started{})
+	system.ready()
+
+	for {
+		wait := system.wait_begin()
+		system.service_wait(&wait, &service)
+		if has_window {
+			display.wait_events(&wait, &window)
+		}
+		deadline := system.WAIT_FOREVER
+		if next_exp, has_exp := state_next_expiry_ms(&service_state); has_exp {
+			deadline = next_exp
+		}
+		system.wait_end(&wait, deadline)
+
+		system.service_run(&service)
+		_ = state_expire(&service_state, system.time())
+
+		changed := service_state.dirty
+		if has_window && interface.window_events(&window_memory.drawing, &window) {
+			changed = true
+		}
+		if has_window && changed {
+			apply_layer_config(&window, &service_state)
+			if draw(&window) {
+				apply_layer_config(&window, &service_state)
+				_ = draw(&window)
+			}
+		}
+	}
+}

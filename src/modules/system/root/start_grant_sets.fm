@@ -163,6 +163,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// Palette, data-driven context menus, and notifications.
 	// Started on desktop boot with dedicated IPC rings to compositor, wm, and session_bus.
 	{name = "shell", scope = .Session, grants = {.Serve}, terms = {on_demand = true}},
+	// The standalone desktop notifications service: toast stack, notification
+	// center, history ring, per-source rate limits, and Do-Not-Disturb.
+	{name = "notifications", scope = .Session, grants = {.Serve}, terms = {on_demand = true}},
 	// The debugger service (docs/TOOLS.md, "The debugger"):
 	// - **Serve**: its exports are the commands of the debugger.
 	// - **Debugger**: it asks this service for the handle of a process
@@ -289,7 +292,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// and get(), reads module descriptions from the boot image to discover
 	// module settings dynamically, and connects to the role and module
 	// setters on behalf of the principal.
-	{name = "settings", scope = .Session, grants = {.Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {callable = {0 = "compositor", 1 = "monitor", 2 = "browser", 3 = "sound"}}},
+	{name = "settings", scope = .Session, grants = {.Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {callable = {0 = "compositor", 1 = "monitor", 2 = "browser", 3 = "sound", 4 = "notifications"}}},
 	// It reads the real-time clock, writes the date page, and serves now().
 	{name = "date", scope = .Machine, grants = {.Clock, .Serve}},
 	// The start policy: its root ring starts and stops the processes of
@@ -448,7 +451,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "tables", scope = .Session, grants = {.Image, .Connect}, terms = {callable = {0 = "sample"}}},
 	// The screen, the input ring and the control ring of this service
 	// (display_holder_start); its exports serve the processes.
-	{name = "compositor", scope = .Machine, grants = {.Serve, .System_Part, .Connect}, terms = {callable = {0 = "sound"}}},
+	{name = "compositor", scope = .Machine, grants = {.Serve, .System_Part, .Connect}, terms = {callable = {0 = "sound", 1 = "notifications"}}},
 	// The ports and the two interrupts of the PS/2 controller (input_start).
 	{name = "input", scope = .Machine, grants = {.System_Part}},
 	// The text of the process that writes in it (terminal_start).
@@ -812,6 +815,7 @@ font_consumer_names := [?]string{
 	"monitor",
 	"net",
 	"notes",
+	"notifications",
 	"origin",
 	"pages",
 	"paint",
