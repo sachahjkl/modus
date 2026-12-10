@@ -6,6 +6,7 @@
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 
 FONT_OUTLINES_RESOURCE_NAME :: "font_outlines"
@@ -14,6 +15,9 @@ FONT_OUTLINES_RECORD_SIZE   :: 80
 FONT_OUTLINES_NAME_SIZE     :: 32
 FONT_OUTLINES_ALIGNMENT     :: 8
 FONT_OUTLINES_DIR           :: "resources/fonts"
+
+FREEDOOM_WAD_ENV     :: "MODUS_FREEDOOM_WAD"
+FREEDOOM_LICENSE_PATH :: "resources/freedoom/LICENSE"
 
 SESSIONS_RESOURCE_NAME :: "sessions"
 SESSIONS_FILE_PATH     :: "resources/sessions.lex"
@@ -468,6 +472,17 @@ append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.A
 	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) != .None do return false
+
+	// The WAD is optional: without it `doom` finds no `freedoom` tree and reports it.
+	wad_path, has_wad := os.lookup_env(FREEDOOM_WAD_ENV, memory.arena_allocator(arena))
+	if has_wad && len(wad_path) > 0 && is_regular_file(wad_path) {
+		wad_bytes, wad_ok := read_file_bytes(arena, wad_path)
+		if !wad_ok do return false
+		lic_bytes, lic_ok := read_file_bytes(arena, FREEDOOM_LICENSE_PATH)
+		if !lic_ok do return false
+		if collections.append(extra_res, Boot_Image_File{name = "freedoom/freedoom1.wad", data = wad_bytes}) != .None do return false
+		if collections.append(extra_res, Boot_Image_File{name = "freedoom/LICENSE", data = lic_bytes}) != .None do return false
+	}
 	return true
 }
 

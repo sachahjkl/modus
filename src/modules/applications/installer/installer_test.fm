@@ -92,14 +92,14 @@ installer_gpt_plan_write_and_validate_roundtrip :: proc(t: ^testing.T) {
 	ws: Install_Workspace
 	wizard_init(&s)
 
-	// Case A: Default 2-partition layout (ESP 256 MiB + Modus Store).
+	// Case A: Default 2-partition layout (ESP 384 MiB + Modus Store).
 	testing.expect_value(t, s.plan_problem, gpt_disk.Gpt_Problem.None)
 	testing.expect_value(t, s.planned_layout.partition_count, 2)
 	esp := s.planned_layout.partitions[0]
 	store := s.planned_layout.partitions[1]
 	testing.expect(t, gpt_disk.gpt_guid_equal(esp.type_guid, gpt_disk.GUID_EFI_SYSTEM))
 	testing.expect(t, gpt_disk.gpt_guid_equal(store.type_guid, gpt_disk.GUID_MODUS_STORE))
-	testing.expect_value(t, esp.last_lba - esp.first_lba + 1, ESP_SECTORS)
+	testing.expect_value(t, esp.last_lba - esp.first_lba + 1, ESP_DEFAULT_MIB * SECTORS_PER_MIB)
 	testing.expect_value(t, esp.first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
 	testing.expect_value(t, store.first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
 
@@ -175,10 +175,16 @@ installer_pure_keyboard_navigation_end_to_end :: proc(t: ^testing.T) {
 	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
 	testing.expect_value(t, s.step, Wizard_Step.Partition_Options)
 
-	// Step 2: Space toggles Linuxator on, Tab moves to Keyboard Layout, Right picks French,
-	// Tab moves to Timezone, Right picks UTC+01:00, Enter advances to Step 3.
+	// Step 2: Space toggles Linuxator on, Tab skips to ESP size, Tab to Linuxator size, Tab to
+	// Keyboard Layout, Right picks French, Tab to Timezone, Right picks UTC+01:00, Enter advances.
 	_ = wizard_handle_key(&s, display.KEY_SPACE, 0)
 	testing.expect(t, s.include_linuxator)
+	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
+	_ = wizard_handle_key(&s, display.KEY_RIGHT, 0)
+	testing.expect_value(t, s.esp_size_mib, ESP_DEFAULT_MIB + SIZE_STEP_MIB)
+	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
+	_ = wizard_handle_key(&s, display.KEY_LEFT, 0)
+	testing.expect_value(t, s.linux_size_mib, LINUXATOR_DEFAULT_MIB - LINUXATOR_KEY_STEP_MIB)
 	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
 	_ = wizard_handle_key(&s, display.KEY_RIGHT, 0)
 	testing.expect_value(t, s.keyboard_layout_index, int(settings.Keyboard_Layout.French))
@@ -208,6 +214,115 @@ installer_pure_keyboard_navigation_end_to_end :: proc(t: ^testing.T) {
 	testing.expect(t, s.close_requested)
 }
 
+@(test)
+installer_custom_partition_sizes_drive_gpt_lba :: proc(t: ^testing.T) {
+	s: Wizard_State
+	wizard_init(&s)
+	testing.expect_value(t, s.esp_size_mib, u64(384))
+
+	// ESP snaps to 64 MiB steps and clamps to 256..1024 MiB.
+	wizard_set_esp_size(&s, 600)
+	testing.expect_value(t, s.esp_size_mib, u64(576))
+	wizard_set_esp_size(&s, 610) // Rounds to the nearest step.
+	testing.expect_value(t, s.esp_size_mib, u64(640))
+	wizard_set_esp_size(&s, 1)
+	testing.expect_value(t, s.esp_size_mib, ESP_MIN_MIB)
+	wizard_set_esp_size(&s, 99999)
+	testing.expect_value(t, s.esp_size_mib, ESP_MAX_MIB)
+
+	wizard_set_esp_size(&s, 512)
+	testing.expect_value(t, s.plan_problem, gpt_disk.Gpt_Problem.None)
+	esp := s.planned_layout.partitions[0]
+	store := s.planned_layout.partitions[1]
+	testing.expect_value(t, esp.last_lba - esp.first_lba + 1, u64(512) * SECTORS_PER_MIB)
+	testing.expect_value(t, store.first_lba, esp.last_lba + 1)
+
+	// Linuxator size is exact in the plan and the Store takes the rest.
+	wizard_set_linuxator(&s, true)
+	wizard_set_linux_size(&s, 2048)
+	testing.expect_value(t, s.plan_problem, gpt_disk.Gpt_Problem.None)
+	testing.expect_value(t, s.planned_layout.partition_count, 3)
+	linux := s.planned_layout.partitions[2]
+	testing.expect(t, gpt_disk.gpt_guid_equal(linux.type_guid, gpt_disk.GUID_LINUX_FILESYSTEM))
+	testing.expect_value(t, linux.last_lba - linux.first_lba + 1, u64(2048) * SECTORS_PER_MIB)
+	testing.expect_value(t, linux.first_lba, s.planned_layout.partitions[1].last_lba + 1)
+
+	// Linuxator is limited to usable - ESP - 512 MiB and never below 512 MiB.
+	wizard_set_linux_size(&s, 1)
+	testing.expect_value(t, s.linux_size_mib, LINUXATOR_MIN_MIB)
+	wizard_set_linux_size(&s, 10_000_000)
+	testing.expect_value(t, s.linux_size_mib, wizard_linux_max_mib(&s))
+	testing.expect_value(t, s.plan_problem, gpt_disk.Gpt_Problem.None)
+	max_before := wizard_linux_max_mib(&s)
+	wizard_set_esp_size(&s, 1024)
+	testing.expect_value(t, wizard_linux_max_mib(&s), max_before - 512)
+	testing.expect_value(t, s.linux_size_mib, wizard_linux_max_mib(&s))
+	testing.expect_value(t, s.plan_problem, gpt_disk.Gpt_Problem.None)
+
+	// The Linuxator slider is skipped by Tab while Linuxator is off.
+	wizard_set_linuxator(&s, false)
+	s.step = .Partition_Options
+	s.focus_index = 1
+	_ = wizard_handle_key(&s, display.KEY_TAB, 0)
+	testing.expect_value(t, s.focus_index, 3)
+}
+
+@(test)
+installer_keyboard_dropdown_filter_and_select :: proc(t: ^testing.T) {
+	s: Wizard_State
+	wizard_init(&s)
+	s.step = .Partition_Options
+	s.focus_index = 3
+
+	// Enter opens the dropdown with the cursor on the current layout and all 16 layouts listed.
+	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
+	testing.expect(t, s.keyboard_open)
+	matches: [KEYBOARD_LAYOUT_COUNT]int
+	testing.expect_value(t, wizard_keyboard_filtered(&s, &matches), KEYBOARD_LAYOUT_COUNT)
+
+	// Typing filters on code and label, ignoring case.
+	wizard_keyboard_type(&s, 's')
+	wizard_keyboard_type(&s, 'w')
+	testing.expect_value(t, wizard_keyboard_filtered(&s, &matches), 3) // CH-FR, CH-DE (Swiss), SE (Swedish)
+	testing.expect_value(t, matches[2], int(settings.Keyboard_Layout.Swedish))
+	wizard_keyboard_backspace(&s)
+	wizard_keyboard_backspace(&s)
+	testing.expect_value(t, s.keyboard_filter_len, 0)
+	wizard_keyboard_type(&s, 'q')
+	wizard_keyboard_type(&s, 'x') // No layout matches "qx".
+	testing.expect_value(t, wizard_keyboard_filtered(&s, &matches), 0)
+	testing.expect(t, !wizard_keyboard_choose(&s, 0))
+	wizard_keyboard_backspace(&s)
+	wizard_keyboard_backspace(&s)
+
+	// Down + Enter selects, then the dropdown closes.
+	wizard_keyboard_type(&s, 'f')
+	wizard_keyboard_type(&s, 'r')
+	wizard_keyboard_type(&s, 'e')
+	_ = wizard_handle_key(&s, display.KEY_DOWN, 0) // French (BÉPO)
+	_ = wizard_handle_key(&s, display.KEY_DOWN, 0) // Canadian French
+	_ = wizard_handle_key(&s, display.KEY_ENTER, 0)
+	testing.expect(t, !s.keyboard_open)
+	testing.expect_value(t, s.keyboard_layout_index, int(settings.Keyboard_Layout.Canadian_French))
+
+	// Esc closes only the dropdown: the wizard stays on step 2 and keeps the layout.
+	_ = wizard_handle_key(&s, display.KEY_SPACE, 0)
+	testing.expect(t, s.keyboard_open)
+	_ = wizard_handle_key(&s, display.KEY_ESCAPE, 0)
+	testing.expect(t, !s.keyboard_open)
+	testing.expect_value(t, s.step, Wizard_Step.Partition_Options)
+	testing.expect_value(t, s.keyboard_layout_index, int(settings.Keyboard_Layout.Canadian_French))
+
+	// A click on an absolute filtered row selects it; scrolling keeps the cursor visible.
+	wizard_keyboard_open(&s)
+	testing.expect(t, s.keyboard_scroll > 0 || s.keyboard_cursor < KEYBOARD_DROPDOWN_ROWS)
+	wizard_keyboard_move(&s, 100)
+	testing.expect_value(t, s.keyboard_cursor, KEYBOARD_LAYOUT_COUNT - 1)
+	testing.expect_value(t, s.keyboard_scroll, KEYBOARD_LAYOUT_COUNT - KEYBOARD_DROPDOWN_ROWS)
+	testing.expect(t, wizard_keyboard_choose(&s, 15))
+	testing.expect_value(t, s.keyboard_layout_index, int(settings.Keyboard_Layout.Dvorak))
+}
+
 run_installer_test :: proc() -> int {
 	state: testing.T
 	installer_live_media_protection_refuses_selection(&state)
@@ -215,5 +330,7 @@ run_installer_test :: proc() -> int {
 	installer_gpt_plan_write_and_validate_roundtrip(&state)
 	installer_keyboard_layouts_and_timezones(&state)
 	installer_pure_keyboard_navigation_end_to_end(&state)
+	installer_custom_partition_sizes_drive_gpt_lba(&state)
+	installer_keyboard_dropdown_filter_and_select(&state)
 	return state.failed
 }

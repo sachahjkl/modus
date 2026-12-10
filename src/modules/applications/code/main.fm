@@ -785,7 +785,7 @@ confirm_command_palette :: proc "contextless" () {
 		case .Pick_Stmt:
 			run_toolbar_action(.Pick_Stmt, 0)
 		}
-	case .None, .Builtin, .Stmt, .Decl:
+	case .None, .Builtin, .Stmt, .Decl, .Member:
 	}
 }
 
@@ -966,8 +966,15 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	// Inline text editing mode (includes live-filtered Type Picker when on a type slot).
 	if editor.mode == .Inline_Text {
 		on_type := is_type_slot(editor.inline_slot)
+		on_member := is_expr_slot(editor.inline_slot) && editor.picker_filtered_count > 0
 		switch press.code {
 		case display.KEY_ENTER:
+			if on_member {
+				if editor_expr_member_confirm(&editor, &module_ast) {
+					scroll_to_cursor()
+					return
+				}
+			}
 			was_decl_rename := editor.inline_slot == .Decl_Name
 			committed := on_type ? editor_type_picker_confirm(&editor, &module_ast) : editor_commit_inline(&editor, &module_ast)
 			if committed {
@@ -986,19 +993,19 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		case display.KEY_DELETE:
 			_ = editor_inline_delete(&editor, &module_ast)
 		case display.KEY_LEFT:
-			_ = editor_inline_move_left(&editor)
+			_ = editor_inline_move_left(&editor, &module_ast)
 		case display.KEY_RIGHT:
-			_ = editor_inline_move_right(&editor)
+			_ = editor_inline_move_right(&editor, &module_ast)
 		case display.KEY_HOME:
-			_ = editor_inline_move_home(&editor)
+			_ = editor_inline_move_home(&editor, &module_ast)
 		case display.KEY_END:
-			_ = editor_inline_move_end(&editor)
+			_ = editor_inline_move_end(&editor, &module_ast)
 		case display.KEY_UP:
-			if on_type {
+			if on_type || on_member {
 				editor_picker_move(&editor, -1)
 			}
 		case display.KEY_DOWN:
-			if on_type {
+			if on_type || on_member {
 				editor_picker_move(&editor, 1)
 			}
 		case display.KEY_TAB:
@@ -1261,7 +1268,10 @@ is_picker_open :: proc "contextless" () -> bool {
 	if editor.mode == .Pick_Add_Decl || editor.mode == .Pick_Add_Stmt {
 		return true
 	}
-	return editor.mode == .Inline_Text && is_type_slot(editor.inline_slot)
+	if editor.mode != .Inline_Text {
+		return false
+	}
+	return is_type_slot(editor.inline_slot) || (is_expr_slot(editor.inline_slot) && editor.picker_filtered_count > 0)
 }
 
 pointer_event :: proc "contextless" (event: display.Event) {
@@ -1329,6 +1339,8 @@ pointer_event :: proc "contextless" (event: display.Event) {
 					if editor_type_picker_confirm(&editor, &module_ast) {
 						mark_edited()
 					}
+				} else if editor.mode == .Inline_Text && is_expr_slot(editor.inline_slot) {
+					_ = editor_expr_member_confirm(&editor, &module_ast)
 				} else {
 					was_decl := editor.mode == .Pick_Add_Decl
 					if editor_picker_confirm(&editor, &module_ast) {
@@ -1606,6 +1618,8 @@ picker_item_icon :: proc "contextless" (item: ^Picker_Item) -> (icon: rune, colo
 			return lucide.CORNER_DOWN_RIGHT, graphics.colors.process
 		}
 		return lucide.SEARCH, graphics.colors.dim
+	case .Member:
+		return lucide.BOX, graphics.colors.memory
 	case .Stmt:
 		return lucide.CORNER_DOWN_RIGHT, graphics.colors.process
 	case .Decl:
@@ -2093,7 +2107,11 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 
 	title := "Select type"
 	title_icon := lucide.TYPE
-	if editor.mode == .Palette {
+	member_picker := editor.mode == .Inline_Text && is_expr_slot(editor.inline_slot)
+	if member_picker {
+		title = "Members"
+		title_icon = lucide.BOX
+	} else if editor.mode == .Palette {
 		title = "Command & Jump Palette"
 		title_icon = lucide.SEARCH
 	} else if editor.mode == .Pick_Add_Decl {
@@ -2113,7 +2131,7 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 	fh := PICKER_FILTER_HEIGHT - 2
 	interface.draw_bordered_box(table, px + 6, fy, card_w - 12, fh, graphics.colors.recess, graphics.colors.edge)
 	interface.draw_icon(table, px + 11, fy + (fh - 13) / 2, 13, lucide.SEARCH, graphics.colors.dim)
-	ftxt := editor.mode == .Inline_Text ? editor_inline_text(&editor) : picker_filter_text(&editor)
+	ftxt := (editor.mode == .Inline_Text && !member_picker) ? editor_inline_text(&editor) : picker_filter_text(&editor)
 	fshown := len(ftxt) > 0 ? ftxt : "Type to filter..."
 	fcol := len(ftxt) > 0 ? graphics.colors.text_strong : graphics.colors.dim
 	interface.draw_text(table, px + 29, fy + (fh - graphics.CELL_HEIGHT) / 2, interface.text_fit(table, {}, fshown, card_w - 40), fcol)
@@ -2150,7 +2168,7 @@ draw_anchored_picker :: proc "contextless" (table: ^interface.Draw_Table, window
 		if picon != 0 {
 			interface.draw_icon(table, rarea.x + 6, ry + (PICKER_ROW_HEIGHT - 13) / 2, 13, picon, selected ? graphics.COLOR_WHITE : pcol)
 		}
-		btxt := picker_badge_text(item.badge)
+		btxt := item.badge == .Member ? string(item.detail[:item.detail_len]) : picker_badge_text(item.badge)
 		bw := len(btxt) > 0 ? interface.text_measured_width(table, interface.FONT_CAPTION, btxt) + 12 : 0
 		lbl_x := rarea.x + 24
 		lbl_room := max(rarea.x + rarea.width - 8 - bw - lbl_x, 20)
@@ -2241,20 +2259,39 @@ draw_hover_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window: 
 	}
 }
 
+// Chrome_Tip names the hoverable status bar badges that have an instant tooltip.
+Chrome_Tip :: enum u8 {
+	None        = 0,
+	Problem     = 1,
+	Diagnostics = 2,
+	Ok          = 3,
+	View        = 4,
+	Palette     = 5,
+	Decls       = 6,
+	Save        = 7,
+}
+
+// Hit rectangles of the status bar badges from the last draw, one per segment.
+status_tip_kinds: [interface.STATUS_BAR_MAX_SEGMENTS]Chrome_Tip
+status_tip_areas: [interface.STATUS_BAR_MAX_SEGMENTS]interface.Area
+status_tip_count: int = 0
+
 draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area) {
 	segs: [interface.STATUS_BAR_MAX_SEGMENTS]interface.Status_Segment
+	kinds: [interface.STATUS_BAR_MAX_SEGMENTS]Chrome_Tip
 	count := 0
 
-	// Left .Essential: problem alert, diagnostic count badge, or OK badge.
+	// Left .Essential: short error badge (the tooltip shows the full message), diagnostic count, or OK.
 	diag_cnt_buf: [32]u8
 	if problem_shown != .None {
 		segs[count] = {
 			icon     = lucide.ALERT_CIRCLE,
-			text     = window_problem_texts[problem_shown],
+			text     = "Error",
 			color    = graphics.colors.failed,
 			priority = .Essential,
 			badge_bg = graphics.colors.recess,
 		}
+		kinds[count] = .Problem
 		count += 1
 	} else if editor.diagnostic_count > 0 {
 		diag_lbl := editor.diagnostic_count == 1 ? system.format(diag_cnt_buf[:], u64(editor.diagnostic_count), " diag") : system.format(diag_cnt_buf[:], u64(editor.diagnostic_count), " diags")
@@ -2265,6 +2302,7 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 			priority = .Essential,
 			badge_bg = graphics.colors.recess,
 		}
+		kinds[count] = .Diagnostics
 		count += 1
 	} else {
 		segs[count] = {
@@ -2274,53 +2312,51 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 			priority = .Essential,
 			badge_bg = graphics.colors.recess,
 		}
+		kinds[count] = .Ok
 		count += 1
 	}
 
-	// Left .Normal: active view mode hint.
+	// Left .Normal: active view mode.
 	if view_mode == .Formula_Source {
-		segs[count] = {
-			icon     = lucide.CODE_2,
-			text     = "Source preview",
-			color    = graphics.colors.text,
-			priority = .Normal,
-		}
-		count += 1
+		segs[count] = {icon = lucide.CODE_2, text = "Source preview", color = graphics.colors.text, priority = .Normal}
 	} else {
-		segs[count] = {
-			icon     = lucide.EYE,
-			text     = editor.whole_module_view ? "Whole view" : "Focus view",
-			color    = graphics.colors.text,
-			priority = .Normal,
-		}
-		count += 1
+		segs[count] = {icon = lucide.EYE, text = editor.whole_module_view ? "Whole view" : "Focus view", color = graphics.colors.text, priority = .Normal}
 	}
+	kinds[count] = .View
+	count += 1
 
-	// Left .Optional: focused diagnostic message or concise contextual shortcut hints.
+	// Left .Optional: focused diagnostic message, mode hint, or the palette badge.
 	diag_msg_buf: [128]u8
-	opt_text := "Ctrl+P Palette · F12 Def · t Type · o +Stmt · F2 Rename"
+	opt_text := "Ctrl+P Palette"
+	opt_icon := lucide.SEARCH
+	opt_kind := Chrome_Tip.Palette
 	opt_col := graphics.colors.dim
 	if problem_shown == .None && view_mode == .Ast_Editor && editor.mode == .Navigate {
 		if dmsg, has_d := editor_diagnostic_at_token(&editor, editor.cursor_token, diag_msg_buf[:]); has_d {
 			opt_text = dmsg
+			opt_icon = 0
+			opt_kind = .None
 			tok := editor_focused_token(&editor)
 			opt_col = (tok != nil && tok.diag_severity == .Error) ? graphics.colors.failed : graphics.colors.warning
 		}
 	} else if editor.mode == .Inline_Text {
-		opt_text = is_type_slot(editor.inline_slot) ? "Type to filter · Enter Pick · [/^ Wrap · Esc Cancel" : "Left/Right/Home/End · Enter Confirm · Esc Cancel"
+		opt_icon = 0
+		opt_kind = .None
+		opt_text = is_type_slot(editor.inline_slot) ? "Type to filter · Enter Pick · [/^ Wrap · Esc Cancel" : (is_expr_slot(editor.inline_slot) ? "Type . for members · Enter Confirm · Esc Cancel" : "Left/Right/Home/End · Enter Confirm · Esc Cancel")
 		opt_col = graphics.colors.link
 	} else if editor.mode == .Pick_Add_Decl || editor.mode == .Pick_Add_Stmt {
+		opt_icon = 0
+		opt_kind = .None
 		opt_text = "Type to filter · Up/Down Move · Enter Insert · Esc Cancel"
 		opt_col = graphics.colors.link
 	} else if editor.mode == .Palette {
+		opt_icon = 0
+		opt_kind = .None
 		opt_text = "Type to filter · Up/Down Move · Enter Run · Esc Close"
 		opt_col = graphics.colors.link
 	}
-	segs[count] = {
-		text     = opt_text,
-		color    = opt_col,
-		priority = .Optional,
-	}
+	segs[count] = {icon = opt_icon, text = opt_text, color = opt_col, priority = .Optional}
+	kinds[count] = opt_kind
 	count += 1
 
 	// Right .Normal: declaration count (placed immediately left of the Essential save badge).
@@ -2333,31 +2369,11 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 		align_right = true,
 		priority    = .Normal,
 	}
+	kinds[count] = .Decls
 	count += 1
 
 	// Right .Essential: save status badge (anchored at far right).
-	save_icon := lucide.CHECK_CIRCLE_2
-	save_text := "Memory"
-	save_col := graphics.colors.dim
-	if store_available {
-		if interface.background_work_busy(&store_work) {
-			save_icon = lucide.SAVE
-			save_text = "Saving..."
-			save_col = graphics.colors.warning
-		} else if unsaved_changes {
-			save_icon = lucide.SAVE
-			save_text = "Unsaved (Ctrl+S)"
-			save_col = graphics.colors.warning
-		} else {
-			save_icon = lucide.CHECK_CIRCLE_2
-			save_text = "Saved"
-			save_col = graphics.colors.process
-		}
-	} else if unsaved_changes {
-		save_icon = lucide.SAVE
-		save_text = "Unsaved (Ctrl+S)"
-		save_col = graphics.colors.warning
-	}
+	save_icon, save_text, save_col := save_badge()
 	segs[count] = {
 		icon        = save_icon,
 		text        = save_text,
@@ -2366,9 +2382,217 @@ draw_status_bar :: proc "contextless" (table: ^interface.Draw_Table, area: inter
 		priority    = .Essential,
 		badge_bg    = graphics.colors.recess,
 	}
+	kinds[count] = .Save
 	count += 1
 
 	interface.status_bar_draw(table, area, segs[:count])
+
+	// Keep the badge rectangles for the hover tooltip (computed here, never per pointer move).
+	layout := interface.status_bar_layout_compute(table, area, segs[:count])
+	status_tip_count = 0
+	for i in 0 ..< layout.count {
+		item := layout.items[i]
+		if !item.visible || kinds[item.segment_index] == .None {
+			continue
+		}
+		status_tip_kinds[status_tip_count] = kinds[item.segment_index]
+		status_tip_areas[status_tip_count] = item.rect
+		status_tip_count += 1
+	}
+}
+
+save_badge :: proc "contextless" () -> (icon: rune, text: string, color: graphics.Color) {
+	if store_available {
+		if interface.background_work_busy(&store_work) {
+			return lucide.SAVE, "Saving...", graphics.colors.warning
+		}
+		if unsaved_changes {
+			return lucide.SAVE, "Unsaved", graphics.colors.warning
+		}
+		return lucide.CHECK_CIRCLE_2, "Saved", graphics.colors.process
+	}
+	if unsaved_changes {
+		return lucide.SAVE, "Unsaved", graphics.colors.warning
+	}
+	return lucide.CHECK_CIRCLE_2, "Memory", graphics.colors.dim
+}
+
+// Tooltip card content: Lucide icon, bold title, optional shortcut pill, one description.
+Chrome_Tip_Card :: struct {
+	icon:     rune,
+	title:    string,
+	shortcut: string,
+	text:     string,
+}
+
+toolbar_item_text :: proc "contextless" (id: u32) -> string {
+	if id >= TOOLBAR_TYPE_PRESET_BASE {
+		return "Use this type for the selected slot."
+	}
+	switch Toolbar_Action(id) {
+	case .None:
+		return ""
+	case .Add_Proc:
+		return "Add a procedure to the module."
+	case .Add_Struct:
+		return "Add a struct to the module."
+	case .Add_Enum:
+		return "Add an enum to the module."
+	case .Add_Const:
+		return "Add a constant to the module."
+	case .Add_Param:
+		return "Add a parameter to the selected procedure."
+	case .Add_Field:
+		return "Add a field or variant to the selected declaration."
+	case .Pick_Stmt:
+		return "Insert a statement below the cursor."
+	case .Undo:
+		return "Undo the last edit."
+	case .Redo:
+		return "Redo the edit that you undid."
+	case .Toggle_Source:
+		return "Switch between the AST editor and the Formula source."
+	case .Type_Preset:
+		return "Use this type for the selected slot."
+	case .Toggle_Focus:
+		return "Show the whole module or only the selected declaration."
+	case .Save:
+		return "Save the module to the store."
+	}
+	return ""
+}
+
+// draw_chrome_tooltip draws an instant tooltip above everything when the pointer
+// rests on a toolbar button, the "..." button or a status bar badge.
+draw_chrome_tooltip :: proc "contextless" (table: ^interface.Draw_Table, window: ^display.Window, input: ^interface.Input, toolbar_area: interface.Area, items: []interface.Icon_Toolbar_Item) {
+	if !input.pointer_known || context_menu.open || is_picker_open() || icon_toolbar_state.overflow_open {
+		return
+	}
+	px, py := input.pointer_x, input.pointer_y
+	card: Chrome_Tip_Card
+	anchor: interface.Area
+	below := true
+	found := false
+	msg_buf: [96]u8
+
+	if inside(toolbar_area, px, py) {
+		layout := interface.icon_toolbar_layout_compute(table, toolbar_area, items)
+		for i in 0 ..< layout.visible_count {
+			btn := layout.visible[i]
+			if inside(btn.rect, px, py) {
+				item := items[btn.item_index]
+				card = {icon = item.icon, title = item.label, shortcut = item.shortcut, text = toolbar_item_text(item.id)}
+				anchor = btn.rect
+				found = true
+				break
+			}
+		}
+		if !found && layout.has_overflow && inside(layout.overflow_button, px, py) {
+			card = {icon = lucide.ELLIPSIS, title = "More actions", text = "Show the actions that do not fit in the toolbar."}
+			anchor = layout.overflow_button
+			found = true
+		}
+	} else {
+		for i in 0 ..< status_tip_count {
+			if !inside(status_tip_areas[i], px, py) {
+				continue
+			}
+			anchor = status_tip_areas[i]
+			below = false
+			found = true
+			switch status_tip_kinds[i] {
+			case .None:
+				found = false
+			case .Problem:
+				card = {icon = lucide.ALERT_CIRCLE, title = "Error", text = window_problem_texts[problem_shown]}
+			case .Diagnostics:
+				card = {icon = lucide.ALERT_TRIANGLE, title = "Diagnostics", text = "Marked tokens have a warning or an error. Select one to read it."}
+			case .Ok:
+				card = {icon = lucide.CHECK_CIRCLE_2, title = "No problems", text = "The module has no diagnostics."}
+			case .View:
+				card = {icon = lucide.EYE, title = "View", shortcut = "Alt+F", text = "Alt+F switches between the whole module and one declaration."}
+			case .Palette:
+				card = {icon = lucide.SEARCH, title = "Command palette", shortcut = "Ctrl+P", text = "Search commands, declarations and modules."}
+			case .Decls:
+				card = {icon = lucide.LAYERS_2, title = "Declarations", text = system.format(msg_buf[:], "This module has ", u64(module_ast.decl_count), " declarations.")}
+			case .Save:
+				_, save_text, _ := save_badge()
+				card = {icon = lucide.SAVE, title = save_text, shortcut = "Ctrl+S", text = "Ctrl+S saves the module to the store."}
+			}
+			break
+		}
+	}
+	if !found || len(card.title) == 0 {
+		return
+	}
+
+	cap_h := interface.line_height(interface.FONT_CAPTION)
+	pad := 8
+	max_w := max(window.width - 16, 120)
+	title_w := interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, card.title)
+	pill_w := 0
+	if len(card.shortcut) > 0 {
+		pill_w = interface.text_measured_width(table, interface.FONT_CAPTION, card.shortcut) + 10
+	}
+	head_w := 16 + 6 + title_w + (pill_w > 0 ? 8 + pill_w : 0)
+
+	// Wrap the description to at most 3 lines so an error message is never cut.
+	lines: [3]string
+	line_count := 0
+	rest := card.text
+	text_limit := min(max_w - 2 * pad, 360)
+	for len(rest) > 0 && line_count < len(lines) {
+		if line_count == len(lines) - 1 || interface.text_measured_width(table, interface.FONT_CAPTION, rest) <= text_limit {
+			lines[line_count] = rest
+			line_count += 1
+			break
+		}
+		cut := -1
+		for k in 0 ..< len(rest) {
+			if rest[k] == ' ' {
+				if interface.text_measured_width(table, interface.FONT_CAPTION, rest[:k]) > text_limit {
+					break
+				}
+				cut = k
+			}
+		}
+		if cut <= 0 {
+			cut = len(rest)
+			lines[line_count] = rest
+			line_count += 1
+			break
+		}
+		lines[line_count] = rest[:cut]
+		line_count += 1
+		rest = rest[cut + 1:]
+	}
+	body_w := 0
+	for l in 0 ..< line_count {
+		body_w = max(body_w, interface.text_measured_width(table, interface.FONT_CAPTION, lines[l]))
+	}
+	card_w := min(max(head_w, body_w) + 2 * pad, max_w)
+	head_h := 20
+	card_h := head_h + line_count * (cap_h + 2) + 2 * pad - 2
+
+	cx := clamp(anchor.x, 8, max(8, window.width - card_w - 8))
+	cy := below ? anchor.y + anchor.height + 4 : anchor.y - card_h - 4
+	cy = clamp(cy, 4, max(4, window.height - card_h - 4))
+
+	interface.draw_rectangle(table, cx + 3, cy + 3, card_w, card_h, graphics.colors.shadow)
+	interface.draw_bordered_box(table, cx, cy, card_w, card_h, graphics.colors.card_top, graphics.colors.edge)
+	if card.icon != 0 {
+		interface.draw_icon(table, cx + pad, cy + pad + 2, 14, card.icon, graphics.colors.chosen)
+	}
+	tx := cx + pad + (card.icon != 0 ? 20 : 0)
+	interface.draw_text(table, tx, cy + pad, card.title, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	if pill_w > 0 {
+		pill_x := tx + title_w + 8
+		interface.draw_bordered_box(table, pill_x, cy + pad, pill_w, 18, graphics.colors.recess, graphics.colors.edge)
+		interface.draw_text(table, pill_x + 5, cy + pad + (18 - cap_h) / 2, card.shortcut, graphics.colors.dim, interface.FONT_CAPTION)
+	}
+	for l in 0 ..< line_count {
+		interface.draw_text(table, cx + pad, cy + pad + head_h + l * (cap_h + 2), lines[l], graphics.colors.text, interface.FONT_CAPTION)
+	}
 }
 
 draw :: proc "contextless" (window: ^display.Window) {
@@ -2391,7 +2615,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 	toolbar_area_cached = toolbar_area
 	tb_items: [interface.ICON_TOOLBAR_MAX_ITEMS]interface.Icon_Toolbar_Item
 	tb_count := build_toolbar_items(tb_items[:])
-	tb_input: ^interface.Input = (context_menu.open || is_picker_open()) ? nil : &frame.input
+	tb_input: ^interface.Input = (context_menu.open || is_picker_open()) ? nil : frame.input
 	if triggered_id := interface.icon_toolbar_draw_and_handle(table, &icon_toolbar_state, toolbar_area, tb_items[:tb_count], tb_input); triggered_id != 0 {
 		run_toolbar_item_id(triggered_id)
 		// Rebuild toolbar items if the action changed mode/history/save state.
@@ -2445,6 +2669,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 	draw_hover_tooltip(table, window)
 	interface.context_menu_draw(table, &context_menu)
 	interface.icon_toolbar_draw_overlay(table, &icon_toolbar_state, toolbar_area, tb_items[:tb_count])
+	draw_chrome_tooltip(table, window, frame.input, toolbar_area, tb_items[:tb_count])
 
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 }

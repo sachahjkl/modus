@@ -58,10 +58,8 @@ test_inline_type_editing_and_presets :: proc(t: ^testing.T) {
 	// Edit param 1 ("limit: u64") to an arbitrary user type "^Packet_Header" via inline typing.
 	testing.expect(t, editor_focus_slot(&test_ed, .Param_Type, 1))
 	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
-	// Clear existing "u64".
-	for _ in 0 ..< 3 {
-		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
-	}
+	// One Backspace clears the whole prefilled "u64".
+	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
 	custom := "^Packet_Header"
 	for i in 0 ..< len(custom) {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, custom[i]))
@@ -356,9 +354,9 @@ test_dynamic_type_picker_and_wrappers :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_ed.picker_count, BUILTIN_TYPE_COUNT + 2)
 
 	// Clear existing "[]u8" and filter for "Poi" -> matches struct Point.
-	for _ in 0 ..< 4 {
-		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
-	}
+	// The first Backspace clears the whole prefilled text (replace-on-type).
+	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.inline_len, 0)
 	for ch in "Poi" {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
@@ -380,9 +378,7 @@ test_dynamic_type_picker_and_wrappers :: proc(t: ^testing.T) {
 	// Quick-wrap enum "Status" into "^Status" using '^' wrapper.
 	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 1))
 	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
-	for _ in 0 ..< 3 {
-		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
-	}
+	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
 	for ch in "Stat" {
 		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
 	}
@@ -486,13 +482,13 @@ test_inline_caret_insert_delete_and_movement :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_ed.inline_cursor, 11)
 
 	// At end of buffer, Right and Delete are refused.
-	testing.expect(t, !editor_inline_move_right(&test_ed))
+	testing.expect(t, !editor_inline_move_right(&test_ed, &test_mod))
 	testing.expect(t, !editor_inline_delete(&test_ed, &test_mod))
 
 	// Home moves caret to 0; Left and Backspace are refused at 0.
-	testing.expect(t, editor_inline_move_home(&test_ed))
+	testing.expect(t, editor_inline_move_home(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_cursor, 0)
-	testing.expect(t, !editor_inline_move_left(&test_ed))
+	testing.expect(t, !editor_inline_move_left(&test_ed, &test_mod))
 	testing.expect(t, !editor_inline_backspace(&test_ed, &test_mod))
 
 	// Insert "fast_" at start (caret advances to 5).
@@ -513,15 +509,15 @@ test_inline_caret_insert_delete_and_movement :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_ed.inline_cursor, 4)
 
 	// End moves caret to end (14), Left 3 moves to 11 (before "sum"), insert "total_".
-	testing.expect(t, editor_inline_move_end(&test_ed))
+	testing.expect(t, editor_inline_move_end(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_cursor, 14)
 	for _ in 0 ..< 3 {
-		testing.expect(t, editor_inline_move_left(&test_ed))
+		testing.expect(t, editor_inline_move_left(&test_ed, &test_mod))
 	}
 	testing.expect_value(t, test_ed.inline_cursor, 11)
-	testing.expect(t, editor_inline_move_right(&test_ed))
+	testing.expect(t, editor_inline_move_right(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_cursor, 12)
-	testing.expect(t, editor_inline_move_left(&test_ed))
+	testing.expect(t, editor_inline_move_left(&test_ed, &test_mod))
 	testing.expect_value(t, test_ed.inline_cursor, 11)
 
 	for ch in "total_" {
@@ -606,6 +602,113 @@ test_command_palette_filtering :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_ed.picker_filtered_count, int(test_mod.decl_count) + 3)
 }
 
+@(private = "file")
+test_struct_first_picker_and_replace_on_type :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Module structs and enums come before built-ins, so "Point" is the top row.
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 0))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	testing.expect(t, test_ed.inline_replace_on_type)
+	testing.expect_value(t, picker_item_label(&test_ed.picker_items[test_ed.picker_filtered[0]]), "Point")
+	testing.expect_value(t, test_ed.picker_items[test_ed.picker_filtered[1]].badge, Picker_Kind_Badge.Enum)
+
+	// Typing replaces the prefilled "[]u8"; Enter commits the struct.
+	for ch in "Point" {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
+	}
+	testing.expect(t, !test_ed.inline_replace_on_type)
+	testing.expect_value(t, editor_inline_text(&test_ed), "Point")
+	testing.expect(t, editor_type_picker_confirm(&test_ed, &test_mod))
+	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[0]), "Point")
+
+	// Selecting the top row without typing commits "Point" too.
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 1))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	test_ed.picker_selected = 0
+	test_ed.picker_navigated = true
+	testing.expect(t, editor_type_picker_confirm(&test_ed, &test_mod))
+	testing.expect_value(t, member_type_str(&test_mod.decls[0].params[1]), "Point")
+
+	// Moving the caret keeps the text: the next character is inserted, not replacing.
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Param_Type, 0))
+	testing.expect(t, editor_begin_type_edit(&test_ed, &test_mod))
+	testing.expect(t, editor_inline_move_left(&test_ed, &test_mod))
+	testing.expect(t, !test_ed.inline_replace_on_type)
+	testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, 'x'))
+	testing.expect_value(t, editor_inline_text(&test_ed), "Poinxt")
+}
+
+@(private = "file")
+expect_member_labels :: proc(t: ^testing.T, labels: []string) {
+	testing.expect_value(t, test_ed.picker_filtered_count, len(labels))
+	for l, i in labels {
+		if i < test_ed.picker_filtered_count {
+			testing.expect_value(t, picker_item_label(&test_ed.picker_items[test_ed.picker_filtered[i]]), l)
+		}
+	}
+}
+
+@(private = "file")
+test_expression_member_drill_down :: proc(t: ^testing.T) {
+	zero_obj(&test_mod)
+	zero_obj(&test_ed)
+	module_seed_sample(&test_mod)
+	_, param_ok := decl_add_param(&test_mod, 0, "p", "^Point")
+	testing.expect(t, param_ok)
+	editor_init(&test_ed, &test_mod, 0)
+
+	// Return statement is the last statement (index 3 in the sample).
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Stmt_Expr, 3))
+	testing.expect(t, editor_begin_inline_for_focused(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.inline_slot, Focus_Slot.Stmt_Expr)
+	for test_ed.inline_len > 0 {
+		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	}
+
+	for ch in "p." {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
+	}
+	expect_member_labels(t, {"x", "y", "label"})
+	testing.expect_value(t, test_ed.picker_items[test_ed.picker_filtered[2]].badge, Picker_Kind_Badge.Member)
+	testing.expect_value(t, string(test_ed.picker_items[test_ed.picker_filtered[0]].detail[:test_ed.picker_items[test_ed.picker_filtered[0]].detail_len]), "f64")
+
+	// The filter narrows the list; confirm inserts the member and stays inline.
+	testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, 'l'))
+	expect_member_labels(t, {"label"})
+	testing.expect(t, editor_expr_member_confirm(&test_ed, &test_mod))
+	testing.expect_value(t, editor_inline_text(&test_ed), "p.label")
+	testing.expect_value(t, test_ed.mode, Edit_Mode.Inline_Text)
+
+	// Backspace into the filter re-opens the list.
+	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	testing.expect_value(t, editor_inline_text(&test_ed), "p.lab")
+	expect_member_labels(t, {"label"})
+
+	// Enum variants follow the enum name.
+	for test_ed.inline_len > 0 {
+		testing.expect(t, editor_inline_backspace(&test_ed, &test_mod))
+	}
+	for ch in "Status." {
+		testing.expect(t, editor_inline_type_char(&test_ed, &test_mod, u8(ch)))
+	}
+	expect_member_labels(t, {"Idle", "Active", "Done"})
+	testing.expect_value(t, string(test_ed.picker_items[test_ed.picker_filtered[0]].detail[:test_ed.picker_items[test_ed.picker_filtered[0]].detail_len]), "variant")
+	testing.expect(t, editor_expr_member_confirm(&test_ed, &test_mod))
+	testing.expect_value(t, editor_inline_text(&test_ed), "Status.Idle")
+	testing.expect(t, editor_commit_inline(&test_ed, &test_mod))
+	testing.expect_value(t, stmt_expr_str(&test_mod.decls[0].stmts[3]), "Status.Idle")
+
+	// A plain identifier without '.' offers nothing.
+	testing.expect(t, editor_focus_decl_slot(&test_ed, 0, .Stmt_Expr, 3))
+	testing.expect(t, editor_begin_inline_for_focused(&test_ed, &test_mod))
+	testing.expect_value(t, test_ed.picker_filtered_count, 0)
+}
+
 run_formula_ast_tests :: proc() -> int {
 	t: testing.T
 	test_window_surface_limits(&t)
@@ -620,5 +723,7 @@ run_formula_ast_tests :: proc() -> int {
 	test_inline_caret_insert_delete_and_movement(&t)
 	test_ctrl_up_down_declaration_jump(&t)
 	test_command_palette_filtering(&t)
+	test_struct_first_picker_and_replace_on_type(&t)
+	test_expression_member_drill_down(&t)
 	return t.failed
 }

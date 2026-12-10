@@ -1,0 +1,301 @@
+// The C part of a module with an outside source (`outside_source` in its
+// `module.lex`). The tool compiles each C file of the source with clang, links
+// them with the memory procedures into one position-independent library, and
+// reads that library back as a flat image (`C_Part`). The generated build file
+// of the module loads the image after its own code and points each C entry
+// at it. src/md/infrastructure/outside_source.md describes the design.
+#module commands
+
+#import "std:collections"
+#import "std:format"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+OUTSIDE_FOLDER :: WORK_ROOT + "/outside"
+OUTSIDE_MEMORY_ASSEMBLY :: "src/runtime/memory.asm"
+
+// The flags of clang for each C file. The Nix wrapper of clang adds the
+// protections of a host program before them, and a later flag of the same
+// kind wins, so each flag that ends a protection is written here.
+// No -mno-red-zone: a module runs in user mode, and an interrupt uses the kernel stack.
+outside_c_flags :: proc(arena: ^memory.Arena) -> []string {
+	flags := collections.array_make(string, 0, memory.arena_allocator(arena))
+	_ = collections.append(&flags, "--target=x86_64-unknown-none-elf")
+	_ = collections.append(&flags, "-std=gnu11")
+	_ = collections.append(&flags, "-O2")
+	_ = collections.append(&flags, "-ffreestanding")
+	_ = collections.append(&flags, "-nostdinc")
+	_ = collections.append(&flags, "-fPIC")
+	_ = collections.append(&flags, "-fvisibility=hidden")
+	_ = collections.append(&flags, "-fno-omit-frame-pointer")
+	_ = collections.append(&flags, "-mno-omit-leaf-frame-pointer")
+	_ = collections.append(&flags, "-mlong-double-64")
+	_ = collections.append(&flags, "-fno-stack-protector")
+	_ = collections.append(&flags, "-fno-stack-clash-protection")
+	_ = collections.append(&flags, "-fcf-protection=none")
+	_ = collections.append(&flags, "-fzero-call-used-regs=skip")
+	_ = collections.append(&flags, "-U_FORTIFY_SOURCE")
+	_ = collections.append(&flags, "-Wno-format-security")
+	_ = collections.append(&flags, "-fno-asynchronous-unwind-tables")
+	_ = collections.append(&flags, "-fno-unwind-tables")
+	_ = collections.append(&flags, "-fno-common")
+	_ = collections.append(&flags, "-ffunction-sections")
+	_ = collections.append(&flags, "-fdata-sections")
+	return collections.to_slice(&flags)
+}
+
+// outside_source_variable names the variable of the Nix shell that holds the
+// folder of an outside source, and the C procedures that the module calls.
+outside_source_variable :: proc(arena: ^memory.Arena, work: string) -> (variable: string, entries: []string, ok: bool) {
+	switch work {
+	case "doomgeneric":
+		list, list_ok := memory.arena_allocate_slice(arena, string, 2)
+		if !list_ok do return "", nil, false
+		list[0] = "modus_doom_init"
+		list[1] = "modus_doom_tick"
+		return "DOOMGENERIC_SOURCE", list, true
+	}
+	return "", nil, false
+}
+
+// outside_source_supported says if the tool builds the C part of an outside source.
+outside_source_supported :: proc(arena: ^memory.Arena, work: string) -> bool {
+	_, _, ok := outside_source_variable(arena, work)
+	return ok
+}
+
+// outside_cat joins up to four texts in the arena.
+outside_cat :: proc(arena: ^memory.Arena, a: string, b: string, c: string = "", d: string = "") -> string {
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&builder, a)
+	_ = sb_append_str(&builder, b)
+	_ = sb_append_str(&builder, c)
+	_ = sb_append_str(&builder, d)
+	return strings.to_string(&builder)
+}
+
+@(private)
+outside_c_run :: proc(arena: ^memory.Arena, exe: string, args: []string, what: string) -> (err: string) {
+	res, ran := run_capture(arena, exe, args)
+	if !ran do return what
+	if res.exit_code != 0 {
+		text := transmute(string)res.stderr_bytes
+		if len(text) > 2000 do text = text[:2000]
+		message, _ := fmt_arena(arena, "{} failed:\n{}", what, text)
+		return message
+	}
+	return ""
+}
+
+// outside_c_part_build compiles and links the C part of an outside source,
+// then writes its image and its rebases beside the link output. key says what
+// the part was built from: the module stamp holds it.
+outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, clean: bool) -> (part: C_Part, key: string, err: string) {
+	variable, entries, known := outside_source_variable(arena, work)
+	if !known do return {}, "", "this outside source has no C part in this tool"
+	folder, folder_set := os.lookup_env(variable, memory.arena_allocator(arena))
+	if !folder_set || len(folder) == 0 {
+		message, _ := fmt_arena(arena, "the module compiles the C files of {} and the variable {} is not set: run the tool in a shell of the flake", work, variable)
+		return {}, "", message
+	}
+	if len(tc.clang_bin) == 0 || len(tc.lld_bin) == 0 || len(tc.nasm_bin) == 0 {
+		return {}, "", "an outside source needs clang, ld.lld and nasm on PATH"
+	}
+
+	out_dir, _ := join_path(arena, OUTSIDE_FOLDER, work)
+	objects, _ := join_path(arena, out_dir, "objects")
+	if os.make_directory_all(objects) != .None do return {}, "", "cannot create the folder of the objects"
+
+	entry_list, entries_ok := list_dir(arena, folder)
+	if !entries_ok do return {}, "", "cannot read the folder of the outside source"
+	names := collections.array_make(string, 0, memory.arena_allocator(arena))
+	for entry in entry_list {
+		if entry.is_dir || !strings.has_suffix(entry.name, ".c") do continue
+		_ = collections.append(&names, entry.name)
+	}
+	name_slice := collections.to_slice(&names)
+	if len(name_slice) == 0 do return {}, "", "the folder of the outside source has no C file"
+	sort_strings(name_slice)
+
+	flags := outside_c_flags(arena)
+	memory_asm, memory_ok := read_file_bytes(arena, OUTSIDE_MEMORY_ASSEMBLY)
+	if !memory_ok do return {}, "", "cannot read src/runtime/memory.asm"
+
+	// The folder of the store is named by the hash of its content, so its path
+	// stands for all of its files.
+	kb := strings.builder_make(0, memory.arena_allocator(arena))
+	stamp_append_field(&kb, "folder", folder)
+	stamp_append_field(&kb, "clang", tc.clang_bin)
+	stamp_append_field(&kb, "lld", tc.lld_bin)
+	stamp_append_field(&kb, "nasm", tc.nasm_bin)
+	for flag in flags do stamp_append_field(&kb, "flag", flag)
+	for entry in entries do stamp_append_field(&kb, "entry", entry)
+	if memory_hex, hex_ok := blake3_hex(arena, blake3.hash(memory_asm)); hex_ok {
+		stamp_append_field(&kb, "memory_asm", memory_hex)
+	}
+	build_key, key_ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&kb)))
+	if !key_ok do return {}, "", "cannot hash the key of the C part"
+
+	linked, _ := join_path(arena, out_dir, "linked.elf")
+	stamp, _ := join_path(arena, out_dir, "stamp")
+	fresh := false
+	if !clean && is_regular_file(linked) {
+		if text, stamp_ok := read_text_file(arena, stamp); stamp_ok && strings.trim_space(text) == build_key do fresh = true
+	}
+
+	if !fresh {
+		_ = os.remove_all(objects)
+		if os.make_directory_all(objects) != .None do return {}, "", "cannot create the folder of the objects"
+		include_libc := outside_cat(arena, "-I", folder, "/libc/include")
+		include_root := outside_cat(arena, "-I", folder)
+		prefix_map := outside_cat(arena, "-ffile-prefix-map=", folder, "=", work)
+		for name in name_slice {
+			stem := strings.trim_suffix(name, ".c")
+			source, _ := join_path(arena, folder, name)
+			object_name := outside_cat(arena, "c_", stem, ".o")
+			object, _ := join_path(arena, objects, object_name)
+			args := collections.array_make(string, 0, memory.arena_allocator(arena))
+			for flag in flags do _ = collections.append(&args, flag)
+			// The headers of the thin libc come first.
+			_ = collections.append(&args, include_libc)
+			_ = collections.append(&args, include_root)
+			_ = collections.append(&args, prefix_map)
+			_ = collections.append(&args, "-c")
+			_ = collections.append(&args, "-o")
+			_ = collections.append(&args, object)
+			_ = collections.append(&args, source)
+			what := outside_cat(arena, "clang on ", name)
+			if message := outside_c_run(arena, tc.clang_bin, collections.to_slice(&args), what); len(message) > 0 do return {}, "", message
+		}
+
+		// memcpy, memmove and memset come from the runtime, as for each module.
+		memory_object, _ := join_path(arena, objects, "memory.asm.o")
+		nasm_args := [4]string{"-f", "elf64", "-o", memory_object}
+		nasm_list := collections.array_make(string, 0, memory.arena_allocator(arena))
+		for a in nasm_args do _ = collections.append(&nasm_list, a)
+		_ = collections.append(&nasm_list, OUTSIDE_MEMORY_ASSEMBLY)
+		if message := outside_c_run(arena, tc.nasm_bin, collections.to_slice(&nasm_list), "nasm on memory.asm"); len(message) > 0 do return {}, "", message
+
+		// Only the entries stay global; -u keeps them past --gc-sections. A hidden
+		// symbol cannot be exported, and the tool reads the entries from .symtab.
+		script, _ := join_path(arena, out_dir, "exports.version")
+		if !write_text_file(script, "{ local: *; };\n") do return {}, "", "cannot write exports.version"
+		object_entries, objects_ok := list_dir(arena, objects)
+		if !objects_ok do return {}, "", "cannot read the folder of the objects"
+		object_names := collections.array_make(string, 0, memory.arena_allocator(arena))
+		for entry in object_entries {
+			if entry.is_dir || !strings.has_suffix(entry.name, ".o") do continue
+			_ = collections.append(&object_names, entry.name)
+		}
+		object_slice := collections.to_slice(&object_names)
+		sort_strings(object_slice)
+		link := collections.array_make(string, 0, memory.arena_allocator(arena))
+		for a in ([?]string{"-shared", "-nostdlib", "-Bsymbolic", "--gc-sections", "--build-id=none", "-z", "now", "-z", "relro", "-z", "defs"}) do _ = collections.append(&link, a)
+		for entry in entries {
+			_ = collections.append(&link, "-u")
+			_ = collections.append(&link, entry)
+		}
+		_ = collections.append(&link, outside_cat(arena, "--version-script=", script))
+		_ = collections.append(&link, "-o")
+		_ = collections.append(&link, linked)
+		for object_name in object_slice {
+			path, _ := join_path(arena, objects, object_name)
+			_ = collections.append(&link, path)
+		}
+		if message := outside_c_run(arena, tc.lld_bin, collections.to_slice(&link), "ld.lld on the C part"); len(message) > 0 do return {}, "", message
+	}
+
+	elf, elf_ok := read_file_bytes(arena, linked)
+	if !elf_ok do return {}, "", "cannot read the linked C part"
+	result, convert_err := elf_to_c_part(arena, elf, entries)
+	if len(convert_err) > 0 do return {}, "", convert_err
+
+	rebase_bytes, rebase_ok := memory.arena_allocate_bytes(arena, 8 * len(result.rebases), 8)
+	if !rebase_ok do return {}, "", "arena exhausted"
+	for rebase, index in result.rebases do write_u64_le(rebase_bytes, 8 * index, rebase)
+	image_path, _ := join_path(arena, out_dir, "c_part.image")
+	rebases_path, _ := join_path(arena, out_dir, "c_part.rebases")
+	if os.write_entire_file(image_path, result.image) != .None do return {}, "", "cannot write the image of the C part"
+	if os.write_entire_file(rebases_path, rebase_bytes) != .None do return {}, "", "cannot write the rebases of the C part"
+	if !fresh && !write_text_file(stamp, build_key) do return {}, "", "cannot write the stamp of the C part"
+
+	image_hex, hex_ok := blake3_hex(arena, blake3.hash(result.image))
+	if !hex_ok do return {}, "", "cannot hash the image of the C part"
+	return result, image_hex, ""
+}
+
+// segment_flags_literal gives the bit set of a segment for the build file.
+@(private)
+segment_flags_literal :: proc(flags: u32) -> string {
+	switch flags {
+	case SEG_FLAG_READ:
+		return "{.Read}"
+	case SEG_FLAG_READ | SEG_FLAG_EXECUTE:
+		return "{.Read, .Execute}"
+	case SEG_FLAG_READ | SEG_FLAG_WRITE:
+		return "{.Read, .Write}"
+	case SEG_FLAG_READ | SEG_FLAG_WRITE | SEG_FLAG_READ_ONLY_AFTER_LOAD:
+		return "{.Read, .Write, .Read_Only_After_Load}"
+	}
+	return "{.Read}"
+}
+
+// c_part_build_fm gives the two pieces of Formula that a build file holds for
+// a C part: the load of its image before the segments, and the segments
+// themselves. The first piece also points each C entry at the image.
+c_part_build_fm :: proc(arena: ^memory.Arena, part: C_Part, work: string) -> (load: string, segments: string) {
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, "\tc_base := cursor\n\tc_image_file := #load(\"../outside/")
+	_ = sb_append_str(&b, work)
+	_ = sb_append_str(&b, "/c_part.image\")\n\tc_rebase_file := #load(\"../outside/")
+	_ = sb_append_str(&b, work)
+	_ = sb_append_str(&b, "/c_part.rebases\")\n")
+	_ = sb_append_str(&b, `	c_image := compiler.bytes_new(len(c_image_file))
+	copy(c_image, c_image_file)
+	c_rebase_count := len(c_rebase_file) / 8
+	all_rebases_bytes := compiler.bytes_new(8 * (len(rebases) + c_rebase_count))
+	all_rebases := ([^]u64)(raw_data(all_rebases_bytes))[:len(rebases) + c_rebase_count]
+	copy(all_rebases, rebases)
+	for c_index in 0 ..< c_rebase_count {
+		place := u64(0)
+		for c_byte in 0 ..< 8 do place |= u64(c_rebase_file[8 * c_index + c_byte]) << u64(8 * c_byte)
+		all_rebases[len(rebases) + c_index] = c_base + place
+		word := u64(0)
+		for c_byte in 0 ..< 8 do word |= u64(c_image[int(place) + c_byte]) << u64(8 * c_byte)
+		word += c_base
+		for c_byte in 0 ..< 8 do c_image[int(place) + c_byte] = u8(word >> u64(8 * c_byte))
+	}
+	rebases = all_rebases
+`)
+	_, _ = format.write(&b, "\tcursor += u64({})\n", part.span)
+	_ = sb_append_str(&b, "\tc_patched := 0\n\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\tif compiler.procedure_size(w, p_idx) != 6 do continue\n\t\tc_target := u64(0)\n\t\tc_found := false\n\t\tc_name := compiler.procedure_name(w, p_idx)\n")
+	for symbol in part.symbols {
+		_ = sb_append_str(&b, "\t\tif c_name == ")
+		_ = append_quoted_literal(&b, symbol.name)
+		_, _ = format.write(&b, " {{\n\t\t\tc_target = c_base + u64({})\n\t\t\tc_found = true\n\t\t}}\n", symbol.offset)
+	}
+	_ = sb_append_str(&b, `		if !c_found do continue
+		place := compiler.procedure_start(w, p_idx)
+		assert(place >= 0 && place + 5 <= rodata)
+		rel := u32(i32(i64(c_target) - i64(place + 5)))
+		image_bytes[place + 0] = 0xE9
+		image_bytes[place + 1] = u8(rel)
+		image_bytes[place + 2] = u8(rel >> 8)
+		image_bytes[place + 3] = u8(rel >> 16)
+		image_bytes[place + 4] = u8(rel >> 24)
+		c_patched += 1
+	}
+`)
+	_, _ = format.write(&b, "\tassert(c_patched == {})\n", len(part.symbols))
+	load = strings.to_string(&b)
+
+	s := strings.builder_make(0, memory.arena_allocator(arena))
+	for seg in part.segments {
+		_, _ = format.write(&s, "\tsegments[seg_count] = writer.Segment_Part{{memory_offset = c_base + u64({}), memory_size = u64({}), flags = ", seg.start, seg.size)
+		_ = sb_append_str(&s, segment_flags_literal(seg.flags))
+		_, _ = format.write(&s, ", data = c_image[{}:{}]}}\n\tseg_count += 1\n", seg.start, seg.data_end)
+	}
+	return load, strings.to_string(&s)
+}

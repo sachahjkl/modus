@@ -41,6 +41,7 @@
 #import "modus:graphics"
 #import "modus:interface"
 #import "modus:kept_choices"
+#import "modus:lucide"
 box_layout :: #import "modus:layout"
 #import "modus:system"
 
@@ -68,8 +69,13 @@ ROW_HEIGHT :: interface.TABLE_LINE // A text field and a button.
 TOP_BAND_HEIGHT :: ROW_HEIGHT + 2 * graphics.GAP
 STATUS_BAND_HEIGHT :: 2 * LINE + 8
 NAVIGATION_BUTTON_WIDTH :: 40
-// "reload" in the interface font, with the room of a button at each side.
-RELOAD_BUTTON_WIDTH :: 72
+// An icon button of the top band is as wide as the back button.
+RELOAD_BUTTON_WIDTH :: NAVIGATION_BUTTON_WIDTH
+ICON_SIZE :: 16
+// The room of the security icon at the left of the address field.
+ADDRESS_ICON_ROOM :: ICON_SIZE + 8
+// The room of the icon of the status band, before its text.
+STATUS_ICON_ROOM :: ICON_SIZE + 6
 GO_BUTTON_WIDTH :: 56
 // The top band holds at the least width of the window: two gaps of
 // padding, five gaps between six boxes, back, forward, reload, the least
@@ -135,7 +141,14 @@ status_text: [ADDRESS_CAPACITY + 96]u8
 status_count: int
 status_failed: bool
 
-window_memory: interface.Window_Memory(2048, 65536)
+// 256 KiB of drawing memory: the Lucide icons are vector paths, which the
+// table of a frame holds beside the page.
+window_memory: interface.Window_Memory(4096, 262144)
+
+// The tooltip of the navigation button under the pointer, set while the
+// top band draws and shown over the whole frame after it.
+tooltip_text: string
+tooltip_anchor: interface.Area
 
 // The layout tree of each frame and the state of its boxes across frames.
 // They are large: they live in the memory of the module, never on the
@@ -454,6 +467,7 @@ draw :: proc "contextless" (window: ^display.Window) -> (act: Act) {
 	current_style_tokens = browser_style_tokens(graphics.appearance, false)
 	interface.background(&frame, {0, 0, window.width, window.height})
 	input := frame.input
+	tooltip_text = ""
 	box_layout.states_frame_begin(&box_states, {pointer_x = i32(clamp(input.pointer_x, int(min(i32)), int(max(i32)))), pointer_y = i32(clamp(input.pointer_y, int(min(i32)), int(max(i32)))), pointer_present = input.pointer_known, primary_down = input.button_held, primary_pressed = input.pressed, primary_released = input.released, primary_press_count = input.pressed ? 1 : 0})
 	// The appearance changed: the page takes the style sheet of the new one.
 	if graphics.appearance != loaded_appearance {
@@ -492,6 +506,9 @@ draw :: proc "contextless" (window: ^display.Window) -> (act: Act) {
 	draw_top_band(&frame, &boxes, origin_text, &act)
 	draw_bookmark_band(&frame, &boxes, &act)
 	draw_status_band(table, &boxes, counts_text, hovered)
+	if tooltip_text != "" {
+		interface.tooltip_draw(&frame, tooltip_anchor, tooltip_text, window.width, window.height)
+	}
 	// The keys that no element took scroll the page.
 	for &press in frame.input.keys[:frame.input.key_count] {
 		if press.taken {
@@ -534,7 +551,9 @@ fields_draw :: proc "contextless" (frame: ^interface.Frame, page: interface.Area
 		if area.width <= 0 || area.height <= 0 || area.y < page.y || area.y + area.height > page.y + page.height || area.x + area.width > page.x + page.width {
 			continue
 		}
-		if interface.text_input(frame, area, interface.identity_with(base, index), field.text[:], &field.count, string(field.name[:field.name_count])).activated && field.form != html_css.NO_NODE {
+		// A press on a field only focuses it. Enter sends the form from a
+		// single-line field, never from a textarea.
+		if interface.text_input(frame, area, interface.identity_with(base, index), field.text[:], &field.count, string(field.name[:field.name_count])).activated && !field.multiline && field.form != html_css.NO_NODE {
 			act^ = {kind = .Send_Form, node = field.form}
 		}
 	}
@@ -549,6 +568,34 @@ bevel_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.
 	}
 	interface.draw_rectangle_with_alpha(table, area.x, area.y, area.width, 1, draw_record.with_alpha(graphics.COLOR_WHITE, BEVEL_LIGHT_ALPHA))
 	interface.draw_rectangle_with_alpha(table, area.x, area.y + area.height - 1, area.width, 1, draw_record.with_alpha(graphics.COLOR_BLACK, BEVEL_DARK_ALPHA))
+}
+
+// icon_button draws a button that shows a Lucide icon in a 1px bordered
+// box: a lighter fill under the pointer, a darker one while pressed, and
+// its tooltip at once. A disabled button shows a dim icon and does nothing.
+icon_button :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, element: interface.Element_Identity, icon: rune, label: string, enabled := true) -> interface.Element_Result {
+	result := interface.element_interact(frame, element, area, .Button)
+	interface.element_name(frame, area, label)
+	table := frame.table
+	pressed := frame.state.pressed == element && frame.input.button_held && result.under_pointer
+	fill := graphics.colors.card_bottom
+	border := tokens.border
+	if pressed {
+		fill = tokens.surface_recess
+	} else if result.under_pointer {
+		fill = graphics.colors.card_top
+		border = tokens.text_dim
+	}
+	interface.draw_bordered_box(table, area.x, area.y, area.width, area.height, fill, border)
+	if result.focus_ring_shown {
+		interface.draw_outline(table, area.x + 2, area.y + 2, area.width - 4, area.height - 4, 1, tokens.text_strong)
+	}
+	interface.draw_icon(table, area.x + (area.width - ICON_SIZE) / 2, area.y + (area.height - ICON_SIZE) / 2, ICON_SIZE, icon, enabled ? tokens.text_strong : tokens.text_dim)
+	if result.under_pointer {
+		tooltip_text, tooltip_anchor = label, area
+	}
+	result.activated = result.activated && enabled
+	return result
 }
 
 // bevelled_button draws a button of the interface package with its bevel.
@@ -570,21 +617,24 @@ draw_top_band :: proc "contextless" (frame: ^interface.Frame, boxes: ^Window_Box
 	if frame.state.focus == 0 {
 		frame.state.focus = address_identity
 	}
-	if bevelled_button(frame, area_of(boxes.back), interface.identity("browser back"), "<").activated && history_place > 0 {
+	if icon_button(frame, area_of(boxes.back), interface.identity("browser back"), lucide.ARROW_LEFT, "Back", history_place > 0).activated {
 		act^ = {kind = .Back}
 	}
-	if bevelled_button(frame, area_of(boxes.forward), interface.identity("browser forward"), ">").activated && history_place + 1 < history_count {
+	if icon_button(frame, area_of(boxes.forward), interface.identity("browser forward"), lucide.ARROW_RIGHT, "Forward", history_place + 1 < history_count).activated {
 		act^ = {kind = .Forward}
 	}
-	if bevelled_button(frame, area_of(boxes.reload), interface.identity("browser reload"), "Reload").activated && history_count > 0 {
+	if icon_button(frame, area_of(boxes.reload), interface.identity("browser reload"), lucide.REFRESH_CW, "Reload", history_count > 0).activated {
 		act^ = {kind = .Reload}
 	}
 	// The well: a recess with a border that a reader sees on each surface,
 	// and the field inside it. The field draws its focus ring around it.
 	well := area_of(boxes.address)
-	interface.draw_rectangle(table, well.x, well.y, well.width, well.height, tokens.surface_recess)
-	interface.draw_outline(table, well.x, well.y, well.width, well.height, 1, tokens.border)
-	field := interface.Area{well.x + ADDRESS_WELL_INSET, well.y + ADDRESS_WELL_INSET, max(well.width - 2 * ADDRESS_WELL_INSET, 0), max(well.height - 2 * ADDRESS_WELL_INSET, 0)}
+	interface.draw_bordered_box(table, well.x, well.y, well.width, well.height, tokens.surface_recess, tokens.border)
+	// The icon says the protocol: a lock for an address that the browser
+	// keeps local or encrypted, a globe for plain HTTP.
+	protocol_icon := current.scheme == .Http ? lucide.GLOBE : lucide.LOCK
+	interface.draw_icon(table, well.x + ADDRESS_WELL_INSET + 4, well.y + (well.height - ICON_SIZE) / 2, ICON_SIZE, protocol_icon, current.scheme == .Http ? tokens.text_dim : tokens.expected)
+	field := interface.Area{well.x + ADDRESS_WELL_INSET + ADDRESS_ICON_ROOM, well.y + ADDRESS_WELL_INSET, max(well.width - 2 * ADDRESS_WELL_INSET - ADDRESS_ICON_ROOM, 0), max(well.height - 2 * ADDRESS_WELL_INSET, 0)}
 	if interface.text_input(frame, field, address_identity, address_field[:], &address_field_count, "An address").activated {
 		act^ = {kind = .Load_Address_Field}
 	}
@@ -629,7 +679,8 @@ draw_status_band :: proc "contextless" (table: ^interface.Draw_Table, boxes: ^Wi
 	interface.draw_rectangle(table, band.x, band.y, band.width, band.height, tokens.surface_card)
 	interface.draw_rectangle(table, band.x, band.y, band.width, 1, tokens.divider)
 	title := area_of(boxes.status_title)
-	interface.draw_text(table, title.x, title.y, interface.text_fit(table, {}, document_title(), title.width), tokens.text_strong)
+	interface.draw_icon(table, title.x, title.y + (title.height - ICON_SIZE) / 2, ICON_SIZE, lucide.BOOK_OPEN, tokens.text_dim)
+	interface.draw_text(table, title.x + STATUS_ICON_ROOM, title.y, interface.text_fit(table, {}, document_title(), max(title.width - STATUS_ICON_ROOM, 0)), tokens.text_strong)
 	counts := area_of(boxes.status_counts)
 	interface.draw_text(table, counts.x, counts.y, counts_text, tokens.text_dim)
 	line := area_of(boxes.status_line)
@@ -646,12 +697,20 @@ draw_status_band :: proc "contextless" (table: ^interface.Draw_Table, boxes: ^Wi
 		address_resolve(&writer, &current, action)
 	case .None:
 	}
+	text_x, text_width := line.x + STATUS_ICON_ROOM, max(line.width - STATUS_ICON_ROOM, 0)
+	icon_y := line.y + (line.height - ICON_SIZE) / 2
 	if writer.count > 0 {
-		interface.draw_text(table, line.x, line.y, interface.text_fit(table, {}, writer_text(&writer), line.width), tokens.text)
+		icon := hovered.kind == .Link ? lucide.EXTERNAL_LINK : lucide.CORNER_DOWN_RIGHT
+		interface.draw_icon(table, line.x, icon_y, ICON_SIZE, icon, tokens.text)
+		interface.draw_text(table, text_x, line.y, interface.text_fit(table, {}, writer_text(&writer), text_width), tokens.text)
 	} else if status_count > 0 {
-		interface.draw_text(table, line.x, line.y, interface.text_fit(table, {}, string(status_text[:status_count]), line.width), status_failed ? tokens.failed : tokens.text_dim)
+		icon := status_failed ? lucide.ALERT_TRIANGLE : lucide.INFO
+		color := status_failed ? tokens.failed : tokens.text_dim
+		interface.draw_icon(table, line.x, icon_y, ICON_SIZE, icon, color)
+		interface.draw_text(table, text_x, line.y, interface.text_fit(table, {}, string(status_text[:status_count]), text_width), color)
 	} else {
-		interface.draw_text(table, line.x, line.y, interface.text_fit(table, {}, PAGE_KIND_WORDS[current_kind], line.width), tokens.text_dim)
+		interface.draw_icon(table, line.x, icon_y, ICON_SIZE, lucide.CHECK_CIRCLE, tokens.expected)
+		interface.draw_text(table, text_x, line.y, interface.text_fit(table, {}, PAGE_KIND_WORDS[current_kind], text_width), tokens.text_dim)
 	}
 }
 

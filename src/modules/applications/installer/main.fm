@@ -37,10 +37,17 @@ MODULE_BUDGET :: system.Stated_Budget{
 
 // Disk and partition geometry constants.
 SECTORS_PER_MIB :: u64(2048) // 2048 * 512 bytes = 1 MiB
-ESP_SIZE_MIB :: u64(256)
-ESP_SECTORS :: ESP_SIZE_MIB * SECTORS_PER_MIB
+ESP_DEFAULT_MIB :: u64(384)
+ESP_MIN_MIB :: u64(256)
+ESP_MAX_MIB :: u64(1024)
+SIZE_STEP_MIB :: u64(64)
 LINUXATOR_DEFAULT_MIB :: u64(4096)
-MIN_STORE_MIB :: u64(64)
+LINUXATOR_MIN_MIB :: u64(512)
+LINUXATOR_KEY_STEP_MIB :: u64(256)
+STORE_RESERVE_MIB :: u64(512) // Modus Store keeps at least this much.
+GPT_OVERHEAD_MIB :: u64(2) // Alignment gap before the first partition and backup GPT after the last.
+KEYBOARD_FILTER_CAPACITY :: 24
+KEYBOARD_DROPDOWN_ROWS :: 6
 MAX_CANDIDATE_DISKS :: 6
 KEYBOARD_LAYOUT_COUNT :: 16
 TIMEZONE_COUNT :: 6
@@ -96,7 +103,8 @@ Install_Workspace :: struct {
 
 // Interactive focus slots per wizard step.
 // Step 1: 0 = disk list, 1 = Next button
-// Step 2: 0 = Linuxator toggle, 1 = Keyboard layout, 2 = Timezone, 3 = Back, 4 = Next
+// Step 2: 0 = Linuxator toggle, 1 = ESP size, 2 = Linuxator size (skipped when off),
+//         3 = Keyboard layout, 4 = Timezone, 5 = Back, 6 = Next
 // Step 3: 0 = Confirm erase toggle, 1 = Back, 2 = Install Modus
 // Step 4: 0 = Done / Close button
 Wizard_State :: struct {
@@ -107,7 +115,14 @@ Wizard_State :: struct {
 	cursor_disk:           int,
 	protection_notice:     string,
 	include_linuxator:     bool,
+	esp_size_mib:          u64,
+	linux_size_mib:        u64,
 	keyboard_layout_index: int,
+	keyboard_open:         bool, // The searchable layout dropdown is open and captures the keys.
+	keyboard_filter:       [KEYBOARD_FILTER_CAPACITY]u8,
+	keyboard_filter_len:   int,
+	keyboard_cursor:       int, // Row among the filtered layouts.
+	keyboard_scroll:       int, // First visible row of the filtered layouts.
 	timezone_index:        int,
 	confirm_erase:         bool,
 	planned_layout:        gpt_disk.Gpt_Layout,
@@ -125,8 +140,11 @@ Wizard_State :: struct {
 Hit_Rects :: struct {
 	disk_rows:      [MAX_CANDIDATE_DISKS]interface.Area,
 	linux_toggle:   interface.Area,
-	kb_prev:        interface.Area,
-	kb_next:        interface.Area,
+	esp_slider:     interface.Area,
+	linux_slider:   interface.Area,
+	kb_trigger:     interface.Area,
+	kb_panel:       interface.Area,
+	kb_rows:        [KEYBOARD_DROPDOWN_ROWS]interface.Area,
 	tz_segmented:   interface.Area,
 	confirm_toggle: interface.Area,
 	btn_back:       interface.Area,
@@ -202,6 +220,7 @@ hit_rects: Hit_Rects
 pointer_x: int = -1
 pointer_y: int = -1
 pointer_buttons_before: u32 = 0
+slider_drag: int // 0 none, 1 ESP size, 2 Linuxator size: set on press, cleared on release.
 
 // -----------------------------------------------------------------------------
 // Formatting helpers (freestanding, zero-heap)
@@ -388,6 +407,8 @@ wizard_init :: proc "contextless" (s: ^Wizard_State) {
 		}
 	}
 	s.include_linuxator = false
+	s.esp_size_mib = ESP_DEFAULT_MIB
+	s.linux_size_mib = LINUXATOR_DEFAULT_MIB
 	s.keyboard_layout_index = int(settings.Keyboard_Layout.United_States)
 	s.timezone_index = 0
 	s.confirm_erase = false
@@ -432,7 +453,7 @@ wizard_replan_gpt :: proc "contextless" (s: ^Wizard_State) {
 	specs[0] = gpt_disk.Gpt_Partition_Spec{
 		type_guid   = gpt_disk.GUID_EFI_SYSTEM,
 		unique_guid = installer_part_guid(s.selected_disk, 1),
-		sectors     = ESP_SECTORS,
+		sectors     = s.esp_size_mib * SECTORS_PER_MIB,
 		name        = "Modus ESP",
 	}
 	specs[1] = gpt_disk.Gpt_Partition_Spec{
@@ -443,16 +464,9 @@ wizard_replan_gpt :: proc "contextless" (s: ^Wizard_State) {
 	}
 
 	if s.include_linuxator {
-		total_mib := disk.total_sectors / SECTORS_PER_MIB
-		linux_mib := LINUXATOR_DEFAULT_MIB
-		if total_mib > ESP_SIZE_MIB + MIN_STORE_MIB + 64 {
-			max_linux := (total_mib - ESP_SIZE_MIB - MIN_STORE_MIB) / 2
-			if linux_mib > max_linux {
-				linux_mib = max_linux
-			}
-		} else {
-			linux_mib = 64
-		}
+		// The disk can shrink the range under the stored size: keep the size inside it.
+		s.linux_size_mib = clamp(s.linux_size_mib, LINUXATOR_MIN_MIB, wizard_linux_max_mib(s))
+		linux_mib := s.linux_size_mib
 		specs[2] = gpt_disk.Gpt_Partition_Spec{
 			type_guid   = gpt_disk.GUID_LINUX_FILESYSTEM,
 			unique_guid = installer_part_guid(s.selected_disk, 3),
@@ -474,6 +488,200 @@ wizard_replan_gpt :: proc "contextless" (s: ^Wizard_State) {
 wizard_set_linuxator :: proc "contextless" (s: ^Wizard_State, enabled: bool) {
 	s.include_linuxator = enabled
 	wizard_replan_gpt(s)
+}
+
+// Largest Linuxator size: the disk minus overhead, the ESP and the Modus Store reserve.
+// Never below the Linuxator minimum, so the range stays valid on a small disk.
+wizard_linux_max_mib :: proc "contextless" (s: ^Wizard_State) -> u64 {
+	disk, ok := wizard_selected_disk(s)
+	if !ok {
+		return LINUXATOR_MIN_MIB
+	}
+	total_mib := disk.total_sectors / SECTORS_PER_MIB
+	fixed := GPT_OVERHEAD_MIB + s.esp_size_mib + STORE_RESERVE_MIB
+	if total_mib <= fixed + LINUXATOR_MIN_MIB {
+		return LINUXATOR_MIN_MIB
+	}
+	return total_mib - fixed
+}
+
+snap_mib :: proc "contextless" (mib: u64) -> u64 {
+	return ((mib + SIZE_STEP_MIB / 2) / SIZE_STEP_MIB) * SIZE_STEP_MIB
+}
+
+// Sets the ESP size, snapped to 64 MiB steps inside 256..1024 MiB, and replans the GPT.
+wizard_set_esp_size :: proc "contextless" (s: ^Wizard_State, mib: u64) {
+	s.esp_size_mib = clamp(snap_mib(mib), ESP_MIN_MIB, ESP_MAX_MIB)
+	wizard_replan_gpt(s)
+}
+
+// Sets the Linuxator size, snapped to 64 MiB steps inside 512 MiB..wizard_linux_max_mib.
+wizard_set_linux_size :: proc "contextless" (s: ^Wizard_State, mib: u64) {
+	s.linux_size_mib = clamp(snap_mib(mib), LINUXATOR_MIN_MIB, wizard_linux_max_mib(s))
+	wizard_replan_gpt(s)
+}
+
+// Keyboard step: `direction` is -1 or 1.
+wizard_step_esp_size :: proc "contextless" (s: ^Wizard_State, direction: int) {
+	if direction < 0 {
+		wizard_set_esp_size(s, s.esp_size_mib - min(SIZE_STEP_MIB, s.esp_size_mib))
+	} else {
+		wizard_set_esp_size(s, s.esp_size_mib + SIZE_STEP_MIB)
+	}
+}
+
+wizard_step_linux_size :: proc "contextless" (s: ^Wizard_State, direction: int) {
+	if direction < 0 {
+		wizard_set_linux_size(s, s.linux_size_mib - min(LINUXATOR_KEY_STEP_MIB, s.linux_size_mib))
+	} else {
+		wizard_set_linux_size(s, s.linux_size_mib + LINUXATOR_KEY_STEP_MIB)
+	}
+}
+
+// ---- Searchable keyboard layout dropdown ----
+
+ascii_lower_byte :: proc "contextless" (b: u8) -> u8 {
+	return (b >= 'A' && b <= 'Z') ? b + 32 : b
+}
+
+contains_folded :: proc "contextless" (haystack, needle: string) -> bool {
+	if len(needle) == 0 {
+		return true
+	}
+	if len(needle) > len(haystack) {
+		return false
+	}
+	for start in 0 ..= len(haystack) - len(needle) {
+		matched := true
+		for i in 0 ..< len(needle) {
+			if ascii_lower_byte(haystack[start + i]) != ascii_lower_byte(needle[i]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// A layout matches when the filter is a case-insensitive part of its code or label.
+keyboard_layout_matches :: proc "contextless" (filter: string, layout: settings.Keyboard_Layout) -> bool {
+	info := keyboard_layout_info_of(layout)
+	return contains_folded(info.code, filter) || contains_folded(info.label, filter)
+}
+
+wizard_keyboard_filter :: proc "contextless" (s: ^Wizard_State) -> string {
+	return string(s.keyboard_filter[:s.keyboard_filter_len])
+}
+
+// Writes the matching layout indexes in list order and returns their count.
+wizard_keyboard_filtered :: proc "contextless" (s: ^Wizard_State, out: ^[KEYBOARD_LAYOUT_COUNT]int) -> int {
+	filter := wizard_keyboard_filter(s)
+	count := 0
+	for i in 0 ..< KEYBOARD_LAYOUT_COUNT {
+		if keyboard_layout_matches(filter, settings.Keyboard_Layout(i)) {
+			out[count] = i
+			count += 1
+		}
+	}
+	return count
+}
+
+// Keeps the cursor inside the filtered list and the cursor row inside the visible rows.
+wizard_keyboard_fit_cursor :: proc "contextless" (s: ^Wizard_State) {
+	matches: [KEYBOARD_LAYOUT_COUNT]int
+	count := wizard_keyboard_filtered(s, &matches)
+	s.keyboard_cursor = clamp(s.keyboard_cursor, 0, max(count - 1, 0))
+	if s.keyboard_cursor < s.keyboard_scroll {
+		s.keyboard_scroll = s.keyboard_cursor
+	}
+	if s.keyboard_cursor >= s.keyboard_scroll + KEYBOARD_DROPDOWN_ROWS {
+		s.keyboard_scroll = s.keyboard_cursor - KEYBOARD_DROPDOWN_ROWS + 1
+	}
+	s.keyboard_scroll = clamp(s.keyboard_scroll, 0, max(count - KEYBOARD_DROPDOWN_ROWS, 0))
+}
+
+wizard_keyboard_open :: proc "contextless" (s: ^Wizard_State) {
+	s.keyboard_open = true
+	s.keyboard_filter_len = 0
+	s.keyboard_cursor = clamp(s.keyboard_layout_index, 0, KEYBOARD_LAYOUT_COUNT - 1)
+	s.keyboard_scroll = 0
+	wizard_keyboard_fit_cursor(s)
+}
+
+wizard_keyboard_close :: proc "contextless" (s: ^Wizard_State) {
+	s.keyboard_open = false
+}
+
+// Appends one printable ASCII character to the filter.
+wizard_keyboard_type :: proc "contextless" (s: ^Wizard_State, character: rune) {
+	if !s.keyboard_open || character < 0x20 || character > 0x7E || s.keyboard_filter_len >= KEYBOARD_FILTER_CAPACITY {
+		return
+	}
+	s.keyboard_filter[s.keyboard_filter_len] = u8(character)
+	s.keyboard_filter_len += 1
+	s.keyboard_cursor = 0
+	s.keyboard_scroll = 0
+	wizard_keyboard_fit_cursor(s)
+}
+
+wizard_keyboard_backspace :: proc "contextless" (s: ^Wizard_State) {
+	if s.keyboard_filter_len > 0 {
+		s.keyboard_filter_len -= 1
+		s.keyboard_cursor = 0
+		s.keyboard_scroll = 0
+		wizard_keyboard_fit_cursor(s)
+	}
+}
+
+wizard_keyboard_move :: proc "contextless" (s: ^Wizard_State, delta: int) {
+	s.keyboard_cursor += delta
+	wizard_keyboard_fit_cursor(s)
+}
+
+wizard_keyboard_scroll :: proc "contextless" (s: ^Wizard_State, delta: int) {
+	s.keyboard_scroll += delta
+	wizard_keyboard_fit_cursor_keep_scroll(s)
+}
+
+// Wheel scrolling moves the window of rows and leaves the cursor row where it is.
+wizard_keyboard_fit_cursor_keep_scroll :: proc "contextless" (s: ^Wizard_State) {
+	matches: [KEYBOARD_LAYOUT_COUNT]int
+	count := wizard_keyboard_filtered(s, &matches)
+	s.keyboard_scroll = clamp(s.keyboard_scroll, 0, max(count - KEYBOARD_DROPDOWN_ROWS, 0))
+}
+
+// Selects the filtered row `row` (an absolute row of the filtered list) and closes the dropdown.
+wizard_keyboard_choose :: proc "contextless" (s: ^Wizard_State, row: int) -> bool {
+	matches: [KEYBOARD_LAYOUT_COUNT]int
+	count := wizard_keyboard_filtered(s, &matches)
+	if row < 0 || row >= count {
+		return false
+	}
+	s.keyboard_layout_index = matches[row]
+	s.keyboard_open = false
+	return true
+}
+
+// Keys while the dropdown is open. It captures every key, so Esc closes only the dropdown.
+wizard_keyboard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32) -> bool {
+	switch code {
+	case display.KEY_ESCAPE:
+		wizard_keyboard_close(s)
+	case display.KEY_UP:
+		wizard_keyboard_move(s, -1)
+	case display.KEY_DOWN:
+		wizard_keyboard_move(s, 1)
+	case display.KEY_ENTER:
+		if !wizard_keyboard_choose(s, s.keyboard_cursor) {
+			wizard_keyboard_close(s)
+		}
+	case display.KEY_BACKSPACE:
+		wizard_keyboard_backspace(s)
+	}
+	return true
 }
 
 wizard_cycle_keyboard_layout :: proc "contextless" (s: ^Wizard_State, delta: int) {
@@ -668,7 +876,7 @@ wizard_focus_count :: proc "contextless" (s: ^Wizard_State) -> int {
 	case .Target_Disk:
 		return 2 // 0: Disk list, 1: Next button
 	case .Partition_Options:
-		return 5 // 0: Linuxator toggle, 1: Keyboard layout, 2: Timezone, 3: Back, 4: Next
+		return 7 // 0: Linuxator toggle, 1: ESP size, 2: Linuxator size, 3: Keyboard layout, 4: Timezone, 5: Back, 6: Next
 	case .Review_Confirm:
 		return 3 // 0: Confirm toggle, 1: Back, 2: Install Modus
 	case .Install:
@@ -677,8 +885,20 @@ wizard_focus_count :: proc "contextless" (s: ^Wizard_State) -> int {
 	return 1
 }
 
+// Moves the focus by one control. The Linuxator size slider is skipped while Linuxator is off.
+wizard_focus_move :: proc "contextless" (s: ^Wizard_State, delta: int) {
+	fcount := wizard_focus_count(s)
+	s.focus_index = (s.focus_index + delta + fcount) % fcount
+	if s.step == .Partition_Options && s.focus_index == 2 && !s.include_linuxator {
+		s.focus_index = (s.focus_index + delta + fcount) % fcount
+	}
+}
+
 // Pure keyboard handler covering Tab, Up/Down, Left/Right, Enter/Space, and Esc.
 wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers: u32) -> bool {
+	if s.step == .Partition_Options && s.keyboard_open {
+		return wizard_keyboard_handle_key(s, code)
+	}
 	if code == display.KEY_ESCAPE {
 		return wizard_back(s)
 	}
@@ -686,8 +906,7 @@ wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers:
 	fcount := wizard_focus_count(s)
 	if code == display.KEY_TAB {
 		shift := (modifiers & display.MODIFIER_SHIFT) != 0
-		delta := shift ? -1 : 1
-		s.focus_index = (s.focus_index + delta + fcount) % fcount
+		wizard_focus_move(s, shift ? -1 : 1)
 		return true
 	}
 
@@ -733,21 +952,25 @@ wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers:
 	case .Partition_Options:
 		switch code {
 		case display.KEY_UP:
-			s.focus_index = (s.focus_index - 1 + fcount) % fcount
+			wizard_focus_move(s, -1)
 			return true
 		case display.KEY_DOWN:
-			s.focus_index = (s.focus_index + 1) % fcount
+			wizard_focus_move(s, 1)
 			return true
 		case display.KEY_LEFT:
 			switch s.focus_index {
 			case 0:
 				wizard_set_linuxator(s, !s.include_linuxator)
 			case 1:
-				wizard_cycle_keyboard_layout(s, -1)
+				wizard_step_esp_size(s, -1)
 			case 2:
-				wizard_cycle_timezone(s, -1)
+				wizard_step_linux_size(s, -1)
+			case 3:
+				wizard_cycle_keyboard_layout(s, -1)
 			case 4:
-				s.focus_index = 3
+				wizard_cycle_timezone(s, -1)
+			case 6:
+				s.focus_index = 5
 			}
 			return true
 		case display.KEY_RIGHT:
@@ -755,11 +978,15 @@ wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers:
 			case 0:
 				wizard_set_linuxator(s, !s.include_linuxator)
 			case 1:
-				wizard_cycle_keyboard_layout(s, 1)
+				wizard_step_esp_size(s, 1)
 			case 2:
-				wizard_cycle_timezone(s, 1)
+				wizard_step_linux_size(s, 1)
 			case 3:
-				s.focus_index = 4
+				wizard_cycle_keyboard_layout(s, 1)
+			case 4:
+				wizard_cycle_timezone(s, 1)
+			case 5:
+				s.focus_index = 6
 			}
 			return true
 		case display.KEY_SPACE:
@@ -767,19 +994,23 @@ wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers:
 			case 0:
 				wizard_set_linuxator(s, !s.include_linuxator)
 				return true
-			case 1:
-				wizard_cycle_keyboard_layout(s, 1)
+			case 3:
+				wizard_keyboard_open(s)
 				return true
-			case 2:
+			case 4:
 				wizard_cycle_timezone(s, 1)
 				return true
-			case 3:
+			case 5:
 				return wizard_back(s)
-			case 4:
+			case 6:
 				return wizard_next(s)
 			}
 		case display.KEY_ENTER:
-			if s.focus_index == 3 {
+			switch s.focus_index {
+			case 3:
+				wizard_keyboard_open(s)
+				return true
+			case 5:
 				return wizard_back(s)
 			}
 			return wizard_next(s)
@@ -1137,8 +1368,9 @@ draw_partition_preview_bar :: proc "contextless" (table: ^interface.Draw_Table, 
 }
 
 draw_step_partition_options :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, content: interface.Area) {
-	// Top card: GPT Partition Layout + Preview Bar + Linuxator Toggle
-	top_h := min(210, max(content.height / 2 + 12, 164))
+	// Top card: GPT Partition Layout + Preview Bar + Linuxator Toggle + size sliders
+	slider_rows := s.include_linuxator ? 2 : 1
+	top_h := CARD_HEADER_HEIGHT + 12 + 34 + 10 + 16 + 12 + 34 + slider_rows * (SLIDER_ROW_HEIGHT + 6) + 8
 	bot_y := content.y + top_h + 12
 	bot_h := max(content.y + content.height - bot_y, 120)
 
@@ -1196,6 +1428,16 @@ draw_step_partition_options :: proc "contextless" (table: ^interface.Draw_Table,
 	interface.draw_toggle_switch(table, tog_row.x + 10, tog_row.y + (tog_row.height - TOGGLE_HEIGHT) / 2, TOGGLE_WIDTH, TOGGLE_HEIGHT, s.include_linuxator, tog_hovered, tog_focused)
 	interface.draw_text(table, tog_row.x + 62, tog_row.y + (tog_row.height - interface.line_height(interface.FONT_INTERFACE)) / 2, "Include Linuxator partition (Linux filesystem data)", graphics.colors.text_strong, interface.FONT_INTERFACE)
 
+	// Partition size sliders
+	lbl_w := 130
+	esp_y := tog_row.y + tog_row.height + 8
+	hit_rects.esp_slider = draw_size_slider(table, px, esp_y, pw, lbl_w, "ESP Size", s.esp_size_mib, ESP_MIN_MIB, ESP_MAX_MIB, s.focus_index == 1, COLOR_PART_ESP)
+	hit_rects.linux_slider = {}
+	if s.include_linuxator {
+		linux_y := esp_y + SLIDER_ROW_HEIGHT + 6
+		hit_rects.linux_slider = draw_size_slider(table, px, linux_y, pw, lbl_w, "Linuxator Size", s.linux_size_mib, LINUXATOR_MIN_MIB, wizard_linux_max_mib(s), s.focus_index == 2, COLOR_PART_LINUX)
+	}
+
 	// Bottom card: Keyboard Layout + Timezone
 	interface.draw_section_card(
 		table,
@@ -1211,38 +1453,30 @@ draw_step_partition_options :: proc "contextless" (table: ^interface.Draw_Table,
 	// Keyboard layout row
 	kb_y := bot_y + CARD_HEADER_HEIGHT + 12
 	kb_h := 34
-	kb_focused := s.focus_index == 1
-	lbl_w := 130
+	kb_focused := s.focus_index == 3
 	interface.draw_text(table, px, kb_y + (kb_h - interface.line_height(interface.FONT_INTERFACE)) / 2, "Keyboard Layout", graphics.colors.text, interface.FONT_INTERFACE)
 
 	ctl_x := px + lbl_w
 	ctl_w := max(pw - lbl_w, 160)
-	btn_w := 32
-	hit_rects.kb_prev = interface.Area{x = ctl_x, y = kb_y, width = btn_w, height = kb_h}
-	hit_rects.kb_next = interface.Area{x = ctl_x + ctl_w - btn_w, y = kb_y, width = btn_w, height = kb_h}
-
-	prev_hov := area_contains(hit_rects.kb_prev, pointer_x, pointer_y)
-	next_hov := area_contains(hit_rects.kb_next, pointer_x, pointer_y)
-	draw_button(table, hit_rects.kb_prev, "", false, true, prev_hov, false, lucide.CHEVRON_LEFT)
-	draw_button(table, hit_rects.kb_next, "", false, true, next_hov, false, lucide.CHEVRON_RIGHT)
-
-	mid_x := ctl_x + btn_w + 6
-	mid_w := max(ctl_w - btn_w * 2 - 12, 60)
-	interface.draw_bordered_box(table, mid_x, kb_y, mid_w, kb_h, graphics.colors.recess, kb_focused ? graphics.colors.title : graphics.colors.edge)
-	if kb_focused {
-		interface.draw_outline(table, mid_x - 2, kb_y - 2, mid_w + 4, kb_h + 4, 2, graphics.colors.title)
+	trigger := interface.Area{x = ctl_x, y = kb_y, width = ctl_w, height = kb_h}
+	hit_rects.kb_trigger = trigger
+	trigger_hov := area_contains(trigger, pointer_x, pointer_y) && !s.keyboard_open
+	interface.draw_bordered_box(table, trigger.x, trigger.y, trigger.width, trigger.height, trigger_hov ? graphics.colors.card_top : graphics.colors.recess, (kb_focused || s.keyboard_open) ? graphics.colors.title : graphics.colors.edge)
+	if kb_focused && !s.keyboard_open {
+		interface.draw_outline(table, trigger.x - 2, trigger.y - 2, trigger.width + 4, trigger.height + 4, 2, graphics.colors.title)
 	}
 	kb_enum := settings.Keyboard_Layout(clamp(s.keyboard_layout_index, 0, KEYBOARD_LAYOUT_COUNT - 1))
 	kb_info := keyboard_layout_info_of(kb_enum)
-	badge_w := draw_pill_badge(table, mid_x + 6, kb_y + 6, kb_h - 12, kb_info.code, graphics.colors.chosen, graphics.colors.chosen, graphics.COLOR_WHITE)
-	kb_label_x := mid_x + 6 + badge_w + 10
-	kb_label_room := max(mid_x + mid_w - kb_label_x - 8, 0)
+	badge_w := draw_pill_badge(table, trigger.x + 6, kb_y + 6, kb_h - 12, kb_info.code, graphics.colors.chosen, graphics.colors.chosen, graphics.COLOR_WHITE)
+	kb_label_x := trigger.x + 6 + badge_w + 10
+	kb_label_room := max(trigger.x + trigger.width - kb_label_x - 32, 0)
 	interface.draw_text(table, kb_label_x, kb_y + (kb_h - interface.line_height(interface.FONT_INTERFACE_BOLD)) / 2, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, kb_info.label, kb_label_room), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	interface.draw_icon(table, trigger.x + trigger.width - 24, kb_y + (kb_h - 16) / 2, 16, lucide.CHEVRON_DOWN, graphics.colors.text)
 
 	// Timezone segmented control row
 	tz_y := kb_y + kb_h + 12
 	tz_h := 30
-	tz_focused := s.focus_index == 2
+	tz_focused := s.focus_index == 4
 	interface.draw_text(table, px, tz_y + (tz_h - interface.line_height(interface.FONT_INTERFACE)) / 2, "Timezone", graphics.colors.text, interface.FONT_INTERFACE)
 
 	tz_area := interface.Area{x = ctl_x, y = tz_y, width = ctl_w, height = tz_h}
@@ -1251,6 +1485,100 @@ draw_step_partition_options :: proc "contextless" (table: ^interface.Draw_Table,
 	_ = interface.draw_segmented_control(table, tz_area.x, tz_area.y, tz_area.width, tz_area.height, TIMEZONE_LABELS[:], s.timezone_index, tz_hov)
 	if tz_focused {
 		interface.draw_outline(table, tz_area.x - 2, tz_area.y - 2, tz_area.width + 4, tz_area.height + 4, 2, graphics.colors.title)
+	}
+
+	if s.keyboard_open {
+		draw_keyboard_dropdown(table, s, trigger, content)
+	}
+}
+
+SLIDER_ROW_HEIGHT :: 28
+
+// One labelled slider row with a live size badge. Returns the slider track area for hit tests.
+draw_size_slider :: proc "contextless" (table: ^interface.Draw_Table, x, y, w, label_w: int, label: string, value_mib, min_mib, max_mib: u64, focused: bool, accent: graphics.Color) -> interface.Area {
+	interface.draw_text(table, x, y + (SLIDER_ROW_HEIGHT - interface.line_height(interface.FONT_INTERFACE)) / 2, label, graphics.colors.text, interface.FONT_INTERFACE)
+	value_buf: [24]u8
+	value_text := format_size_mib(value_mib * SECTORS_PER_MIB, value_buf[:])
+	badge_w := 96
+	slider := interface.Area{x = x + label_w, y = y, width = max(w - label_w - badge_w - 12, 40), height = SLIDER_ROW_HEIGHT}
+	hovered := area_contains(slider, pointer_x, pointer_y) || slider_drag != 0 && focused
+	interface.draw_slider(table, slider.x, slider.y, slider.width, slider.height, int(value_mib), int(min_mib), int(max_mib), hovered)
+	if focused {
+		interface.draw_outline(table, slider.x - 2, slider.y - 2, slider.width + 4, slider.height + 4, 2, graphics.colors.title)
+	}
+	draw_pill_badge(table, slider.x + slider.width + 12, y + 2, SLIDER_ROW_HEIGHT - 4, value_text, graphics.colors.recess, accent, graphics.colors.text_strong)
+	return slider
+}
+
+// The searchable layout list, drawn last so that it covers the controls below the trigger.
+draw_keyboard_dropdown :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, trigger, content: interface.Area) {
+	row_h := 28
+	search_h := 32
+	panel_h := 8 + search_h + 6 + KEYBOARD_DROPDOWN_ROWS * row_h + 8
+	panel_y := trigger.y + trigger.height + 4
+	if panel_y + panel_h > content.y + content.height {
+		panel_y = max(trigger.y - 4 - panel_h, content.y)
+	}
+	panel := interface.Area{x = trigger.x, y = panel_y, width = trigger.width, height = panel_h}
+	hit_rects.kb_panel = panel
+	interface.draw_bordered_box(table, panel.x, panel.y, panel.width, panel.height, graphics.colors.card_top, graphics.colors.title)
+
+	// Filter input
+	sx := panel.x + 8
+	sy := panel.y + 8
+	sw := panel.width - 16
+	interface.draw_bordered_box(table, sx, sy, sw, search_h, graphics.colors.recess, graphics.colors.edge)
+	interface.draw_icon(table, sx + 8, sy + (search_h - 14) / 2, 14, lucide.SEARCH, graphics.colors.text)
+	filter := wizard_keyboard_filter(s)
+	text_y := sy + (search_h - interface.line_height(interface.FONT_INTERFACE)) / 2
+	if len(filter) == 0 {
+		interface.draw_text(table, sx + 30, text_y, "Type to filter layouts", graphics.colors.dim, interface.FONT_INTERFACE)
+	} else {
+		interface.draw_text(table, sx + 30, text_y, interface.text_fit(table, interface.FONT_INTERFACE, filter, max(sw - 44, 0)), graphics.colors.text_strong, interface.FONT_INTERFACE)
+		caret_x := sx + 30 + interface.text_measured_width(table, interface.FONT_INTERFACE, filter) + 1
+		interface.draw_rectangle(table, min(caret_x, sx + sw - 8), sy + 8, 1, search_h - 16, graphics.colors.title)
+	}
+
+	// Rows
+	matches: [KEYBOARD_LAYOUT_COUNT]int
+	count := wizard_keyboard_filtered(s, &matches)
+	rows_y := sy + search_h + 6
+	hit_rects.kb_rows = {}
+	if count == 0 {
+		interface.draw_text(table, sx + 8, rows_y + (row_h - interface.line_height(interface.FONT_INTERFACE)) / 2, "No matching layout", graphics.colors.dim, interface.FONT_INTERFACE)
+	}
+	bar_w := count > KEYBOARD_DROPDOWN_ROWS ? 4 : 0
+	for r in 0 ..< KEYBOARD_DROPDOWN_ROWS {
+		pos := s.keyboard_scroll + r
+		if pos >= count {
+			break
+		}
+		layout_index := matches[pos]
+		info := keyboard_layout_info_of(settings.Keyboard_Layout(layout_index))
+		row := interface.Area{x = sx, y = rows_y + r * row_h, width = sw - bar_w - (bar_w > 0 ? 4 : 0), height = row_h}
+		hit_rects.kb_rows[r] = row
+		is_cursor := pos == s.keyboard_cursor
+		is_hover := area_contains(row, pointer_x, pointer_y)
+		if is_cursor {
+			interface.draw_rectangle(table, row.x, row.y, row.width, row.height, graphics.colors.chosen)
+		} else if is_hover {
+			interface.draw_rectangle(table, row.x, row.y, row.width, row.height, graphics.colors.track)
+		}
+		fg := is_cursor ? graphics.COLOR_WHITE : graphics.colors.text_strong
+		code_w := draw_pill_badge(table, row.x + 6, row.y + 4, row_h - 8, info.code, is_cursor ? graphics.colors.chosen : graphics.colors.recess, is_cursor ? graphics.COLOR_WHITE : graphics.colors.edge, fg)
+		label_x := row.x + 6 + code_w + 10
+		interface.draw_text(table, label_x, row.y + (row_h - interface.line_height(interface.FONT_INTERFACE)) / 2, interface.text_fit(table, interface.FONT_INTERFACE, info.label, max(row.x + row.width - label_x - 28, 0)), fg, interface.FONT_INTERFACE)
+		if layout_index == s.keyboard_layout_index {
+			interface.draw_icon(table, row.x + row.width - 22, row.y + (row_h - 14) / 2, 14, lucide.CHECK, fg)
+		}
+	}
+	if bar_w > 0 {
+		track_h := KEYBOARD_DROPDOWN_ROWS * row_h
+		thumb_h := max(track_h * KEYBOARD_DROPDOWN_ROWS / count, 16)
+		max_scroll := count - KEYBOARD_DROPDOWN_ROWS
+		thumb_y := rows_y + (track_h - thumb_h) * s.keyboard_scroll / max(max_scroll, 1)
+		interface.draw_rectangle(table, sx + sw - bar_w, rows_y, bar_w, track_h, graphics.colors.recess)
+		interface.draw_rectangle(table, sx + sw - bar_w, thumb_y, bar_w, thumb_h, graphics.colors.edge)
 	}
 }
 
@@ -1467,7 +1795,7 @@ draw_footer :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_Stat
 	show_back := s.step == .Partition_Options || s.step == .Review_Confirm || (s.step == .Install && s.install_stage == .Failed)
 	if show_back {
 		hit_rects.btn_back = back_area
-		back_focused := (s.step == .Partition_Options && s.focus_index == 3) || (s.step == .Review_Confirm && s.focus_index == 1)
+		back_focused := (s.step == .Partition_Options && s.focus_index == 5) || (s.step == .Review_Confirm && s.focus_index == 1)
 		draw_button(table, back_area, "Back", false, true, area_contains(back_area, pointer_x, pointer_y), back_focused, lucide.ARROW_LEFT)
 	}
 
@@ -1486,7 +1814,7 @@ draw_footer :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_Stat
 	}
 
 	primary_focused := (s.step == .Target_Disk && s.focus_index == 1) ||
-		(s.step == .Partition_Options && s.focus_index == 4) ||
+		(s.step == .Partition_Options && s.focus_index == 6) ||
 		(s.step == .Review_Confirm && s.focus_index == 2) ||
 		(s.step == .Install && s.focus_index == 0)
 
@@ -1543,7 +1871,32 @@ draw_wizard :: proc "contextless" (window: ^display.Window, s: ^Wizard_State) {
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 }
 
+// Sets the dragged slider from the pointer column. The slider ends with the button release.
+wizard_drag_slider :: proc "contextless" (s: ^Wizard_State, x: int) {
+	switch slider_drag {
+	case 1:
+		a := hit_rects.esp_slider
+		wizard_set_esp_size(s, u64(interface.slider_value_at_x(a.x, a.width, int(ESP_MIN_MIB), int(ESP_MAX_MIB), x)))
+	case 2:
+		a := hit_rects.linux_slider
+		wizard_set_linux_size(s, u64(interface.slider_value_at_x(a.x, a.width, int(LINUXATOR_MIN_MIB), int(wizard_linux_max_mib(s)), x)))
+	}
+}
+
 handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
+	if s.step == .Partition_Options && s.keyboard_open {
+		// The open dropdown owns the pointer: a row chooses, the panel keeps it open, anything else closes it.
+		for r in 0 ..< KEYBOARD_DROPDOWN_ROWS {
+			if area_contains(hit_rects.kb_rows[r], x, y) {
+				_ = wizard_keyboard_choose(s, s.keyboard_scroll + r)
+				return
+			}
+		}
+		if !area_contains(hit_rects.kb_panel, x, y) {
+			wizard_keyboard_close(s)
+		}
+		return
+	}
 	if area_contains(hit_rects.btn_back, x, y) {
 		if wizard_back(s) {
 			system.log_fact(.Info, Step_Changed{step = u64(s.step) + 1})
@@ -1572,14 +1925,21 @@ handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
 			wizard_set_linuxator(s, !s.include_linuxator)
 			return
 		}
-		if area_contains(hit_rects.kb_prev, x, y) {
+		if area_contains(hit_rects.esp_slider, x, y) {
 			s.focus_index = 1
-			wizard_cycle_keyboard_layout(s, -1)
+			slider_drag = 1
+			wizard_drag_slider(s, x)
 			return
 		}
-		if area_contains(hit_rects.kb_next, x, y) {
-			s.focus_index = 1
-			wizard_cycle_keyboard_layout(s, 1)
+		if area_contains(hit_rects.linux_slider, x, y) {
+			s.focus_index = 2
+			slider_drag = 2
+			wizard_drag_slider(s, x)
+			return
+		}
+		if area_contains(hit_rects.kb_trigger, x, y) {
+			s.focus_index = 3
+			wizard_keyboard_open(s)
 			return
 		}
 		tz_idx := interface.segmented_hit_index(
@@ -1592,7 +1952,7 @@ handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
 			y,
 		)
 		if tz_idx >= 0 {
-			s.focus_index = 2
+			s.focus_index = 4
 			wizard_set_timezone(s, tz_idx)
 			return
 		}
@@ -1676,9 +2036,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				pointer_buttons_before = event.buttons
 				if left_pressed {
 					handle_pointer_click(&wizard, event.x, event.y)
+				} else if event.buttons & display.BUTTON_LEFT == 0 {
+					slider_drag = 0
+				} else if slider_drag != 0 {
+					wizard_drag_slider(&wizard, event.x)
+				}
+				if event.wheel != 0 && wizard.step == .Partition_Options && wizard.keyboard_open {
+					wizard_keyboard_scroll(&wizard, event.wheel)
 				}
 			case .Key:
 				if !event.pressed {
+					continue
+				}
+				if wizard.step == .Partition_Options && wizard.keyboard_open && event.code != display.KEY_ENTER && event.code != display.KEY_ESCAPE && event.character >= 0x20 {
+					wizard_keyboard_type(&wizard, event.character)
 					continue
 				}
 				step_before := wizard.step

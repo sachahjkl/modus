@@ -74,6 +74,7 @@ Picker_Kind_Badge :: enum u8 {
 	Const   = 7,
 	Module  = 8,
 	Command = 9,
+	Member  = 10, // Struct field or enum variant offered after '.' in an expression.
 }
 
 // Closed set of command IDs exposed in the Ctrl+P command palette.
@@ -98,6 +99,8 @@ Picker_Item :: struct {
 	label_len: u8,
 	badge:     Picker_Kind_Badge,
 	tag:       u8, // Stmt_Kind or Decl_Kind value when applicable.
+	detail:    [TYPE_LIMIT]u8, // Member type text, or "variant".
+	detail_len: u8,
 }
 
 // Closed set of inline diagnostic severities.
@@ -179,8 +182,9 @@ Formula_Editor :: struct {
 	inline_index:          u16,
 	inline_buf:            [EXPR_LIMIT]u8,
 	inline_len:            int,
-	inline_cursor:         int,
-	preset_index:          int,
+	inline_cursor:          int,
+	inline_replace_on_type: bool,
+	preset_index:           int,
 	serial:                int,
 	// Searchable inline popover picker state (Type, Stmt, Decl).
 	picker_items:          [MAX_PICKER_ITEMS]Picker_Item,
@@ -239,8 +243,21 @@ picker_badge_text :: proc "contextless" (badge: Picker_Kind_Badge) -> string {
 		return "module"
 	case .Command:
 		return "cmd"
+	case .Member:
+		return "member"
 	}
 	return ""
+}
+
+// is_expr_slot is true for slots that hold an expression (the '.' member picker applies).
+is_expr_slot :: proc "contextless" (slot: Focus_Slot) -> bool {
+	switch slot {
+	case .Stmt_Expr, .Stmt_Body, .Stmt_Target, .Const_Value:
+		return true
+	case .Punctuation, .Decl_Name, .Param_Name, .Param_Type, .Return_Type, .Field_Name, .Field_Type, .Enum_Backing_Type, .Variant_Name, .Variant_Value, .Const_Type, .Stmt_Kind_Kw, .Stmt_Type:
+		return false
+	}
+	return false
 }
 
 is_type_slot :: proc "contextless" (slot: Focus_Slot) -> bool {
@@ -1014,7 +1031,7 @@ picker_match_score :: proc "contextless" (query: string, label: string) -> (matc
 }
 
 @(private = "file")
-picker_push_item :: proc "contextless" (ed: ^Formula_Editor, label: string, badge: Picker_Kind_Badge, tag: u8 = 0) {
+picker_push_item :: proc "contextless" (ed: ^Formula_Editor, label: string, badge: Picker_Kind_Badge, tag: u8 = 0, detail: string = "") {
 	if ed.picker_count >= MAX_PICKER_ITEMS {
 		return
 	}
@@ -1025,6 +1042,9 @@ picker_push_item :: proc "contextless" (ed: ^Formula_Editor, label: string, badg
 	item.label_len = u8(n)
 	item.badge = badge
 	item.tag = tag
+	dn := min(len(detail), TYPE_LIMIT)
+	copy(item.detail[:dn], detail[:dn])
+	item.detail_len = u8(dn)
 	ed.picker_count += 1
 }
 
@@ -1059,9 +1079,8 @@ editor_populate_type_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Fo
 	ed.picker_filter = {}
 	ed.picker_filter_len = 0
 	ed.picker_navigated = false
-	for i in 0 ..< BUILTIN_TYPE_COUNT {
-		picker_push_item(ed, BUILTIN_TYPES[i], .Builtin, 0)
-	}
+	ed.inline_replace_on_type = true
+	// Show module-defined struct and enum types first so they are immediately visible.
 	for i in 0 ..< int(mod.decl_count) {
 		d := &mod.decls[i]
 		if d.kind == .Struct {
@@ -1069,6 +1088,9 @@ editor_populate_type_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Fo
 		} else if d.kind == .Enum {
 			picker_push_item(ed, decl_name_str(d), .Enum, u8(i))
 		}
+	}
+	for i in 0 ..< BUILTIN_TYPE_COUNT {
+		picker_push_item(ed, BUILTIN_TYPES[i], .Builtin, 0)
 	}
 	picker_refilter(ed, "")
 	ed.picker_selected = 0
@@ -1406,6 +1428,7 @@ begin_inline_slot :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modu
 	copy(ed.inline_buf[:n], start_text[:n])
 	ed.inline_len = n
 	ed.inline_cursor = n
+	ed.inline_replace_on_type = false
 	ed.preset_index = 0
 	for i in 0 ..< TYPE_PRESET_COUNT {
 		if TYPE_PRESETS[i] == initial {
@@ -1415,6 +1438,10 @@ begin_inline_slot :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Modu
 	}
 	if is_type_slot(slot) {
 		editor_populate_type_picker(ed, mod, initial)
+	} else {
+		ed.picker_count = 0
+		ed.picker_filtered_count = 0
+		editor_sync_expr_member_picker(ed, mod)
 	}
 	editor_project(ed, mod)
 	_ = editor_focus_decl_slot(ed, ed.active_decl, slot, slot_index)
@@ -1560,35 +1587,231 @@ inline_sync_type_filter :: proc "contextless" (ed: ^Formula_Editor) {
 	picker_refilter(ed, picker_filter_text(ed))
 }
 
-editor_inline_move_left :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+// inline_clear_for_replace drops the prefilled text so that the next edit replaces it.
+@(private = "file")
+inline_clear_for_replace :: proc "contextless" (ed: ^Formula_Editor) {
+	ed.inline_buf = {}
+	ed.inline_len = 0
+	ed.inline_cursor = 0
+	ed.inline_replace_on_type = false
+}
+
+@(private = "file")
+expr_find_type_decl :: proc "contextless" (mod: ^Formula_Module, name: string) -> int {
+	for i in 0 ..< int(mod.decl_count) {
+		d := &mod.decls[i]
+		if (d.kind == .Struct || d.kind == .Enum) && decl_name_str(d) == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// expr_strip_type drops leading pointer and slice markers: "^[]Point" becomes "Point".
+@(private = "file")
+expr_strip_type :: proc "contextless" (t: string) -> string {
+	r := t
+	for len(r) > 0 {
+		if r[0] == '^' {
+			r = r[1:]
+		} else if len(r) >= 2 && r[0] == '[' && r[1] == ']' {
+			r = r[2:]
+		} else {
+			break
+		}
+	}
+	return r
+}
+
+// expr_base_type_text returns the declared type of a parameter or var statement
+// visible from the inline slot.
+@(private = "file")
+expr_base_type_text :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, name: string) -> string {
+	if ed.active_decl < 0 || ed.active_decl >= int(mod.decl_count) {
+		return ""
+	}
+	d := &mod.decls[ed.active_decl]
+	if d.kind != .Proc {
+		return ""
+	}
+	for i in 0 ..< int(d.param_count) {
+		if member_name_str(&d.params[i]) == name {
+			return member_type_str(&d.params[i])
+		}
+	}
+	for i in 0 ..< int(d.stmt_count) {
+		st := &d.stmts[i]
+		if st.kind == .Var_Decl && stmt_target_str(st) == name && st.type_len > 0 {
+			return stmt_type_str(st)
+		}
+	}
+	return ""
+}
+
+// editor_sync_expr_member_picker fills the picker with the fields or variants that
+// follow the '.' left of the caret, for example "p." or "a.b.na". It clears the
+// picker when the caret is not inside such a member access.
+editor_sync_expr_member_picker :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) {
+	if ed.mode != .Inline_Text || !is_expr_slot(ed.inline_slot) {
+		return
+	}
+	ed.picker_count = 0
+	ed.picker_filtered_count = 0
+	ed.picker_filter = {}
+	ed.picker_filter_len = 0
+	ed.picker_selected = 0
+	ed.picker_navigated = false
+
+	cur := clamp(ed.inline_cursor, 0, ed.inline_len)
+	buf := ed.inline_buf[:cur]
+	pos := cur
+	for pos > 0 && is_ident_char_u8(buf[pos - 1]) {
+		pos -= 1
+	}
+	filter := string(buf[pos:cur])
+	if pos == 0 || buf[pos - 1] != '.' {
+		return
+	}
+	// Walk the chain "base.f1.f2" backwards from the dot.
+	segs: [8]string
+	seg_count := 0
+	end := pos - 1
+	for {
+		start := end
+		for start > 0 && is_ident_char_u8(buf[start - 1]) {
+			start -= 1
+		}
+		if start == end || seg_count >= len(segs) {
+			return
+		}
+		segs[seg_count] = string(buf[start:end])
+		seg_count += 1
+		if start > 0 && buf[start - 1] == '.' {
+			end = start - 1
+			continue
+		}
+		break
+	}
+	// segs holds the chain in reverse: base is segs[seg_count - 1].
+	base := segs[seg_count - 1]
+	decl_idx := -1
+	if t := expr_base_type_text(ed, mod, base); len(t) > 0 {
+		decl_idx = expr_find_type_decl(mod, expr_strip_type(t))
+	} else if seg_count == 1 {
+		if di := expr_find_type_decl(mod, base); di >= 0 && mod.decls[di].kind == .Enum {
+			decl_idx = di
+		}
+	}
+	for k := seg_count - 2; k >= 0 && decl_idx >= 0; k -= 1 {
+		d := &mod.decls[decl_idx]
+		decl_idx = -1
+		if d.kind != .Struct {
+			break
+		}
+		for f in 0 ..< int(d.field_count) {
+			if member_name_str(&d.fields[f]) == segs[k] {
+				decl_idx = expr_find_type_decl(mod, expr_strip_type(member_type_str(&d.fields[f])))
+				break
+			}
+		}
+	}
+	if decl_idx < 0 {
+		return
+	}
+	d := &mod.decls[decl_idx]
+	if d.kind == .Struct {
+		for f in 0 ..< int(d.field_count) {
+			picker_push_item(ed, member_name_str(&d.fields[f]), .Member, 0, member_type_str(&d.fields[f]))
+		}
+	} else if d.kind == .Enum {
+		for v in 0 ..< int(d.variant_count) {
+			picker_push_item(ed, member_name_str(&d.variants[v]), .Member, 0, "variant")
+		}
+	}
+	fl := min(len(filter), IDENT_LIMIT)
+	copy(ed.picker_filter[:fl], filter[:fl])
+	ed.picker_filter_len = fl
+	picker_refilter(ed, filter)
+	// A filter that already equals the only match needs no popup: Enter must commit.
+	if ed.picker_filtered_count == 1 && picker_item_label(&ed.picker_items[ed.picker_filtered[0]]) == filter {
+		ed.picker_count = 0
+		ed.picker_filtered_count = 0
+	}
+}
+
+// editor_expr_member_confirm replaces the typed filter after '.' with the selected
+// member and stays in inline mode so that "a.b.c" can continue.
+editor_expr_member_confirm :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
+	if ed.mode != .Inline_Text || !is_expr_slot(ed.inline_slot) {
+		return false
+	}
+	if ed.picker_filtered_count <= 0 || ed.picker_selected >= ed.picker_filtered_count {
+		return false
+	}
+	lbl := picker_item_label(&ed.picker_items[ed.picker_filtered[ed.picker_selected]])
+	cur := clamp(ed.inline_cursor, 0, ed.inline_len)
+	start := cur
+	for start > 0 && is_ident_char_u8(ed.inline_buf[start - 1]) {
+		start -= 1
+	}
+	tail_len := ed.inline_len - cur
+	if start + len(lbl) + tail_len > EXPR_LIMIT {
+		return false
+	}
+	tail: [EXPR_LIMIT]u8
+	copy(tail[:tail_len], ed.inline_buf[cur:ed.inline_len])
+	copy(ed.inline_buf[start:start + len(lbl)], lbl)
+	copy(ed.inline_buf[start + len(lbl):start + len(lbl) + tail_len], tail[:tail_len])
+	new_len := start + len(lbl) + tail_len
+	for i in new_len ..< ed.inline_len {
+		ed.inline_buf[i] = 0
+	}
+	ed.inline_len = new_len
+	ed.inline_cursor = start + len(lbl)
+	ed.picker_count = 0
+	ed.picker_filtered_count = 0
+	ed.picker_filter_len = 0
+	editor_project(ed, mod)
+	return true
+}
+
+editor_inline_move_left :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
 	if ed.mode != .Inline_Text || ed.inline_cursor <= 0 {
 		return false
 	}
+	ed.inline_replace_on_type = false
 	ed.inline_cursor -= 1
+	editor_sync_expr_member_picker(ed, mod)
 	return true
 }
 
-editor_inline_move_right :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+editor_inline_move_right :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
 	if ed.mode != .Inline_Text || ed.inline_cursor >= ed.inline_len {
 		return false
 	}
+	ed.inline_replace_on_type = false
 	ed.inline_cursor += 1
+	editor_sync_expr_member_picker(ed, mod)
 	return true
 }
 
-editor_inline_move_home :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+editor_inline_move_home :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
 	if ed.mode != .Inline_Text {
 		return false
 	}
+	ed.inline_replace_on_type = false
 	ed.inline_cursor = 0
+	editor_sync_expr_member_picker(ed, mod)
 	return true
 }
 
-editor_inline_move_end :: proc "contextless" (ed: ^Formula_Editor) -> bool {
+editor_inline_move_end :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
 	if ed.mode != .Inline_Text {
 		return false
 	}
+	ed.inline_replace_on_type = false
 	ed.inline_cursor = ed.inline_len
+	editor_sync_expr_member_picker(ed, mod)
 	return true
 }
 
@@ -1600,6 +1823,9 @@ editor_inline_type_char :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	if ed.inline_len >= limit {
 		return false
 	}
+	if ed.inline_replace_on_type {
+		inline_clear_for_replace(ed)
+	}
 	ed.inline_cursor = clamp(ed.inline_cursor, 0, ed.inline_len)
 	for i := ed.inline_len; i > ed.inline_cursor; i -= 1 {
 		ed.inline_buf[i] = ed.inline_buf[i - 1]
@@ -1608,6 +1834,7 @@ editor_inline_type_char :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	ed.inline_len += 1
 	ed.inline_cursor += 1
 	inline_sync_type_filter(ed)
+	editor_sync_expr_member_picker(ed, mod)
 	editor_project(ed, mod)
 	return true
 }
@@ -1615,6 +1842,13 @@ editor_inline_type_char :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 editor_inline_backspace :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
 	if ed.mode != .Inline_Text || ed.inline_len == 0 {
 		return false
+	}
+	if ed.inline_replace_on_type {
+		inline_clear_for_replace(ed)
+		inline_sync_type_filter(ed)
+		editor_sync_expr_member_picker(ed, mod)
+		editor_project(ed, mod)
+		return true
 	}
 	ed.inline_cursor = clamp(ed.inline_cursor, 0, ed.inline_len)
 	if ed.inline_cursor <= 0 {
@@ -1627,6 +1861,7 @@ editor_inline_backspace :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 	ed.inline_buf[ed.inline_len] = 0
 	ed.inline_cursor -= 1
 	inline_sync_type_filter(ed)
+	editor_sync_expr_member_picker(ed, mod)
 	editor_project(ed, mod)
 	return true
 }
@@ -1634,6 +1869,13 @@ editor_inline_backspace :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formul
 editor_inline_delete :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module) -> bool {
 	if ed.mode != .Inline_Text || ed.inline_len == 0 {
 		return false
+	}
+	if ed.inline_replace_on_type {
+		inline_clear_for_replace(ed)
+		inline_sync_type_filter(ed)
+		editor_sync_expr_member_picker(ed, mod)
+		editor_project(ed, mod)
+		return true
 	}
 	ed.inline_cursor = clamp(ed.inline_cursor, 0, ed.inline_len)
 	if ed.inline_cursor >= ed.inline_len {
@@ -1645,6 +1887,7 @@ editor_inline_delete :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_M
 	ed.inline_len -= 1
 	ed.inline_buf[ed.inline_len] = 0
 	inline_sync_type_filter(ed)
+	editor_sync_expr_member_picker(ed, mod)
 	editor_project(ed, mod)
 	return true
 }

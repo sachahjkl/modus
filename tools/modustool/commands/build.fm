@@ -2024,6 +2024,9 @@ generate_module_build_fm :: proc(
 	floor_spec: Module_Floor_Spec = {},
 	import_costs: []Module_Cost_Info = nil,
 	records: []Discovered_Record = nil,
+	c_load: string = "",
+	c_segments: string = "",
+	c_segment_count: int = 0,
 ) -> string {
 	has_entry := false
 	for exp in exports {
@@ -2165,8 +2168,10 @@ generate_module_build_fm :: proc(
 		}
 		cursor += module_image.pages_round(u64(bound_size))
 	}
-	segments: [5]writer.Segment_Part
-	seg_count := 0
+`)
+	_ = sb_append_str(&b, c_load)
+	_, _ = format.write(&b, "\tsegments: [{}]writer.Segment_Part\n", 5 + c_segment_count)
+	_ = sb_append_str(&b, `	seg_count := 0
 	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, 0, rodata, {.Read, .Execute})
 	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, rodata, data, {.Read, .Write, .Read_Only_After_Load})
 	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, data, len(image_bytes), {.Read, .Write})
@@ -2175,6 +2180,7 @@ generate_module_build_fm :: proc(
 		_ = sb_append_str(&b, "\tif slots_count > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = slots_base, memory_size = module_image.pages_round(u64(slots_count) * 8), flags = {.Read, .Write, .Read_Only_After_Load}}\n\t\tseg_count += 1\n\t}\n")
 	}
 	_ = sb_append_str(&b, "\tif bound_size > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = bound_base, memory_size = module_image.pages_round(u64(bound_size)), flags = {.Read, .Execute}, data = bound_bytes}\n\t\tseg_count += 1\n\t}\n")
+	_ = sb_append_str(&b, c_segments)
 
 	// Exports table.
 	exp_cap := len(exports)
@@ -2569,9 +2575,11 @@ compute_module_stamp_key :: proc(
 	release: bool,
 	toolchain_fp: string,
 	lib_tree_hash: string,
+	outside_key: string = "",
 ) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	stamp_append_field(&b, "toolchain", toolchain_fp)
+	if len(outside_key) > 0 do stamp_append_field(&b, "outside", outside_key)
 	stamp_append_field(&b, "library_tree", lib_tree_hash)
 	stamp_append_field(&b, "release", "1" if release else "0")
 	stamp_append_field(&b, "name", desc.name)
@@ -2640,7 +2648,27 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 
 	floor_spec := scan_module_floor_spec(worker_arena, view_dir, desc.name)
 	import_costs := collect_transitive_import_costs(worker_arena, desc, ctx.modules_out, ctx.all_results, ctx.name_to_idx)
-	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs, res.records)
+
+	// The C part of an outside source is built first: its image is a file that
+	// the build file loads, and its hash is a part of the stamp key.
+	c_load := ""
+	c_segments := ""
+	c_segment_count := 0
+	c_key := ""
+	if len(desc.outside_source) > 0 {
+		c_part, built_key, c_err := outside_c_part_build(worker_arena, ctx.tc, desc.outside_source, ctx.clean)
+		if len(c_err) > 0 {
+			err_fmt(worker_arena, "modustool: module {}: {}\n", desc.name, c_err)
+			res.ok = false
+			res.error_text = "C part of the outside source failed"
+			res.compile_ns = os.monotonic_nanoseconds() - t0
+			return
+		}
+		c_key = built_key
+		c_load, c_segments = c_part_build_fm(worker_arena, c_part, desc.outside_source)
+		c_segment_count = len(c_part.segments)
+	}
+	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs, res.records, c_load, c_segments, c_segment_count)
 
 	out_dir, _ := join_path(worker_arena, ctx.modules_out, desc.name)
 	if os.make_directory_all(out_dir) != .None {
@@ -2658,7 +2686,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	mod_file_path := strings.to_string(&mod_file_builder)
 
 	stamp_path, _ := join_path(worker_arena, out_dir, FORMULA_STAMP_FILE)
-	stamp_key := compute_module_stamp_key(worker_arena, desc, view_dir, build_fm_src, ctx.release, ctx.toolchain_fp, ctx.lib_tree_hash)
+	stamp_key := compute_module_stamp_key(worker_arena, desc, view_dir, build_fm_src, ctx.release, ctx.toolchain_fp, ctx.lib_tree_hash, c_key)
 
 	// Incremental BLAKE3 cache check: skip invoking `formula` when inputs and output match.
 	if !ctx.clean && len(stamp_key) == 64 && is_regular_file(stamp_path) && is_regular_file(mod_file_path) {
@@ -2808,7 +2836,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	for m in all_mods {
 		if !strings.has_prefix(m.source, "src/modules/") do continue
 		if m.target != "Freestanding" || m.form == "Kernel" do continue
-		if len(m.outside_source) > 0 do continue
+		if len(m.outside_source) > 0 && !outside_source_supported(arena, m.outside_source) do continue
 		if module_has_asm_files(arena, m.source) do continue
 		if has_filter {
 			if _, ok := collections.get(&filter_map, m.name); !ok do continue

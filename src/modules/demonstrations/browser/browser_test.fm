@@ -447,6 +447,44 @@ built_in_pages_lay_out_with_their_targets :: proc(t: ^testing.T) {
 	}
 }
 
+// A press on a text field only focuses it: no field box is a target, even
+// inside a button, and only a submit button or a submit input sends the form.
+@(private = "file")
+input_press_focuses_without_sending :: proc(t: ^testing.T) {
+	globals_hold()
+	defer globals_release()
+	origin_states = {}
+	address, _ := address_parse("modus://forms")
+	current = address
+	document_build(`<body><form action="/result"><input name="a"><input type="search" name="b"><input type="password" name="c"><textarea name="d">hi</textarea><input type="checkbox" name="e"><button type="button">Plain</button><button>Send</button><input type="submit" value="Go"></form></body>`)
+	document_lay_out(800, 600)
+	testing.expect_value(t, form_field_count, 4)
+	for &field in form_fields[:form_field_count] {
+		testing.expect(t, field.box != html_css.NO_NODE, "a field has no box")
+		box := &document_layout.boxes[field.box]
+		target := target_at(int(box.x) + int(box.width) / 2, int(box.y) + int(box.height) / 2)
+		testing.expect_value(t, target.kind, Target_Kind.None)
+	}
+	testing.expect(t, form_fields[3].multiline && !form_fields[0].multiline, "only the textarea is multiline")
+	testing.expect_value(t, string(form_fields[3].text[:form_fields[3].count]), "hi")
+	submits, plain := 0, 0
+	for index in 0 ..< int(document_tree.node_count) {
+		node := &document_tree.nodes[index]
+		if node.kind != .Element || (node.tag != .Button && node.tag != .Input) {
+			continue
+		}
+		if node_submits(u32(index)) {
+			submits += 1
+			testing.expect_value(t, node_targets[index].kind, Target_Kind.Submit)
+		} else {
+			plain += 1
+			testing.expect_value(t, node_targets[index].kind, Target_Kind.None)
+		}
+	}
+	testing.expect_value(t, submits, 2)
+	testing.expect_value(t, plain, 5)
+}
+
 run_browser_tests :: proc() -> int {
 	t: testing.T
 	address_parse_refuses_each_broken_address(&t)
@@ -460,5 +498,6 @@ run_browser_tests :: proc() -> int {
 	pages_escape_and_refuse(&t)
 	wrap_line_edges(&t)
 	built_in_pages_lay_out_with_their_targets(&t)
+	input_press_focuses_without_sending(&t)
 	return t.failed
 }

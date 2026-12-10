@@ -543,6 +543,7 @@ PALETTE_APP_METADATA := [?]App_Metadata {
 	{module_name = "browser", display_name = "Browser", description = "Browse web pages and local documentation", category = "Productivity", icon_kind = .Browser, accent = 0x0EA5E9},
 	{module_name = "gears", display_name = "3D Gears", description = "Real-time 3D shaded spinning gears benchmark", category = "Demos", icon_kind = .Gears, accent = 0xEF4444},
 	{module_name = "installer", display_name = "Install Modus", description = "Partition and install Modus to a target disk", category = "System", icon_kind = .Installer, accent = 0x10B981},
+	{module_name = "doom", display_name = "Doom", description = "Play Freedoom Phase 1 natively on Modus", category = "Games", icon_kind = .Gears, accent = 0xEF4444},
 }
 
 PALETTE_MODE_HEADER_HEIGHT :: 32

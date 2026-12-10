@@ -74,4 +74,6 @@ The Odin package calls one C procedure in a `foreign` block, the entry of the wo
 
 ## State
 
+The Formula tool builds the C part of `doomgeneric` in `tools/modustool/commands/outside_c.fm`. It compiles each C file with clang, links the objects with `src/runtime/memory.asm` into `build/tool/work/outside/<work>/linked.elf`, and reads the entries from `.symtab`. The image and its RELATIVE rebases go in the build file of the module through `#load`. The build file places the image after the module code and replaces each 6-byte stub of a C entry with a jump into the image. The tool skips `chibicc` until it has its entries in `outside_source_variable`.
+
 Built: the field `outside_source` of the module description, the compile of the C files, the C commands in the build key, the folder of the store of `chibicc` in the flake, its row in the reuse list from the license of `src/outside/chibicc`. Left: an outside source in an outside module (the field `outside_source` of the `module.lex` of a developer, which names only the outside sources of the system today), debug information for the C part (the debug object has no line of a C file), and a host test of a C file.

@@ -4,6 +4,10 @@
 // (src/md/features/grants_window.md and src/md/features/box_layout.md).
 // No kernel calls: host tests verify bounds, dark and light element tokens,
 // and zero overlap.
+//
+// Top to bottom: title row (icon, title, count pill, Refresh), filter row
+// (segmented filter, search box), the grant list with its scroll bar, and a
+// full-width status bar.
 
 #import "modus:graphics"
 #import "modus:interface"
@@ -19,31 +23,40 @@ LARGEST_HEIGHT :: 1440
 
 // Layout constants sized from interface typography and button metrics.
 HEADER_HEIGHT :: 30
+FILTER_HEIGHT :: 28
+FILTER_WIDTH :: 330
+SEARCH_LEAST_WIDTH :: 110
+STATUS_BAR_HEIGHT :: 24
 REFRESH_BUTTON_WIDTH :: 96
 ACTION_BUTTON_WIDTH :: 96
 CONFIRM_BUTTON_WIDTH :: 136
 CANCEL_BUTTON_WIDTH :: 80
-ROW_HEIGHT :: 32
+ROW_HEIGHT :: 36
 SECTION_HEADING_HEIGHT :: 30
 PROCESS_HEADING_HEIGHT :: 26
 
-// Minimum bounds guaranteeing header, viewport, and scroll bar
-// keep positive room without overlap.
-MINIMUM_WIDTH :: 2 * graphics.MARGIN + REFRESH_BUTTON_WIDTH + interface.SCROLL_BAR_THICKNESS + 240
-MINIMUM_HEIGHT :: 2 * graphics.MARGIN + HEADER_HEIGHT + 3 * ROW_HEIGHT
+// Minimum bounds guaranteeing header, filter row, viewport, scroll bar, and
+// status bar keep positive room without overlap.
+MINIMUM_WIDTH :: 2 * graphics.MARGIN + FILTER_WIDTH + graphics.GAP + SEARCH_LEAST_WIDTH
+MINIMUM_HEIGHT :: 2 * graphics.MARGIN + HEADER_HEIGHT + FILTER_HEIGHT + STATUS_BAR_HEIGHT + 3 * graphics.GAP + 3 * ROW_HEIGHT
 #assert(WIDTH >= MINIMUM_WIDTH && HEIGHT >= MINIMUM_HEIGHT)
 #assert(LEAST_WIDTH >= MINIMUM_WIDTH && LEAST_HEIGHT >= MINIMUM_HEIGHT)
 #assert(LARGEST_WIDTH >= WIDTH && LARGEST_HEIGHT >= HEIGHT)
+#assert(REFRESH_BUTTON_WIDTH + interface.SCROLL_BAR_THICKNESS + 240 <= LEAST_WIDTH - 2 * graphics.MARGIN)
 
 // Solved rectangles for one frame of the Grants window.
 Grants_Boxes :: struct {
 	root:           interface.Area,
 	header:         interface.Area,
-	status_area:    interface.Area,
+	status_area:    interface.Area, // Title, count pill, and the live status text.
 	refresh_button: interface.Area,
+	filter_row:     interface.Area,
+	filter_area:    interface.Area,
+	search_area:    interface.Area,
 	body_row:       interface.Area,
 	viewport:       interface.Area,
 	scroll_bar:     interface.Area,
+	status_bar:     interface.Area,
 }
 
 @(private = "file")
@@ -67,15 +80,23 @@ grants_layout :: proc "contextless" (
 	row_gap := tokens.gap
 	inline_gap := max(tokens.gap / 2, i32(4))
 
-	if box_layout.tree_begin(tree, i32(width), i32(height), {
+	// The root has no padding so the status bar spans the full width.
+	if box_layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y}) != .Done {
+		return {}, false
+	}
+	content_box, content_status := box_layout.box_open(tree, {
+		label      = "grants_content",
+		size       = {.X = box_layout.fill(), .Y = box_layout.fill()},
 		child_axis = .Y,
 		padding    = {.X = margin, .Y = margin},
 		gap        = row_gap,
-	}) != .Done {
+	})
+	if content_status != .Done {
 		return {}, false
 	}
+	_ = content_box
 
-	// Header row: status message on the left, Refresh button on the right.
+	// Title row: icon, title, count pill, and status on the left; Refresh on the right.
 	header_box, header_status := box_layout.box_open(tree, {
 		label      = "grants_header",
 		size       = {.X = box_layout.fill(), .Y = box_layout.px(HEADER_HEIGHT)},
@@ -97,6 +118,31 @@ grants_layout :: proc "contextless" (
 		size  = {.X = box_layout.px(REFRESH_BUTTON_WIDTH), .Y = box_layout.fill()},
 	})
 	if refresh_status != .Done || box_layout.box_close(tree) != .Done {
+		return {}, false
+	}
+
+	// Filter row: segmented filter, then the search box.
+	filter_row_box, filter_row_status := box_layout.box_open(tree, {
+		label      = "grants_filter_row",
+		size       = {.X = box_layout.fill(), .Y = box_layout.px(FILTER_HEIGHT)},
+		child_axis = .X,
+		gap        = row_gap,
+	})
+	if filter_row_status != .Done {
+		return {}, false
+	}
+	filter_box, filter_status := box_layout.box_add(tree, {
+		label = "grants_filter",
+		size  = {.X = box_layout.px(FILTER_WIDTH), .Y = box_layout.fill()},
+	})
+	if filter_status != .Done {
+		return {}, false
+	}
+	search_box, search_status := box_layout.box_add(tree, {
+		label = "grants_search",
+		size  = {.X = box_layout.fill(), .Y = box_layout.fill()},
+	})
+	if search_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
 
@@ -124,6 +170,18 @@ grants_layout :: proc "contextless" (
 	if scroll_status != .Done || box_layout.box_close(tree) != .Done {
 		return {}, false
 	}
+	// Close the padded content box.
+	if box_layout.box_close(tree) != .Done {
+		return {}, false
+	}
+
+	status_bar_box, status_bar_status := box_layout.box_add(tree, {
+		label = "grants_status_bar",
+		size  = {.X = box_layout.fill(), .Y = box_layout.px(STATUS_BAR_HEIGHT)},
+	})
+	if status_bar_status != .Done {
+		return {}, false
+	}
 
 	if box_layout.solve(tree) != .Done {
 		return {}, false
@@ -134,9 +192,13 @@ grants_layout :: proc "contextless" (
 		header         = area_of(tree, header_box),
 		status_area    = area_of(tree, status_box),
 		refresh_button = area_of(tree, refresh_box),
+		filter_row     = area_of(tree, filter_row_box),
+		filter_area    = area_of(tree, filter_box),
+		search_area    = area_of(tree, search_box),
 		body_row       = area_of(tree, body_box),
 		viewport       = area_of(tree, viewport_box),
 		scroll_bar     = area_of(tree, scroll_box),
+		status_bar     = area_of(tree, status_bar_box),
 	}
 	return boxes, true
 }
