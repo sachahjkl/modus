@@ -302,10 +302,11 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	} else if .Network_Device in grants {
 		work.driver, work.device_ring, status = driver_start(network_device_place(), DRIVER_FRAME)
 	} else if .Sound_Device in grants {
-		// One process plays at a time: a second one finds the sound service
-		// of the device started, and does not start (src/md/features/timed_stream.md,
-		// "One process at a time"). On a machine with no sound device, the
-		// process starts without sound handles (src/md/features/missing_hardware.md).
+		// The sound service has one stream ring. A second process does not
+		// wait or fail on it: it starts without sound handles, as on a machine
+		// with no sound device (src/md/features/missing_hardware.md). Its audio
+		// reaches the graph when the root service gives each client a ring of
+		// the running service (src/md/features/audio_graph.md, "Clients").
 		place := pci.Place{device = pci.SOUND_DEVICE}
 		sound_busy := false
 		for &item in started {
@@ -314,20 +315,23 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 				break
 			}
 		}
-		switch device_stop.sound_device_start_decide(sound_busy, .Sound_Device in machine_parts) {
-		case .Refuse_Busy:
-			system.log_fact(.Warning, Start_Refused_Sound_Device_Busy{refused_process = module_name_field(name)})
-			// Busy of the processes with the value 1: one client of the
-			// device at a time.
-			return start_refuse(work, .Callee_Busy, .Busy, .Processes, 1, 1, 1)
-		case .Start_Without_Sound:
+		if sound_busy {
 			system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
 			status = .Succeeded
-		case .Start_Driver:
-			work.driver, work.device_ring, status = driver_start(place, DRIVER_SOUND)
-			if device_stop.sound_device_driver_status_allows_silent(status) {
+		} else {
+			switch device_stop.sound_device_start_decide(false, .Sound_Device in machine_parts) {
+			case .Refuse_Busy:
+				// The decision never refuses a start that is not busy.
+				return start_refuse(work, .Callee_Busy, .Busy, .Processes, 1, 1, 1)
+			case .Start_Without_Sound:
 				system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
 				status = .Succeeded
+			case .Start_Driver:
+				work.driver, work.device_ring, status = driver_start(place, DRIVER_SOUND)
+				if device_stop.sound_device_driver_status_allows_silent(status) {
+					system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})
+					status = .Succeeded
+				}
 			}
 		}
 	}

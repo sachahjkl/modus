@@ -127,7 +127,7 @@ TOGGLE_HEIGHT :: 20
 TOGGLE_ROW_HEIGHT :: 28
 SLIDER_HEIGHT :: 26
 KB_ITEM_HEIGHT :: 32
-KB_ITEM_GAP :: 6
+KB_LIST_HEIGHT :: 240 // The viewport of the layout list: 7 rows and a part, so that the list scrolls.
 INFO_ROW_HEIGHT :: 24
 
 // Closed set of 9 navigation categories in the settings control center.
@@ -189,10 +189,10 @@ navigation_category_subtitles := [Navigation_Category]string {
 	.Pointer_And_Input   = "Cursor theme, size, sensitivity, and scrolling",
 	.Window_Manager      = "Tiling modifier, focus policy, and window spacing",
 	.Accessibility       = "Contrast, motion, cursor visibility, and key timing",
-	.Sound               = "Master output volume and mute control",
+	.Sound               = "Output devices, input sources, and per-application streams",
 	.Network             = "Live system network interface overview",
 	.Region_And_Language = "Time zone and preferred interface languages",
-	.System              = "Modus OS status, graphics, and shortcuts",
+	.System              = "Operating system, hardware, storage persistence, and session",
 }
 
 // Closed set of actions in the settings right-click menu and Ctrl+K palette.
@@ -227,6 +227,8 @@ kb_filter_buffer: [32]u8 // Plan value: keyboard layout picker search query.
 kb_filter_length: int
 kb_test_buffer: [128]u8 // Plan value: live keyboard layout tester input text.
 kb_test_length: int
+kb_list_state: interface.List_View_State
+live_drawn_at: u64 // system.time() of the last draw: the System tab redraws every second after it.
 settings_context_menu: interface.Context_Menu_State
 settings_palette: interface.Command_Palette_State
 
@@ -1321,6 +1323,11 @@ setting_is_toggle :: proc "contextless" (setting: settings.Setting) -> bool {
 	return false
 }
 
+// Settings rendered as sliders instead of multi-segment bars (continuous or > 4 stops).
+setting_is_slider :: proc "contextless" (setting: settings.Setting) -> bool {
+	return setting == .Pointer_Speed
+}
+
 // Whether a toggle setting is currently in its "On" (right-side) visual state.
 setting_toggle_is_on :: proc "contextless" (choice: settings.Choice, setting: settings.Setting) -> bool {
 	#partial switch setting {
@@ -1665,7 +1672,7 @@ Settings_Boxes :: struct {
 	scale_track:           layout.Box_Index,
 	scale_declined:        layout.Box_Index, // NO_BOX: each window pays its surface at the scale in force.
 	kb_filter:             layout.Box_Index,
-	kb_items:              [len(settings.Keyboard_Layout)]layout.Box_Index,
+	kb_list:               layout.Box_Index,
 	kb_empty:              layout.Box_Index,
 	kb_test_label:         layout.Box_Index,
 	kb_test_input:         layout.Box_Index,
@@ -1677,6 +1684,17 @@ Settings_Boxes :: struct {
 	wm_shortcut_rows:      [WM_SHORTCUT_COUNT]layout.Box_Index,
 	net_rows:              [NET_INFO_COUNT]layout.Box_Index,
 	sys_rows:              [SYS_INFO_COUNT]layout.Box_Index,
+	sys_actions_card:      layout.Box_Index,
+	sys_notify:            layout.Box_Index,
+	sys_reload:            layout.Box_Index,
+	sys_status:            layout.Box_Index,
+	sound_sinks_title:     layout.Box_Index,
+	sound_sinks:           layout.Box_Index,
+	sound_note:            layout.Box_Index,
+	sound_sources_card:    layout.Box_Index,
+	sound_sources:         layout.Box_Index,
+	sound_streams_card:    layout.Box_Index,
+	sound_streams:         layout.Box_Index,
 	zone_title:            layout.Box_Index,
 	zone_explanation:      layout.Box_Index,
 	zone_list:             layout.Box_Index,
@@ -1885,6 +1903,58 @@ kb_layout_matches :: proc "contextless" (layout_val: settings.Keyboard_Layout, q
 	return interface.find_without_case(info.code, query) >= 0 || interface.find_without_case(info.label, query) >= 0
 }
 
+// keyboard_layouts_matching writes the layouts that match a query, in the
+// order of the enum, and gives their count.
+keyboard_layouts_matching :: proc "contextless" (query: string, matched: []settings.Keyboard_Layout) -> int {
+	count := 0
+	for layout_val in settings.Keyboard_Layout {
+		if count < len(matched) && kb_layout_matches(layout_val, query) {
+			matched[count] = layout_val
+			count += 1
+		}
+	}
+	return count
+}
+
+// The physical form of each layout and whether it has dead keys, for the
+// second text of its line in the list.
+@(rodata)
+keyboard_layout_subtitles := [settings.Keyboard_Layout]string {
+	.United_States    = "ANSI-104 · No dead keys",
+	.French           = "ISO-105 · Dead keys",
+	.US_International = "ANSI-104 · Dead keys",
+	.United_Kingdom   = "ISO-105 · No dead keys",
+	.Belgian          = "ISO-105 · Dead keys",
+	.French_Bepo      = "ISO-105 · Dead keys",
+	.Canadian_French  = "ISO-105 · Dead keys",
+	.German           = "ISO-105 · Dead keys",
+	.Swiss_French     = "ISO-105 · Dead keys",
+	.Swiss_German     = "ISO-105 · Dead keys",
+	.Spanish          = "ISO-105 · Dead keys",
+	.Italian          = "ISO-105 · No dead keys",
+	.Portuguese       = "ISO-105 · Dead keys",
+	.Swedish          = "ISO-105 · Dead keys",
+	.Colemak          = "ANSI-104 · No dead keys",
+	.Dvorak           = "ANSI-104 · No dead keys",
+}
+
+// The rows of the layout list for one frame: the layouts that match the filter.
+Keyboard_Rows :: struct {
+	matched: [len(settings.Keyboard_Layout)]settings.Keyboard_Layout,
+	count:   int,
+	active:  settings.Keyboard_Layout,
+}
+
+keyboard_row_at :: proc "contextless" (user: rawptr, index: int) -> interface.List_View_Row {
+	rows := (^Keyboard_Rows)(user)
+	if index < 0 || index >= rows.count {
+		return {}
+	}
+	layout_val := rows.matched[index]
+	info := keyboard_layout.info_of(layout_val)
+	return {label = info.label, subtitle = keyboard_layout_subtitles[layout_val], badge = info.code, active = layout_val == rows.active}
+}
+
 // category_matches_filter reports whether a category is shown for the active
 // navigation category and live sidebar search query.
 category_matches_filter :: proc "contextless" (target: Navigation_Category, active: Navigation_Category, query: string) -> bool {
@@ -1921,7 +1991,7 @@ category_matches_filter :: proc "contextless" (target: Navigation_Category, acti
 			}
 		}
 	case .Sound:
-		if interface.find_without_case(VOLUME_TITLE, query) >= 0 || interface.find_without_case("volume", query) >= 0 {
+		if interface.find_without_case(VOLUME_TITLE, query) >= 0 || interface.find_without_case("volume", query) >= 0 || interface.find_without_case("stream", query) >= 0 || interface.find_without_case("microphone", query) >= 0 || interface.find_without_case("output", query) >= 0 || interface.find_without_case("input", query) >= 0 {
 			return true
 		}
 	case .Network:
@@ -1935,7 +2005,7 @@ category_matches_filter :: proc "contextless" (target: Navigation_Category, acti
 			return true
 		}
 	case .System:
-		if interface.find_without_case("modus", query) >= 0 || interface.find_without_case("vulkan", query) >= 0 || interface.find_without_case("zoom", query) >= 0 {
+		if interface.find_without_case("modus", query) >= 0 || interface.find_without_case("uptime", query) >= 0 || interface.find_without_case("persistence", query) >= 0 || interface.find_without_case("session", query) >= 0 || interface.find_without_case("notification", query) >= 0 {
 			return true
 		}
 	}
@@ -1974,6 +2044,8 @@ setting_row_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Setting
 		}
 	} else if setting_is_toggle(setting) {
 		setting_boxes.control = builder_add(builder, line_box(TOGGLE_ROW_HEIGHT))
+	} else if setting_is_slider(setting) {
+		setting_boxes.control = builder_add(builder, line_box(SLIDER_HEIGHT))
 	} else {
 		setting_boxes.control = builder_add(builder, line_box(SEGMENTED_HEIGHT))
 	}
@@ -2003,36 +2075,17 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 	case .Keyboard:
 		boxes.cards[category] = card_open(builder, tokens, true)
 		boxes.kb_filter = builder_add(builder, line_box(SIDEBAR_SEARCH_HEIGHT + 2))
-		kb_cols := room >= 440 ? 2 : 1
-		kb_col_w := max((room - (kb_cols - 1) * KB_ITEM_GAP) / kb_cols, 1)
 		matched: [len(settings.Keyboard_Layout)]settings.Keyboard_Layout
-		matched_count := 0
-		for layout_val in settings.Keyboard_Layout {
-			if kb_layout_matches(layout_val, kb_query) {
-				matched[matched_count] = layout_val
-				matched_count += 1
-			}
-		}
+		matched_count := keyboard_layouts_matching(kb_query, matched[:])
 		if matched_count == 0 {
 			boxes.kb_empty = builder_add(builder, line_box(BUTTON_HEIGHT))
 		} else {
-			builder_open(builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .Y, gap = KB_ITEM_GAP})
-			for idx := 0; idx < matched_count; idx += kb_cols {
-				builder_open(builder, {size = {.X = layout.fill(), .Y = layout.px(KB_ITEM_HEIGHT)}, child_axis = .X, gap = KB_ITEM_GAP})
-				for col in 0 ..< kb_cols {
-					item_idx := idx + col
-					if item_idx < matched_count {
-						lv := matched[item_idx]
-						boxes.kb_items[int(lv)] = builder_add(builder, fixed_box(kb_col_w, KB_ITEM_HEIGHT))
-					}
-				}
-				builder_close(builder)
-			}
-			builder_close(builder)
+			list_height := min(KB_LIST_HEIGHT, matched_count * KB_ITEM_HEIGHT + 2)
+			boxes.kb_list = builder_add(builder, line_box(list_height))
 		}
 		card_close(builder)
 
-		// Live Key Tester card directly below the 16-layout picker.
+		// Live Key Tester card directly below the layout list.
 		boxes.kb_tester_card = card_open(builder, tokens, true)
 		boxes.kb_test_label = builder_add(builder, line_box(interface.line_height(interface.FONT_CAPTION)))
 		builder_open(builder, {size = {.X = layout.fill(), .Y = layout.px(SIDEBAR_SEARCH_HEIGHT + 4)}, child_axis = .X, gap = i32(gap)})
@@ -2070,6 +2123,22 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 		for setting in settings_of_category(category) {
 			setting_row_add(builder, boxes, &boxes.setting_boxes[setting], table, texts, setting, room, tokens)
 		}
+		mixer := mixer_view()
+		lists: Mixer_Lists
+		mixer_lists_of(mixer, &lists)
+		boxes.sound_sinks_title = builder_add(builder, line_box(interface.line_height(interface.FONT_INTERFACE_BOLD)))
+		boxes.sound_sinks = builder_add(builder, line_box(mixer_section_height(table, lists.sink_count, MIXER_SINK_ROW_HEIGHT, "", room)))
+		if !mixer.connected {
+			boxes.sound_note = builder_add(builder, line_box(interface.caption_height(table, SOUND_SINKS_NOTE, room)))
+		}
+		card_close(builder)
+
+		boxes.sound_sources_card = card_open(builder, tokens, true)
+		boxes.sound_sources = builder_add(builder, line_box(mixer_section_height(table, lists.source_count, MIXER_SOURCE_ROW_HEIGHT, SOUND_SOURCES_EMPTY, room)))
+		card_close(builder)
+
+		boxes.sound_streams_card = card_open(builder, tokens, true)
+		boxes.sound_streams = builder_add(builder, line_box(mixer_section_height(table, lists.stream_count, MIXER_STREAM_ROW_HEIGHT, SOUND_STREAMS_EMPTY, room)))
 		card_close(builder)
 
 	case .Network:
@@ -2125,6 +2194,16 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 			boxes.sys_rows[idx] = builder_add(builder, line_box(INFO_ROW_HEIGHT))
 		}
 		builder_close(builder)
+		card_close(builder)
+
+		boxes.sys_actions_card = card_open(builder, tokens, true)
+		flow := flow_begin(builder, room, gap)
+		boxes.sys_notify = flow_add(&flow, button_width(table, SESSION_NOTIFY_LABEL))
+		boxes.sys_reload = flow_add(&flow, button_width(table, SESSION_RELOAD_LABEL))
+		flow_end(&flow)
+		if status := live_status_text(); status != "" {
+			boxes.sys_status = builder_add(builder, line_box(interface.caption_height(table, status, room)))
+		}
 		card_close(builder)
 	}
 }
@@ -2214,6 +2293,49 @@ settings_layout :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Fra
 // The first line of the content in the view: the scroll bar and the wheel
 // move it, and the focus brings the element that has it into the view.
 view_scroll: int
+
+// setting_slider draws an ordered multi-stop setting as a horizontal slider
+// with a readout pill on the right.
+setting_slider :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, category: Navigation_Category, setting: settings.Setting, values: [settings.Setting]u32, locked: bool) -> (result: interface.Element_Result, chosen_place: int) {
+	count := int(settings.descriptions[setting].value_count)
+	current := clamp(int(values[setting] - settings.descriptions[setting].first_word), 0, max(count - 1, 0))
+	chosen_place = current
+	if count <= 1 || area.width <= 0 || area.height <= 0 {
+		return
+	}
+	readout_w := min(84, max(area.width / 3, 44))
+	gap := 8
+	slider_w := max(area.width - readout_w - gap, 0)
+	slider_area := interface.Area{area.x, area.y, slider_w, area.height}
+	readout_area := interface.Area{area.x + slider_w + gap, area.y, max(area.width - slider_w - gap, 0), area.height}
+
+	builder: interface.Text_Builder
+	interface.text_put(&builder, "slider ")
+	interface.text_put(&builder, settings.descriptions[setting].name)
+	element := interface.identity_with(interface.identity(interface.text_of(&builder)), int(category))
+
+	value := current
+	default_stop := int(settings.descriptions[setting].value_count) / 2
+	result = interface.slider(frame, slider_area, element, &value, 0, count - 1, 1, locked, setting_texts[setting].title, default_stop)
+	chosen_place = clamp(value, 0, count - 1)
+	if chosen_place != current {
+		result.changed = true
+	}
+
+	label := segmented_short_labels[setting][chosen_place]
+	if label == "" {
+		label = setting_texts[setting].value_labels[chosen_place]
+	}
+	if readout_area.width > 0 {
+		interface.draw_bordered_box(frame.table, readout_area.x, readout_area.y, readout_area.width, readout_area.height, graphics.colors.recess, graphics.colors.edge)
+		fitted := interface.text_fit(frame.table, interface.FONT_INTERFACE_BOLD, label, max(readout_area.width - 8, 0))
+		lw := interface.text_measured_width(frame.table, interface.FONT_INTERFACE_BOLD, fitted)
+		lx := readout_area.x + max((readout_area.width - lw) / 2, 0)
+		ly := readout_area.y + (readout_area.height - interface.LINE) / 2
+		interface.draw_text(frame.table, lx, ly, fitted, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	}
+	return result, chosen_place
+}
 
 // setting_segmented draws an enum setting with `interface.draw_segmented_control`,
 // supporting pointer click, Left/Right/Home/End keys, and act-name focus.
@@ -2475,6 +2597,7 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 			focus_area^ = filter_area
 		}
 		if filter_result.changed {
+			kb_list_state = {}
 			draw_again = true
 		}
 	}
@@ -2484,77 +2607,28 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 		text_on_button_line(frame, empty_area, "No keyboard layout matches the filter.", graphics.colors.dim)
 	}
 
-	for layout_val in settings.Keyboard_Layout {
-		item_box := boxes.kb_items[int(layout_val)]
-		if item_box == layout.NO_BOX {
-			continue
+	if boxes.kb_list != layout.NO_BOX {
+		list_area := area_of(tree, boxes.kb_list)
+		rows: Keyboard_Rows
+		rows.count = keyboard_layouts_matching(string(kb_filter_buffer[:kb_filter_length]), rows.matched[:])
+		rows.active = choice.keyboard_layout
+		list_element := interface.identity("keyboard layout list")
+		// The list holds the keyboard only when it has the focus: Enter in the
+		// key tester must not pick a layout.
+		holds_keyboard := !locked && frame.state.focus == list_element
+		style := interface.LIST_VIEW_STYLE_DEFAULT
+		style.row_height = KB_ITEM_HEIGHT
+		picked, list_changed := interface.list_view_draw(frame, list_area, &kb_list_state, rows.count, keyboard_row_at, &rows, style, holds_keyboard)
+		list_result := interface.element_interact(frame, list_element, list_area, .List)
+		interface.element_name(frame, list_area, "Keyboard layouts")
+		if list_result.focused {
+			focus_area^ = list_area
 		}
-		item_area := area_of(tree, item_box)
-		info := keyboard_layout.info_of(layout_val)
-		element := interface.identity_with(interface.identity("keyboard layout item"), int(layout_val))
-		result: interface.Element_Result
-		if !locked {
-			result = interface.element_interact(frame, element, item_area, .Button)
+		if list_changed {
+			draw_again = true
 		}
-		interface.element_name(frame, item_area, info.label)
-		if result.focused {
-			focus_area^ = item_area
-		}
-		active := choice.keyboard_layout == layout_val
-		hovered := !locked && result.under_pointer
-
-		states: accessibility.Element_States
-		actions: accessibility.Element_Actions
-		if locked {
-			states += {.Disabled}
-		} else {
-			states += {.Focusable}
-			actions = {.Press, .Focus}
-			if result.focused {
-				states += {.Focused}
-			}
-		}
-		interface.draw_element_push(table, item_area, u32(element), .Button, {toggle = active ? .True : .False, states = states, actions = actions, name = info.label})
-		fill := active ? graphics.colors.track : (hovered ? graphics.colors.card_top : graphics.colors.recess)
-		border := active ? graphics.colors.chosen : (hovered ? graphics.colors.title : graphics.colors.edge)
-		interface.draw_bordered_box(table, item_area.x, item_area.y, item_area.width, item_area.height, fill, border, u32(element))
-		if active {
-			interface.draw_rectangle(table, item_area.x + 1, item_area.y + 1, 2, max(item_area.height - 2, 0), graphics.colors.chosen, u32(element))
-		}
-
-		// Code badge (US, FR, DE, BE, BÉPO, ...)
-		badge_w := 56
-		badge_h := 20
-		badge_x := item_area.x + 8
-		badge_y := item_area.y + (item_area.height - badge_h) / 2
-		badge_fill := active ? graphics.colors.chosen : graphics.colors.card_bottom
-		badge_border := active ? graphics.colors.chosen : graphics.colors.edge
-		interface.draw_bordered_box(table, badge_x, badge_y, badge_w, badge_h, badge_fill, badge_border, u32(element))
-		code_col := active ? graphics.COLOR_WHITE : graphics.colors.text_strong
-		code_w := interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, info.code)
-		code_x := badge_x + max((badge_w - code_w) / 2, 0)
-		code_y := badge_y + (badge_h - interface.LINE) / 2
-		interface.draw_text(table, code_x, code_y, info.code, code_col, interface.FONT_INTERFACE_BOLD, u32(element))
-
-		// Full layout label
-		check_room := active ? 22 : 8
-		label_x := badge_x + badge_w + 8
-		label_room := max(item_area.x + item_area.width - label_x - check_room, 0)
-		font := active ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
-		shown := interface.text_fit(table, font, info.label, label_room)
-		label_col := active ? graphics.colors.text_strong : (hovered ? graphics.colors.text_strong : graphics.colors.text)
-		interface.draw_text(table, label_x, item_area.y + (item_area.height - interface.LINE) / 2, shown, label_col, font, u32(element))
-
-		if active && item_area.width > badge_w + 36 {
-			interface.draw_icon(table, item_area.x + item_area.width - 20, item_area.y + (item_area.height - 14) / 2, 14, lucide.CHECK, graphics.colors.chosen, u32(element))
-		}
-		if result.focus_ring_shown {
-			interface.draw_focus_ring(table, item_area, u32(element))
-		}
-		interface.draw_element_pop(table)
-
-		if !locked && result.activated && !active {
-			if changed, changed_ok, _ := with_value(choice, .Keyboard_Layout, int(layout_val)); changed_ok {
+		if !locked && picked >= 0 && picked < rows.count && rows.matched[picked] != choice.keyboard_layout {
+			if changed, changed_ok, _ := with_value(choice, .Keyboard_Layout, int(rows.matched[picked])); changed_ok {
 				given: settings.Given
 				given.values[.Keyboard_Layout] = true
 				change(changed, choice.zone_offset_minutes, given)
@@ -2563,7 +2637,7 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 		}
 	}
 
-	// Live Key Tester card below the picker.
+	// Live Key Tester card below the list.
 	if boxes.kb_tester_card != layout.NO_BOX {
 		card := area_of(tree, boxes.kb_tester_card)
 		interface.draw_section_card(table, card.x, card.y, card.width, card.height, lucide.KEY, KB_TESTER_TITLE, KB_TESTER_SUBTITLE)
@@ -2627,44 +2701,170 @@ info_row_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interfa
 	}
 }
 
-// active_settings_summary formats a live summary of configured settings for the System card.
-active_settings_summary :: proc "contextless" (choice: settings.Choice, buf: []u8) -> string {
-	chosen_count := 0
-	for setting in settings.Setting {
-		if kept_layers.values[setting] == .Chosen {
-			chosen_count += 1
+SESSION_NOTIFY_LABEL :: "Send Test Notification"
+SESSION_RELOAD_LABEL :: "Reload Saved Settings"
+SESSION_ACTIONS_TITLE :: "Session actions"
+SESSION_ACTIONS_SUBTITLE :: "Act on this session of the desktop"
+// The System tab redraws at this interval, so that the uptime counts.
+LIVE_TICK_MILLISECONDS :: 1000
+
+// uptime_put writes milliseconds as HH:MM:SS.
+uptime_put :: proc "contextless" (builder: ^interface.Text_Builder, milliseconds: u64) {
+	seconds := milliseconds / 1000
+	interface.text_put_number(builder, seconds / 3600, 2)
+	interface.text_put(builder, ":")
+	interface.text_put_number(builder, seconds / 60 % 60, 2)
+	interface.text_put(builder, ":")
+	interface.text_put_number(builder, seconds % 60, 2)
+}
+
+// scale_put writes a scale in eighths as a factor: 10 gives 1.25x, 8 gives 1x.
+scale_put :: proc "contextless" (builder: ^interface.Text_Builder, scale: scale_factor.Scale) {
+	thousandths := u64(scale) * 125
+	interface.text_put_number(builder, thousandths / 1000)
+	fraction := thousandths % 1000
+	if fraction != 0 {
+		interface.text_put(builder, ".")
+		digits := 3
+		for fraction % 10 == 0 {
+			fraction /= 10
+			digits -= 1
+		}
+		interface.text_put_number(builder, fraction, digits)
+	}
+	interface.text_put(builder, "x")
+}
+
+// persistence_of says where the settings of this session are kept.
+persistence_of :: proc "contextless" () -> (text: string, healthy: bool) {
+	switch {
+	case store_write_refused:
+		return "Store write refused", false
+	case has_store:
+		return "Persisted on disk (MODUS_STORE)", true
+	}
+	return "Session only (no persistent store)", false
+}
+
+// info_row_status_draw draws a label and a value in a badge: green when the
+// state is healthy, amber when it is not.
+info_row_status_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, label, value: string, healthy: bool) {
+	if area.width <= 0 || area.height <= 0 {
+		return
+	}
+	table := frame.table
+	label_w := min(max(area.width * 38 / 100, 120), max(area.width - 80, 60))
+	ty := area.y + (area.height - interface.LINE) / 2
+	interface.draw_text(table, area.x, ty, interface.text_fit(table, interface.FONT_INTERFACE_BOLD, label, max(label_w - 8, 0)), graphics.colors.dim, interface.FONT_INTERFACE_BOLD)
+	theme := interface.theme_current(frame)
+	room := max(area.width - label_w, 0)
+	badge_w := min(interface.text_measured_width(table, interface.FONT_CAPTION, value) + 16, room)
+	badge_h := min(area.height, 20)
+	interface.badge(frame, {area.x + label_w, area.y + (area.height - badge_h) / 2, badge_w, badge_h}, value, healthy ? theme.ok : theme.warning)
+}
+
+// settings_reload reads the saved settings again and puts them on the page.
+settings_reload :: proc "contextless" () {
+	switch kept_load() {
+	case .Kept, .Nothing_Kept:
+		choice := kept_choice
+		current, _ := page_choice()
+		choice.change_count = current.change_count
+		page_write(choice, kept_zone_offset_minutes)
+		live_status_set("Saved settings reloaded.")
+	case .No_Store:
+		live_status_set("No persistent store: the settings of this session stay.")
+	case .Unreadable, .Read_Refused:
+		live_status_set("The saved settings could not be read.")
+	}
+}
+
+// system_tab_draw draws the live rows of the System tab and its session actions.
+system_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, choice: settings.Choice, focus_area: ^interface.Area) {
+	tree := &layout_tree
+	table := frame.table
+
+	uptime: interface.Text_Builder
+	uptime_put(&uptime, system.time())
+	display_text: interface.Text_Builder
+	scale_put(&display_text, choice.scale)
+	interface.text_put(&display_text, " · ")
+	interface.text_put(&display_text, choice.appearance_in_force == .Light ? "Light" : "Dark")
+	audio: interface.Text_Builder
+	if choice.audio_muted == .On {
+		interface.text_put(&audio, "Muted")
+	} else {
+		interface.text_put_number(&audio, u64(settings.master_volume_valid(choice.master_volume)))
+		interface.text_put(&audio, "%")
+	}
+	persistence, healthy := persistence_of()
+
+	labels := [SYS_INFO_COUNT]string{"Operating System", "Settings Persistence", "Session Uptime", "Display & Appearance", "Active Keyboard Layout", "Audio Output"}
+	values := [SYS_INFO_COUNT]string{"Modus OS", persistence, interface.text_of(&uptime), interface.text_of(&display_text), keyboard_layout.info_of(choice.keyboard_layout).label, interface.text_of(&audio)}
+	for idx in 0 ..< SYS_INFO_COUNT {
+		row := area_of(tree, boxes.sys_rows[idx])
+		if idx == 1 {
+			info_row_status_draw(frame, row, labels[idx], values[idx], healthy)
+		} else {
+			info_row_draw(table, row, labels[idx], values[idx])
 		}
 	}
-	if kept_layers.time_zone == .Chosen {
-		chosen_count += 1
+
+	card := area_of(tree, boxes.sys_actions_card)
+	interface.draw_section_card(table, card.x, card.y, card.width, card.height, lucide.SETTINGS, SESSION_ACTIONS_TITLE, SESSION_ACTIONS_SUBTITLE)
+	notify_area := area_of(tree, boxes.sys_notify)
+	notify_result := interface.button(frame, notify_area, interface.identity("session notify"), SESSION_NOTIFY_LABEL)
+	if notify_result.focused {
+		focus_area^ = notify_area
 	}
-	if kept_layers.master_volume == .Chosen {
-		chosen_count += 1
-	}
-	if kept_layers.languages == .Chosen {
-		chosen_count += 1
-	}
-	put_uint :: proc "contextless" (tb: ^interface.Text_Builder, v: int) {
-		digits: [20]u8
-		pos := len(digits)
-		n := max(v, 0)
-		for n > 0 || pos == len(digits) {
-			pos -= 1
-			digits[pos] = u8('0' + n % 10)
-			n /= 10
+	if notify_result.activated {
+		if live_action_push({kind = .Notify}) {
+			live_status_set("Sending the notification...")
+		} else {
+			live_status_set("The worker is busy: try again.")
 		}
-		interface.text_put(tb, string(digits[pos:]))
 	}
-	tb: interface.Text_Builder
-	put_uint(&tb, len(settings.Setting) + 3)
-	interface.text_put(&tb, " total (")
-	put_uint(&tb, chosen_count)
-	interface.text_put(&tb, " customized, layout ")
-	interface.text_put(&tb, keyboard_layout.info_of(choice.keyboard_layout).code)
-	interface.text_put(&tb, ")")
-	s := interface.text_of(&tb)
-	n := copy(buf, s)
-	return string(buf[:n])
+	reload_area := area_of(tree, boxes.sys_reload)
+	reload_result := interface.button(frame, reload_area, interface.identity("session reload"), SESSION_RELOAD_LABEL)
+	if reload_result.focused {
+		focus_area^ = reload_area
+	}
+	if reload_result.activated {
+		settings_reload()
+	}
+	if boxes.sys_status != layout.NO_BOX {
+		status := area_of(tree, boxes.sys_status)
+		interface.draw_caption(frame, status.x, status.y, status.width, live_status_text())
+	}
+}
+
+// sound_tab_draw draws the devices and the streams below the master volume.
+sound_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, focus_area: ^interface.Area) {
+	if boxes.sound_sinks == layout.NO_BOX {
+		return
+	}
+	tree := &layout_tree
+	table := frame.table
+	live_want()
+	view := mixer_view()
+	lists: Mixer_Lists
+	mixer_lists_of(view, &lists)
+
+	title := area_of(tree, boxes.sound_sinks_title)
+	interface.draw_text(table, title.x, title.y, SOUND_SINKS_TITLE, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	mixer_sinks_draw(frame, area_of(tree, boxes.sound_sinks), view, &lists, focus_area)
+	if boxes.sound_note != layout.NO_BOX {
+		note := area_of(tree, boxes.sound_note)
+		interface.draw_caption(frame, note.x, note.y, note.width, SOUND_SINKS_NOTE)
+	}
+
+	sources_card := area_of(tree, boxes.sound_sources_card)
+	interface.draw_section_card(table, sources_card.x, sources_card.y, sources_card.width, sources_card.height, lucide.LIST, SOUND_SOURCES_TITLE, SOUND_SOURCES_SUBTITLE)
+	mixer_sources_draw(frame, area_of(tree, boxes.sound_sources), view, &lists, focus_area)
+
+	streams_card := area_of(tree, boxes.sound_streams_card)
+	interface.draw_section_card(table, streams_card.x, streams_card.y, streams_card.width, streams_card.height, lucide.LAYERS_2, SOUND_STREAMS_TITLE, SOUND_STREAMS_SUBTITLE)
+	mixer_streams_draw(frame, area_of(tree, boxes.sound_streams), view, &lists, focus_area)
 }
 
 // scale_stop_width gives the width of one stop of a track of a width.
@@ -3067,6 +3267,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
 	width, height := window.width, window.height
 	discovered_snapshot := discovered_interface_sync()
+	live_sync()
 	has_modules := discovered_snapshot.module_count > 0
 	outcome: Draw_Outcome
 
@@ -3197,6 +3398,18 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 								change(changed, choice.zone_offset_minutes, given)
 							}
 						}
+					} else if setting_is_slider(setting) {
+						slider_result, chosen_place := setting_slider(&frame, control_area, category, setting, values, locked)
+						if slider_result.focused {
+							focus_area = control_area
+						}
+						if slider_result.changed {
+							if changed, changed_ok, _ := with_value(choice, setting, chosen_place); changed_ok {
+								given: settings.Given
+								given.values[setting] = true
+								change(changed, choice.zone_offset_minutes, given)
+							}
+						}
 					} else {
 						segmented_result, chosen_place := setting_segmented(&frame, control_area, category, setting, values, locked)
 						if segmented_result.focused {
@@ -3232,6 +3445,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 					setting_header_draw(&frame, area_of(tree, boxes.volume_title), area_of(tree, boxes.volume_explanation), VOLUME_TITLE, VOLUME_EXPLANATION, tokens, vol_locked)
 					volume_slider_draw(&frame, area_of(tree, boxes.volume_slider), area_of(tree, boxes.volume_readout), choice, vol_locked, &focus_area)
 				}
+				sound_tab_draw(&frame, &boxes, &focus_area)
 			case .Network:
 				for row, idx in network_overview_rows {
 					info_row_draw(frame.table, area_of(tree, boxes.net_rows[idx]), row.label, row.value)
@@ -3239,19 +3453,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 			case .Region_And_Language:
 				region_draw(&frame, &boxes, choice, &texts, tokens, &focus_area)
 			case .System:
-				summary_buf: [96]u8
-				summary := active_settings_summary(choice, summary_buf[:])
-				sys_rows := [SYS_INFO_COUNT]Info_Row{
-					{"Operating system", "Modus OS microkernel (x86_64)"},
-					{"Compositor", "Zero-copy surface compositor with per-window zoom"},
-					{"Graphics", "Venus Vulkan GPU with software fallback"},
-					{"Active settings", summary},
-					{"Per-window zoom", "Ctrl + Wheel, Ctrl + +, Ctrl + -, Ctrl + 0"},
-					{"Quick navigation", "Alt + 1..9 categories, Tab focus, Ctrl + K palette"},
-				}
-				for row, idx in sys_rows {
-					info_row_draw(frame.table, area_of(tree, boxes.sys_rows[idx]), row.label, row.value)
-				}
+				system_tab_draw(&frame, &boxes, choice, &focus_area)
 			case .Display, .Pointer_And_Input, .Accessibility:
 			}
 		}
@@ -3307,6 +3509,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 		system.log_fact(.Info, Values_Drawn{font = value_field(choice, .Font), subpixel_order = value_field(choice, .Subpixel_Order), pointer_theme = value_field(choice, .Pointer_Theme), grid_fit = value_field(choice, .Grid_Fit), keyboard_layout = value_field(choice, .Keyboard_Layout), appearance = value_field(choice, .Appearance), scale = value_field(choice, .Scale), tiling_modifier = value_field(choice, .Tiling_Modifier)})
 	}
 	drawn_change = choice.change_count
+	live_drawn_at = system.time()
 	return outcome
 }
 
@@ -3372,6 +3575,19 @@ settings_window_events :: proc "contextless" (drawing: ^interface.Window_Drawing
 		return false
 	}
 	return came
+}
+
+// live_tick_deadline gives the time of the next redraw that no event asks
+// for: the System tab shows an uptime that counts.
+live_tick_deadline :: proc "contextless" () -> u64 {
+	if navigation_category != .System {
+		return system.WAIT_FOREVER
+	}
+	return max(live_drawn_at + LIVE_TICK_MILLISECONDS, system.time() + 50)
+}
+
+live_tick_due :: proc "contextless" () -> bool {
+	return navigation_category == .System && system.time() >= live_drawn_at + LIVE_TICK_MILLISECONDS
 }
 
 // draw_with_bar draws a frame and redraws immediately when navigation,
@@ -3472,7 +3688,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		display.wait_events(&wait, &window)
 		system.service_wait(&wait, &service)
 		system.wait_word(&wait, &discovered_dirty, discovered_seen)
-		deadline := interface.window_element_places_deadline(&window_memory.drawing, appearance_edge_step(&wait))
+		deadline := min(interface.window_element_places_deadline(&window_memory.drawing, appearance_edge_step(&wait)), live_tick_deadline())
 		system.wait_end(&wait, deadline)
 		if display.rescale_draws(&window.rescale) {
 			interface.window_element_places_flush(&window_memory.drawing, &window)
@@ -3481,7 +3697,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		dirty_now := intrinsics.atomic_load_explicit(&discovered_dirty, .Acquire)
 		discovered_changed := dirty_now != discovered_seen
 		discovered_seen = dirty_now
-		if settings_window_events(&window_memory.drawing, &window) || (discovered_changed && display.rescale_draws(&window.rescale)) {
+		if settings_window_events(&window_memory.drawing, &window) || (discovered_changed && display.rescale_draws(&window.rescale)) || (live_tick_due() && display.rescale_draws(&window.rescale)) {
 			draw_with_bar(&window)
 		}
 	}

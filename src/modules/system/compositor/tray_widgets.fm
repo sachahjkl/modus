@@ -8,6 +8,7 @@
 #import "internal:compositor/bar"
 #import "modus:contract/accessibility"
 #import "modus:contract/date"
+#import "modus:contract/display_choices"
 #import "modus:contract/ring"
 #import "modus:contract/settings"
 #import "modus:display"
@@ -182,6 +183,11 @@ tray_part_do :: proc "contextless" (part: bar.Tray_Part) {
 		module, _ := bar.tray_part_module(part)
 		packed := system.name_pack(module)
 		system.send(&control.completions, ring.Record{kind = u32(display.Control.Start), values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}})
+	case .Do_Not_Disturb:
+		next := display_choices_in_force.do_not_disturb == .On ? display_choices.Do_Not_Disturb.Off : display_choices.Do_Not_Disturb.On
+		display_choice_choose(.Do_Not_Disturb, u64(next)) // display_choices.fm
+		damage_bar()
+		tray_card_damage(.Notifications)
 	case .Clear_All:
 		if bar.notification_history_clear(&notification_history) {
 			tray_state.chosen = .None
@@ -256,7 +262,15 @@ tray_buttons_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		icon_x, icon_y := x + (width - bar.ICON_SIZE) / 2, y + (height - bar.ICON_SIZE) / 2
 		bar.icon_records(table, icon_x, icon_y, item.icon, color, accent)
 		if item.widget == .Notifications && notification_history.count > 0 {
-			interface.draw_rectangle(table, icon_x + bar.ICON_SIZE - 4, icon_y, 4, 4, graphics.colors.failed)
+			// The badge: the count of the history, "9+" past 9.
+			badge := notification_history.count > 9 ? "9+" : ""
+			digit: [1]u8
+			digit[0] = u8('0' + notification_history.count % 10)
+			label := badge != "" ? badge : string(digit[:])
+			badge_width := len(label) * graphics.CELL_WIDTH + 2
+			badge_x := icon_x + bar.ICON_SIZE - badge_width + 3
+			interface.draw_rectangle(table, badge_x, y + 1, badge_width, graphics.CELL_HEIGHT - 2, graphics.colors.failed)
+			interface.draw_text(table, badge_x + 1, y, label, graphics.COLOR_WHITE)
 		}
 		interface.draw_element_pop(table)
 	}
@@ -371,6 +385,7 @@ control_center_records :: proc "contextless" (table: ^interface.Draw_Table, x, y
 // with its title, its time and its body; one line with no notification.
 notification_center_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, width: int) {
 	count := notification_history.count
+	notification_dnd_button_records(table)
 	if count == 0 {
 		interface.draw_text(table, x + bar.BORDER + 2 * bar.PADDING, y + bar.BORDER + (bar.NOTIFICATION_EMPTY_HEIGHT - graphics.CELL_HEIGHT) / 2, "No notifications", graphics.colors.dim, interface.FONT_INTERFACE)
 		return
@@ -421,6 +436,27 @@ notification_center_records :: proc "contextless" (table: ^interface.Draw_Table,
 			interface.draw_rectangle(table, text_x, row_y + row_height - 1, right - text_x, 1, graphics.colors.track)
 		}
 	}
+}
+
+// notification_dnd_button_records appends the toggle of the banners in the
+// head of the notification center: its label says the state in force.
+notification_dnd_button_records :: proc "contextless" (table: ^interface.Draw_Table) {
+	button_x, button_y, button_width, button_height, ok := bar.tray_part_place(bar_layout, desktop_width, .Do_Not_Disturb, notification_history.count)
+	if !ok {
+		return
+	}
+	on := display_choices_in_force.do_not_disturb == .On
+	label := on ? bar.DO_NOT_DISTURB_ON_LABEL : bar.DO_NOT_DISTURB_OFF_LABEL
+	interface.draw_element_push(table, {button_x, button_y, button_width, button_height}, u32(interface.identity(bar.DO_NOT_DISTURB_OFF_LABEL)), .Switch, {name = bar.DO_NOT_DISTURB_OFF_LABEL, toggle = on ? .True : .False})
+	defer interface.draw_element_pop(table)
+	top, bottom := on ? graphics.colors.chosen : graphics.colors.track, graphics.shade(on ? graphics.colors.chosen : graphics.colors.track, 88)
+	if tray_state.chosen == .Do_Not_Disturb {
+		top = graphics.shade(top, 130)
+	}
+	interface.draw_vertical_gradient(table, button_x, button_y, button_width, button_height, top, bottom)
+	interface.draw_outline(table, button_x, button_y, button_width, button_height, 1, tray_state.chosen == .Do_Not_Disturb ? graphics.colors.title : graphics.shade(graphics.colors.track, 150))
+	label_width := interface.text_measured_width(table, interface.FONT_INTERFACE, label)
+	interface.draw_text(table, button_x + (button_width - label_width) / 2, button_y + (button_height - graphics.CELL_HEIGHT) / 2, label, on ? graphics.COLOR_WHITE : graphics.colors.text_strong, interface.FONT_INTERFACE)
 }
 
 // calendar_records appends the month of today: its name and its year, the

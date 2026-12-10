@@ -1,0 +1,207 @@
+#module sound_device_service
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/sound_graph"
+#import "modus:system"
+
+// The control exports of the sound service: the audio graph as tables of
+// records, and the changes that settings and the tray of the compositor ask
+// for (src/md/features/audio_graph.md). They run in the loop of the service
+// (system.service_run), so a call never meets a half change of the graph.
+//
+// **Grant.** A list is open to each caller: the graph holds names, volumes
+// and meters, and nothing that the principal keeps private. A change needs a
+// caller that acts for the principal.
+
+@(private = "file")
+acts_for_principal :: proc "contextless" () -> bool {
+	caller := system.service_caller()
+	return caller == nil || caller.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0
+}
+
+// refused gives the failure of a refusal of the graph, with the argument that
+// names the node.
+@(private = "file")
+refused :: proc "contextless" (error: ^errors.Error_Record, refusal: sound_graph.Graph_Refusal, argument: i64, value: i64) -> (call_outcome.Call_Outcome, i64) {
+	switch refusal {
+	case .None:
+		return .Succeeded, 1
+	case .Graph_Full:
+		return call_outcome.fail(error, .Callee_Busy, .Full, .Records, argument, value, sound_graph.MAX_NODES)
+	case .Links_Full:
+		return call_outcome.fail(error, .Callee_Busy, .Full, .Records, argument, value, sound_graph.MAX_LINKS)
+	case .No_Such_Node, .No_Such_Link:
+		return call_outcome.fail(error, .Argument_Refused, .Absent, .Records, argument, value)
+	case .Volume_Out_Of_Range:
+		return call_outcome.fail(error, .Argument_Refused, .Over_Limit, .Counts, argument, value, i64(sound_graph.VOLUME_MAX))
+	case .Balance_Out_Of_Range:
+		return call_outcome.fail(error, .Argument_Refused, .Over_Limit, .Counts, argument, value, sound_graph.BALANCE_MAX)
+	case .Wrong_Class, .Bad_Channels, .Bad_Rate, .Name_Empty:
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Counts, argument, value)
+	case .Link_Exists:
+		return call_outcome.fail(error, .Wrong_State, .State, .None, argument, value)
+	}
+	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, value)
+}
+
+@(private = "file")
+no_grant :: proc "contextless" (error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
+}
+
+// list_nodes gives one row for each node of the audio graph: the id, the media
+// class (1 sink, 2 source, 3 playback stream, 4 capture stream), the channels,
+// the sample rate, the volume in percent (0 to 150), the balance (-100 to 100),
+// the mute, the state (0 idle, 1 running, 2 suspended), the peaks of the
+// meters (0 to 32767), whether it is the default device, and the name. The
+// result is the count of nodes, also when the table has fewer places.
+//
+// **Grant**: none.
+//
+// ```
+// connect("sound")
+// sound.list_nodes()
+// ```
+@(export, link_name = "list_nodes")
+list_nodes :: proc "c" (result: ^[]sound_graph.Node_Snapshot, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	snapshot: sound_graph.Graph_Snapshot
+	sound_graph.graph_snapshot(&audio_graph, &snapshot)
+	for row in 0 ..< int(snapshot.node_count) {
+		if row < len(result^) {
+			result[row] = snapshot.nodes[row]
+		}
+	}
+	return .Succeeded, i64(snapshot.node_count)
+}
+
+// list_links gives one row for each link of the audio graph: the id of the
+// source node, the id of the destination node, and 1 if the default routing
+// made the link. The result is the count of links.
+//
+// **Grant**: none.
+//
+// ```
+// connect("sound")
+// sound.list_links()
+// ```
+@(export, link_name = "list_links")
+list_links :: proc "c" (result: ^[]sound_graph.Link_Snapshot, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	snapshot: sound_graph.Graph_Snapshot
+	sound_graph.graph_snapshot(&audio_graph, &snapshot)
+	for row in 0 ..< int(snapshot.link_count) {
+		if row < len(result^) {
+			result[row] = snapshot.links[row]
+		}
+	}
+	return .Succeeded, i64(snapshot.link_count)
+}
+
+// set_node_volume sets the volume of a node in percent, from 0 to 150, and
+// gives 1. A volume of the hardware sink is the master volume.
+//
+// **Grant**: the caller must **act for the principal**; else the error kind
+// `No_Grant`.
+//
+// ```
+// connect("sound")
+// sound.set_node_volume(1, 60)
+// ```
+@(export, link_name = "set_node_volume")
+set_node_volume_export :: proc "c" (node: i64, percent: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	if percent < 0 || percent > i64(sound_graph.VOLUME_MAX) {
+		return refused(error, .Volume_Out_Of_Range, 2, percent)
+	}
+	return refused(error, sound_graph.set_node_volume(&audio_graph, u32(node), u32(percent)), 1, node)
+}
+
+// set_node_mute mutes a node with `muted` 1, or unmutes it with 0, and gives 1.
+//
+// **Grant**: the caller must **act for the principal**.
+//
+// ```
+// connect("sound")
+// sound.set_node_mute(1, 1)
+// ```
+@(export, link_name = "set_node_mute")
+set_node_mute_export :: proc "c" (node: i64, muted: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	return refused(error, sound_graph.set_node_mute(&audio_graph, u32(node), muted != 0), 1, node)
+}
+
+// set_default_sink makes a sink the default one. Each stream that no person
+// pinned moves to it at once. It gives 1.
+//
+// **Grant**: the caller must **act for the principal**.
+//
+// ```
+// connect("sound")
+// sound.set_default_sink(2)
+// ```
+@(export, link_name = "set_default_sink")
+set_default_sink_export :: proc "c" (node: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	return refused(error, sound_graph.set_default_sink(&audio_graph, u32(node)), 1, node)
+}
+
+// link_nodes links a playback stream to a sink, or a source to a capture
+// stream, and pins the stream there. It gives 1.
+//
+// **Grant**: the caller must **act for the principal**.
+//
+// ```
+// connect("sound")
+// sound.link_nodes(3, 2)
+// ```
+@(export, link_name = "link_nodes")
+link_nodes :: proc "c" (source: i64, destination: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	return refused(error, sound_graph.link_add(&audio_graph, u32(source), u32(destination)), 1, source)
+}
+
+// unlink_nodes removes the link between two nodes and gives 1.
+//
+// **Grant**: the caller must **act for the principal**.
+//
+// ```
+// connect("sound")
+// sound.unlink_nodes(3, 2)
+// ```
+@(export, link_name = "unlink_nodes")
+unlink_nodes :: proc "c" (source: i64, destination: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	return refused(error, sound_graph.link_remove(&audio_graph, u32(source), u32(destination)), 1, source)
+}
+
+// play_test_tone plays a 440 Hz tone for 500 ms in a node of its own, through
+// the default sink, and gives 1. It gives the failure `State` while the
+// stream of a client is not started, or while a tone plays.
+//
+// **Grant**: the caller must **act for the principal**.
+//
+// ```
+// connect("sound")
+// sound.play_test_tone()
+// ```
+@(export, link_name = "play_test_tone")
+play_test_tone :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if !acts_for_principal() {
+		return no_grant(error)
+	}
+	if !started || !sound_tone_start() {
+		return call_outcome.fail(error, .Wrong_State, .State, .None)
+	}
+	return .Succeeded, 1
+}

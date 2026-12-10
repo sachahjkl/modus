@@ -1,0 +1,352 @@
+#module settings_process
+
+// Live calls from the settings process to the services `sound` and
+// `compositor` (src/md/features/settings_window.md, "Live services").
+//
+// Every call runs on the worker thread of discovered.fm, so the interface
+// thread never waits for another process. The interface thread does three
+// things only: it copies the last snapshot under a lock, it queues an action,
+// and it says that the Sound tab is on screen (live_want). Nothing connects
+// to `sound` until the Sound tab has been drawn once, because a connection
+// can start the service.
+
+#import "base:intrinsics"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:contract/sound_graph"
+#import "modus:system"
+
+// Plan value: the worker reads the audio graph this often while the Sound tab is on screen.
+LIVE_POLL_MILLISECONDS :: 200
+// The Sound tab is on screen when it was drawn within this time.
+LIVE_WANT_MILLISECONDS :: 1000
+// A failed connection to `sound` is tried again after this time.
+LIVE_RETRY_MILLISECONDS :: 5000
+// Plan value: actions that wait for the worker.
+LIVE_ACTION_CAPACITY :: 16
+LIVE_STATUS_BYTES :: 96
+
+Live_Action_Kind :: enum u8 {
+	Node_Volume,
+	Node_Mute,
+	Default_Sink,
+	Test_Tone,
+	Notify,
+}
+
+Live_Action :: struct {
+	kind:  Live_Action_Kind,
+	node:  i64,
+	value: i64,
+}
+
+// What the interface thread reads. `generation` grows at each change.
+Mixer_Snapshot :: struct {
+	connected:  bool,
+	generation: u64,
+	node_count: int,
+	link_count: int,
+	nodes:      [sound_graph.MAX_NODES]sound_graph.Node_Snapshot,
+	links:      [sound_graph.MAX_LINKS]sound_graph.Link_Snapshot,
+}
+
+live_lock: system.Lock
+// The worker writes this copy under live_lock. The interface thread copies it into live_view.
+live_shared: Mixer_Snapshot
+live_view: Mixer_Snapshot
+live_view_seen: u64 = max(u64)
+live_status_shared: [LIVE_STATUS_BYTES]u8
+live_status_shared_length: int
+live_status_view: [LIVE_STATUS_BYTES]u8
+live_status_view_length: int
+live_status_seen: u64 = max(u64)
+live_status_generation: u64
+
+live_actions: [LIVE_ACTION_CAPACITY]Live_Action
+live_action_head: int
+live_action_count: int
+
+live_wanted_until: u64 // system.time() until which the Sound tab counts as on screen.
+live_next_poll: u64
+live_retry_at: u64
+
+live_sound_connection: system.Call_Connection
+live_sound_connected: bool
+live_sound_file: []u8
+live_sound_list_nodes: u32
+live_sound_list_links: u32
+live_sound_set_volume: u32
+live_sound_set_mute: u32
+live_sound_set_default: u32
+live_sound_test_tone: u32
+live_image: []u8
+
+live_compositor_connection: system.Call_Connection
+live_compositor_connected: bool
+live_compositor_file: []u8
+live_compositor_notify: u32
+
+// The row buffers belong to the worker thread.
+live_node_rows: [sound_graph.MAX_NODES * size_of(sound_graph.Node_Snapshot)]u8
+live_link_rows: [sound_graph.MAX_LINKS * size_of(sound_graph.Link_Snapshot)]u8
+
+// live_want says that the Sound tab is on screen. It wakes the worker when
+// the tab was not on screen before.
+live_want :: proc "contextless" () {
+	now := system.time()
+	was_idle := now >= live_wanted_until
+	live_wanted_until = now + LIVE_WANT_MILLISECONDS
+	if was_idle {
+		live_next_poll = 0
+		intrinsics.atomic_add(&discovered_worker_wake, 1)
+		system.word_wake(&discovered_worker_wake)
+	}
+}
+
+// live_deadline gives the time at which the worker must wake with no other
+// event: the next poll while the Sound tab is on screen, else never.
+live_deadline :: proc "contextless" () -> u64 {
+	if system.time() >= live_wanted_until {
+		return system.WAIT_FOREVER
+	}
+	return max(live_next_poll, system.time() + 1)
+}
+
+// live_action_push queues an action for the worker. It never blocks.
+live_action_push :: proc "contextless" (action: Live_Action) -> bool {
+	queued := false
+	system.lock(&live_lock)
+	if live_action_count < LIVE_ACTION_CAPACITY {
+		live_actions[(live_action_head + live_action_count) % LIVE_ACTION_CAPACITY] = action
+		live_action_count += 1
+		queued = true
+	}
+	system.unlock(&live_lock)
+	if queued {
+		intrinsics.atomic_add(&discovered_worker_wake, 1)
+		system.word_wake(&discovered_worker_wake)
+	}
+	return queued
+}
+
+@(private = "file")
+live_action_pop :: proc "contextless" () -> (action: Live_Action, ok: bool) {
+	system.lock(&live_lock)
+	if live_action_count > 0 {
+		action = live_actions[live_action_head]
+		live_action_head = (live_action_head + 1) % LIVE_ACTION_CAPACITY
+		live_action_count -= 1
+		ok = true
+	}
+	system.unlock(&live_lock)
+	return
+}
+
+// live_status_set keeps a one-line result of an action for the System tab.
+live_status_set :: proc "contextless" (text: string) {
+	system.lock(&live_lock)
+	live_status_shared_length = min(len(text), LIVE_STATUS_BYTES)
+	copy(live_status_shared[:live_status_shared_length], text[:live_status_shared_length])
+	live_status_generation += 1
+	system.unlock(&live_lock)
+	intrinsics.atomic_add(&discovered_dirty, 1)
+	system.word_wake(&discovered_dirty)
+}
+
+// live_sync copies what the worker published into the views of the interface
+// thread. A frame calls it once before its layout, so that the layout and the
+// draw of one frame read the same data.
+live_sync :: proc "contextless" () {
+	system.lock(&live_lock)
+	if live_shared.generation != live_view_seen {
+		live_view = live_shared
+		live_view_seen = live_shared.generation
+	}
+	if live_status_generation != live_status_seen {
+		live_status_view = live_status_shared
+		live_status_view_length = live_status_shared_length
+		live_status_seen = live_status_generation
+	}
+	system.unlock(&live_lock)
+}
+
+// live_status_text gives the last result of an action, or an empty text.
+live_status_text :: proc "contextless" () -> string {
+	return string(live_status_view[:live_status_view_length])
+}
+
+// live_mixer gives the snapshot of the audio graph of the last live_sync.
+live_mixer :: proc "contextless" () -> ^Mixer_Snapshot {
+	return &live_view
+}
+
+@(private = "file")
+live_export_open :: proc "contextless" (name: string) -> u32 {
+	return module.export_find(live_sound_file, name)
+}
+
+// live_sound_connect connects to `sound` once, and finds its exports.
+@(private = "file")
+live_sound_connect :: proc "contextless" () -> bool {
+	if live_sound_connected {
+		return true
+	}
+	now := system.time()
+	if !discovered_has_root || now < live_retry_at || len(live_image) == 0 {
+		return false
+	}
+	live_retry_at = now + LIVE_RETRY_MILLISECONDS
+	live_sound_file = system.image_find(live_image, "sound")
+	if live_sound_file == nil {
+		return false
+	}
+	live_sound_list_nodes = live_export_open("list_nodes")
+	live_sound_list_links = live_export_open("list_links")
+	live_sound_set_volume = live_export_open("set_node_volume")
+	live_sound_set_mute = live_export_open("set_node_mute")
+	live_sound_set_default = live_export_open("set_default_sink")
+	live_sound_test_tone = live_export_open("play_test_tone")
+	if live_sound_list_nodes == 0 || live_sound_list_links == 0 {
+		return false
+	}
+	discovered_connect_tags += 1
+	connection, outcome := system.service_connection(&discovered_root_ring, discovered_connect_tags, "sound")
+	if outcome != .Succeeded {
+		return false
+	}
+	live_sound_connection = connection
+	live_sound_connected = true
+	return true
+}
+
+@(private = "file")
+live_sound_call :: proc "contextless" (export: u32, arguments: []isolated.Argument, rows: []u8 = nil) -> (result: i64, ok: bool) {
+	if export == 0 {
+		return 0, false
+	}
+	error: errors.Error_Record
+	value, outcome := system.call_isolated(&live_sound_connection, live_sound_file, export, arguments, &error, rows = rows, deadline = system.time() + LIVE_CALL_BOUND_MILLISECONDS)
+	return value, outcome == .Succeeded
+}
+
+// Plan value: a call to `sound` that lasts longer than this gives up.
+LIVE_CALL_BOUND_MILLISECONDS :: 2000
+
+// live_poll reads the nodes and the links, and publishes them when they differ.
+@(private = "file")
+live_poll :: proc "contextless" () {
+	node_total, nodes_ok := live_sound_call(live_sound_list_nodes, nil, live_node_rows[:])
+	link_total, links_ok := live_sound_call(live_sound_list_links, nil, live_link_rows[:])
+	if !nodes_ok || !links_ok {
+		return
+	}
+	fresh: Mixer_Snapshot
+	fresh.connected = true
+	fresh.node_count = clamp(int(node_total), 0, sound_graph.MAX_NODES)
+	fresh.link_count = clamp(int(link_total), 0, sound_graph.MAX_LINKS)
+	intrinsics.mem_copy_non_overlapping(&fresh.nodes, raw_data(live_node_rows[:]), fresh.node_count * size_of(sound_graph.Node_Snapshot))
+	intrinsics.mem_copy_non_overlapping(&fresh.links, raw_data(live_link_rows[:]), fresh.link_count * size_of(sound_graph.Link_Snapshot))
+	system.lock(&live_lock)
+	fresh.generation = live_shared.generation
+	same := true
+	fresh_bytes := ([^]u8)(&fresh)[:size_of(Mixer_Snapshot)]
+	shared_bytes := ([^]u8)(&live_shared)[:size_of(Mixer_Snapshot)]
+	for index in 0 ..< len(fresh_bytes) {
+		if fresh_bytes[index] != shared_bytes[index] {
+			same = false
+			break
+		}
+	}
+	if same {
+		system.unlock(&live_lock)
+		return
+	}
+	fresh.generation += 1
+	live_shared = fresh
+	system.unlock(&live_lock)
+	intrinsics.atomic_add(&discovered_dirty, 1)
+	system.word_wake(&discovered_dirty)
+}
+
+@(private = "file")
+live_notify :: proc "contextless" () {
+	if !live_compositor_connected {
+		if !discovered_has_root || len(live_image) == 0 {
+			live_status_set("The compositor is not connected.")
+			return
+		}
+		live_compositor_file = system.image_find(live_image, "compositor")
+		if live_compositor_file == nil {
+			live_status_set("The compositor module is not in the image.")
+			return
+		}
+		live_compositor_notify = module.export_find(live_compositor_file, "notify")
+		if live_compositor_notify == 0 {
+			live_status_set("The compositor has no notify export.")
+			return
+		}
+		discovered_connect_tags += 1
+		conn, outcome := system.service_connection(&discovered_root_ring, discovered_connect_tags, "compositor")
+		if outcome != .Succeeded {
+			live_status_set("Could not connect to the compositor.")
+			return
+		}
+		live_compositor_connection = conn
+		live_compositor_connected = true
+	}
+	title := "Settings"
+	body := "Test notification from the Settings session actions."
+	arguments: [2]isolated.Argument
+	arguments[0].text = transmute([]u8)title
+	arguments[1].text = transmute([]u8)body
+	error: errors.Error_Record
+	_, outcome := system.call_isolated(&live_compositor_connection, live_compositor_file, live_compositor_notify, arguments[:], &error, deadline = system.time() + LIVE_CALL_BOUND_MILLISECONDS)
+	live_status_set(outcome == .Succeeded ? "Notification sent to the desktop." : "The desktop refused the notification.")
+}
+
+@(private = "file")
+live_action_run :: proc "contextless" (action: Live_Action) {
+	if action.kind == .Notify {
+		live_notify()
+		return
+	}
+	if !live_sound_connect() {
+		return
+	}
+	arguments: [2]isolated.Argument
+	arguments[0] = {presence = .Given, integer = u64(action.node)}
+	arguments[1] = {presence = .Given, integer = u64(action.value)}
+	switch action.kind {
+	case .Node_Volume:
+		_, _ = live_sound_call(live_sound_set_volume, arguments[:2])
+	case .Node_Mute:
+		_, _ = live_sound_call(live_sound_set_mute, arguments[:2])
+	case .Default_Sink:
+		_, _ = live_sound_call(live_sound_set_default, arguments[:1])
+	case .Test_Tone:
+		_, _ = live_sound_call(live_sound_test_tone, nil)
+	case .Notify:
+	}
+	live_next_poll = 0
+}
+
+// live_worker_step runs on the worker thread at each turn of its loop: it
+// carries out the queued actions, then it polls the graph when it is due.
+live_worker_step :: proc "contextless" () {
+	for {
+		action, has_action := live_action_pop()
+		if !has_action {
+			break
+		}
+		live_action_run(action)
+	}
+	now := system.time()
+	if now >= live_wanted_until || now < live_next_poll {
+		return
+	}
+	live_next_poll = now + LIVE_POLL_MILLISECONDS
+	if live_sound_connect() {
+		live_poll()
+	}
+}

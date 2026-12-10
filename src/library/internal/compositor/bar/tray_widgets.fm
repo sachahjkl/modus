@@ -69,6 +69,10 @@ NOTIFICATION_EMPTY_HEIGHT :: 48
 CLEAR_ALL_WIDTH :: 76
 CLEAR_ALL_HEIGHT :: 22
 CLEAR_ALL_LABEL :: "Clear all"
+CLEAR_ALL_GAP :: 8
+DO_NOT_DISTURB_WIDTH :: 96
+DO_NOT_DISTURB_ON_LABEL :: "DND: on"
+DO_NOT_DISTURB_OFF_LABEL :: "DND: off"
 
 // The calendar: the month, the row of the days of the week, a recessed
 // plate with 6 rows of 7 days, and a foot.
@@ -279,6 +283,7 @@ Tray_Part :: enum u8 {
 	Launch_Browser,
 	Launch_Edit,
 	Clear_All, // A press empties the history.
+	Do_Not_Disturb, // A press turns the banners off or on. The history keeps each notification.
 }
 
 // The parts that a press or Enter acts on, in the order of the keys, for
@@ -286,7 +291,7 @@ Tray_Part :: enum u8 {
 @(rodata)
 CONTROL_CENTER_PARTS_IN_ORDER := [?]Tray_Part{.Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit}
 @(rodata)
-NOTIFICATION_PARTS_IN_ORDER := [?]Tray_Part{.Clear_All}
+NOTIFICATION_PARTS_IN_ORDER := [?]Tray_Part{.Clear_All, .Do_Not_Disturb}
 
 // tray_part_widget gives the widget whose card holds a part.
 tray_part_widget :: proc "contextless" (part: Tray_Part) -> Tray_Widget {
@@ -295,7 +300,7 @@ tray_part_widget :: proc "contextless" (part: Tray_Part) -> Tray_Widget {
 		return .None
 	case .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Display_Tile, .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit:
 		return .Control_Center
-	case .Clear_All:
+	case .Clear_All, .Do_Not_Disturb:
 		return .Notifications
 	}
 	return .None
@@ -307,7 +312,7 @@ tray_part_takes_press :: proc "contextless" (part: Tray_Part) -> bool {
 	switch part {
 	case .None, .Display_Tile:
 		return false
-	case .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit, .Clear_All:
+	case .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit, .Clear_All, .Do_Not_Disturb:
 		return true
 	}
 	return false
@@ -320,7 +325,7 @@ tray_part_closes_card :: proc "contextless" (part: Tray_Part) -> bool {
 	switch part {
 	case .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit:
 		return true
-	case .None, .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Display_Tile, .Clear_All:
+	case .None, .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Display_Tile, .Clear_All, .Do_Not_Disturb:
 		return false
 	}
 	return false
@@ -338,7 +343,7 @@ tray_part_module :: proc "contextless" (part: Tray_Part) -> (module, label: stri
 		return "browser", "Browser"
 	case .Launch_Edit:
 		return "edit", "Edit"
-	case .None, .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Display_Tile, .Clear_All:
+	case .None, .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Display_Tile, .Clear_All, .Do_Not_Disturb:
 		return "", ""
 	}
 	return "", ""
@@ -369,6 +374,13 @@ tray_part_place :: proc "contextless" (layout: Layout, screen_width: int, part: 
 			return 0, 0, 0, 0, false
 		}
 		return card_x + card_width - BORDER - PADDING - CLEAR_ALL_WIDTH, card_y + BORDER + (NOTIFICATION_HEAD_HEIGHT - CLEAR_ALL_HEIGHT) / 2, CLEAR_ALL_WIDTH, CLEAR_ALL_HEIGHT, true
+	case .Do_Not_Disturb:
+		// Left of Clear all with a history; at the right edge of an empty card.
+		right := card_x + card_width - BORDER - PADDING
+		if notification_count > 0 {
+			right -= CLEAR_ALL_WIDTH + CLEAR_ALL_GAP
+		}
+		return right - DO_NOT_DISTURB_WIDTH, card_y + BORDER + (NOTIFICATION_HEAD_HEIGHT - CLEAR_ALL_HEIGHT) / 2, DO_NOT_DISTURB_WIDTH, CLEAR_ALL_HEIGHT, true
 	}
 	return 0, 0, 0, 0, false
 }

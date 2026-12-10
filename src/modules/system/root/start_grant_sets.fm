@@ -289,7 +289,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// and get(), reads module descriptions from the boot image to discover
 	// module settings dynamically, and connects to the role and module
 	// setters on behalf of the principal.
-	{name = "settings", scope = .Session, grants = {.Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {callable = {0 = "compositor", 1 = "monitor", 2 = "browser"}}},
+	{name = "settings", scope = .Session, grants = {.Settings, .Serve, .Store, .Image, .Connect, .Acts_For_Principal}, terms = {callable = {0 = "compositor", 1 = "monitor", 2 = "browser", 3 = "sound"}}},
 	// It reads the real-time clock, writes the date page, and serves now().
 	{name = "date", scope = .Machine, grants = {.Clock, .Serve}},
 	// The start policy: its root ring starts and stops the processes of
@@ -448,7 +448,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "tables", scope = .Session, grants = {.Image, .Connect}, terms = {callable = {0 = "sample"}}},
 	// The screen, the input ring and the control ring of this service
 	// (display_holder_start); its exports serve the processes.
-	{name = "compositor", scope = .Machine, grants = {.Serve, .System_Part}},
+	{name = "compositor", scope = .Machine, grants = {.Serve, .System_Part, .Connect}, terms = {callable = {0 = "sound"}}},
 	// The ports and the two interrupts of the PS/2 controller (input_start).
 	{name = "input", scope = .Machine, grants = {.System_Part}},
 	// The text of the process that writes in it (terminal_start).
@@ -475,8 +475,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "iommu_device", scope = .Machine, grants = {.System_Part}},
 	// The entropy device, whose one client is this service (driver_start).
 	{name = "entropy", scope = .Machine, grants = {.System_Part}},
-	// The sound device and the ring of its one client (driver_start).
-	{name = "sound", scope = .Machine, grants = {.System_Part}},
+	// The sound device and the ring of its client (driver_start). Its exports
+	// serve the audio graph to settings and to the tray of the compositor.
+	{name = "sound", scope = .Machine, grants = {.System_Part, .Serve}},
 	// The VirtIO-GPU device and the ring of its one client (driver_start).
 	{name = "gpu_device", scope = .Machine, grants = {.System_Part}},
 	// The USB 3.0 xHCI host controller device and its isolated per-USB-device

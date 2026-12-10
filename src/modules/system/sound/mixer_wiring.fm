@@ -1,19 +1,143 @@
-// Live multi-stream mixer, microphone capture indicator, and device crystal
-// clock-drift tracker integrated into the sound system service.
+// Live audio graph, multi-stream mixer, microphone capture indicator, and
+// device crystal clock-drift tracker integrated into the sound system service
+// (src/md/features/audio_graph.md).
+//
+// The graph has one thread: the loop of the service opens the stream node,
+// mixes, and runs the control exports (exports.fm) with `system.service_run`.
+// No lock is needed.
 #module sound_device_service
 
+#import "base:intrinsics"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
+#import "modus:contract/settings"
+#import "modus:contract/sound_graph"
 #import "modus:contract/sound_mixer"
+#import "modus:contract/timed_stream"
+#import "modus:system"
 
 sound_live_mixer: sound_mixer.Mixer_State
 sound_live_capture: sound_mixer.Capture_State
 sound_live_drift: sound_mixer.Clock_Drift_Tracker
 sound_mixer_ready: bool
 
-sound_mixer_service_init :: proc "contextless" () {
+audio_graph: sound_graph.Audio_Graph
+hardware_sink: u32 // The sink of the virtio-snd device: the service runs only when the device is present.
+null_sink: u32 // The virtual sink that drops its frames: a person can make it the default.
+client_stream: u32 // The Stream_Output node of the client of the stream ring. 0: no client.
+settings_page: ^settings.Page // 0: the process maps no settings page.
+settings_seen: u32 // The change count of the settings page at the last sync.
+
+// The frames of the client for the period in work, before the graph.
+period_stage: [timed_stream.PERIOD_FRAMES * timed_stream.CHANNELS]i16
+// The frames of the null sink: never read.
+period_discard: [timed_stream.PERIOD_FRAMES * timed_stream.CHANNELS]i16
+
+// The test tone: a triangle wave at TONE_HERTZ in a node of its own.
+TONE_HERTZ :: 440
+TONE_PERIODS :: 50 // 500 ms of 10 ms periods.
+tone_stream: u32
+tone_periods_left: u32
+tone_phase: u32
+tone_stage: [timed_stream.PERIOD_FRAMES * timed_stream.CHANNELS]i16
+
+sound_mixer_service_init :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64) {
 	sound_live_mixer = {}
 	sound_live_capture = {}
 	sound_live_drift = {}
+	audio_graph = {}
+	hardware_sink, _ = sound_graph.node_add(&audio_graph, .Sink, "VirtIO Sound Output", timed_stream.CHANNELS, timed_stream.FRAME_RATE)
+	null_sink, _ = sound_graph.node_add(&audio_graph, .Sink, "Null Sink", timed_stream.CHANNELS, timed_stream.FRAME_RATE)
+	if .Settings_Page in fixed_addresses.ranges_mapped(values) {
+		settings_page = (^settings.Page)(uintptr(settings.PAGE_ADDRESS))
+	}
+	sound_settings_sync()
 	sound_mixer_ready = true
+}
+
+// sound_settings_sync copies the master volume and the mute of the settings
+// page to the hardware sink when the page changed. The sink then holds the
+// last writer: the page or a control export.
+sound_settings_sync :: proc "contextless" () {
+	if settings_page == nil {
+		return
+	}
+	seen := intrinsics.atomic_load_explicit(&settings_page.change_count, .Acquire)
+	if seen == settings_seen {
+		return
+	}
+	choice, ok := settings.read(settings_page)
+	if !ok {
+		return
+	}
+	settings_seen = seen
+	_ = sound_graph.set_node_volume(&audio_graph, hardware_sink, u32(choice.master_volume))
+	_ = sound_graph.set_node_mute(&audio_graph, hardware_sink, choice.audio_muted == .On)
+}
+
+// sound_stream_open adds the node of the client of the stream ring, once.
+sound_stream_open :: proc "contextless" () {
+	if client_stream == 0 {
+		client_stream, _ = sound_graph.node_add(&audio_graph, .Stream_Output, "playback", timed_stream.CHANNELS, timed_stream.FRAME_RATE)
+	}
+}
+
+// sound_period_mix turns the frames in period_stage (and the test tone) into
+// the bytes of one period: volumes, balance, mute, the sum and the meters
+// are the work of the graph. The frames go to the default sink; the bytes of
+// the device stay silent if that sink is not the hardware sink.
+sound_period_mix :: proc "contextless" (period: []u8) {
+	out := ([^]i16)(&period[0])[:timed_stream.PERIOD_FRAMES * timed_stream.CHANNELS]
+	inputs: [2]sound_graph.Stream_Buffer
+	count := 0
+	if client_stream != 0 {
+		inputs[count] = {client_stream, period_stage[:]}
+		count += 1
+	}
+	if tone_periods_left > 0 && tone_stream != 0 {
+		tone_fill()
+		inputs[count] = {tone_stream, tone_stage[:]}
+		count += 1
+		tone_periods_left -= 1
+		if tone_periods_left == 0 {
+			_ = sound_graph.node_remove(&audio_graph, tone_stream)
+			tone_stream = 0
+		}
+	}
+	sink := audio_graph.default_sink
+	if sink == hardware_sink {
+		_ = sound_graph.mix_graph_period(&audio_graph, sink, inputs[:count], out)
+		return
+	}
+	_ = sound_graph.mix_graph_period(&audio_graph, sink, inputs[:count], period_discard[:])
+	intrinsics.mem_zero(&period[0], len(period))
+}
+
+tone_fill :: proc "contextless" () {
+	step := u32(u64(TONE_HERTZ) * (1 << 32) / u64(timed_stream.FRAME_RATE))
+	for frame in 0 ..< timed_stream.PERIOD_FRAMES {
+		triangle := tone_phase < 1 << 31 ? tone_phase : ~tone_phase
+		sample := i16(i32(triangle >> 16) - 16384)
+		tone_stage[frame * 2] = sample
+		tone_stage[frame * 2 + 1] = sample
+		tone_phase += step
+	}
+}
+
+// sound_tone_start opens a node for the test tone. false: the graph is full
+// or a tone plays.
+sound_tone_start :: proc "contextless" () -> bool {
+	if tone_stream != 0 {
+		return false
+	}
+	id, refusal := sound_graph.node_add(&audio_graph, .Stream_Output, "test tone", 2, timed_stream.FRAME_RATE)
+	if refusal != .None {
+		return false
+	}
+	tone_stream = id
+	tone_periods_left = TONE_PERIODS
+	tone_phase = 0
+	return true
 }
 
 sound_mixer_observe_period :: proc "contextless" (frame_count, now_ns: u64) {

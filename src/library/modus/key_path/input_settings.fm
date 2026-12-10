@@ -33,6 +33,12 @@ pointer_speed_scale :: proc "contextless" (delta: i64, speed: settings.Pointer_S
 	return scaled
 }
 
+// pointer_speed_apply scales one relative motion (dx, dy) by the pointer speed.
+// Each axis keeps its sign, and a non-zero axis never drops to 0.
+pointer_speed_apply :: proc "contextless" (dx, dy: i32, speed: settings.Pointer_Speed) -> (out_dx, out_dy: i32) {
+	return i32(clamp(pointer_speed_scale(i64(dx), speed), i64(min(i32)), i64(max(i32)))), i32(clamp(pointer_speed_scale(i64(dy), speed), i64(min(i32)), i64(max(i32))))
+}
+
 // scroll_direction_apply inverts the wheel notch sign when Natural scrolling
 // is active.
 scroll_direction_apply :: proc "contextless" (wheel: i64, direction: settings.Scroll_Direction) -> i64 {

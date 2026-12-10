@@ -69,6 +69,18 @@ primary_button_swaps_left_and_right_bits :: proc(t: ^testing.T) {
 }
 
 @(test)
+pointer_speed_apply_scales_both_axes :: proc(t: ^testing.T) {
+	dx, dy := pointer_speed_apply(4, -3, .Fast)
+	testing.expect(t, dx == 6 && dy == -4)
+	dx, dy = pointer_speed_apply(1, -1, .Slow)
+	testing.expect(t, dx == 1 && dy == -1)
+	dx, dy = pointer_speed_apply(0, 7, .Very_Fast)
+	testing.expect(t, dx == 0 && dy == 14)
+	dx, dy = pointer_speed_apply(max(i32), min(i32), .Very_Fast)
+	testing.expect(t, dx == max(i32) && dy == min(i32))
+}
+
+@(test)
 pointer_packet_apply_settings_combines_all_pointer_options :: proc(t: ^testing.T) {
 	choice := settings.choice_default()
 	choice.pointer_speed = .Fast

@@ -896,6 +896,47 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect(t, gpt_disk.gpt_guid_equal(res3.layout.partitions[2].type_guid, gpt_disk.GUID_LINUX_FILESYSTEM))
 	testing.expect_value(t, res3.layout.partitions[2].first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
 	testing.expect_value(t, res3.linux_bytes, len(linux_payload))
+
+	// 5. `--update-esp` rewrites Partition 1 and keeps Partition 2 byte for byte.
+	update_args := [3]string{"install", "--out=/tmp/x.img", "--update-esp"}
+	update_opts := commands.parse_cli_args(arena, update_args[:])
+	testing.expect_value(t, update_opts.update_esp, true)
+	testing.expect_value(t, update_opts.error_message, "")
+
+	store := res2.layout.partitions[1]
+	store_first := i64(store.first_lba) * gpt_disk.GPT_SECTOR_SIZE
+	store_last_sector := i64(store.last_lba) * gpt_disk.GPT_SECTOR_SIZE
+	sentinel_places := [3]i64{store_first + 100, store_first + (store_last_sector - store_first) / 2, store_last_sector + 500}
+	sentinel := [8]u8{0xDE, 0xAD, 0xBE, 0xEF, 0x53, 0x45, 0x54, 0x31}
+	for place in sentinel_places {
+		testing.expect(t, commands.disk_write_at(tmp_disk2, place, sentinel[:]))
+	}
+	new_boot := "BOTIMAGE-REPLACED-BY-UPDATE-ESP-PAYLOAD-LONGER"
+	testing.expect(t, commands.write_text_file(tmp_boot, new_boot))
+	updated, updated_ok := commands.install_disk_image(arena, commands.Install_Config{
+		out_path        = tmp_disk2,
+		efi_path        = tmp_efi,
+		boot_image_path = tmp_boot,
+		update_esp      = true,
+	})
+	testing.expect(t, updated_ok)
+	testing.expect_value(t, updated.boot_image_size, len(new_boot))
+	testing.expect_value(t, updated.layout.partitions[1].first_lba, store.first_lba)
+	for place in sentinel_places {
+		back: [8]u8
+		testing.expect(t, commands.disk_read_at(tmp_disk2, place, back[:]))
+		testing.expect_value(t, back, sentinel)
+	}
+
+	// A missing disk is refused, and not created.
+	_, missing_ok := commands.install_disk_image(arena, commands.Install_Config{
+		out_path        = "/tmp/modustool_install_test_missing.img",
+		efi_path        = tmp_efi,
+		boot_image_path = tmp_boot,
+		update_esp      = true,
+	})
+	testing.expect(t, !missing_ok)
+	testing.expect(t, !os.exists("/tmp/modustool_install_test_missing.img"))
 }
 
 run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {

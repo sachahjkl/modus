@@ -1,0 +1,369 @@
+#+build !freestanding
+#+build !modus
+#module sound_graph
+
+_ft :: #import "std:testing"
+
+#import "std:testing"
+
+@(private = "file")
+speakers :: proc(graph: ^Audio_Graph) -> u32 {
+	id, refusal := node_add(graph, .Sink, "VirtIO Sound Output", 2, 48000)
+	assert(refusal == .None)
+	return id
+}
+
+@(private = "file")
+stream_of :: proc(graph: ^Audio_Graph, name: string, channels: u8) -> u32 {
+	id, refusal := node_add(graph, .Stream_Output, name, channels, 48000)
+	assert(refusal == .None)
+	return id
+}
+
+@(private = "file")
+has_link :: proc(graph: ^Audio_Graph, source, destination: u32) -> bool {
+	for link in graph.links {
+		if link.used && link.source == source && link.destination == destination {
+			return true
+		}
+	}
+	return false
+}
+
+@(test)
+first_sink_is_default_and_streams_route_to_it :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	doom := stream_of(&graph, "doom", 2)
+	testing.expect_value(t, graph.default_sink, sink)
+	testing.expect(t, has_link(&graph, doom, sink))
+	testing.expect_value(t, node_get(&graph, doom).volume_percent, 100)
+}
+
+@(test)
+stream_added_before_sink_is_routed_when_sink_appears :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	tone := stream_of(&graph, "tone", 1)
+	testing.expect_value(t, link_count_of(&graph, tone), 0)
+	sink := speakers(&graph)
+	testing.expect(t, has_link(&graph, tone, sink))
+}
+
+@(test)
+default_change_moves_automatic_links_but_not_pinned :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	first := speakers(&graph)
+	second, _ := node_add(&graph, .Sink, "Null Sink", 2, 48000)
+	automatic := stream_of(&graph, "doom", 2)
+	pinned := stream_of(&graph, "tone", 2)
+	testing.expect_value(t, reroute_stream(&graph, pinned, first), Graph_Refusal.None)
+	testing.expect_value(t, set_default_sink(&graph, second), Graph_Refusal.None)
+	testing.expect(t, has_link(&graph, automatic, second))
+	testing.expect(t, !has_link(&graph, automatic, first))
+	testing.expect(t, has_link(&graph, pinned, first))
+	testing.expect(t, !has_link(&graph, pinned, second))
+}
+
+@(test)
+removing_default_sink_promotes_lowest_id_and_reroutes :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	first := speakers(&graph)
+	second, _ := node_add(&graph, .Sink, "Null Sink", 2, 48000)
+	stream := stream_of(&graph, "doom", 2)
+	testing.expect_value(t, node_remove(&graph, first), Graph_Refusal.None)
+	testing.expect_value(t, graph.default_sink, second)
+	testing.expect(t, has_link(&graph, stream, second))
+	testing.expect_value(t, node_remove(&graph, first), Graph_Refusal.No_Such_Node)
+}
+
+@(test)
+links_refuse_wrong_class_duplicates_and_full_table :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	other, _ := node_add(&graph, .Sink, "Null Sink", 2, 48000)
+	stream := stream_of(&graph, "doom", 2)
+	testing.expect_value(t, link_add(&graph, sink, other), Graph_Refusal.Wrong_Class)
+	testing.expect_value(t, link_add(&graph, stream, 99), Graph_Refusal.No_Such_Node)
+	testing.expect_value(t, link_add(&graph, stream, other), Graph_Refusal.None)
+	testing.expect_value(t, link_add(&graph, stream, other), Graph_Refusal.Link_Exists)
+	// The manual link pinned the stream: the automatic link is gone.
+	testing.expect(t, !has_link(&graph, stream, sink))
+	testing.expect_value(t, link_remove(&graph, stream, other), Graph_Refusal.None)
+	testing.expect_value(t, link_remove(&graph, stream, other), Graph_Refusal.No_Such_Link)
+
+	graph = {}
+	_ = speakers(&graph)
+	for _ in 0 ..< MAX_NODES - 1 {
+		_, refusal := node_add(&graph, .Stream_Output, "s", 2, 48000)
+		testing.expect_value(t, refusal, Graph_Refusal.None)
+	}
+	_, refusal := node_add(&graph, .Stream_Output, "s", 2, 48000)
+	testing.expect_value(t, refusal, Graph_Refusal.Graph_Full)
+}
+
+@(test)
+nodes_refuse_bad_arguments :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	_, refusal := node_add(&graph, .Sink, "x", 0, 48000)
+	testing.expect_value(t, refusal, Graph_Refusal.Bad_Channels)
+	_, refusal = node_add(&graph, .Sink, "x", 9, 48000)
+	testing.expect_value(t, refusal, Graph_Refusal.Bad_Channels)
+	_, refusal = node_add(&graph, .Sink, "x", 2, 0)
+	testing.expect_value(t, refusal, Graph_Refusal.Bad_Rate)
+	_, refusal = node_add(&graph, .Sink, "", 2, 48000)
+	testing.expect_value(t, refusal, Graph_Refusal.Name_Empty)
+	_, refusal = node_add(&graph, .None, "x", 2, 48000)
+	testing.expect_value(t, refusal, Graph_Refusal.Wrong_Class)
+	sink := speakers(&graph)
+	testing.expect_value(t, set_node_volume(&graph, sink, 151), Graph_Refusal.Volume_Out_Of_Range)
+	testing.expect_value(t, set_node_volume(&graph, sink, 150), Graph_Refusal.None)
+	testing.expect_value(t, set_node_balance(&graph, sink, 101), Graph_Refusal.Balance_Out_Of_Range)
+	testing.expect_value(t, set_node_balance(&graph, sink, -100), Graph_Refusal.None)
+	testing.expect_value(t, set_default_sink(&graph, 77), Graph_Refusal.No_Such_Node)
+}
+
+@(test)
+channel_maps_follow_the_count :: proc(t: ^testing.T) {
+	testing.expect_value(t, channel_map_of_count(1), Channel_Map.Mono)
+	testing.expect_value(t, channel_map_of_count(2), Channel_Map.Stereo)
+	testing.expect_value(t, channel_map_of_count(3), Channel_Map.Surround_2_1)
+	testing.expect_value(t, channel_map_of_count(6), Channel_Map.Surround_5_1)
+	testing.expect_value(t, channel_map_of_count(8), Channel_Map.Surround_7_1)
+}
+
+@(test)
+mono_stream_plays_on_both_sides :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	stream := stream_of(&graph, "tone", 1)
+	samples := []i16{1000, -2000, 3000}
+	out: [6]i16
+	inputs := []Stream_Buffer{{stream, samples}}
+	testing.expect_value(t, mix_graph_period(&graph, sink, inputs, out[:]), Graph_Refusal.None)
+	testing.expect_value(t, out, [6]i16{1000, 1000, -2000, -2000, 3000, 3000})
+	testing.expect_value(t, node_get(&graph, stream).state, Node_State.Running)
+	testing.expect_value(t, node_get(&graph, sink).state, Node_State.Running)
+}
+
+@(test)
+two_streams_sum_and_idle_stream_is_silent :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	a := stream_of(&graph, "doom", 2)
+	b := stream_of(&graph, "tone", 2)
+	out: [4]i16
+	inputs := []Stream_Buffer{{a, []i16{100, 200, 300, 400}}, {b, []i16{10, 20, 30, 40}}}
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [4]i16{110, 220, 330, 440})
+	_ = mix_graph_period(&graph, sink, nil, out[:])
+	testing.expect_value(t, out, [4]i16{})
+	testing.expect_value(t, node_get(&graph, a).state, Node_State.Idle)
+	testing.expect_value(t, node_get(&graph, sink).state, Node_State.Idle)
+}
+
+@(test)
+volume_is_stream_times_sink :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	stream := stream_of(&graph, "doom", 2)
+	_ = set_node_volume(&graph, stream, 50)
+	_ = set_node_volume(&graph, sink, 50)
+	out: [2]i16
+	inputs := []Stream_Buffer{{stream, []i16{10000, -10000}}}
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [2]i16{2500, -2500})
+	// 150 percent amplifies, and the saturation keeps the bound.
+	_ = set_node_volume(&graph, stream, 150)
+	_ = set_node_volume(&graph, sink, 150)
+	inputs[0].samples = []i16{32767, -32768}
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect(t, out[0] > 24576 && out[0] <= 32767)
+	testing.expect(t, out[1] < -24576 && out[1] >= -32767)
+}
+
+@(test)
+balance_quiets_the_far_side :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	stream := stream_of(&graph, "doom", 2)
+	inputs := []Stream_Buffer{{stream, []i16{10000, 10000}}}
+	out: [2]i16
+	_ = set_node_balance(&graph, stream, 100)
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [2]i16{0, 10000})
+	_ = set_node_balance(&graph, stream, -50)
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [2]i16{10000, 5000})
+	_ = set_node_balance(&graph, stream, 0)
+	_ = set_node_balance(&graph, sink, -100)
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [2]i16{10000, 0})
+}
+
+@(test)
+muted_stream_and_muted_sink_and_suspended_stream_are_skipped :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	a := stream_of(&graph, "doom", 2)
+	b := stream_of(&graph, "tone", 2)
+	inputs := []Stream_Buffer{{a, []i16{100, 100}}, {b, []i16{1, 1}}}
+	out: [2]i16
+	_ = set_node_mute(&graph, a, true)
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [2]i16{1, 1})
+	_ = set_node_suspended(&graph, b, true)
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [2]i16{0, 0})
+	_ = set_node_suspended(&graph, b, false)
+	_ = set_node_mute(&graph, sink, true)
+	_ = mix_graph_period(&graph, sink, inputs, out[:])
+	testing.expect_value(t, out, [2]i16{0, 0})
+}
+
+@(test)
+unlinked_stream_is_not_mixed :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	other, _ := node_add(&graph, .Sink, "Null Sink", 2, 48000)
+	stream := stream_of(&graph, "doom", 2)
+	_ = reroute_stream(&graph, stream, other)
+	out: [2]i16
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{stream, []i16{500, 500}}}, out[:])
+	testing.expect_value(t, out, [2]i16{0, 0})
+	_ = mix_graph_period(&graph, other, []Stream_Buffer{{stream, []i16{500, 500}}}, out[:])
+	testing.expect_value(t, out, [2]i16{500, 500})
+}
+
+@(test)
+surround_downmix_is_bounded_and_clean :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	five := stream_of(&graph, "movie", 6)
+	// Only the front center plays: it goes to both sides at 0.707 of 0.586.
+	frame := []i16{0, 0, 10000, 0, 0, 0}
+	out: [2]i16
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{five, frame}}, out[:])
+	testing.expect_value(t, out[0], out[1])
+	testing.expect(t, out[0] > 4000 && out[0] < 4300)
+	// The LFE channel alone gives silence.
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{five, []i16{0, 0, 0, 10000, 0, 0}}}, out[:])
+	testing.expect_value(t, out, [2]i16{0, 0})
+	// A full-scale frame on every channel never wraps.
+	full := []i16{32767, 32767, 32767, 32767, 32767, 32767}
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{five, full}}, out[:])
+	testing.expect(t, out[0] > 0 && out[1] > 0)
+
+	seven := stream_of(&graph, "bluray", 8)
+	// A rear left channel reaches the left side only.
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{seven, []i16{0, 0, 0, 0, 20000, 0, 0, 0}}}, out[:])
+	testing.expect(t, out[0] > 0)
+	testing.expect_value(t, out[1], 0)
+	full8 := []i16{-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768}
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{seven, full8}}, out[:])
+	testing.expect(t, out[0] < 0 && out[0] >= -32767)
+}
+
+@(test)
+soft_saturation_is_identity_then_monotonic_and_bounded :: proc(t: ^testing.T) {
+	testing.expect_value(t, soft_saturate(0), 0)
+	testing.expect_value(t, soft_saturate(24576), 24576)
+	testing.expect_value(t, soft_saturate(-24576), -24576)
+	previous := i16(0)
+	for value := i64(0); value < 5_000_000; value += 997 {
+		got := soft_saturate(value)
+		testing.expect(t, got >= previous)
+		testing.expect(t, got <= 32767)
+		previous = got
+	}
+	testing.expect_value(t, soft_saturate(-5_000_000) <= -32000, true)
+	testing.expect_value(t, soft_saturate(-1 << 40) >= -32767, true)
+}
+
+@(test)
+peaks_follow_the_signal_and_decay :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	stream := stream_of(&graph, "doom", 2)
+	out: [2]i16
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{stream, []i16{8000, 4000}}}, out[:])
+	testing.expect_value(t, node_get(&graph, sink).peak_l, 8000)
+	testing.expect_value(t, node_get(&graph, sink).peak_r, 4000)
+	testing.expect_value(t, node_get(&graph, stream).peak_l, 8000)
+	_ = mix_graph_period(&graph, sink, nil, out[:])
+	testing.expect_value(t, node_get(&graph, sink).peak_l, 7000)
+	for _ in 0 ..< 200 {
+		_ = mix_graph_period(&graph, sink, nil, out[:])
+	}
+	testing.expect_value(t, node_get(&graph, sink).peak_l < 8, true)
+}
+
+@(test)
+short_buffer_is_padded_with_silence_across_chunks :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	stream := stream_of(&graph, "doom", 1)
+	input: [70]i16
+	for &sample in input {
+		sample = 100
+	}
+	out: [300]i16 // 150 frames: three chunks of 64 and 64 and 22.
+	_ = mix_graph_period(&graph, sink, []Stream_Buffer{{stream, input[:]}}, out[:])
+	testing.expect_value(t, out[2 * 69], 100)
+	testing.expect_value(t, out[2 * 70], 0)
+	testing.expect_value(t, out[299], 0)
+}
+
+@(test)
+snapshot_lists_nodes_links_and_defaults :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	stream := stream_of(&graph, "doom", 2)
+	_ = set_node_volume(&graph, stream, 70)
+	_ = set_node_mute(&graph, stream, true)
+	snapshot: Graph_Snapshot
+	graph_snapshot(&graph, &snapshot)
+	testing.expect_value(t, snapshot.node_count, 2)
+	testing.expect_value(t, snapshot.link_count, 1)
+	testing.expect_value(t, snapshot.default_sink, sink)
+	testing.expect_value(t, snapshot.generation, graph.generation)
+	testing.expect_value(t, snapshot.nodes[0].is_default, 1)
+	testing.expect_value(t, snapshot.nodes[0].media_class, i64(Media_Class.Sink))
+	testing.expect_value(t, snapshot.nodes[1].volume_percent, 70)
+	testing.expect_value(t, snapshot.nodes[1].muted, 1)
+	testing.expect_value(t, snapshot.nodes[1].name[0], 'd')
+	testing.expect_value(t, snapshot.links[0].source, i64(stream))
+	testing.expect_value(t, snapshot.links[0].automatic, 1)
+}
+
+@(test)
+generation_grows_with_each_change :: proc(t: ^testing.T) {
+	graph: Audio_Graph
+	sink := speakers(&graph)
+	before := graph.generation
+	_ = set_node_volume(&graph, sink, 90)
+	testing.expect(t, graph.generation > before)
+}
+
+run_sound_graph_test :: proc() -> int {
+	state: _ft.T
+	first_sink_is_default_and_streams_route_to_it(&state)
+	stream_added_before_sink_is_routed_when_sink_appears(&state)
+	default_change_moves_automatic_links_but_not_pinned(&state)
+	removing_default_sink_promotes_lowest_id_and_reroutes(&state)
+	links_refuse_wrong_class_duplicates_and_full_table(&state)
+	nodes_refuse_bad_arguments(&state)
+	channel_maps_follow_the_count(&state)
+	mono_stream_plays_on_both_sides(&state)
+	two_streams_sum_and_idle_stream_is_silent(&state)
+	volume_is_stream_times_sink(&state)
+	balance_quiets_the_far_side(&state)
+	muted_stream_and_muted_sink_and_suspended_stream_are_skipped(&state)
+	unlinked_stream_is_not_mixed(&state)
+	surround_downmix_is_bounded_and_clean(&state)
+	soft_saturation_is_identity_then_monotonic_and_bounded(&state)
+	peaks_follow_the_signal_and_decay(&state)
+	short_buffer_is_padded_with_silence_across_chunks(&state)
+	snapshot_lists_nodes_links_and_defaults(&state)
+	generation_grows_with_each_change(&state)
+	return state.failed
+}

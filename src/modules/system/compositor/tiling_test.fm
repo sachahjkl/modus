@@ -146,13 +146,13 @@ tiling_tabbed_stacked_floating_and_fullscreen :: proc(t: ^testing.T) {
 	testing.expect_value(t, n, 2)
 	testing.expect(t, !placements[0].visible)
 	testing.expect(t, placements[1].visible)
-	testing.expect_value(t, placements[1].rect.y, 32 + TILING_GAP_OUTER + TILING_TAB_HEIGHT)
+	testing.expect_value(t, placements[1].rect.y, 32 + tiling_gap_outer + TILING_TAB_HEIGHT)
 
 	// Stacked: shifted down by 2 * TILING_TAB_HEIGHT.
 	tiling_set_mode(&m, 0, .Stacked)
 	n = tiling_compute_layout(&m, 0, work, placements[:])
 	testing.expect_value(t, n, 2)
-	testing.expect_value(t, placements[1].rect.y, 32 + TILING_GAP_OUTER + 2 * TILING_TAB_HEIGHT)
+	testing.expect_value(t, placements[1].rect.y, 32 + tiling_gap_outer + 2 * TILING_TAB_HEIGHT)
 
 	// Fullscreen overrides layout and uses full work area.
 	testing.expect(t, tiling_toggle_fullscreen(&m, 0, 2))
@@ -386,24 +386,41 @@ tiling_i3_work_area_and_bottom_i3bar :: proc(t: ^testing.T) {
 	// Verify tiling_i3bar_draw places all bar records inside y >= 696 (bottom i3bar only).
 	saved_w, saved_h := desktop_width, desktop_height
 	saved_ready, saved_i3, saved_resize := tiling_shell_ready, tiling_session_i3, tiling_resize_mode
+	saved_layout := bar_layout
 	defer {
+		bar_layout = saved_layout
 		desktop_width, desktop_height = saved_w, saved_h
 		tiling_shell_ready, tiling_session_i3, tiling_resize_mode = saved_ready, saved_i3, saved_resize
 	}
 	desktop_width, desktop_height = 1280, 720
+	bar_layout = tiling_i3_tray_layout(bar_layout, 1280, 720)
 	tiling_shell_init()
 	tiling_session_i3 = true
 	tiling_resize_mode = true
 
-	recs: [64]interface.Draw_Record
-	txt: [256]u8
+	recs: [256]interface.Draw_Record
+	txt: [2048]u8
 	tbl := interface.Draw_Table{records = recs[:], text = txt[:]}
 	tiling_i3bar_draw(&tbl, 65_000)
 	testing.expect(t, tbl.record_count >= 5)
 	min_top := i32(696 * draw_record.UNITS_PER_PIXEL)
 	for i in 0 ..< tbl.record_count {
+		if tbl.records[i].kind == u8(draw_record.Draw_Kind.Element_Pop) {
+			continue // Element_Pop draws nothing and carries a zero box.
+		}
 		testing.expect(t, tbl.records[i].top >= min_top, "i3bar must draw only in the bottom 24 px strip")
 	}
+	// Never render the legacy hardcoded "i3" status prefix in the bar text buffer.
+	bar_text := string(txt[:tbl.text_count])
+	for i := 0; i + 1 < len(bar_text); i += 1 {
+		testing.expect(t, !(bar_text[i] == 'i' && bar_text[i + 1] == '3'), "i3bar must not draw hardcoded i3 label")
+	}
+	// The tray pills of the right side have a place in the strip, and the
+	// bell and the clock keep the places of the bar library.
+	testing.expect(t, tiling_bar_hits.tray[.Audio].width > 0 && tiling_bar_hits.tray[.Audio].y >= 696, "the audio pill must be in the i3 bar")
+	testing.expect(t, tiling_bar_hits.tray[.Keyboard].x < tiling_bar_hits.tray[.Audio].x, "the keyboard pill is left of the audio pill")
+	bell_x, bell_y, _, _ := bar.tray_widget_button(bar_layout, 1280, .Notifications)
+	testing.expect(t, bell_y >= 696 && bell_x > tiling_bar_hits.tray[.Network].x, "the bell is right of the pills, inside the i3 bar")
 }
 
 @(test)
@@ -1124,7 +1141,7 @@ tiling_alt_left_drag_rips_tiled_window_to_floating :: proc(t: ^testing.T) {
 	// Remaining tiled window 0 immediately reflows to fill the full work width!
 	work := tiling_work_rect()
 	testing.expect(t, clients[0].tiling_rect.width > left_before_w + 400)
-	testing.expect_value(t, clients[0].tiling_rect.width, work.width - 2 * TILING_GAP_OUTER)
+	testing.expect_value(t, clients[0].tiling_rect.width, work.width - 2 * tiling_gap_outer)
 
 	// Proportional grab offset keeps pointer near center of ripped floating window.
 	outer_w, outer_h := window_outer_size(&clients[1])
@@ -1790,7 +1807,7 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	testing.expect(t, !clients[1].tiling_hidden)
 	testing.expect_value(t, clients[0].tiling_decline_retries, 0)
 	testing.expect_value(t, clients[1].tiling_decline_retries, 0)
-	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{TILING_GAP_OUTER, TILING_GAP_OUTER + TILING_TAB_HEIGHT, work.width - 2 * TILING_GAP_OUTER, work.height - 2 * TILING_GAP_OUTER - TILING_TAB_HEIGHT})
+	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{tiling_gap_outer, tiling_gap_outer + TILING_TAB_HEIGHT, work.width - 2 * tiling_gap_outer, work.height - 2 * tiling_gap_outer - TILING_TAB_HEIGHT})
 
 	// 2. Tabbed -> Stacked: active tab (win 1) gets exact stacked content rect (2 header rows).
 	clients[1].resize_asked = false
@@ -1798,7 +1815,7 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, Tiling_Mode.Stacked)
 	testing.expect(t, clients[0].tiling_hidden)
 	testing.expect(t, !clients[1].tiling_hidden)
-	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{TILING_GAP_OUTER, TILING_GAP_OUTER + 2 * TILING_TAB_HEIGHT, work.width - 2 * TILING_GAP_OUTER, work.height - 2 * TILING_GAP_OUTER - 2 * TILING_TAB_HEIGHT})
+	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{tiling_gap_outer, tiling_gap_outer + 2 * TILING_TAB_HEIGHT, work.width - 2 * tiling_gap_outer, work.height - 2 * tiling_gap_outer - 2 * TILING_TAB_HEIGHT})
 
 	// 3. Stacked -> Floating: clears tiling state and places windows cleanly centered/cascaded inside work.
 	clients[0].resize_asked = false
@@ -1848,6 +1865,50 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	testing.expect_value(t, clients[0].resize_asked_height, 320)
 }
 
+// Live settings: window_gap, focus_policy, pointer_size, contrast_mode, motion_mode, audio.
+@(test)
+live_settings_wire_all_compositor_fields :: proc(t: ^testing.T) {
+	saved_inner, saved_outer := tiling_gap_inner, tiling_gap_outer
+	saved_focus := live_focus_follows_pointer
+	saved_ptr := live_pointer_percent
+	saved_hc, saved_rm := live_high_contrast, live_reduced_motion
+	saved_vol, saved_muted := live_audio_volume, live_audio_muted
+	defer {
+		tiling_gap_inner, tiling_gap_outer = saved_inner, saved_outer
+		live_focus_follows_pointer = saved_focus
+		live_pointer_percent = saved_ptr
+		live_high_contrast, live_reduced_motion = saved_hc, saved_rm
+		live_audio_volume, live_audio_muted = saved_vol, saved_muted
+	}
+	choice := settings.choice_default()
+	choice.window_gap = .Large
+	choice.focus_policy = .Follow_Pointer
+	choice.pointer_size = .Extra_Large
+	choice.contrast_mode = .High
+	choice.motion_mode = .Reduced
+	choice.master_volume = 65
+	choice.audio_muted = .On
+	live_settings_take(choice)
+	testing.expect_value(t, tiling_gap_inner, int(settings.window_gap_pixels(.Large)))
+	testing.expect_value(t, tiling_gap_outer, int(settings.window_gap_pixels(.Large)))
+	testing.expect(t, live_focus_follows_pointer)
+	testing.expect_value(t, live_pointer_percent, 200)
+	testing.expect(t, live_high_contrast)
+	testing.expect(t, live_reduced_motion)
+	testing.expect_value(t, live_audio_volume, u32(65))
+	testing.expect(t, live_audio_muted)
+	vol_buf: [5]u8
+	testing.expect_value(t, tiling_tray_pill_label(.Audio, &vol_buf), "MUTE")
+	choice.audio_muted = .Off
+	choice.window_gap = .None
+	choice.pointer_size = .Standard
+	live_settings_take(choice)
+	testing.expect_value(t, tiling_gap_inner, 0)
+	testing.expect_value(t, tiling_gap_outer, 0)
+	testing.expect_value(t, live_pointer_percent, 100)
+	testing.expect_value(t, tiling_tray_pill_label(.Audio, &vol_buf), "65%")
+}
+
 run_tiling_test :: proc() -> int {
 	state: _ft.T
 	tiling_workspaces_and_modes(&state)
@@ -1874,5 +1935,6 @@ run_tiling_test :: proc() -> int {
 	tiling_directional_drag_edges_and_resize(&state)
 	tiling_workspace_switch_preserves_floating_and_bsp_geometry(&state)
 	tiling_layout_mode_transitions_preserve_and_restore_geometry(&state)
+	live_settings_wire_all_compositor_fields(&state)
 	return state.failed
 }

@@ -134,14 +134,24 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 						}
 					}
 					if category == .Keyboard {
-						for layout_val in settings.Keyboard_Layout {
-							item := area_of(tree, boxes.kb_items[int(layout_val)])
-							testing.expect(t, area_inside(item, content), "keyboard layout item outside card")
-							controls[control_count] = item
-							control_count += 1
-						}
+						item := area_of(tree, boxes.kb_list)
+						testing.expect(t, area_inside(item, content), "keyboard layout list outside card")
+						testing.expect(t, item.height <= KB_LIST_HEIGHT, "keyboard layout list taller than its viewport")
+						controls[control_count] = item
+						control_count += 1
 						testing.expect(t, boxes.kb_tester_card != layout.NO_BOX, "keyboard tester card missing")
 						testing.expect(t, areas_apart(card, area_of(tree, boxes.kb_tester_card)), "keyboard cards overlap")
+					}
+					if category == .Sound {
+						for extra in ([?]layout.Box_Index{boxes.sound_sinks, boxes.sound_sources, boxes.sound_streams}) {
+							area := area_of(tree, extra)
+							testing.expect(t, area.x >= view.x && area.x + area.width <= view.x + view.width, "mixer section overflows the view")
+						}
+					}
+					if category == .System {
+						actions := area_of(tree, boxes.sys_actions_card)
+						testing.expect(t, areas_apart(card, actions), "system cards overlap")
+						testing.expect(t, area_inside(area_of(tree, boxes.sys_reload), card_content(actions)), "reload button is out of its card")
 					}
 					if category == .Region_And_Language {
 						lang_card := area_of(tree, boxes.languages_card)
@@ -655,6 +665,37 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 	testing.expect(t, kb_layout_matches(.German, "qwertz"))
 	testing.expect(t, !kb_layout_matches(.United_States, "azerty"))
 
+	// The list gives one row for each match, with the active layout marked.
+	rows: Keyboard_Rows
+	rows.count = keyboard_layouts_matching("", rows.matched[:])
+	testing.expect_value(t, rows.count, len(settings.Keyboard_Layout))
+	rows.active = .French
+	for index in 0 ..< rows.count {
+		row := keyboard_row_at(&rows, index)
+		testing.expect(t, row.label != "" && row.subtitle != "" && row.badge != "", "keyboard row has an empty text")
+		testing.expect_value(t, row.active, rows.matched[index] == .French)
+	}
+	testing.expect_value(t, keyboard_row_at(&rows, 1).label, "French (AZERTY)")
+	testing.expect_value(t, keyboard_row_at(&rows, 1).subtitle, "ISO-105 · Dead keys")
+	testing.expect_value(t, keyboard_row_at(&rows, 1).badge, "FR")
+	testing.expect_value(t, keyboard_row_at(&rows, rows.count).label, "")
+
+	// The System tab shows no shortcut rows, and its texts are exact.
+	testing.expect_value(t, navigation_category_subtitles[.System], "Operating system, hardware, storage persistence, and session")
+	testing.expect_value(t, navigation_category_subtitles[.Sound], "Output devices, input sources, and per-application streams")
+	uptime: interface.Text_Builder
+	uptime_put(&uptime, 3_723_000)
+	testing.expect_value(t, interface.text_of(&uptime), "01:02:03")
+	factor: interface.Text_Builder
+	scale_put(&factor, .Ten_Eighths)
+	testing.expect_value(t, interface.text_of(&factor), "1.25x")
+	factor.count = 0
+	scale_put(&factor, .Eight_Eighths)
+	testing.expect_value(t, interface.text_of(&factor), "1x")
+	factor.count = 0
+	scale_put(&factor, .Nine_Eighths)
+	testing.expect_value(t, interface.text_of(&factor), "1.125x")
+
 	// with_value preserves master_volume when changing an enum setting.
 	base := settings.choice_default()
 	base.master_volume = 42
@@ -675,6 +716,16 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 		testing.expect(t, ok_on && ok_off)
 		testing.expect(t, setting_toggle_is_on(c_on, setting), "toggle on state mismatch")
 		testing.expect(t, !setting_toggle_is_on(c_off, setting), "toggle off state mismatch")
+	}
+
+	// Control discipline: every segmented control has at most 4 choices.
+	for category in Navigation_Category {
+		for setting in settings_of_category(category) {
+			if setting == .Scale || setting_is_toggle(setting) || setting_is_slider(setting) {
+				continue
+			}
+			testing.expect(t, settings.descriptions[setting].value_count <= 4, "segmented control exceeds 4 choices")
+		}
 	}
 }
 

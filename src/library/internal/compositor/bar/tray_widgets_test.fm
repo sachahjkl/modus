@@ -366,7 +366,7 @@ the_parts_of_the_control_center_are_where_the_eye_sees_them :: proc(t: ^testing.
 				testing.expect(t, y > groove + 1)
 			case .Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Display_Tile:
 				testing.expect(t, y + height < groove)
-			case .None, .Clear_All:
+			case .None, .Clear_All, .Do_Not_Disturb:
 				_ = part
 			}
 			found := tray_part_at(layout, 1920, .Control_Center, 0, x + width / 2, y + height / 2)
@@ -407,7 +407,12 @@ clear_all_is_in_the_head_of_a_history_only :: proc(t: ^testing.T) {
 		testing.expect(t, ok && tray_box_holds(card, {x, y, width, height}))
 		testing.expect(t, y + height <= card.y + BORDER + NOTIFICATION_HEAD_HEIGHT)
 		testing.expect_value(t, tray_part_at(layout, 1920, .Notifications, 2, x + 1, y + 1), Tray_Part.Clear_All)
-		testing.expect_value(t, tray_part_at(layout, 1920, .Notifications, 0, x + 1, y + 1), Tray_Part.None)
+		// The toggle has a place with no history too: at the right edge of the empty card.
+		empty_x, empty_y, empty_width, empty_height, empty_ok := tray_part_place(layout, 1920, .Do_Not_Disturb, 0)
+		testing.expect(t, empty_ok)
+		testing.expect_value(t, tray_part_at(layout, 1920, .Notifications, 0, empty_x + 1, empty_y + 1), Tray_Part.Do_Not_Disturb)
+		testing.expect(t, empty_width > 0 && empty_height > 0)
+		testing.expect_value(t, tray_part_at(layout, 1920, .Notifications, 2, empty_x + 1, empty_y + 1) != Tray_Part.Clear_All, true)
 	}
 }
 
@@ -420,7 +425,8 @@ the_keys_walk_the_parts_of_a_card :: proc(t: ^testing.T) {
 	testing.expect_value(t, tray_part_step(.Notifications, 0, .None, true), Tray_Part.None)
 	testing.expect_value(t, tray_part_step(.Notifications, -1, .Clear_All, false), Tray_Part.None)
 	testing.expect_value(t, tray_part_step(.Notifications, 1, .None, true), Tray_Part.Clear_All)
-	testing.expect_value(t, tray_part_step(.Notifications, 1, .Clear_All, false), Tray_Part.Clear_All)
+	testing.expect_value(t, tray_part_step(.Notifications, 1, .Clear_All, false), Tray_Part.Do_Not_Disturb)
+	testing.expect_value(t, tray_part_step(.Notifications, 1, .Do_Not_Disturb, true), Tray_Part.Clear_All)
 	testing.expect_value(t, tray_part_step(.Control_Center, 0, .None, true), Tray_Part.Appearance_Tile)
 	testing.expect_value(t, tray_part_step(.Control_Center, 0, .None, false), Tray_Part.Launch_Edit)
 	testing.expect_value(t, tray_part_step(.Control_Center, 0, .Launch_Edit, true), Tray_Part.Appearance_Tile)

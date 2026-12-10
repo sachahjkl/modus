@@ -18,12 +18,12 @@
 #import "modus:graphics"
 #import "modus:interface"
 
-NOTIFICATION_BANNER_WIDTH :: 312
+NOTIFICATION_BANNER_WIDTH :: 320
 NOTIFICATION_BANNER_HEIGHT :: 62
 NOTIFICATION_BANNER_MARGIN :: 12
 NOTIFICATION_BANNER_GAP :: 8
 NOTIFICATION_RAIL_WIDTH :: 3
-NOTIFICATION_MAX_VISIBLE :: 4
+NOTIFICATION_MAX_VISIBLE :: 3
 
 // Closed set of actions offered by the desktop right-click context menu.
 Desktop_Context_Action :: enum u32 {
@@ -222,7 +222,7 @@ desktop_features_init :: proc "contextless" () {
 	desktop_magnifier.enabled = false
 	desktop_notifications.do_not_disturb = display_choices_in_force.do_not_disturb == .On
 	desktop_tray = {}
-	desktop_shell.tray_set(&desktop_tray, .Locale, true, false, "EN")
+	desktop_shell.tray_set(&desktop_tray, .Locale, true, false, "US")
 	desktop_context_menu = {}
 	desktop_features_ready = true
 	tiling_shell_init()
@@ -237,7 +237,7 @@ desktop_locale_tray_sync :: proc "contextless" (layout: settings.Keyboard_Layout
 	label: string
 	switch layout {
 	case .United_States, .US_International:
-		label = "EN"
+		label = "US"
 	case .French, .French_Bepo:
 		label = "FR"
 	case .United_Kingdom:
@@ -263,7 +263,9 @@ desktop_locale_tray_sync :: proc "contextless" (layout: settings.Keyboard_Layout
 	case .Dvorak:
 		label = "DVRK"
 	}
+	live_keyboard_label = label
 	desktop_shell.tray_set(&desktop_tray, .Locale, true, false, label)
+	damage_bar()
 }
 
 desktop_notifications_reset :: proc "contextless" () {

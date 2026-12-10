@@ -20,8 +20,9 @@ TILING_MIN_RATIO :: f32(0.15)
 TILING_MAX_RATIO :: f32(0.85)
 TILING_RATIO_STEP :: f32(0.05)
 
-TILING_GAP_INNER :: 6
-TILING_GAP_OUTER :: 6
+// The gaps in logical pixels: the setting window_gap sets both (live_settings.fm).
+tiling_gap_inner := 6
+tiling_gap_outer := 6
 TILING_BORDER_WIDTH :: 2
 TILING_TAB_HEIGHT :: 22
 I3BAR_HEIGHT :: 24
@@ -615,19 +616,19 @@ tiling_compute_bsp_rects :: proc "contextless" (
 	}
 	ratio := clamp(node.ratio, TILING_MIN_RATIO, TILING_MAX_RATIO)
 	if node.direction == .Horizontal {
-		avail := max(2, rect.width - TILING_GAP_INNER)
+		avail := max(2, rect.width - tiling_gap_inner)
 		left_w := clamp(int(f32(avail) * ratio), 1, avail - 1)
 		right_w := max(1, avail - left_w)
 		left_rect := Tiling_Rect{rect.x, rect.y, left_w, rect.height}
-		right_rect := Tiling_Rect{rect.x + left_w + TILING_GAP_INNER, rect.y, right_w, rect.height}
+		right_rect := Tiling_Rect{rect.x + left_w + tiling_gap_inner, rect.y, right_w, rect.height}
 		tiling_compute_bsp_rects(m, node.left, left_rect, focused_window, out, count)
 		tiling_compute_bsp_rects(m, node.right, right_rect, focused_window, out, count)
 	} else {
-		avail := max(2, rect.height - TILING_GAP_INNER)
+		avail := max(2, rect.height - tiling_gap_inner)
 		top_h := clamp(int(f32(avail) * ratio), 1, avail - 1)
 		bot_h := max(1, avail - top_h)
 		top_rect := Tiling_Rect{rect.x, rect.y, rect.width, top_h}
-		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + TILING_GAP_INNER, rect.width, bot_h}
+		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + tiling_gap_inner, rect.width, bot_h}
 		tiling_compute_bsp_rects(m, node.left, top_rect, focused_window, out, count)
 		tiling_compute_bsp_rects(m, node.right, bot_rect, focused_window, out, count)
 	}
@@ -684,10 +685,10 @@ tiling_compute_layout :: proc "contextless" (
 		return 0
 	}
 	inner := Tiling_Rect{
-		x      = work_area.x + TILING_GAP_OUTER,
-		y      = work_area.y + TILING_GAP_OUTER,
-		width  = max(1, work_area.width - 2 * TILING_GAP_OUTER),
-		height = max(1, work_area.height - 2 * TILING_GAP_OUTER),
+		x      = work_area.x + tiling_gap_outer,
+		y      = work_area.y + tiling_gap_outer,
+		width  = max(1, work_area.width - 2 * tiling_gap_outer),
+		height = max(1, work_area.height - 2 * tiling_gap_outer),
 	}
 	switch w.mode {
 	case .Floating:
@@ -930,6 +931,14 @@ tiling_i3bar_rect :: proc "contextless" (screen_width, screen_height: int) -> Ti
 	return {0, max(0, screen_height - h), max(0, screen_width), h}
 }
 
+// tiling_i3_tray_layout gives the layout of the tray in an i3 session: a
+// bottom bar whose top is the top of the i3 bar, so the places of
+// bar.tray_widget_button (4 px under its top) fills the i3 bar, and the cards
+// of the tray open upward from it.
+tiling_i3_tray_layout :: proc "contextless" (layout: bar.Layout, screen_width, screen_height: int) -> bar.Layout {
+	return bar.placed(layout, .Bottom, screen_width, screen_height + bar.HEIGHT - I3BAR_HEIGHT - bar.TRAY_Y)
+}
+
 // tiling_resize_split_for_edge adjusts the ancestor BSP split bounding the
 // focused tiled window on the grabbed edge (want_right_child = true for Left/Top,
 // false for Right/Bottom). If no split exists on that outer edge, falls back to
@@ -1044,29 +1053,29 @@ tiling_split_node_at_rec :: proc "contextless" (
 	}
 	ratio := clamp(node.ratio, TILING_MIN_RATIO, TILING_MAX_RATIO)
 	if node.direction == .Horizontal {
-		avail := max(2, rect.width - TILING_GAP_INNER)
+		avail := max(2, rect.width - tiling_gap_inner)
 		left_w := clamp(int(f32(avail) * ratio), 1, avail - 1)
 		div_x0 := rect.x + left_w - margin
-		div_x1 := rect.x + left_w + TILING_GAP_INNER + margin
+		div_x1 := rect.x + left_w + tiling_gap_inner + margin
 		if x >= div_x0 && x < div_x1 && y >= rect.y && y < rect.y + rect.height {
 			return Tiling_Split_Hit{node = node_idx, direction = .Horizontal, rect = rect}, true
 		}
 		left_rect := Tiling_Rect{rect.x, rect.y, left_w, rect.height}
-		right_rect := Tiling_Rect{rect.x + left_w + TILING_GAP_INNER, rect.y, max(1, avail - left_w), rect.height}
+		right_rect := Tiling_Rect{rect.x + left_w + tiling_gap_inner, rect.y, max(1, avail - left_w), rect.height}
 		if x < rect.x + left_w {
 			return tiling_split_node_at_rec(m, node.left, left_rect, x, y, margin)
 		}
 		return tiling_split_node_at_rec(m, node.right, right_rect, x, y, margin)
 	} else {
-		avail := max(2, rect.height - TILING_GAP_INNER)
+		avail := max(2, rect.height - tiling_gap_inner)
 		top_h := clamp(int(f32(avail) * ratio), 1, avail - 1)
 		div_y0 := rect.y + top_h - margin
-		div_y1 := rect.y + top_h + TILING_GAP_INNER + margin
+		div_y1 := rect.y + top_h + tiling_gap_inner + margin
 		if y >= div_y0 && y < div_y1 && x >= rect.x && x < rect.x + rect.width {
 			return Tiling_Split_Hit{node = node_idx, direction = .Vertical, rect = rect}, true
 		}
 		top_rect := Tiling_Rect{rect.x, rect.y, rect.width, top_h}
-		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + TILING_GAP_INNER, rect.width, max(1, avail - top_h)}
+		bot_rect := Tiling_Rect{rect.x, rect.y + top_h + tiling_gap_inner, rect.width, max(1, avail - top_h)}
 		if y < rect.y + top_h {
 			return tiling_split_node_at_rec(m, node.left, top_rect, x, y, margin)
 		}
@@ -1090,10 +1099,10 @@ tiling_split_node_at :: proc "contextless" (
 		return {}, false
 	}
 	inner := Tiling_Rect{
-		x      = work_area.x + TILING_GAP_OUTER,
-		y      = work_area.y + TILING_GAP_OUTER,
-		width  = max(1, work_area.width - 2 * TILING_GAP_OUTER),
-		height = max(1, work_area.height - 2 * TILING_GAP_OUTER),
+		x      = work_area.x + tiling_gap_outer,
+		y      = work_area.y + tiling_gap_outer,
+		width  = max(1, work_area.width - 2 * tiling_gap_outer),
+		height = max(1, work_area.height - 2 * tiling_gap_outer),
 	}
 	return tiling_split_node_at_rec(m, w.root, inner, x, y, max(0, margin))
 }
@@ -1102,12 +1111,12 @@ tiling_split_node_at :: proc "contextless" (
 // placing the divider of hit directly under pointer (x, y).
 tiling_split_ratio_for_pointer :: proc "contextless" (hit: Tiling_Split_Hit, x, y: int) -> f32 {
 	if hit.direction == .Horizontal {
-		avail := max(2, hit.rect.width - TILING_GAP_INNER)
-		raw := f32(x - hit.rect.x - TILING_GAP_INNER / 2) / f32(avail)
+		avail := max(2, hit.rect.width - tiling_gap_inner)
+		raw := f32(x - hit.rect.x - tiling_gap_inner / 2) / f32(avail)
 		return clamp(raw, TILING_MIN_RATIO, TILING_MAX_RATIO)
 	}
-	avail := max(2, hit.rect.height - TILING_GAP_INNER)
-	raw := f32(y - hit.rect.y - TILING_GAP_INNER / 2) / f32(avail)
+	avail := max(2, hit.rect.height - tiling_gap_inner)
+	raw := f32(y - hit.rect.y - tiling_gap_inner / 2) / f32(avail)
 	return clamp(raw, TILING_MIN_RATIO, TILING_MAX_RATIO)
 }
 

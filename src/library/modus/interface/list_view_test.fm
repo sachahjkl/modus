@@ -1,0 +1,217 @@
+#+build !freestanding
+#+build !modus
+#module interface
+
+#import "std:testing"
+#import "modus:display"
+
+@(private = "file")
+List_Frame :: struct {
+	records: [1024]Draw_Record,
+	text:    [4096]u8,
+	table:   Draw_Table,
+	state:   Interface_State,
+	input:   Input,
+}
+
+@(private = "file")
+Row_Counter :: struct {
+	calls:   int,
+	highest: int,
+}
+
+@(private = "file")
+counting_row :: proc "contextless" (user: rawptr, index: int) -> List_View_Row {
+	counter := (^Row_Counter)(user)
+	counter.calls += 1
+	counter.highest = max(counter.highest, index)
+	return {label = "Row", subtitle = "sub", badge = index % 2 == 0 ? "A" : "", active = index == 3}
+}
+
+@(private = "file")
+list_frame :: proc(memory: ^List_Frame) -> Frame {
+	memory.table = {records = memory.records[:], text = memory.text[:]}
+	return frame_begin(&memory.table, &memory.state, &memory.input)
+}
+
+@(test)
+list_view_range_of_100000_rows_is_constant :: proc(t: ^testing.T) {
+	state: List_View_State
+	first, count := list_view_visible_range(&state, 280, 28, 100_000)
+	testing.expect_value(t, first, 0)
+	testing.expect_value(t, count, 10)
+
+	// A scroll between two rows shows one more partial row.
+	state.scroll_px = 28 * 50_000 + 5
+	first, count = list_view_visible_range(&state, 280, 28, 100_000)
+	testing.expect_value(t, first, 50_000)
+	testing.expect_value(t, count, 11)
+	testing.expect(t, count <= 12)
+
+	// A scroll past the end is cut to the last full viewport.
+	state.scroll_px = 1 << 60
+	first, count = list_view_visible_range(&state, 280, 28, 100_000)
+	testing.expect_value(t, state.scroll_px, 28 * 100_000 - 280)
+	testing.expect_value(t, first, 100_000 - 10)
+	testing.expect_value(t, count, 10)
+
+	state.scroll_px = -500
+	first, count = list_view_visible_range(&state, 280, 28, 100_000)
+	testing.expect_value(t, state.scroll_px, 0)
+	testing.expect_value(t, first, 0)
+}
+
+@(test)
+list_view_range_edges :: proc(t: ^testing.T) {
+	state := List_View_State{scroll_px = 99}
+	first, count := list_view_visible_range(&state, 100, 20, 0)
+	testing.expect(t, first == 0 && count == 0 && state.scroll_px == 0)
+	// Rows that fit: no scroll, all rows.
+	state.scroll_px = 40
+	first, count = list_view_visible_range(&state, 200, 20, 3)
+	testing.expect(t, first == 0 && count == 3 && state.scroll_px == 0)
+	// No viewport: no row. A huge count does not overflow.
+	first, count = list_view_visible_range(&state, 0, 20, 5)
+	testing.expect(t, count == 0)
+	state.scroll_px = 1 << 62
+	first, count = list_view_visible_range(&state, 100, 20, 1 << 62)
+	testing.expect(t, count >= 1 && count <= 6 && first >= 0)
+}
+
+@(test)
+list_view_keys_move_the_focus :: proc(t: ^testing.T) {
+	testing.expect_value(t, list_view_key_target(0, display.KEY_UP, 10, 50), 0)
+	testing.expect_value(t, list_view_key_target(0, display.KEY_DOWN, 10, 50), 1)
+	testing.expect_value(t, list_view_key_target(49, display.KEY_DOWN, 10, 50), 49)
+	testing.expect_value(t, list_view_key_target(20, display.KEY_PAGE_DOWN, 10, 50), 29)
+	testing.expect_value(t, list_view_key_target(20, display.KEY_PAGE_UP, 10, 50), 11)
+	testing.expect_value(t, list_view_key_target(5, display.KEY_HOME, 10, 50), 0)
+	testing.expect_value(t, list_view_key_target(5, display.KEY_END, 10, 50), 49)
+	testing.expect_value(t, list_view_key_target(5, display.KEY_ENTER, 10, 50), 5)
+	testing.expect_value(t, list_view_key_target(5, display.KEY_END, 10, 0), 0)
+
+	state: List_View_State
+	list_view_scroll_to_row(&state, 20, 100, 20, 50)
+	testing.expect_value(t, state.scroll_px, 20 * 20 + 20 - 100)
+	list_view_scroll_to_row(&state, 2, 100, 20, 50)
+	testing.expect_value(t, state.scroll_px, 40)
+}
+
+@(test)
+list_view_draw_asks_for_visible_rows_only :: proc(t: ^testing.T) {
+	memory: List_Frame
+	frame := list_frame(&memory)
+	counter: Row_Counter
+	state: List_View_State
+	area := Area{0, 0, 300, 282}
+	_, changed := list_view_draw(&frame, area, &state, 100_000, counting_row, &counter)
+	testing.expect(t, !changed)
+	testing.expect(t, counter.calls <= 12)
+	testing.expect_value(t, counter.highest, counter.calls - 1)
+
+	// Frames at the middle and at the end cost the same.
+	for scroll in ([?]int{28 * 60_000 + 7, 1 << 40}) {
+		memory = {}
+		frame = list_frame(&memory)
+		counter = {}
+		state.scroll_px = scroll
+		list_view_draw(&frame, area, &state, 100_000, counting_row, &counter)
+		testing.expect(t, counter.calls <= 12)
+		testing.expect(t, counter.highest < 100_000)
+	}
+}
+
+@(test)
+list_view_draw_keys_activate_and_scroll :: proc(t: ^testing.T) {
+	memory: List_Frame
+	counter: Row_Counter
+	state: List_View_State
+	area := Area{0, 0, 300, 282}
+	memory.input.keys[0] = {code = display.KEY_END}
+	memory.input.keys[1] = {code = display.KEY_ENTER}
+	memory.input.key_count = 2
+	frame := list_frame(&memory)
+	activated, changed := list_view_draw(&frame, area, &state, 1000, counting_row, &counter)
+	testing.expect_value(t, activated, 999)
+	testing.expect(t, changed)
+	testing.expect_value(t, state.focused_index, 999)
+	testing.expect_value(t, state.scroll_px, 28 * 1000 - 280)
+	testing.expect(t, memory.input.keys[0].taken && memory.input.keys[1].taken)
+
+	// A list that does not hold the keyboard leaves the keys.
+	memory = {}
+	memory.input.keys[0] = {code = display.KEY_DOWN}
+	memory.input.key_count = 1
+	frame = list_frame(&memory)
+	state = {}
+	activated, changed = list_view_draw(&frame, area, &state, 1000, counting_row, &counter, focused = false)
+	testing.expect(t, activated == -1 && !changed && !memory.input.keys[0].taken)
+}
+
+@(test)
+list_view_draw_pointer :: proc(t: ^testing.T) {
+	memory: List_Frame
+	counter: Row_Counter
+	state: List_View_State
+	area := Area{10, 10, 300, 282}
+
+	// A press on the third row (row top = 1 + 10 + 2 * 28) activates it.
+	memory.input = {pointer_known = true, pointer_x = 50, pointer_y = 11 + 2 * 28 + 5, pressed = true, press_x = 50, press_y = 11 + 2 * 28 + 5, button_held = true}
+	frame := list_frame(&memory)
+	activated, _ := list_view_draw(&frame, area, &state, 1000, counting_row, &counter)
+	testing.expect_value(t, activated, 2)
+	testing.expect_value(t, state.hovered_index, 2)
+
+	// The wheel scrolls three rows a notch and is taken.
+	memory = {}
+	memory.input = {pointer_known = true, pointer_x = 50, pointer_y = 50, wheel = 2}
+	frame = list_frame(&memory)
+	state = {}
+	_, changed := list_view_draw(&frame, area, &state, 1000, counting_row, &counter)
+	testing.expect(t, changed)
+	testing.expect_value(t, state.scroll_px, 2 * 28 * SCROLL_WHEEL_LINES_PER_NOTCH)
+	testing.expect_value(t, memory.input.wheel, 0)
+
+	// A drag of the thumb to the bottom of the track reaches the end.
+	memory = {}
+	state = {}
+	bar_x := area.x + 1 + (area.width - 2) - LIST_VIEW_BAR_WIDTH + 2
+	memory.input = {pointer_known = true, pointer_x = bar_x, pointer_y = 14, pressed = true, press_x = bar_x, press_y = 14, button_held = true}
+	frame = list_frame(&memory)
+	list_view_draw(&frame, area, &state, 1000, counting_row, &counter)
+	testing.expect(t, state.dragging_thumb)
+	memory = {}
+	memory.input = {pointer_known = true, pointer_x = bar_x, pointer_y = 5000, button_held = true}
+	frame = list_frame(&memory)
+	list_view_draw(&frame, area, &state, 1000, counting_row, &counter)
+	testing.expect_value(t, state.scroll_px, 28 * 1000 - 280)
+	memory = {}
+	memory.input = {pointer_known = true, pointer_x = bar_x, pointer_y = 5000, released = true}
+	frame = list_frame(&memory)
+	list_view_draw(&frame, area, &state, 1000, counting_row, &counter)
+	testing.expect(t, !state.dragging_thumb)
+}
+
+@(test)
+list_view_draw_empty_and_tiny_areas :: proc(t: ^testing.T) {
+	memory: List_Frame
+	counter: Row_Counter
+	state: List_View_State
+	frame := list_frame(&memory)
+	activated, changed := list_view_draw(&frame, {0, 0, 300, 100}, &state, 0, counting_row, &counter)
+	testing.expect(t, activated == -1 && !changed && counter.calls == 0)
+	activated, changed = list_view_draw(&frame, {0, 0, 2, 2}, &state, 10, counting_row, &counter)
+	testing.expect(t, activated == -1 && !changed && counter.calls == 0)
+}
+
+run_list_view_test :: proc() -> int {
+	state: testing.T
+	list_view_range_of_100000_rows_is_constant(&state)
+	list_view_range_edges(&state)
+	list_view_keys_move_the_focus(&state)
+	list_view_draw_asks_for_visible_rows_only(&state)
+	list_view_draw_keys_activate_and_scroll(&state)
+	list_view_draw_pointer(&state)
+	list_view_draw_empty_and_tiny_areas(&state)
+	return state.failed
+}

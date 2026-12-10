@@ -40,7 +40,7 @@ POINTER_NOMINAL_SIZE :: 24
 // pointer_size_asked gives the nominal size in pixels of the screen at the
 // scale of the desktop.
 pointer_size_asked :: proc "contextless" () -> u32 {
-	return u32(screen_pixel_of(POINTER_NOMINAL_SIZE))
+	return u32(screen_pixel_of(POINTER_NOMINAL_SIZE * live_pointer_percent / 100)) // live_settings.fm
 }
 
 // pointer_screen_place gives the pixel of the screen of the place of the
@@ -307,7 +307,7 @@ pointer_update :: proc "contextless" (now: u64) {
 	}
 	shape := pointer_shape_under()
 	chosen := pointer_chosen
-	if pointer_theme != nil && (shape != pointer_shape || !pointer_drawn_valid || (chosen.next_frame != 0 && now >= chosen.next_frame)) {
+	if pointer_theme != nil && (shape != pointer_shape || !pointer_drawn_valid || (!live_reduced_motion && chosen.next_frame != 0 && now >= chosen.next_frame)) {
 		chosen = pointer_pictures.choose(pointer_theme, pointer_form, shape, pointer_size_asked(), now)
 	}
 	place := pointer_rectangle(chosen)
@@ -340,6 +340,9 @@ pointer_rectangle :: proc "contextless" (chosen: pointer_pictures.Chosen) -> Rec
 // pointer_wake gives the time of the next frame of an animated shape on
 // the screen, or 0: no wake for the pointer.
 pointer_wake :: proc "contextless" () -> u64 {
+	if live_reduced_motion {
+		return 0 // A picture of many frames stays on its first.
+	}
 	return pointer_chosen.next_frame
 }
 

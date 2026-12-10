@@ -98,6 +98,7 @@ machine: system.Handle
 clients: ring.Ring
 clients_memory: system.Handle
 stream_number: u32
+service: system.Service // The control exports; all zero when the root service gives no service ring.
 
 // The sample region of the client, mapped read-only. 0: no region.
 region_memory: system.Handle
@@ -350,6 +351,7 @@ attach :: proc "contextless" (command: ring.Record) -> (timed_stream.Status, [7]
 	region_memory = handle
 	region = ([^]u8)(address)
 	region_size = pages * system.PAGE_SIZE
+	sound_stream_open()
 	return .Ok, {}
 }
 
@@ -359,7 +361,7 @@ attach :: proc "contextless" (command: ring.Record) -> (timed_stream.Status, [7]
 // It copies each sample once from the region; the client can change those
 // bytes, and any bytes are samples.
 period_fill :: proc "contextless" (slot: u32, first_frame: u64) {
-	bytes := periods_memory[slot * timed_stream.PERIOD_BYTES:][:timed_stream.PERIOD_BYTES]
+	bytes := ([^]u8)(&period_stage[0])[:timed_stream.PERIOD_BYTES]
 	intrinsics.mem_zero(&bytes[0], timed_stream.PERIOD_BYTES)
 	for index in 0 ..< pending_count {
 		record := &pending[(pending_head + index) % timed_stream.RING_CAPACITY]
@@ -376,6 +378,9 @@ period_fill :: proc "contextless" (slot: u32, first_frame: u64) {
 		source := record.place + share.record_offset * timed_stream.FRAME_BYTES
 		intrinsics.mem_copy_non_overlapping(&bytes[share.period_offset * timed_stream.FRAME_BYTES], &region[source], int(share.count * timed_stream.FRAME_BYTES))
 	}
+	// The graph gives the volume, the balance and the mute of the stream and
+	// of the sink, and writes the bytes that the device reads.
+	sound_period_mix(periods_memory[slot * timed_stream.PERIOD_BYTES:][:timed_stream.PERIOD_BYTES])
 }
 
 // period_give fills the period of a free slot with the next frames and
@@ -588,7 +593,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("the device has no virtio registers in the memory that it received")
 	}
 	start(ctx.handles[pci.GRANT_QUEUES])
-	sound_mixer_service_init()
+	sound_mixer_service_init(&ctx.values)
+	// The control exports (exports.fm): only a context that names the file of
+	// the process is a context of a service; any other leaves `service` zero,
+	// and service_wait and service_run do nothing.
+	if ctx.values[system.GRANT_VALUE_FILE_SIZE] != 0 {
+		service, _ = system.service_open(ctx)
+	}
 
 	// The start is done: the first state of work of the process
 	// (src/md/features/module_budget_request.md, "The first state of work").
@@ -597,6 +608,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wait := system.wait_begin() // An interrupt of the device is an event.
 		answered := false
 		wake_at := system.WAIT_FOREVER
+		sound_settings_sync()
 		// The used ring is read at each wake: an entry that no period asked
 		// for is a fault of the device, as a reset is.
 		for {
@@ -676,7 +688,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		} else if ring.count(&clients.completions) == ring.capacity(&clients.completions) {
 			system.wait_room(&wait, &clients.completions)
 		}
+		system.service_wait(&wait, &service)
+		if settings_page != nil {
+			// A change of the master volume wakes the loop at once.
+			system.wait_word(&wait, &settings_page.change_count, intrinsics.atomic_load_explicit(&settings_page.change_count, .Acquire))
+		}
 		system.wait_end(&wait, wake_at)
+		system.service_run(&service)
 	}
 }
 

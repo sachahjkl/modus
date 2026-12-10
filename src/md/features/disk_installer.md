@@ -36,6 +36,10 @@ This feature adds a freestanding GPT layout and validation contract in `src/libr
 - **FAT32 ESP with VFAT long file names.** Partition 1 is formatted as FAT32 sized to the exact ESP partition sector count with `HiddenSectors = 2048`. Pure 8.3 paths (`EFI/BOOT/BOOTX64.EFI`) use standard 32-byte directory entries. Long filenames (`boot.image`, `boot_a.image`, `boot_b.image`, `boot_slot.txt`) emit standard VFAT LFN entries paired with unique 8.3 short aliases and valid LFN checksums.
 - **Direct file writes.** The installer creates or opens the target file, sets its size, writes the head and tail GPT regions, writes the FAT32 ESP at byte offset `esp.first_lba * 512`, leaves Partition 2 zeroed, streams `--linux-rootfs` into Partition 3 when given, and re-reads the head and tail regions through `gpt_validate_regions` before returning success.
 
+### Update of the ESP (`--update-esp`)
+
+`modustool install --out=<path> --update-esp` opens an existing disk with no create and no truncate, validates its GPT, requires a `GUID_EFI_SYSTEM` Partition 1 followed by a `GUID_MODUS_STORE` Partition 2, and formats only Partition 1 again. The GPT tables and Partition 2 are never written, so the kept settings survive. A plain `install` truncates the target and erases the store: use `--update-esp` to ship a new boot image.
+
 ## Refused forms
 
 - **Shelling out to `sgdisk`, `parted`, or `mkfs.vfat`.** External partitioning tools break hermetic builds and duplicate logic that the OS itself needs in freestanding code.

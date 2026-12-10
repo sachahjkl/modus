@@ -45,6 +45,9 @@ Install_Config :: struct {
 	boot_image_path:   string,
 	linux_rootfs_path: string,
 	yes_wipe_device:   bool,
+	// Rewrite only the ESP of an installed disk and keep the Modus Store
+	// partition byte for byte.
+	update_esp:        bool,
 }
 
 Install_Result :: struct {
@@ -491,6 +494,114 @@ install_write_esp_fat32 :: proc(
 	return "", true
 }
 
+// disk_write_at and disk_read_at give the tests, and the tools, one access
+// at a byte offset of a file or a device.
+disk_write_at :: proc(path: string, offset: i64, data: []u8) -> bool {
+	cpath: [1024]u8
+	if len(path) >= len(cpath) do return false
+	for i in 0 ..< len(path) do cpath[i] = path[i]
+	fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CLOEXEC, 0)
+	if fd_raw < 0 do return false
+	defer _ = linux.file_close(i32(fd_raw))
+	return pwrite_all(i32(fd_raw), data, offset)
+}
+
+disk_read_at :: proc(path: string, offset: i64, data: []u8) -> bool {
+	cpath: [1024]u8
+	if len(path) >= len(cpath) do return false
+	for i in 0 ..< len(path) do cpath[i] = path[i]
+	fd_raw := linux.file_open(&cpath[0], linux.O_RDONLY | linux.O_CLOEXEC, 0)
+	if fd_raw < 0 do return false
+	defer _ = linux.file_close(i32(fd_raw))
+	return pread_all(i32(fd_raw), data, offset)
+}
+
+// Rewrites only Partition 1 (the ESP) of an installed disk image or block
+// device. The GPT tables and Partition 2 (Modus Store, with the kept
+// settings) are never written: a new boot image must not erase the data.
+@(private = "file")
+install_update_esp :: proc(arena: ^memory.Arena, cfg: Install_Config, cpath: ^[1024]u8) -> (res: Install_Result, ok: bool) {
+	efi_bytes, efi_ok := read_file_bytes(arena, cfg.efi_path)
+	if !efi_ok || len(efi_bytes) == 0 {
+		res.error_message = "cannot read UEFI boot program (`--efi`)"
+		return res, false
+	}
+	boot_bytes, boot_ok := read_file_bytes(arena, cfg.boot_image_path)
+	if !boot_ok || len(boot_bytes) == 0 {
+		res.error_message = "cannot read Modus boot image (`--boot-image`)"
+		return res, false
+	}
+	// No O_CREAT and no O_TRUNC: the target must exist already.
+	fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CLOEXEC, 0)
+	if fd_raw < 0 {
+		res.error_message = "cannot open the installed disk for writing (`--update-esp` needs an existing disk)"
+		return res, false
+	}
+	fd := i32(fd_raw)
+	defer _ = linux.file_close(fd)
+
+	st: linux.File_Status
+	if linux.file_status_fd(fd, &st) != 0 {
+		res.error_message = "cannot stat the installed disk"
+		return res, false
+	}
+	disk_bytes: u64
+	if (st.mode & linux.S_IFMT) == linux.S_IFBLK {
+		blk_bytes: u64 = 0
+		if linux.descriptor_ioctl(fd, BLKGETSIZE64, u64(uintptr(&blk_bytes))) != 0 || blk_bytes == 0 {
+			res.error_message = "cannot query block device size via BLKGETSIZE64"
+			return res, false
+		}
+		disk_bytes = blk_bytes
+	} else {
+		disk_bytes = u64(st.size)
+	}
+	total_sectors := disk_bytes / gpt_disk.GPT_SECTOR_SIZE
+	if total_sectors < gpt_disk.GPT_MIN_DISK_SECTORS {
+		res.error_message = "the disk is too small to hold a GPT"
+		return res, false
+	}
+
+	head_buf: [gpt_disk.GPT_HEAD_BYTES]u8
+	tail_buf: [gpt_disk.GPT_TAIL_BYTES]u8
+	tail_offset := i64(total_sectors * gpt_disk.GPT_SECTOR_SIZE) - i64(gpt_disk.GPT_TAIL_BYTES)
+	if !pread_all(fd, head_buf[:], 0) || !pread_all(fd, tail_buf[:], tail_offset) {
+		res.error_message = "cannot read the GPT tables of the installed disk"
+		return res, false
+	}
+	layout, problem := gpt_disk.gpt_validate_regions(head_buf[:], tail_buf[:], total_sectors)
+	if problem != .None {
+		res.error_message = "the disk holds no valid Modus GPT"
+		return res, false
+	}
+	if layout.partition_count < 2 ||
+	   !gpt_disk.gpt_guid_equal(layout.partitions[0].type_guid, gpt_disk.GUID_EFI_SYSTEM) ||
+	   !gpt_disk.gpt_guid_equal(layout.partitions[1].type_guid, gpt_disk.GUID_MODUS_STORE) {
+		res.error_message = "the disk has no MODUS_ESP partition followed by a MODUS_STORE partition"
+		return res, false
+	}
+
+	esp_err, esp_ok := install_write_esp_fat32(fd, layout.partitions[0], efi_bytes, boot_bytes)
+	if !esp_ok {
+		res.error_message = esp_err
+		return res, false
+	}
+	_ = intrinsics.syscall(SYS_FSYNC, uintptr(fd))
+
+	verify_esp_boot: [VOLUME_SECTOR]u8
+	if !pread_all(fd, verify_esp_boot[:], i64(layout.partitions[0].first_lba) * gpt_disk.GPT_SECTOR_SIZE) ||
+	   verify_esp_boot[510] != 0x55 || verify_esp_boot[511] != 0xAA {
+		res.error_message = "read-back FAT32 ESP boot-sector signature verification failed"
+		return res, false
+	}
+
+	res.layout = layout
+	res.disk_bytes = disk_bytes
+	res.efi_bytes = len(efi_bytes)
+	res.boot_image_size = len(boot_bytes)
+	return res, true
+}
+
 // Writes a complete, GPT-partitioned Modus disk image or real block device
 // according to `cfg`, then reads back and validates its Primary+Backup GPT
 // tables (`gpt_disk.gpt_validate_regions`) and FAT32 ESP boot-sector signature.
@@ -514,7 +625,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 
 	// Fail-closed safety guards for real block devices before opening or touching the disk.
 	if is_block_device {
-		if !cfg.yes_wipe_device {
+		if !cfg.yes_wipe_device && !cfg.update_esp {
 			res.error_message = "refusing to wipe block device without `--yes-wipe-device`"
 			return res, false
 		}
@@ -527,6 +638,9 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 			res.error_message = "target block device or one of its partitions is currently mounted"
 			return res, false
 		}
+	}
+	if cfg.update_esp {
+		return install_update_esp(arena, cfg, &cpath)
 	}
 
 	size_mib := cfg.size_mib
@@ -818,6 +932,7 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		boot_image_path   = boot_path,
 		linux_rootfs_path = opts.linux_rootfs_path,
 		yes_wipe_device   = opts.yes_wipe_device,
+		update_esp        = opts.update_esp,
 	}
 
 	res, ok := install_disk_image(arena, cfg)
@@ -827,6 +942,17 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
+	if cfg.update_esp {
+		out_fmt(
+			arena,
+			"modustool: [INSTALL] updated the ESP of `{}` (BOOTX64.EFI {} B, boot images {} B each, MODUS_STORE kept, {})\n",
+			cfg.out_path,
+			res.efi_bytes,
+			res.boot_image_size,
+			format_duration_ms(arena, elapsed),
+		)
+		return EXIT_OK
+	}
 	written_mib := res.disk_bytes / (1024 * 1024)
 	out_fmt(
 		arena,

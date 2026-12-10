@@ -631,6 +631,10 @@ bar_layout_update :: proc "contextless" () {
 	font := display.interface_font_of()
 	in_interface_font := font != nil && graphics.text_state.font == .Vector
 	layout := bar.placed(bar.layout_of(in_interface_font ? text_rendering.Face.Interface : text_rendering.Face.None), bar_edge_of(desktop_bar_position), desktop_width, desktop_height)
+	if tiling_session_is_i3() {
+		// The tray of the i3 bar is a bottom bar: see tiling_i3_tray_layout.
+		layout = tiling_i3_tray_layout(layout, desktop_width, desktop_height)
+	}
 	if bar_layout_known && layout == bar_layout && in_interface_font == bar_in_interface_font {
 		return
 	}
@@ -713,6 +717,43 @@ date_page: ^date.Page
 // each boot that says nothing new takes it from the records that a reader
 // needs.
 bar_zone_logged: i64
+
+// bar_clock_records appends the clock of the bar: its plate, which opens the
+// calendar, and the date and the time of day in the local time zone
+// (src/md/features/time_zone.md). The two parts are one line in a row and
+// two lines in a column. The i3 bar draws the same clock.
+bar_clock_records :: proc "contextless" (table: ^interface.Draw_Table, now: u64, width: int) {
+	seconds := now / 1000
+	date_x, date_y, time_x, time_y := bar.clock_lines(bar_layout, width)
+	clock_text, clock_separator := tray_clock_plate_records(table) // tray_widgets.odin: the clock opens the calendar.
+	if milliseconds, known := date.milliseconds_now(date_page, now); known {
+		zone := date.zone_offset_seconds_read(date_page)
+		date_text: [24]u8
+		shown := calendar.iso_text(date_text[:], milliseconds / 1000 + zone)
+		space := len(shown)
+		for character, index in transmute([]u8)shown {
+			if character == ' ' {
+				space = index
+			}
+		}
+		interface.draw_text(table, date_x, date_y, shown[:space], clock_text)
+		if space < len(shown) {
+			interface.draw_text(table, time_x, time_y, shown[space + 1:], clock_text)
+		}
+		if zone != bar_zone_logged {
+			bar_zone_logged = zone
+			zone_buffer: [settings.ZONE_TEXT_SIZE]u8
+			system.log_fact(.Info, Bar_Local_Time{date = value_kinds.Time_In_Seconds(milliseconds / 1000), local_time = value_kinds.text_field(shown, LOCAL_TIME_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], i32(zone / 60)), ZONE_FIELD_BYTES)})
+		}
+	} else {
+		x := time_x
+		x = interface.draw_unsigned(table, x, time_y, seconds / 3600, clock_text, 2)
+		x = interface.draw_text(table, x, time_y, ":", clock_separator)
+		x = interface.draw_unsigned(table, x, time_y, seconds / 60 % 60, clock_text, 2)
+		x = interface.draw_text(table, x, time_y, ":", clock_separator)
+		interface.draw_unsigned(table, x, time_y, seconds % 60, clock_text, 2)
+	}
+}
 
 second_of_bar :: proc "contextless" (now: u64) -> u64 {
 	if milliseconds, known := date.milliseconds_now(date_page, now); known {
@@ -979,7 +1020,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		pointer_theme_choose(first_choice.pointer_theme)
 		pointer_form_choose(pointer_form_in_force(first_choice)) // pointer_picture.odin
 		desktop_locale_tray_sync(first_choice.keyboard_layout)
-		tiling_modifier_set(first_choice.tiling_modifier)
+		live_settings_take(first_choice) // live_settings.fm		tiling_modifier_set(first_choice.tiling_modifier)
 		// The first presentation record of each window: a compositor that
 		// starts after the boot pass names the settings in force.
 		presentation_told = settings.presentation_words_of(first_choice)
@@ -1425,6 +1466,7 @@ settings_changed :: proc "contextless" (choice: settings.Choice) {
 		pointer_update(0)
 	}
 	desktop_locale_tray_sync(choice.keyboard_layout)
+	live_settings_take(choice) // live_settings.fm
 	tiling_modifier_set(choice.tiling_modifier)
 	bar_layout_update()
 	pointer_theme_choose(choice.pointer_theme) // pointer_picture.odin
@@ -1978,8 +2020,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	capture_popover_pointer_move(pointer_x, pointer_y)
 	tiling_bar_pointer_move(pointer_x, pointer_y) // tiling_shell.fm
 	desktop_notifications_pointer_move(pointer_x, pointer_y) // desktop_features.odin
+	tray_widgets_pointer_move(pointer_x, pointer_y) // tray_widgets.odin: the bar of an i3 session has the same tray.
+	live_focus_follow(buttons) // live_settings.fm
 	if !i3_session {
-		tray_widgets_pointer_move(pointer_x, pointer_y) // tray_widgets.odin
 		desktop_taskbar_pointer_move(pointer_x, pointer_y)
 		if hovered := bar.button_at(bar_layout, pointer_x, pointer_y); hovered != bar_button_hovered {
 			bar_button_hovered = hovered
@@ -2086,6 +2129,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			return
 		}
 		if i3_session {
+			if tray_widgets_press(pointer_x, pointer_y) { // tray_widgets.odin: the tray of the i3 bar
+				return
+			}
 			if tiling_i3bar_contains(pointer_x, pointer_y) {
 				_ = tiling_bar_press(pointer_x, pointer_y)
 				return
@@ -2568,6 +2614,10 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 		// unfocused: #222222 fill / #333333 border / #888888 text.
 		fill_col := focus ? I3_FOCUSED_BG : (focused_inactive ? I3_INACTIVE_BG : I3_UNFOCUSED_BG)
 		border_col := focus ? I3_FOCUSED_BORDER : (focused_inactive ? I3_INACTIVE_BORDER : I3_UNFOCUSED_BORDER)
+		if live_high_contrast {
+			// High contrast: a white border on the window in focus, a mid grey on the others.
+			border_col = focus ? graphics.COLOR_WHITE : graphics.Color(0x999999)
+		}
 		title_text_color = (focus || focused_inactive) ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
 		interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
 		interface.draw_rectangle(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, border_col)
@@ -3085,6 +3135,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		capture_popover_records(&card_frame)
 		desktop_magnifier_bar_records(table)
 		desktop_notifications_records(table)
+		tray_card_records(table) // tray_widgets.odin: the notification center, the calendar, the control center
 		powerbox_dialog_records(table)
 		desktop_context_menu_records(table)
 		window_switcher_records(table)
@@ -3099,40 +3150,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 		start_button_records(table, start_x, start_y, look) // start_menu.odin
 		screen_picture_append(bar.mark_x(bar_layout), bar.mark_y(bar_layout), bar_mark_pictures[look], bar_mark_pixels[look][:], BAR_MARK_GENERATION + u32(look))
 		windows_button_records(table) // start_menu.odin
-		seconds := now / 1000
-		date_x, date_y, time_x, time_y := bar.clock_lines(bar_layout, width)
-		clock_text, clock_separator := tray_clock_plate_records(table) // tray_widgets.odin: the clock opens the calendar.
-		if milliseconds, known := date.milliseconds_now(date_page, now); known {
-			// The local time: the date of UTC and the time zone of the date
-			// page (src/md/features/time_zone.md). The date and the time of day
-			// are two parts: one line in a row, two lines in a column.
-			zone := date.zone_offset_seconds_read(date_page)
-			date_text: [24]u8
-			shown := calendar.iso_text(date_text[:], milliseconds / 1000 + zone)
-			space := len(shown)
-			for character, index in transmute([]u8)shown {
-				if character == ' ' {
-					space = index
-				}
-			}
-			interface.draw_text(table, date_x, date_y, shown[:space], clock_text)
-			if space < len(shown) {
-				interface.draw_text(table, time_x, time_y, shown[space + 1:], clock_text)
-			}
-			if zone != bar_zone_logged {
-				bar_zone_logged = zone
-				zone_buffer: [settings.ZONE_TEXT_SIZE]u8
-				system.log_fact(.Info, Bar_Local_Time{date = value_kinds.Time_In_Seconds(milliseconds / 1000), local_time = value_kinds.text_field(shown, LOCAL_TIME_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], i32(zone / 60)), ZONE_FIELD_BYTES)})
-			}
-		} else {
-			x := time_x
-			x = interface.draw_unsigned(table, x, time_y, seconds / 3600, clock_text, 2)
-			x = interface.draw_text(table, x, time_y, ":", clock_separator)
-			x = interface.draw_unsigned(table, x, time_y, seconds / 60 % 60, clock_text, 2)
-			x = interface.draw_text(table, x, time_y, ":", clock_separator)
-			interface.draw_unsigned(table, x, time_y, seconds % 60, clock_text, 2)
-		}
-
+		bar_clock_records(table, now, width)
 		// The tray, from the clock to the left: the hairline of the clock, the
 		// buttons of the notifications and of the control center, which keep
 		// their places (tray_widgets.odin), the mark of a viewer of the remote

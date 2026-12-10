@@ -659,9 +659,13 @@ driver_start :: proc "contextless" (
 	ring_memory, status = system.memory_create(ring.pages(kind.ring_capacity))
 	if status == .Succeeded {
 		system.grant_put(&context_grants, kind.ring_role, {ring_memory, {.Read, .Write}})
-		driver_mappings: [1]system.Mapping
+		driver_mappings: [2]system.Mapping
 		driver_mapping_count := 0
 		fresh_bytes_page_give(driver, driver_mappings[:], &driver_mapping_count, &values)
+		// The sound service follows the master volume and mute of the machine settings, read-only.
+		if kind.role == .Sound_Device {
+			text_settings_give(driver_mappings[:], &driver_mapping_count, &values, .Machine)
+		}
 		budget_ok: bool
 		if context_refused(service_name, &context_grants, &values) {
 			status = .Wrong_State

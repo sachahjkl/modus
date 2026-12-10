@@ -1,0 +1,89 @@
+// The settings that the compositor applies live, at the boot and at each
+// change of the settings page: the gap between tiled windows, the focus
+// policy, the size of the pointer, the high contrast and the reduced
+// motion. The bar tray reads the audio, the keyboard and the contrast.
+#module compositor
+
+#import "modus:contract/settings"
+#import "modus:graphics"
+
+// The size of the pointer picture, in percent of POINTER_NOMINAL_SIZE.
+live_pointer_percent: int = 100
+// Whether the pointer focuses the window under it, with no press.
+live_focus_follows_pointer: bool
+// Whether the desktop draws its bar and its window borders with high contrast.
+live_high_contrast: bool
+// Whether the desktop draws no animation (the pointer shapes).
+live_reduced_motion: bool
+// The audio state that the tray of the bar shows.
+live_audio_volume: u32
+live_audio_muted: bool
+// The label of the keyboard layout that the tray shows ("US", "FR").
+live_keyboard_label: string = "US"
+
+// live_pointer_percent_of gives the size of the pointer picture of a setting.
+live_pointer_percent_of :: proc "contextless" (size: settings.Pointer_Size) -> int {
+	switch size {
+	case .Standard:
+		return 100
+	case .Large:
+		return 150
+	case .Extra_Large:
+		return 200
+	}
+	return 100
+}
+
+// live_settings_take applies a choice of the settings page. It draws again
+// only what a changed value touches.
+live_settings_take :: proc "contextless" (choice: settings.Choice) {
+	gap := int(settings.window_gap_pixels(choice.window_gap))
+	if gap != tiling_gap_inner || gap != tiling_gap_outer {
+		tiling_gap_inner, tiling_gap_outer = gap, gap
+		// The event lays out the active workspace again with the new gaps.
+		tiling_notify_work_area_changed()
+		damage_whole_screen()
+	}
+	live_focus_follows_pointer = choice.focus_policy == .Follow_Pointer
+	percent := live_pointer_percent_of(choice.pointer_size)
+	if percent != live_pointer_percent {
+		live_pointer_percent = percent
+		pointer_drawn_valid = false // The next update chooses a picture of the new size.
+		pointer_update(0)
+	}
+	contrast := choice.contrast_mode == .High
+	motion := choice.motion_mode == .Reduced
+	if contrast != live_high_contrast || motion != live_reduced_motion {
+		live_high_contrast, live_reduced_motion = contrast, motion
+		pointer_drawn_valid = false
+		pointer_update(0)
+		damage_whole_screen()
+	}
+	volume := u32(choice.master_volume)
+	muted := choice.audio_muted == .On
+	if volume != live_audio_volume || muted != live_audio_muted {
+		live_audio_volume, live_audio_muted = volume, muted
+		damage_bar()
+	}
+}
+
+// live_focus_follow gives the focus to the window under the pointer when
+// the policy is Follow_Pointer. It acts on a move with no button held and no
+// card open, so a drag and a menu keep the focus where it is.
+live_focus_follow :: proc "contextless" (buttons: u32) {
+	if !live_focus_follows_pointer || buttons != 0 || menu_open != .None || tray_state.open != .None {
+		return
+	}
+	position := window_position_at(pointer_x, pointer_y)
+	if position < 0 {
+		return
+	}
+	index := order[position]
+	if front, shown := front_window_shown(); shown && front == index {
+		return
+	}
+	_ = raise(position)
+	if tiling_window_is_tiled(index) {
+		tiling_notify_focus_changed(index)
+	}
+}

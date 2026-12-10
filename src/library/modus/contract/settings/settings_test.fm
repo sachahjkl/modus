@@ -1023,8 +1023,41 @@ desktop_settings_defaults_and_persistence :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_layers.master_volume, chosen_values.Layer.Contract_Default)
 }
 
+// A reboot keeps each chosen setting: the settings go to the kept record
+// bytes, and a new read of those bytes gives the same choice.
+chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
+	defaults := choice_default()
+	chosen := defaults
+	chosen.keyboard_layout = .French
+	chosen.window_gap = .Large
+	chosen.focus_policy = .Follow_Pointer
+	chosen.pointer_speed = .Fast
+	chosen.master_volume = 65
+	chosen.audio_muted = .On
+	kept := kept_changes_of(defaults, 0, chosen, 0)
+	testing.expect_value(t, kept.count, 6)
+
+	buffer: [chosen_values.HEADER_SIZE + 24 * chosen_values.ENTRY_SIZE]u8
+	written, problem := chosen_values.write_record({}, kept.changes[:kept.count], buffer[:])
+	testing.expect_value(t, problem, chosen_values.Record_Problem.None)
+	record, read_problem := chosen_values.read_record(buffer[:written])
+	testing.expect_value(t, read_problem, chosen_values.Record_Problem.None)
+	restored, _, layers := choice_of_kept(record, nil, false)
+	testing.expect_value(t, restored.keyboard_layout, Keyboard_Layout.French)
+	testing.expect_value(t, restored.window_gap, Window_Gap.Large)
+	testing.expect_value(t, restored.focus_policy, Focus_Policy.Follow_Pointer)
+	testing.expect_value(t, restored.pointer_speed, Pointer_Speed.Fast)
+	testing.expect_value(t, restored.master_volume, Master_Volume(65))
+	testing.expect_value(t, restored.audio_muted, Audio_Muted.On)
+	testing.expect(t, !values_differ(restored, chosen))
+	testing.expect_value(t, layers.values[.Keyboard_Layout], chosen_values.Layer.Chosen)
+	testing.expect_value(t, layers.values[.Pointer_Speed], chosen_values.Layer.Chosen)
+	testing.expect_value(t, layers.master_volume, chosen_values.Layer.Chosen)
+}
+
 run_settings_test :: proc() -> int {
 	state: testing.T
+	chosen_settings_survive_a_record_round_trip(&state)
 	a_page_left_in_a_change(&state)
 	the_text_of_a_zone(&state)
 	a_text_that_is_not_a_zone(&state)

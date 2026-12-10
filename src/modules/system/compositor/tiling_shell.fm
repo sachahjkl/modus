@@ -164,13 +164,24 @@ Tiling_Bar_Hover :: enum u8 {
 	None      = 0,
 	Workspace = 1,
 	Mode      = 2,
+	Tray      = 3,
+}
+
+// The pills of the tray that the bar draws left of the buttons, in the order
+// of the bar from the left.
+Tiling_Tray_Pill :: enum u8 {
+	Keyboard,
+	Audio,
+	Network,
 }
 
 Tiling_Bar_Hits :: struct {
 	ws:         [TILING_WORKSPACE_COUNT]Tiling_Rect, // Non-empty rect means the pill is visible.
 	mode:       Tiling_Rect,
+	tray:       [Tiling_Tray_Pill]Tiling_Rect, // Non-empty rect means the pill is visible.
 	hover:      Tiling_Bar_Hover,
 	hovered_ws: int,
+	hovered_pill: Tiling_Tray_Pill,
 }
 
 Tiling_Tab_Hit :: struct {
@@ -722,7 +733,7 @@ tiling_restore_floating_client :: proc "contextless" (client: ^Client, cascade_i
 		want_w := min(base_w + chrome_w, work.width)
 		want_h := min(base_h + chrome_h, work.height)
 		// Avoid staying stuck at an old full-tile rect when no float rect was ever saved.
-		if want_w >= work.width - 2 * TILING_GAP_OUTER && want_h >= work.height - 2 * TILING_GAP_OUTER {
+		if want_w >= work.width - 2 * tiling_gap_outer && want_h >= work.height - 2 * tiling_gap_outer {
 			want_w = max(min(120, work.width), (work.width * 3) / 4)
 			want_h = max(min(80, work.height), (work.height * 3) / 4)
 		}
@@ -854,6 +865,7 @@ tiling_session_mode_apply :: proc "contextless" (floating_desktop: bool) {
 		return
 	}
 	tiling_session_i3 = !floating_desktop
+	bar_layout_update() // The tray of the bar takes the place of the i3 bar or of the desktop bar.
 	tiling_resize_mode = false
 	target := floating_desktop ? Tiling_Mode.Floating : Tiling_Mode.Tiling
 	for ws in 0 ..< TILING_WORKSPACE_COUNT {
@@ -1767,36 +1779,108 @@ tiling_i3bar_draw :: proc "contextless" (table: ^interface.Draw_Table, now: u64)
 		}
 	}
 
-	// 4. Right side: classic i3status pipe-separated monospace status line.
-	time_buf: [24]u8
-	time_str := ""
-	if milliseconds, known := date.milliseconds_now(date_page, now); known {
-		zone := date.zone_offset_seconds_read(date_page)
-		time_str = calendar.iso_text(time_buf[:], milliseconds / 1000 + zone)
-	} else {
-		seconds := now / 1000
-		h := seconds / 3600 % 100
-		mi := seconds / 60 % 60
-		s := seconds % 60
-		time_buf[0] = u8('0' + h / 10)
-		time_buf[1] = u8('0' + h % 10)
-		time_buf[2] = ':'
-		time_buf[3] = u8('0' + mi / 10)
-		time_buf[4] = u8('0' + mi % 10)
-		time_buf[5] = ':'
-		time_buf[6] = u8('0' + s / 10)
-		time_buf[7] = u8('0' + s % 10)
-		time_str = string(time_buf[:8])
+	// 4. Right side: the tray. From the right edge: the clock, the bell, the
+	// control center (the places of bar.tray_widget_button), then the pills of
+	// the audio, the network and the keyboard layout, each after a 1 px divider.
+	if live_high_contrast {
+		interface.draw_rectangle(table, bar_rect.x, bar_rect.y, bar_rect.width, 1, graphics.COLOR_WHITE)
 	}
-	PREFIX :: "i3"
-	SEP :: " | "
-	total_chars := len(PREFIX) + len(SEP) + len(time_str)
-	status_w := total_chars * graphics.CELL_WIDTH
-	status_x := bar_rect.x + bar_rect.width - status_w - 8
-	if status_x > cursor_x + 8 {
-		sx := interface.draw_text(table, status_x, text_y, PREFIX, I3_UNFOCUSED_TEXT)
-		sx = interface.draw_text(table, sx, text_y, SEP, I3BAR_SEPARATOR)
-		_ = interface.draw_text(table, sx, text_y, time_str, I3_FOCUSED_TEXT)
+	hairline_x, hairline_y, hairline_width, hairline_height := bar.clock_hairline(bar_layout, desktop_width)
+	interface.draw_rectangle(table, hairline_x, hairline_y, hairline_width, hairline_height, I3BAR_SEPARATOR)
+	tray_buttons_records(table) // tray_widgets.fm
+	bar_clock_records(table, now, desktop_width) // main.fm
+	tiling_tray_pills_records(table, bar.tray_end(bar_layout, desktop_width) - TRAY_BADGE_GAP, cursor_x + 8)
+}
+
+// tiling_tray_pill_label gives the text of a pill of the tray, from the
+// settings (live_settings.fm).
+tiling_tray_pill_label :: proc "contextless" (pill: Tiling_Tray_Pill, volume_buffer: ^[5]u8) -> string {
+	switch pill {
+	case .Keyboard:
+		return live_keyboard_label
+	case .Audio:
+		if live_audio_muted {
+			return "MUTE"
+		}
+		volume := min(live_audio_volume, 100)
+		count := 0
+		if volume >= 100 {
+			volume_buffer[count] = '1'
+			volume_buffer[count + 1] = '0'
+			volume_buffer[count + 2] = '0'
+			count += 3
+		} else {
+			if volume >= 10 {
+				volume_buffer[count] = u8('0' + volume / 10)
+				count += 1
+			}
+			volume_buffer[count] = u8('0' + volume % 10)
+			count += 1
+		}
+		volume_buffer[count] = '%'
+		count += 1
+		return string(volume_buffer[:count])
+	case .Network:
+		// The system has no link state to read here: the pill opens the settings.
+		return "NET"
+	}
+	return ""
+}
+
+// tiling_tray_pills_records draws the pills of the tray right to left from
+// end, and records their places for the hover and the press. A pill that
+// would pass least is left out.
+tiling_tray_pills_records :: proc "contextless" (table: ^interface.Draw_Table, end, least: int) {
+	tiling_bar_hits.tray = {}
+	bar_rect := tiling_i3bar_rect(desktop_width, desktop_height)
+	PILL_H :: 20
+	pill_y := bar_rect.y + (bar_rect.height - PILL_H) / 2
+	right := end
+	for index := len(Tiling_Tray_Pill) - 1; index >= 0; index -= 1 {
+		pill := Tiling_Tray_Pill(index)
+		volume_buffer: [5]u8
+		label := tiling_tray_pill_label(pill, &volume_buffer)
+		icon_room := 0
+		icon: bar.Icon
+		has_icon := false
+		switch pill {
+		case .Keyboard:
+		case .Audio:
+			icon, has_icon = .Sound, true
+		case .Network:
+			icon, has_icon = .Network, true
+		}
+		if has_icon {
+			icon_room = bar.ICON_SIZE + 4
+		}
+		label_width := interface.text_measured_width(table, interface.FONT_INTERFACE, label)
+		width := icon_room + label_width + 12
+		x := right - width
+		if x < least {
+			break
+		}
+		tiling_bar_hits.tray[pill] = {x, pill_y, width, PILL_H}
+		hovered := tiling_bar_hits.hover == .Tray && tiling_bar_hits.hovered_pill == pill
+		muted := pill == .Audio && live_audio_muted
+		text_color := hovered || live_high_contrast ? I3_FOCUSED_TEXT : I3_UNFOCUSED_TEXT
+		if muted && !hovered {
+			text_color = graphics.colors.failed
+		}
+		if hovered {
+			interface.draw_rectangle(table, x, pill_y, width, PILL_H, I3_UNFOCUSED_BG)
+			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, I3_FOCUSED_BORDER)
+		} else if live_high_contrast {
+			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, graphics.COLOR_WHITE)
+		}
+		text_x := x + 6
+		if has_icon {
+			bar.icon_records(table, text_x, pill_y + (PILL_H - bar.ICON_SIZE) / 2, icon, text_color, text_color)
+			text_x += icon_room
+		}
+		interface.draw_text(table, text_x, pill_y + (PILL_H - graphics.CELL_HEIGHT) / 2, label, text_color, interface.FONT_INTERFACE)
+		// A divider of 1 px between this pill and the item at its right.
+		interface.draw_rectangle(table, right + TRAY_BADGE_GAP / 2, pill_y + 2, 1, PILL_H - 4, I3BAR_SEPARATOR)
+		right = x - TRAY_BADGE_GAP
 	}
 }
 
@@ -1856,7 +1940,15 @@ tiling_bar_pointer_move :: proc "contextless" (x, y: int) {
 	}
 	next_hover := Tiling_Bar_Hover.None
 	next_ws := 0
-	if tiling_rect_contains(tiling_bar_hits.mode, x, y) {
+	next_pill := Tiling_Tray_Pill.Keyboard
+	for pill in Tiling_Tray_Pill {
+		if tiling_rect_contains(tiling_bar_hits.tray[pill], x, y) {
+			next_hover, next_pill = .Tray, pill
+		}
+	}
+	if next_hover == .Tray {
+		// Nothing else of the bar lies under a pill.
+	} else if tiling_rect_contains(tiling_bar_hits.mode, x, y) {
 		next_hover = .Mode
 	} else {
 		for ws in 0 ..< TILING_WORKSPACE_COUNT {
@@ -1867,10 +1959,23 @@ tiling_bar_pointer_move :: proc "contextless" (x, y: int) {
 			}
 		}
 	}
-	if next_hover != tiling_bar_hits.hover || (next_hover == .Workspace && next_ws != tiling_bar_hits.hovered_ws) {
+	if next_hover != tiling_bar_hits.hover || (next_hover == .Workspace && next_ws != tiling_bar_hits.hovered_ws) || (next_hover == .Tray && next_pill != tiling_bar_hits.hovered_pill) {
 		tiling_bar_hits.hover = next_hover
 		tiling_bar_hits.hovered_ws = next_ws
+		tiling_bar_hits.hovered_pill = next_pill
 		damage_bar()
+	}
+}
+
+// tiling_tray_pill_press does the act of a pill: the audio pill opens the
+// control center, which holds the audio state; the others open the settings.
+tiling_tray_pill_press :: proc "contextless" (pill: Tiling_Tray_Pill) {
+	switch pill {
+	case .Audio:
+		tray_widget_show(tray_state.open == .Control_Center ? .None : .Control_Center)
+	case .Keyboard, .Network:
+		tray_widget_close()
+		tray_part_do(.Launch_Settings)
 	}
 }
 
@@ -1878,6 +1983,12 @@ tiling_bar_pointer_move :: proc "contextless" (x, y: int) {
 tiling_bar_press :: proc "contextless" (x, y: int) -> bool {
 	if !tiling_shell_ready || !desktop_features_ready {
 		return false
+	}
+	for pill in Tiling_Tray_Pill {
+		if tiling_rect_contains(tiling_bar_hits.tray[pill], x, y) {
+			tiling_tray_pill_press(pill)
+			return true
+		}
 	}
 	if tiling_rect_contains(tiling_bar_hits.mode, x, y) {
 		tiling_cycle_workspace_mode(tiling_controller_state.manager.active_workspace)
@@ -1911,9 +2022,9 @@ tiling_chrome_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		return
 	}
 	work := tiling_work_rect()
-	inner_x := work.x + TILING_GAP_OUTER
-	inner_y := work.y + TILING_GAP_OUTER
-	inner_w := max(1, work.width - 2 * TILING_GAP_OUTER)
+	inner_x := work.x + tiling_gap_outer
+	inner_y := work.y + tiling_gap_outer
+	inner_w := max(1, work.width - 2 * tiling_gap_outer)
 	active := w.focused_window
 	front_idx, has_front := front_window_shown()
 	is_tabbed := w.mode == .Tabbed

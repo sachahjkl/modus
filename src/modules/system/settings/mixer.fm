@@ -1,0 +1,354 @@
+#module settings_process
+
+// The Sound tab below the master volume: the devices and the streams of the
+// audio graph (src/md/features/audio_graph.md). The data comes from live.fm.
+// With no connection to the sound service, the tab shows the devices that
+// the machine has, and its buttons that need the service do nothing.
+
+#import "modus:contract/sound_graph"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+
+MIXER_SINK_ROW_HEIGHT :: 52
+MIXER_SOURCE_ROW_HEIGHT :: 44
+MIXER_STREAM_ROW_HEIGHT :: 64
+MIXER_ROW_GAP :: 8
+MIXER_ROW_PADDING :: 8
+MIXER_METER_WIDTH :: 72
+MIXER_READOUT_WIDTH :: 44
+MIXER_OVERRIDE_MILLISECONDS :: 800
+MIXER_VOLUME_MAX :: 150
+
+SOUND_SINKS_TITLE :: "Output devices (sinks)"
+SOUND_SINKS_NOTE :: "The sound service is not connected: the devices of the machine are shown."
+SOUND_SOURCES_TITLE :: "Input devices"
+SOUND_SOURCES_SUBTITLE :: "Capture sources and monitors of output devices"
+SOUND_SOURCES_EMPTY :: "No input devices."
+SOUND_STREAMS_TITLE :: "Application streams"
+SOUND_STREAMS_SUBTITLE :: "Playback and capture of each application"
+SOUND_STREAMS_EMPTY :: "No applications are currently playing or recording audio."
+
+// The nodes of the snapshot by kind: indexes into `nodes`.
+Mixer_Lists :: struct {
+	sinks:        [sound_graph.MAX_NODES]int,
+	sink_count:   int,
+	sources:      [sound_graph.MAX_NODES]int,
+	source_count: int,
+	streams:      [sound_graph.MAX_NODES]int,
+	stream_count: int,
+}
+
+// A change that the interface shows at once, while the worker carries it out.
+Mixer_Override :: struct {
+	node_id:      i64,
+	volume:       int,
+	volume_until: u64,
+	muted:        bool,
+	muted_until:  u64,
+}
+
+mixer_overrides: [sound_graph.MAX_NODES]Mixer_Override
+mixer_fallback: Mixer_Snapshot
+mixer_fallback_ready: bool
+
+// mixer_view gives the snapshot to show: the graph of the service, or the
+// devices of the machine when the service is not connected.
+mixer_view :: proc "contextless" () -> ^Mixer_Snapshot {
+	view := live_mixer()
+	if view.connected {
+		return view
+	}
+	if !mixer_fallback_ready {
+		mixer_fallback_ready = true
+		mixer_fallback.node_count = 3
+		mixer_fallback_node(0, "VirtIO Sound Output", .Sink, true)
+		mixer_fallback_node(1, "VirtIO Sound Input", .Source, true)
+		mixer_fallback_node(2, "Monitor of VirtIO Sound Output", .Source, false)
+	}
+	return &mixer_fallback
+}
+
+@(private = "file")
+mixer_fallback_node :: proc "contextless" (index: int, name: string, class: sound_graph.Media_Class, is_default: bool) {
+	node := &mixer_fallback.nodes[index]
+	node.media_class = i64(class)
+	node.channels = 2
+	node.sample_rate = 48000
+	node.volume_percent = 100
+	node.is_default = is_default ? 1 : 0
+	copy(node.name[:], name)
+}
+
+mixer_lists_of :: proc "contextless" (view: ^Mixer_Snapshot, lists: ^Mixer_Lists) {
+	lists^ = {}
+	for index in 0 ..< view.node_count {
+		switch sound_graph.Media_Class(view.nodes[index].media_class) {
+		case .Sink:
+			lists.sinks[lists.sink_count] = index
+			lists.sink_count += 1
+		case .Source:
+			lists.sources[lists.source_count] = index
+			lists.source_count += 1
+		case .Stream_Output, .Stream_Input:
+			lists.streams[lists.stream_count] = index
+			lists.stream_count += 1
+		case .None:
+		}
+	}
+}
+
+// mixer_section_height gives the height of a list of rows, or of its empty line.
+mixer_section_height :: proc "contextless" (table: ^interface.Draw_Table, count, row_height: int, empty_text: string, room: int) -> int {
+	if count == 0 {
+		return interface.caption_height(table, empty_text, room)
+	}
+	return count * row_height + (count - 1) * MIXER_ROW_GAP
+}
+
+mixer_name :: proc "contextless" (node: ^sound_graph.Node_Snapshot) -> string {
+	length := 0
+	for length < len(node.name) && node.name[length] != 0 {
+		length += 1
+	}
+	return string(node.name[:length])
+}
+
+@(private = "file")
+mixer_detail_put :: proc "contextless" (builder: ^interface.Text_Builder, node: ^sound_graph.Node_Snapshot) {
+	switch node.channels {
+	case 1:
+		interface.text_put(builder, "Mono")
+	case 2:
+		interface.text_put(builder, "Stereo")
+	case:
+		interface.text_put_number(builder, u64(max(node.channels, 0)))
+		interface.text_put(builder, " ch")
+	}
+	interface.text_put(builder, " · ")
+	rate := max(node.sample_rate, 0)
+	interface.text_put_number(builder, u64(rate / 1000))
+	if tenth := (rate % 1000) / 100; tenth != 0 {
+		interface.text_put(builder, ".")
+		interface.text_put_number(builder, u64(tenth))
+	}
+	interface.text_put(builder, " kHz")
+}
+
+@(private = "file")
+mixer_muted_shown :: proc "contextless" (index: int, node: ^sound_graph.Node_Snapshot) -> bool {
+	override := &mixer_overrides[index]
+	if override.node_id == node.id && node.id != 0 && system.time() < override.muted_until {
+		return override.muted
+	}
+	return node.muted != 0
+}
+
+@(private = "file")
+mixer_volume_shown :: proc "contextless" (index: int, node: ^sound_graph.Node_Snapshot) -> int {
+	override := &mixer_overrides[index]
+	if override.node_id == node.id && node.id != 0 && system.time() < override.volume_until {
+		return override.volume
+	}
+	return int(node.volume_percent)
+}
+
+// The button that mutes or unmutes a node. It gives the new state when the
+// principal pressed it.
+@(private = "file")
+mixer_mute_button :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, index: int, node: ^sound_graph.Node_Snapshot, kind: string, focus_area: ^interface.Area) {
+	muted := mixer_muted_shown(index, node)
+	result := interface.button(frame, area, interface.identity_with(interface.identity(kind), int(node.id)), muted ? "Unmute" : "Mute", toggle = muted ? .True : .False)
+	if result.focused {
+		focus_area^ = area
+	}
+	if result.activated && node.id != 0 {
+		mixer_overrides[index] = {node_id = node.id, muted = !muted, muted_until = system.time() + MIXER_OVERRIDE_MILLISECONDS, volume = mixer_volume_shown(index, node), volume_until = mixer_overrides[index].node_id == node.id ? mixer_overrides[index].volume_until : 0}
+		_ = live_action_push({kind = .Node_Mute, node = node.id, value = muted ? 0 : 1})
+	}
+}
+
+MIXER_MUTE_WIDTH_LEAST :: 56
+
+@(private = "file")
+mixer_row_frame :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
+	interface.draw_bordered_box(frame.table, area.x, area.y, area.width, area.height, graphics.colors.recess, graphics.colors.edge)
+}
+
+mixer_sinks_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, view: ^Mixer_Snapshot, lists: ^Mixer_Lists, focus_area: ^interface.Area) {
+	table := frame.table
+	theme := interface.theme_current(frame)
+	for position in 0 ..< lists.sink_count {
+		index := lists.sinks[position]
+		node := &view.nodes[index]
+		row := interface.Area{area.x, area.y + position * (MIXER_SINK_ROW_HEIGHT + MIXER_ROW_GAP), area.width, MIXER_SINK_ROW_HEIGHT}
+		mixer_row_frame(frame, row)
+		is_default := node.is_default != 0
+		label := is_default ? "Test Sound" : "Set Default"
+		button_w := button_width(table, label, MIXER_MUTE_WIDTH_LEAST)
+		button_area := interface.Area{row.x + row.width - MIXER_ROW_PADDING - button_w, row.y + (row.height - BUTTON_HEIGHT) / 2, button_w, BUTTON_HEIGHT}
+		result := interface.button(frame, button_area, interface.identity_with(interface.identity("sink action"), int(node.id) * 64 + index), label)
+		if result.focused {
+			focus_area^ = button_area
+		}
+		if result.activated {
+			if is_default {
+				_ = live_action_push({kind = .Test_Tone})
+			} else if node.id != 0 {
+				_ = live_action_push({kind = .Default_Sink, node = node.id})
+			}
+		}
+		text_x := row.x + MIXER_ROW_PADDING
+		right := button_area.x - MIXER_ROW_PADDING
+		if is_default {
+			badge_w := interface.text_measured_width(table, interface.FONT_CAPTION, "Default") + 16
+			if right - badge_w > text_x + 40 {
+				interface.badge(frame, {right - badge_w, row.y + MIXER_ROW_PADDING - 1, badge_w, 20}, "Default", theme.ok)
+				right -= badge_w + 8
+			}
+		}
+		name := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, mixer_name(node), max(right - text_x, 0))
+		interface.draw_text(table, text_x, row.y + MIXER_ROW_PADDING, name, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+		detail: interface.Text_Builder
+		mixer_detail_put(&detail, node)
+		shown := interface.text_fit(table, interface.FONT_CAPTION, interface.text_of(&detail), max(button_area.x - MIXER_ROW_PADDING - text_x, 0))
+		interface.draw_text(table, text_x, row.y + MIXER_ROW_PADDING + interface.LINE + 2, shown, graphics.colors.dim, interface.FONT_CAPTION)
+	}
+}
+
+mixer_sources_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, view: ^Mixer_Snapshot, lists: ^Mixer_Lists, focus_area: ^interface.Area) {
+	table := frame.table
+	theme := interface.theme_current(frame)
+	if lists.source_count == 0 {
+		interface.draw_caption(frame, area.x, area.y, area.width, SOUND_SOURCES_EMPTY)
+		return
+	}
+	for position in 0 ..< lists.source_count {
+		index := lists.sources[position]
+		node := &view.nodes[index]
+		row := interface.Area{area.x, area.y + position * (MIXER_SOURCE_ROW_HEIGHT + MIXER_ROW_GAP), area.width, MIXER_SOURCE_ROW_HEIGHT}
+		mixer_row_frame(frame, row)
+		muted := mixer_muted_shown(index, node)
+		capturing := node.state == i64(sound_graph.Node_State.Running) && !muted
+		led := capturing ? theme.ok : graphics.colors.dim
+		interface.draw_rectangle(table, row.x + MIXER_ROW_PADDING, row.y + (row.height - 8) / 2, 8, 8, led)
+		text_x := row.x + MIXER_ROW_PADDING + 16
+		right := row.x + row.width - MIXER_ROW_PADDING
+		if node.id != 0 {
+			button_w := button_width(table, "Unmute", MIXER_MUTE_WIDTH_LEAST)
+			mixer_mute_button(frame, {right - button_w, row.y + (row.height - BUTTON_HEIGHT) / 2, button_w, BUTTON_HEIGHT}, index, node, "source mute", focus_area)
+			right -= button_w + MIXER_ROW_PADDING
+		}
+		name := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, mixer_name(node), max(right - text_x, 0))
+		interface.draw_text(table, text_x, row.y + 5, name, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+		detail: interface.Text_Builder
+		mixer_detail_put(&detail, node)
+		interface.text_put(&detail, " · ")
+		interface.text_put(&detail, muted ? "Muted" : (capturing ? "Capturing" : "Idle"))
+		shown := interface.text_fit(table, interface.FONT_CAPTION, interface.text_of(&detail), max(right - text_x, 0))
+		interface.draw_text(table, text_x, row.y + 5 + interface.LINE + 2, shown, graphics.colors.dim, interface.FONT_CAPTION)
+	}
+}
+
+// mixer_peak_color gives the green of a quiet meter, the amber of a loud one and the red of a clip.
+@(private = "file")
+mixer_peak_color :: proc "contextless" (theme: interface.Widget_Theme, peak: i64) -> graphics.Color {
+	switch {
+	case peak >= i64(sound_graph.PEAK_MAX) * 98 / 100:
+		return theme.danger
+	case peak >= i64(sound_graph.PEAK_MAX) * 85 / 100:
+		return theme.warning
+	}
+	return theme.ok
+}
+
+@(private = "file")
+mixer_target_name :: proc "contextless" (view: ^Mixer_Snapshot, node: ^sound_graph.Node_Snapshot) -> string {
+	for link_index in 0 ..< view.link_count {
+		link := &view.links[link_index]
+		other: i64 = -1
+		if node.media_class == i64(sound_graph.Media_Class.Stream_Output) && link.source == node.id {
+			other = link.destination
+		} else if node.media_class == i64(sound_graph.Media_Class.Stream_Input) && link.destination == node.id {
+			other = link.source
+		}
+		if other < 0 {
+			continue
+		}
+		for index in 0 ..< view.node_count {
+			if view.nodes[index].id == other {
+				return mixer_name(&view.nodes[index])
+			}
+		}
+	}
+	return ""
+}
+
+mixer_streams_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, view: ^Mixer_Snapshot, lists: ^Mixer_Lists, focus_area: ^interface.Area) {
+	table := frame.table
+	theme := interface.theme_current(frame)
+	if lists.stream_count == 0 {
+		interface.draw_caption(frame, area.x, area.y, area.width, SOUND_STREAMS_EMPTY)
+		return
+	}
+	for position in 0 ..< lists.stream_count {
+		index := lists.streams[position]
+		node := &view.nodes[index]
+		row := interface.Area{area.x, area.y + position * (MIXER_STREAM_ROW_HEIGHT + MIXER_ROW_GAP), area.width, MIXER_STREAM_ROW_HEIGHT}
+		mixer_row_frame(frame, row)
+		inner_x := row.x + MIXER_ROW_PADDING
+		inner_w := row.width - 2 * MIXER_ROW_PADDING
+
+		// Line 1: the name, the device that the stream is linked to, and the mute button.
+		button_w := button_width(table, "Unmute", MIXER_MUTE_WIDTH_LEAST)
+		mixer_mute_button(frame, {inner_x + inner_w - button_w, row.y + 4, button_w, BUTTON_HEIGHT}, index, node, "stream mute", focus_area)
+		right := inner_x + inner_w - button_w - MIXER_ROW_PADDING
+		target := mixer_target_name(view, node)
+		if target != "" {
+			label: interface.Text_Builder
+			interface.text_put(&label, node.media_class == i64(sound_graph.Media_Class.Stream_Input) ? "from " : "to ")
+			interface.text_put(&label, target)
+			badge_w := min(interface.text_measured_width(table, interface.FONT_CAPTION, interface.text_of(&label)) + 16, max((right - inner_x) / 2, 0))
+			if badge_w > 24 {
+				interface.badge(frame, {right - badge_w, row.y + 6, badge_w, 20}, interface.text_of(&label), theme.accent)
+				right -= badge_w + MIXER_ROW_PADDING
+			}
+		}
+		name := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, mixer_name(node), max(right - inner_x, 0))
+		interface.draw_text(table, inner_x, row.y + 6, name, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+
+		// Line 2: the volume slider, its value and the live meter.
+		line_y := row.y + 4 + BUTTON_HEIGHT + 6
+		meter_w := min(MIXER_METER_WIDTH, max(inner_w / 4, 0))
+		slider_w := inner_w - MIXER_READOUT_WIDTH - meter_w - 2 * MIXER_ROW_PADDING
+		volume := mixer_volume_shown(index, node)
+		if slider_w >= 40 {
+			before := volume
+			slider_area := interface.Area{inner_x, line_y, slider_w, SLIDER_HEIGHT}
+			result := interface.slider(frame, slider_area, interface.identity_with(interface.identity("stream volume"), int(node.id) * 64 + index), &volume, 0, MIXER_VOLUME_MAX, 5, node.id == 0, "Stream volume", 100)
+			if result.focused {
+				focus_area^ = slider_area
+			}
+			if volume != before && node.id != 0 {
+				mixer_overrides[index] = {node_id = node.id, volume = volume, volume_until = system.time() + MIXER_OVERRIDE_MILLISECONDS, muted = mixer_muted_shown(index, node), muted_until = mixer_overrides[index].node_id == node.id ? mixer_overrides[index].muted_until : 0}
+				_ = live_action_push({kind = .Node_Volume, node = node.id, value = i64(volume)})
+			}
+		}
+		readout: interface.Text_Builder
+		interface.text_put_number(&readout, u64(max(volume, 0)))
+		interface.text_put(&readout, " %")
+		readout_x := inner_x + max(slider_w, 0) + MIXER_ROW_PADDING
+		interface.draw_text(table, readout_x, line_y + (SLIDER_HEIGHT - interface.LINE) / 2, interface.text_fit(table, interface.FONT_INTERFACE, interface.text_of(&readout), MIXER_READOUT_WIDTH), graphics.colors.text, interface.FONT_INTERFACE)
+		meter_x := readout_x + MIXER_READOUT_WIDTH + MIXER_ROW_PADDING
+		meter_h := 10
+		meter_y := line_y + (SLIDER_HEIGHT - meter_h) / 2
+		interface.draw_rectangle(table, meter_x, meter_y, meter_w, meter_h, graphics.colors.track)
+		peak := mixer_muted_shown(index, node) ? 0 : max(node.peak_l, node.peak_r)
+		peak = clamp(peak, 0, i64(sound_graph.PEAK_MAX))
+		filled := int(i64(meter_w) * peak / i64(sound_graph.PEAK_MAX))
+		if filled > 0 {
+			interface.draw_rectangle(table, meter_x, meter_y, filled, meter_h, mixer_peak_color(theme, peak))
+		}
+		interface.draw_outline(table, meter_x, meter_y, meter_w, meter_h, 1, graphics.colors.edge)
+	}
+}
