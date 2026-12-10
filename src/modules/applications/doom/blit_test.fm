@@ -189,8 +189,53 @@ full_frame_blit_matches_scalar_at_all_scales :: proc(t: ^testing.T) {
 	}
 }
 
+@(private = "file")
+fit_rect_keeps_aspect_and_centers :: proc(t: ^testing.T) {
+	r := fit_rect(1920, 1050, 640, 400)
+	testing.expect(t, r == Fit_Rect{x = 120, y = 0, width = 1680, height = 1050})
+	r = fit_rect(640, 400, 640, 400)
+	testing.expect(t, r == Fit_Rect{x = 0, y = 0, width = 640, height = 400})
+	r = fit_rect(640, 800, 640, 400)
+	testing.expect(t, r == Fit_Rect{x = 0, y = 200, width = 640, height = 400})
+	r = fit_rect(0, 800, 640, 400)
+	testing.expect(t, r == Fit_Rect{})
+}
+
+@(private = "file")
+fit_blit_fills_rect_and_clears_bars :: proc(t: ^testing.T) {
+	palette: [256]graphics.Color
+	for i in 0 ..< 256 {
+		palette[i] = graphics.Color(0xFF000000 | u32(i + 1))
+	}
+	src: [4 * 2]u8
+	for i in 0 ..< len(src) {
+		src[i] = u8(i)
+	}
+	// 12x4 canvas, 4x2 source: fits 8x4 at x=2.
+	pixels: [12 * 4]graphics.Color
+	for i in 0 ..< len(pixels) {
+		pixels[i] = GUARD_WORD
+	}
+	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 12, height = 4, stride = 12}
+	blit_indexed_frame_fit(canvas, raw_data(src[:]), 4, 2, &palette)
+	for y in 0 ..< 4 {
+		for x in 0 ..< 12 {
+			got := pixels[y * 12 + x]
+			if x < 2 || x >= 10 {
+				testing.expect(t, got == graphics.Color(0xFF000000))
+			} else {
+				src_x := ((x - 2) * 4) / 8
+				src_y := (y * 2) / 4
+				testing.expect(t, got == palette[src[src_y * 4 + src_x]])
+			}
+		}
+	}
+}
+
 run_blit_tests :: proc() -> int {
 	t: testing.T
+	fit_rect_keeps_aspect_and_centers(&t)
+	fit_blit_fills_rect_and_clears_bars(&t)
 	indexed_row_blit_matches_scalar_across_edge_widths_and_alignments(&t)
 	indexed_row_2x_and_scaled_blit_match_scalar(&t)
 	full_frame_blit_matches_scalar_at_all_scales(&t)

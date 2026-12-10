@@ -33,7 +33,12 @@ CONFIRM_BUTTON_WIDTH :: 136
 CANCEL_BUTTON_WIDTH :: 80
 ROW_HEIGHT :: 36
 SECTION_HEADING_HEIGHT :: 30
-PROCESS_HEADING_HEIGHT :: 26
+PROCESS_HEADING_HEIGHT :: 30 // Header band of a Process Card.
+PROCESS_CARD_GAP :: 10 // Vertical gap between two Process Cards.
+PROCESS_CARD_PADDING :: 4 // Room under the last child row of a Process Card.
+CHILD_INDENT :: 24 // Left edge of the child grant rows inside a Process Card.
+TREE_LINE_X :: 14 // Tree connector x offset from the card edge.
+TREE_TICK_WIDTH :: 10
 
 // Minimum bounds guaranteeing header, filter row, viewport, scroll bar, and
 // status bar keep positive room without overlap.

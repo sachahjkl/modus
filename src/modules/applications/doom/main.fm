@@ -26,14 +26,14 @@
 // The circular audio sample region shared with the sound service before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{SOUND_REGION_PAGES}
 
-// The tool counts the module, its load, its thread, its 640x400 window at the
+// The tool counts the module, its load, its thread, its 2560x1440 window at the
 // largest scale, and the sound sample region. The WAD and Doom zone arena
 // allocate after ready from doom's default plan budget row.
 MODULE_BUDGET :: system.Stated_Budget{
 	processes     = 1,
 	threads       = 1,
-	window_width  = WINDOW_WIDTH,
-	window_height = WINDOW_HEIGHT,
+	window_width  = LARGEST_WIDTH,
+	window_height = LARGEST_HEIGHT,
 }
 
 // Plan value: 56 KiB chunk size for storage.read_range inside the 64 KiB call
@@ -189,7 +189,9 @@ events_drain :: proc "contextless" (s: ^Doom_State) {
 				state  = value_kinds.text_field(state_text, STATE_FIELD_BYTES),
 				reason = value_kinds.text_field(reason_text, REASON_FIELD_BYTES),
 			})
-		case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Close_Asked:
+		case .Resized:
+			_ = display.surface_resize(&s.window, ev.width, ev.height)
+		case .None, .Presentation, .Go_To, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Close_Asked:
 		}
 	}
 }
@@ -230,7 +232,7 @@ host_draw_indexed :: proc "c" (ctx: rawptr, pixels: [^]u8, palette_bgra: [^]u32)
 		return
 	}
 	palette := (^[256]graphics.Color)(palette_bgra)
-	blit_indexed_frame(s.window.canvas, pixels, DOOM_WIDTH, DOOM_HEIGHT, palette)
+	blit_indexed_frame_fit(s.window.canvas, pixels, DOOM_WIDTH, DOOM_HEIGHT, palette)
 	if !display.present(&s.window) {
 		return
 	}
@@ -505,6 +507,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	state.window = window
+	_, _ = display.resizable_set(&state.window, {
+		least_width    = DOOM_WIDTH,
+		least_height   = DOOM_HEIGHT,
+		largest_width  = LARGEST_WIDTH,
+		largest_height = LARGEST_HEIGHT,
+	})
 	state.start_ns = system.nanoseconds()
 
 	state.store, state.store_open = storage.open(ctx)

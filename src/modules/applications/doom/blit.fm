@@ -11,6 +11,10 @@ DOOM_HEIGHT :: 200
 WINDOW_WIDTH :: 640
 WINDOW_HEIGHT :: 400
 
+// Plan value: largest window the module budget counts.
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
+
 // blit_indexed_row_scalar converts `count` 8-bit palette-indexed pixels into
 // 32-bit 0x00RRGGBB pixels. Serves as the reference twin for SSE2 host tests,
 // non-amd64 targets, and trailing 0..3 pixels.
@@ -140,4 +144,58 @@ blit_indexed_frame :: proc "contextless" (canvas: graphics.Canvas, src: [^]u8, s
 			blit_indexed_row_scaled(dst_row, canvas.width, src_row, src_width, palette)
 		}
 	}
+}
+
+// Fit_Rect is a destination rectangle inside a canvas, in pixels.
+Fit_Rect :: struct {
+	x, y, width, height: int,
+}
+
+// fit_rect returns the largest centered rectangle inside `canvas_width` by
+// `canvas_height` that keeps the `src_width`:`src_height` aspect ratio.
+// Integer division floors, so the rectangle never exceeds the canvas.
+fit_rect :: proc "contextless" (canvas_width, canvas_height, src_width, src_height: int) -> Fit_Rect {
+	if canvas_width <= 0 || canvas_height <= 0 || src_width <= 0 || src_height <= 0 {
+		return {}
+	}
+	w := canvas_width
+	h := canvas_height
+	if canvas_width * src_height <= canvas_height * src_width {
+		h = (canvas_width * src_height) / src_width
+	} else {
+		w = (canvas_height * src_width) / src_height
+	}
+	return {x = (canvas_width - w) / 2, y = (canvas_height - h) / 2, width = w, height = h}
+}
+
+// canvas_fill_black writes opaque black to `count` pixels of every row in
+// rows `top` ..< `top + rows`, starting at column `left`.
+@(private = "file")
+canvas_fill_black :: proc "contextless" (canvas: graphics.Canvas, left, top, count, rows: int) {
+	if count <= 0 {
+		return
+	}
+	for y in top ..< top + rows {
+		row := canvas.pixels[y * canvas.stride + left:]
+		for x in 0 ..< count {
+			row[x] = graphics.Color(0xFF000000)
+		}
+	}
+}
+
+// blit_indexed_frame_fit scales the frame by nearest neighbor into the largest
+// centered rectangle of `canvas` with the source aspect ratio, and clears the
+// bars around it to black. Each frame clears the bars because the canvas
+// buffers alternate.
+blit_indexed_frame_fit :: proc "contextless" (canvas: graphics.Canvas, src: [^]u8, src_width, src_height: int, palette: ^[256]graphics.Color) {
+	r := fit_rect(canvas.width, canvas.height, src_width, src_height)
+	if r.width <= 0 || r.height <= 0 {
+		return
+	}
+	canvas_fill_black(canvas, 0, 0, canvas.width, r.y)
+	canvas_fill_black(canvas, 0, r.y + r.height, canvas.width, canvas.height - r.y - r.height)
+	canvas_fill_black(canvas, 0, r.y, r.x, r.height)
+	canvas_fill_black(canvas, r.x + r.width, r.y, canvas.width - r.x - r.width, r.height)
+	inner := graphics.Canvas{pixels = canvas.pixels[r.y * canvas.stride + r.x:], width = r.width, height = r.height, stride = canvas.stride}
+	blit_indexed_frame(inner, src, src_width, src_height, palette)
 }
