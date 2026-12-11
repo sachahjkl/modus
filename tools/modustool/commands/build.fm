@@ -1393,9 +1393,9 @@ extract_table_elem_type :: proc(ptype: string, prefix: string) -> (elem: string,
 
 parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records: []Discovered_Record) -> (ptypes: []string, pnames: []string, pdirs: []string, precs: []string, rtype: string, rrec: string, has_err: bool) {
 	// Parse isolated service exports whose return mentions Call_Outcome, OR
-	// infallible table/text service exports taking `result: ^[]...` (such as
-	// `storage.usage :: proc "c" (result: ^[]Usage) -> i64`).
-	if !strings.contains(after_proc, "Call_Outcome") && !strings.contains(after_proc, "result: ^[]") {
+	// infallible table/text/record service exports taking `result: ^...` (such as
+	// `storage.usage :: proc "c" (result: ^[]Usage) -> i64` or `date.now :: proc "c" (result: ^Date)`).
+	if !strings.contains(after_proc, "Call_Outcome") && !strings.contains(after_proc, "result: ^") {
 		return nil, nil, nil, nil, "", "", false
 	}
 	lp := strings.index_byte(after_proc, '(')
@@ -1410,6 +1410,7 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 	pending_names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	has_result_text := false
 	result_table_rec := ""
+	result_record_rec := ""
 	if len(plist) > 0 {
 		parts := split_top_level_commas(arena, plist)
 		for raw in parts {
@@ -1444,6 +1445,14 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 				result_table_rec = cl_elem
 				continue
 			}
+			if len(group) == 1 && pname == "result" && strings.has_prefix(ptype, "^") {
+				elem := strings.trim_space(ptype[1:])
+				if find_discovered_record(records, elem) != nil {
+					cl_elem, _ := memory.arena_clone_string(arena, elem)
+					result_record_rec = cl_elem
+					continue
+				}
+			}
 			mtype := ""
 			mdir := ".Read"
 			mrec := ""
@@ -1475,6 +1484,9 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 				mtype = ".Table"
 				mdir = ".Append"
 				mrec, _ = memory.arena_clone_string(arena, elem)
+			} else if strings.has_prefix(ptype, "^") && find_discovered_record(records, strings.trim_space(ptype[1:])) != nil {
+				mtype = ".Record"
+				mrec, _ = memory.arena_clone_string(arena, strings.trim_space(ptype[1:]))
 			} else {
 				// Skip unsupported export types cleanly so we never emit invalid descriptors.
 				return nil, nil, nil, nil, "", "", false
@@ -1489,12 +1501,17 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 		}
 	}
 	res := ".Integer"
+	res_rec := ""
 	if len(result_table_rec) > 0 {
 		res = ".Table"
+		res_rec = result_table_rec
+	} else if len(result_record_rec) > 0 {
+		res = ".Record"
+		res_rec = result_record_rec
 	} else if has_result_text {
 		res = ".Text"
 	}
-	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), collections.to_slice(&d_arr), collections.to_slice(&r_arr), res, result_table_rec, has_err
+	return collections.to_slice(&t_arr), collections.to_slice(&n_arr), collections.to_slice(&d_arr), collections.to_slice(&r_arr), res, res_rec, has_err
 }
 
 Module_Compile_Result :: struct {

@@ -83,6 +83,10 @@ thread_join :: proc(thread: ^Thread) -> bool {
 		for intrinsics.atomic_load_explicit(&ctrl.done, .Acquire) == 0 {
 			modus.word_wait(&ctrl.done, 0, modus.WAIT_FOREVER)
 		}
+		// Synchronously halt the worker thread off all CPUs before unmapping its stack.
+		// Otherwise the worker can still be returning from `word_wake` on another core
+		// when `memory_free` unmaps `thread.backing`.
+		_, _ = modus.kernel_call(modus.command_thread_stop(ctrl.handle))
 		_ = modus.handle_close(ctrl.handle)
 		if len(thread.backing) > 0 {
 			_ = modus.memory_free(thread.backing)
@@ -122,6 +126,7 @@ detached_release :: proc(handle: rawptr, backing: []u8) {
 	#if target.OS == .Modus {
 		if handle != nil {
 			ctrl := (^Modus_Thread_Control)(handle)
+			_, _ = modus.kernel_call(modus.command_thread_stop(ctrl.handle))
 			_ = modus.handle_close(ctrl.handle)
 		}
 		if len(backing) > 0 {

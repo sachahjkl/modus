@@ -578,9 +578,15 @@ export_serve :: proc "contextless" (file: []u8, base: u64, region: []u8, ring_me
 	}
 	floats: [CALL_FLOATS]u64
 	out: [CALL_RESULTS]u64
-	if function.error_record != 0 {
+	has_scalar_result := function.result == u8(module.Type.Integer) ||
+		function.result == u8(module.Type.Enum) ||
+		function.result == u8(module.Type.Enum_Set) ||
+		function.result == u8(module.Type.Text) ||
+		function.result == u8(module.Type.Table)
+	if function.error_record != 0 && has_scalar_result {
 		// Formula's proc "c" passes a hidden sret pointer in arg0 (rdi) for
 		// multi-value returns `(Call_Outcome, i64)`, shifting all arguments by 1.
+		// Exports returning only `Call_Outcome` (result .None or .Record) return in rax.
 		sret: [2]u64
 		shifted: [CALL_INTEGERS]u64
 		shifted[0] = u64(uintptr(&sret))
