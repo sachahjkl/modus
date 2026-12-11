@@ -2698,18 +2698,15 @@ cursor_picker_draw :: proc "contextless" (
 	if area.width <= 0 || area.height <= 0 {
 		return false
 	}
-	tokens := interface.theme_tokens()
 	table := frame.table
 	gap := 10
 	card_w := max((area.width - gap) / 2, 120)
-	size_px := 18
+	size_px := 20
 	switch choice.pointer_size {
-	case .Small:
-		size_px = 16
-	case .Medium:
-		size_px = 22
+	case .Standard:
+		size_px = 18
 	case .Large:
-		size_px = 28
+		size_px = 26
 	case .Extra_Large:
 		size_px = 34
 	}
@@ -2738,8 +2735,8 @@ cursor_picker_draw :: proc "contextless" (
 			focus_area^ = card_area
 		}
 
-		bg := selected ? tokens.accent_subtle : (res.under_pointer ? tokens.surface_hover : tokens.surface_card)
-		border := selected ? tokens.accent : tokens.border
+		bg := selected ? graphics.colors.card_top : (res.under_pointer ? graphics.colors.card_top : graphics.colors.card_bottom)
+		border := selected ? graphics.colors.chosen : graphics.colors.edge
 		interface.draw_bordered_box(table, card_area.x, card_area.y, card_area.width, card_area.height, bg, border)
 		if res.focus_ring_shown {
 			interface.draw_focus_ring(table, card_area)
@@ -2747,7 +2744,7 @@ cursor_picker_draw :: proc "contextless" (
 
 		// Live preview stage on the top half of the card.
 		stage := interface.Area{card_area.x + 10, card_area.y + 10, max(card_area.width - 20, 40), 50}
-		interface.draw_bordered_box(table, stage.x, stage.y, stage.width, stage.height, tokens.surface_recess, tokens.border_subtle)
+		interface.draw_bordered_box(table, stage.x, stage.y, stage.width, stage.height, graphics.colors.recess, graphics.colors.edge)
 		preview_y := stage.y + max((stage.height - size_px) / 2, 4)
 		cursor_preview_arrow_draw(table, stage.x + 18, preview_y, size_px, card.fill, card.outline)
 		cursor_preview_ibeam_draw(table, stage.x + 68, preview_y, size_px, card.outline)
@@ -2760,15 +2757,15 @@ cursor_picker_draw :: proc "contextless" (
 
 		// Title, Active pill, and subtitle below the stage.
 		ty := stage.y + stage.height + 8
-		interface.draw_text(table, card_area.x + 10, ty, card.title, tokens.text_strong, interface.FONT_INTERFACE_BOLD)
+		interface.draw_text(table, card_area.x + 10, ty, card.title, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 		if selected && card_area.width >= 150 {
 			pill_w := 52
 			pill := interface.Area{card_area.x + card_area.width - pill_w - 10, ty - 1, pill_w, 18}
-			interface.draw_bordered_box(table, pill.x, pill.y, pill.width, pill.height, tokens.accent_subtle, tokens.accent)
-			interface.draw_text(table, pill.x + 8, pill.y + 2, "Active", tokens.accent, interface.FONT_INTERFACE)
+			interface.draw_bordered_box(table, pill.x, pill.y, pill.width, pill.height, graphics.colors.recess, graphics.colors.chosen)
+			interface.draw_text(table, pill.x + 8, pill.y + 2, "Active", graphics.colors.chosen, interface.FONT_INTERFACE)
 		}
 		sub := interface.text_fit(table, interface.FONT_INTERFACE, card.subtitle, max(card_area.width - 20, 0))
-		interface.draw_text(table, card_area.x + 10, ty + 20, sub, tokens.text_muted, interface.FONT_INTERFACE)
+		interface.draw_text(table, card_area.x + 10, ty + 20, sub, graphics.colors.dim, interface.FONT_INTERFACE)
 
 		if res.activated && !locked && !selected {
 			if changed, changed_ok, _ := with_value(choice, .Pointer_Theme, int(card.theme)); changed_ok {
