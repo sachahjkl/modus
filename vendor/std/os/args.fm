@@ -58,7 +58,7 @@ stream_is_terminal :: proc(stream: Standard_Stream) -> bool {
 }
 
 // Returns monotonic clock time in nanoseconds, or -1 if unavailable.
-monotonic_nanoseconds :: proc() -> i64 {
+monotonic_nanoseconds :: proc "contextless" () -> i64 {
 	return platform_monotonic_nanoseconds()
 }
 

@@ -82,8 +82,7 @@ encode :: proc(
 	pixel_data_size := row_stride * img.height
 	total_size := BMP_HEADER_SIZE + pixel_data_size
 
-	output, alloc_err := memory.allocate_bytes(total_size, 1, allocator, location)
-	if alloc_err != .None {
+	output := memory.allocate_bytes(total_size, 1, allocator, location) or alloc_err {
 		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
 		return nil, .Out_Of_Memory
 	}
@@ -181,8 +180,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 	available_bytes := len(data) - int(pixel_offset)
 	if height > available_bytes / row_stride do return image.Image{}, .Truncated_Input
 
-	result, alloc_error := image.image_make(width, height, allocator, location)
-	if alloc_error != .None do return image.Image{}, alloc_error
+	result := image.image_make(width, height, allocator, location) or alloc_error { return image.Image{}, alloc_error }
 
 	base := int(pixel_offset)
 	for row in 0 ..< height {

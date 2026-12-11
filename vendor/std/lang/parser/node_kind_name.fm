@@ -102,8 +102,10 @@ node_kind_name :: proc "contextless" (kind: Node_Kind) -> string {
 	case .Expr_Or_Return:      result = "Expr_Or_Return"
 	case .Expr_Or_Break:       result = "Expr_Or_Break"
 	case .Expr_Or_Continue:    result = "Expr_Or_Continue"
+	case .Expr_Or_Block:       result = "Expr_Or_Block"
 	case .Expr_Branch_Hint:    result = "Expr_Branch_Hint"
 	case .Expr_Bake_Arguments: result = "Expr_Bake_Arguments"
+	case .Expr_Switch:         result = "Expr_Switch"
 	}
 	return result
 }

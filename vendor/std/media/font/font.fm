@@ -204,8 +204,7 @@ font_find_table_span :: proc "contextless" (data: []u8, tag: u32) -> (span: Tabl
 // Searches the SFNT table directory inside data for the 4-byte tag and returns
 // a bounds-checked slice covering that table.
 font_find_table :: proc "contextless" (data: []u8, tag: u32) -> (table: []u8, found: bool) {
-	span, ok := font_find_table_span(data, tag)
-	if !ok do return nil, false
+	span := font_find_table_span(data, tag) or { return nil, false }
 	return data[span.offset : span.offset + span.length], true
 }
 
@@ -737,11 +736,9 @@ font_decode_glyph_edges :: proc(
 		cursor := end_pts_offset + num_contours * 2 + 2 + instruction_length
 		if cursor > glyph_end do return .Truncated_Input
 
-		flags, flags_err := memory.make_slice(u8, point_count, edges.allocator, edges.location)
-		if flags_err != .None do return .Out_Of_Memory
+		flags := memory.make_slice(u8, point_count, edges.allocator, edges.location) or { return .Out_Of_Memory }
 		defer memory.free_slice(flags, edges.allocator, edges.location)
-		points, points_err := memory.make_slice(Glyph_Point, point_count, edges.allocator, edges.location)
-		if points_err != .None do return .Out_Of_Memory
+		points := memory.make_slice(Glyph_Point, point_count, edges.allocator, edges.location) or { return .Out_Of_Memory }
 		defer memory.free_slice(points, edges.allocator, edges.location)
 
 		// Unpack repeat-encoded point flags.
@@ -964,8 +961,7 @@ rasterize_glyph :: proc(
 	location := #caller_location,
 ) -> (bitmap: Glyph_Bitmap, error: Font_Error) {
 	if allocator.procedure == nil || face == nil || pixel_height <= 0.0 do return Glyph_Bitmap{}, .Invalid_Argument
-	metrics, metrics_error := glyph_metrics(face, glyph_id)
-	if metrics_error != .None do return Glyph_Bitmap{}, metrics_error
+	metrics := glyph_metrics(face, glyph_id) or metrics_error { return Glyph_Bitmap{}, metrics_error }
 
 	scale := font_scale_for_pixel_height(face, pixel_height)
 	scaled_advance := f32(metrics.advance_width) * scale
@@ -988,8 +984,7 @@ rasterize_glyph :: proc(
 		return Glyph_Bitmap{}, .Invalid_Argument
 	}
 
-	pixels, pixels_err := memory.allocate_bytes(width * height, 1, allocator, location)
-	if pixels_err != .None {
+	pixels := memory.allocate_bytes(width * height, 1, allocator, location) or pixels_err {
 		if pixels_err == .Invalid_Argument do return Glyph_Bitmap{}, .Invalid_Argument
 		return Glyph_Bitmap{}, .Out_Of_Memory
 	}
@@ -1005,14 +1000,12 @@ rasterize_glyph :: proc(
 		return Glyph_Bitmap{}, decode_error
 	}
 
-	direct, direct_err := memory.make_slice(f32, width, allocator, location)
-	if direct_err != .None {
+	direct := memory.make_slice(f32, width, allocator, location) or {
 		return Glyph_Bitmap{}, .Out_Of_Memory
 	}
 	defer memory.free_slice(direct, allocator, location)
 
-	carry, carry_err := memory.make_slice(f32, width, allocator, location)
-	if carry_err != .None {
+	carry := memory.make_slice(f32, width, allocator, location) or {
 		return Glyph_Bitmap{}, .Out_Of_Memory
 	}
 	defer memory.free_slice(carry, allocator, location)

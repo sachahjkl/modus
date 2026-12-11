@@ -186,7 +186,7 @@ platform_stream_is_terminal :: proc(stream: Standard_Stream) -> bool {
 }
 
 @(private)
-platform_monotonic_nanoseconds :: proc() -> i64 {
+platform_monotonic_nanoseconds :: proc "contextless" () -> i64 {
 	#if target.OS == .Modus {
 		return modus.monotonic_nanoseconds()
 	} else {

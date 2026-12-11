@@ -2112,7 +2112,7 @@ global_free :: proc(memory_handle: Handle) -> bool {
 }
 
 // Returns monotonic clock time in nanoseconds from QueryPerformanceCounter, or -1 on error.
-monotonic_nanoseconds :: proc() -> i64 {
+monotonic_nanoseconds :: proc "contextless" () -> i64 {
 	frequency: LARGE_INTEGER = 0
 	counter: LARGE_INTEGER = 0
 	if !bool(QueryPerformanceFrequency(&frequency)) || i64(frequency) <= 0 do return -1

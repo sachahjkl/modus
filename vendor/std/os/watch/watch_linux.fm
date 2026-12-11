@@ -32,8 +32,7 @@ platform_watcher_create :: proc(path: string, allocator: Allocator, location: So
 		path_stack[len(path)] = 0
 		path_cstring = cstring(&path_stack[0])
 	} else {
-		allocated_bytes, alloc_err := memory.allocate_bytes_non_zeroed(len(path) + 1, 1, allocator, location)
-		if alloc_err != .None {
+		allocated_bytes := memory.allocate_bytes_non_zeroed(len(path) + 1, 1, allocator, location) or {
 			_ = linux.close(instance_descriptor)
 			return Watcher{platform = Platform_Watcher{instance_descriptor = -1, watch_descriptor = linux.Wd(-1)}}, .Out_Of_Memory
 		}
@@ -183,8 +182,7 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 				cloned_name := ""
 				if name_length > 0 {
 					raw_name := transmute(string)name_slice[:name_length]
-					cloned, clone_err := strings.clone(raw_name, allocator, location)
-					if clone_err != .None {
+					cloned := strings.clone(raw_name, allocator, location) or {
 						free_collected_events(&collected, allocator, location)
 						return nil, .Out_Of_Memory
 					}
@@ -213,8 +211,7 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 		return nil, .None
 	}
 
-	result, slice_err := memory.make_slice(Watch_Event, collected.count, allocator, location)
-	if slice_err != .None {
+	result := memory.make_slice(Watch_Event, collected.count, allocator, location) or {
 		free_collected_events(&collected, allocator, location)
 		return nil, .Out_Of_Memory
 	}

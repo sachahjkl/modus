@@ -287,8 +287,7 @@ wav_decode_header :: proc "contextless" (data: []u8) -> (header: Wav_Header, err
 		if audio_fourcc_equals(data, cursor, 'f', 'm', 't', ' ') {
 			if chunk_size < 16 do return Wav_Header{}, .Invalid_Header
 			raw_tag_u16 := audio_read_u16_le(data, payload_offset)
-			raw_tag, known := audio_decode_format_tag(raw_tag_u16)
-			if !known do return Wav_Header{}, .Unsupported_Format
+			raw_tag := audio_decode_format_tag(raw_tag_u16) or { return Wav_Header{}, .Unsupported_Format }
 
 			channels := audio_read_u16_le(data, payload_offset + 2)
 			sample_rate := audio_read_u32_le(data, payload_offset + 4)
@@ -305,8 +304,7 @@ wav_decode_header :: proc "contextless" (data: []u8) -> (header: Wav_Header, err
 				extension_size := audio_read_u16_le(data, payload_offset + 16)
 				if extension_size < 22 do return Wav_Header{}, .Invalid_Header
 				subformat_u16 := audio_read_u16_le(data, payload_offset + 24)
-				subformat_tag, sub_known := audio_decode_format_tag(subformat_u16)
-				if !sub_known do return Wav_Header{}, .Unsupported_Format
+				subformat_tag := audio_decode_format_tag(subformat_u16) or { return Wav_Header{}, .Unsupported_Format }
 				effective_tag = subformat_tag
 			}
 
@@ -361,8 +359,7 @@ wav_decode_header :: proc "contextless" (data: []u8) -> (header: Wav_Header, err
 // float) into an interleaved normalized `Audio_Buffer` allocated using `allocator`.
 wav_decode_f32 :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (buffer: Audio_Buffer, error: Audio_Error) {
 	if allocator.procedure == nil do return Audio_Buffer{}, .Invalid_Argument
-	header, header_error := wav_decode_header(data)
-	if header_error != .None do return Audio_Buffer{}, header_error
+	header := wav_decode_header(data) or header_error { return Audio_Buffer{}, header_error }
 
 	total_samples := header.frame_count * int(header.channels)
 	samples, alloc_err := memory.make_slice_non_zeroed(f32, total_samples, allocator, location)
@@ -393,8 +390,7 @@ wav_decode_f32 :: proc(data: []u8, allocator: Allocator = context.allocator, loc
 // allocated using `allocator`. 16-bit integer PCM passes through without loss.
 wav_decode_i16 :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (buffer: Audio_Buffer_I16, error: Audio_Error) {
 	if allocator.procedure == nil do return Audio_Buffer_I16{}, .Invalid_Argument
-	header, header_error := wav_decode_header(data)
-	if header_error != .None do return Audio_Buffer_I16{}, header_error
+	header := wav_decode_header(data) or header_error { return Audio_Buffer_I16{}, header_error }
 
 	total_samples := header.frame_count * int(header.channels)
 	samples, alloc_err := memory.make_slice_non_zeroed(i16, total_samples, allocator, location)
@@ -512,20 +508,18 @@ wav_encode_f32 :: proc(
 	location := #caller_location,
 ) -> (encoded: []u8, error: Audio_Error) {
 	if allocator.procedure == nil do return nil, .Invalid_Argument
-	data_size, valid_error := wav_validate_encode_params(
+	data_size := wav_validate_encode_params(
 		buffer.channels,
 		buffer.sample_rate,
 		buffer.frame_count,
 		len(buffer.samples),
 		format_tag,
 		bits_per_sample,
-	)
-	if valid_error != .None do return nil, valid_error
+	) or valid_error { return nil, valid_error }
 
 	padded_data_size := data_size + (data_size & 1)
 	total_size := 44 + padded_data_size
-	output, alloc_err := memory.allocate_bytes(total_size, 1, allocator, location)
-	if alloc_err != .None {
+	output := memory.allocate_bytes(total_size, 1, allocator, location) or alloc_err {
 		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
 		return nil, .Out_Of_Memory
 	}
@@ -552,20 +546,18 @@ wav_encode_i16 :: proc(
 	location := #caller_location,
 ) -> (encoded: []u8, error: Audio_Error) {
 	if allocator.procedure == nil do return nil, .Invalid_Argument
-	data_size, valid_error := wav_validate_encode_params(
+	data_size := wav_validate_encode_params(
 		buffer.channels,
 		buffer.sample_rate,
 		buffer.frame_count,
 		len(buffer.samples),
 		format_tag,
 		bits_per_sample,
-	)
-	if valid_error != .None do return nil, valid_error
+	) or valid_error { return nil, valid_error }
 
 	padded_data_size := data_size + (data_size & 1)
 	total_size := 44 + padded_data_size
-	output, alloc_err := memory.allocate_bytes(total_size, 1, allocator, location)
-	if alloc_err != .None {
+	output := memory.allocate_bytes(total_size, 1, allocator, location) or alloc_err {
 		if alloc_err == .Invalid_Argument do return nil, .Invalid_Argument
 		return nil, .Out_Of_Memory
 	}

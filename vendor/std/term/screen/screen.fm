@@ -255,8 +255,7 @@ screen_write_bytes :: proc(screen: ^Screen, bytes: []u8, location := #caller_loc
 	text := string(bytes[index:])
 	position := 0
 	for position < len(text) {
-		length, complete := unit_length(text, position)
-		if !complete {
+		length := unit_length(text, position) or {
 			rest := text[position:]
 			if len(rest) > len(screen.pending) {
 				fault_set(screen, "a sequence longer than 64 bytes", "")

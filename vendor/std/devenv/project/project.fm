@@ -522,8 +522,7 @@ changelog_parse :: proc(content: string, allocator: Allocator = context.allocato
 		state     = .Introduction,
 	}
 	position := 0
-	title, has_title := next_line(content, &position)
-	if !has_title {
+	title := next_line(content, &position) or {
 		parser_issue(&parser, 1, "the file is empty")
 		return {}, collections.to_slice(&parser.issues), parser.err
 	}
@@ -533,8 +532,7 @@ changelog_parse :: proc(content: string, allocator: Allocator = context.allocato
 	line_number := 1
 	for {
 		line_start := position
-		line, has_line := next_line(content, &position)
-		if !has_line do break
+		line := next_line(content, &position) or { break }
 		line_number += 1
 		if len(trim_space(line)) == 0 do continue
 
@@ -700,8 +698,7 @@ changelog_write :: proc(changelog: Changelog, allocator: Allocator = context.all
 changelog_validate :: proc(content: string, allocator: Allocator = context.allocator, location := #caller_location) -> (changelog: Changelog, issues: []Issue, err: memory.Allocator_Error) {
 	changelog, issues, err = changelog_parse(content, allocator, location)
 	if err != .None || len(issues) > 0 do return changelog, issues, err
-	canonical, write_err := changelog_write(changelog, allocator, location)
-	if write_err != .None do return changelog, issues, write_err
+	canonical := changelog_write(changelog, allocator, location) or write_err { return changelog, issues, write_err }
 	if canonical == content do return changelog, issues, .None
 
 	// The line of the first byte that differs; a carriage return or a missing last newline also differs.
@@ -790,8 +787,7 @@ changelog_assemble :: proc(
 	}
 	if refusals.count > 0 do return "", collections.to_slice(&refusals), .None
 
-	sections, sections_err := changelog_sections_from_fragments(fragments, allocator, location)
-	if sections_err != .None do return "", nil, sections_err
+	sections := changelog_sections_from_fragments(fragments, allocator, location) or sections_err { return "", nil, sections_err }
 	versions := collections.array_make(Changelog_Version, len(changelog.versions) + 1, allocator, location)
 	if collections.append(&versions, Changelog_Version{version = version, date = date, link = link, sections = sections}, location) != .None do return "", nil, .Out_Of_Memory
 	for older in changelog.versions {
@@ -1007,8 +1003,7 @@ roadmap_section_from_heading :: proc "contextless" (line: string) -> (sec: Roadm
 roadmap_validate :: proc(content: string, allocator: Allocator = context.allocator, location := #caller_location) -> (issues: []Issue, err: memory.Allocator_Error) {
 	out := collections.array_make(Issue, 0, allocator, location)
 	pos := 0
-	first, has_first := next_line(content, &pos)
-	if !has_first {
+	first := next_line(content, &pos) or {
 		collections.append(&out, Issue{line = 1, message = "roadmap is empty"}, location)
 		return collections.to_slice(&out), .None
 	}
@@ -1022,12 +1017,10 @@ roadmap_validate :: proc(content: string, allocator: Allocator = context.allocat
 	last_sec := -1
 	line_no := 1
 	for {
-		line, has := next_line(content, &pos)
-		if !has do break
+		line := next_line(content, &pos) or { break }
 		line_no += 1
 		if strings.has_prefix(line, "## ") {
-			sec, ok := roadmap_section_from_heading(line)
-			if !ok {
+			sec := roadmap_section_from_heading(line) or {
 				collections.append(&out, Issue{line = line_no, message = "unexpected roadmap section heading"}, location)
 				continue
 			}
@@ -1056,8 +1049,7 @@ roadmap_parse :: proc(content: string, allocator: Allocator = context.allocator,
 	in_sec := false
 	cur_sec := Roadmap_Section.Now
 	for {
-		line, has := next_line(content, &pos)
-		if !has do break
+		line := next_line(content, &pos) or { break }
 		line_no += 1
 		if strings.has_prefix(line, "## ") {
 			sec, ok := roadmap_section_from_heading(line)
@@ -1117,8 +1109,7 @@ extract_fenced_blocks :: proc(markdown: string, language_filter: string = "", al
 	pos := 0
 	line_no := 0
 	for pos < len(markdown) {
-		line, has := next_line(markdown, &pos)
-		if !has do break
+		line := next_line(markdown, &pos) or { break }
 		line_no += 1
 		trimmed := trim_space(line)
 		if !strings.has_prefix(trimmed, "```") do continue
@@ -1128,8 +1119,7 @@ extract_fenced_blocks :: proc(markdown: string, language_filter: string = "", al
 		body_end := pos
 		for pos < len(markdown) {
 			line_start := pos
-			inner, has_inner := next_line(markdown, &pos)
-			if !has_inner do break
+			inner := next_line(markdown, &pos) or { break }
 			line_no += 1
 			if strings.has_prefix(trim_space(inner), "```") {
 				body_end = line_start
@@ -1179,8 +1169,7 @@ extract_headings :: proc(markdown: string, allocator: Allocator = context.alloca
 	line_no := 0
 	in_fence := false
 	for pos < len(markdown) {
-		line, has := next_line(markdown, &pos)
-		if !has do break
+		line := next_line(markdown, &pos) or { break }
 		line_no += 1
 		trimmed := trim_space(line)
 		if strings.has_prefix(trimmed, "```") {
@@ -1213,8 +1202,7 @@ extract_links :: proc(markdown: string, allocator: Allocator = context.allocator
 	line_no := 0
 	in_fence := false
 	for pos < len(markdown) {
-		line, has := next_line(markdown, &pos)
-		if !has do break
+		line := next_line(markdown, &pos) or { break }
 		line_no += 1
 		if strings.has_prefix(trim_space(line), "```") {
 			in_fence = !in_fence
@@ -1378,8 +1366,7 @@ render_markdown_html :: proc(markdown: string, allocator: Allocator = context.al
 	}
 
 	for pos < len(markdown) {
-		line, has := next_line(markdown, &pos)
-		if !has do break
+		line := next_line(markdown, &pos) or { break }
 		trimmed := trim_space(line)
 
 		if len(trimmed) == 0 {
@@ -1399,8 +1386,7 @@ render_markdown_html :: proc(markdown: string, allocator: Allocator = context.al
 				_, _ = strings.builder_write_string(&b, "<pre><code>", location)
 			}
 			for pos < len(markdown) {
-				inner, has_inner := next_line(markdown, &pos)
-				if !has_inner do break
+				inner := next_line(markdown, &pos) or { break }
 				if strings.has_prefix(trim_space(inner), "```") do break
 				write_html_escaped(&b, inner, location)
 				_ = strings.builder_write_byte(&b, '\n', location)

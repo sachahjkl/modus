@@ -181,8 +181,7 @@ openssl_context_init :: proc(
 		defer if has_owned do tls.trust_store_destroy(&owned_store)
 		active := trust_store
 		if active == nil {
-			loaded, lerr := tls.trust_store_load_system()
-			if lerr != .None {
+			loaded := tls.trust_store_load_system() or {
 				fn_ctx_free(ssl_ctx)
 				_ = dynlib.unload_library(lib_ssl)
 				_ = dynlib.unload_library(lib_crypto)
@@ -371,8 +370,7 @@ openssl_connect_dispatch :: proc(
 	if user_data != nil {
 		return openssl_connect_internal((^Context)(user_data), false, stream, tcp, server_name, verify_hostname)
 	}
-	temp_ctx, err := openssl_context_init(verify_peer || verify_hostname, trust_store, alpn)
-	if err != .None do return err
+	temp_ctx := openssl_context_init(verify_peer || verify_hostname, trust_store, alpn) or err { return err }
 	conn_err := openssl_connect_internal(&temp_ctx, true, stream, tcp, server_name, verify_hostname)
 	if conn_err != .None {
 		openssl_context_destroy(&temp_ctx)

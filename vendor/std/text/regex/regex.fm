@@ -929,8 +929,7 @@ execute_search :: proc "contextless" (
 // Reports whether `regex` matches anywhere in `text`, respecting `^` and `$` anchors.
 is_match :: proc(regex: ^Regex, text: string, scratch: Allocator = context.allocator, location := #caller_location) -> bool {
 	if regex == nil || len(regex.states) == 0 do return false
-	buffers, ok := simulation_buffers_init(len(regex.states), scratch, location)
-	if !ok do return false
+	buffers := simulation_buffers_init(len(regex.states), scratch, location) or { return false }
 	defer simulation_buffers_destroy(&buffers, location)
 
 	generation := 0
@@ -941,8 +940,7 @@ is_match :: proc(regex: ^Regex, text: string, scratch: Allocator = context.alloc
 // Reports whether `regex` matches the entire `text` from byte 0 to `len(text)`.
 is_full_match :: proc(regex: ^Regex, text: string, scratch: Allocator = context.allocator, location := #caller_location) -> bool {
 	if regex == nil || len(regex.states) == 0 do return false
-	buffers, ok := simulation_buffers_init(len(regex.states), scratch, location)
-	if !ok do return false
+	buffers := simulation_buffers_init(len(regex.states), scratch, location) or { return false }
 	defer simulation_buffers_destroy(&buffers, location)
 
 	generation := 0
@@ -953,8 +951,7 @@ is_full_match :: proc(regex: ^Regex, text: string, scratch: Allocator = context.
 // Finds the leftmost-longest match of `regex` in `text`.
 find :: proc(regex: ^Regex, text: string, scratch: Allocator = context.allocator, location := #caller_location) -> Match {
 	if regex == nil || len(regex.states) == 0 do return Match{}
-	buffers, ok := simulation_buffers_init(len(regex.states), scratch, location)
-	if !ok do return Match{}
+	buffers := simulation_buffers_init(len(regex.states), scratch, location) or { return Match{} }
 	defer simulation_buffers_destroy(&buffers, location)
 
 	generation := 0
@@ -965,8 +962,7 @@ find :: proc(regex: ^Regex, text: string, scratch: Allocator = context.allocator
 find_all :: proc(regex: ^Regex, text: string, allocator: Allocator = context.allocator, location := #caller_location) -> ([]Match, Regex_Error) {
 	if regex == nil || len(regex.states) == 0 do return nil, .None
 
-	buffers, ok := simulation_buffers_init(len(regex.states), allocator, location)
-	if !ok do return nil, .Out_Of_Memory
+	buffers := simulation_buffers_init(len(regex.states), allocator, location) or { return nil, .Out_Of_Memory }
 	defer simulation_buffers_destroy(&buffers, location)
 
 	matches := collections.array_make(Match, 0, allocator, location)
@@ -1039,8 +1035,7 @@ replace_all :: proc(
 		return transmute(string)copied, .None
 	}
 
-	buffers, ok := simulation_buffers_init(len(regex.states), allocator, location)
-	if !ok do return "", .Out_Of_Memory
+	buffers := simulation_buffers_init(len(regex.states), allocator, location) or { return "", .Out_Of_Memory }
 	defer simulation_buffers_destroy(&buffers, location)
 
 	builder := strings.builder_make(len(text), allocator, location)

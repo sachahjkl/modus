@@ -172,8 +172,7 @@ png_parse_ihdr :: proc "contextless" (data: []u8) -> (header: image.Image_Header
 		if interlace_method == 1 do return image.Image_Header{}, 0, .Unsupported_Format
 		return image.Image_Header{}, 0, .Invalid_Header
 	}
-	channels, supported := png_color_type_channels(raw_color_type)
-	if !supported do return image.Image_Header{}, 0, .Invalid_Header
+	channels := png_color_type_channels(raw_color_type) or { return image.Image_Header{}, 0, .Invalid_Header }
 	if !png_valid_bit_depth(raw_color_type, bit_depth) {
 		return image.Image_Header{}, 0, .Invalid_Header
 	}
@@ -279,12 +278,10 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 	filtered_row_stride := 1 + row_bytes
 	filtered_total_size := img.height * filtered_row_stride
 
-	filtered, filtered_err := png_alloc_bytes_scratch(filtered_total_size, allocator, location)
-	if filtered_err != .None do return nil, filtered_err
+	filtered := png_alloc_bytes_scratch(filtered_total_size, allocator, location) or filtered_err { return nil, filtered_err }
 	defer memory.free_slice(filtered, allocator, location)
 
-	candidate_row, candidate_err := png_alloc_bytes_scratch(row_bytes, allocator, location)
-	if candidate_err != .None do return nil, candidate_err
+	candidate_row := png_alloc_bytes_scratch(row_bytes, allocator, location) or candidate_err { return nil, candidate_err }
 	defer memory.free_slice(candidate_row, allocator, location)
 
 	// Adaptive per-scanline filtering across all 5 PNG filter types.
@@ -312,8 +309,7 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 	memory.free_slice(candidate_row, allocator, location)
 	candidate_row = nil
 
-	compressed, zlib_error := zlib.compress(filtered, allocator = allocator, location = location)
-	if zlib_error != .None {
+	compressed := zlib.compress(filtered, allocator = allocator, location = location) or zlib_error {
 		return nil, image_error_from_compress(zlib_error)
 	}
 	defer memory.free_slice(compressed, allocator, location)
@@ -322,8 +318,7 @@ encode :: proc(img: image.Image, allocator: Allocator = context.allocator, locat
 
 	// PNG layout: 8 signature + 25 IHDR + (12 + zlib) IDAT + 12 IEND.
 	total_png_size := 8 + 25 + 12 + len(compressed) + 12
-	output, output_err := png_alloc_bytes_scratch(total_png_size, allocator, location)
-	if output_err != .None do return nil, output_err
+	output := png_alloc_bytes_scratch(total_png_size, allocator, location) or output_err { return nil, output_err }
 
 	// Write signature and IHDR chunk directly into output.
 	for index in 0 ..< 8 {
@@ -471,8 +466,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 		}
 	}
 
-	result, alloc_error := image.image_make(header.width, header.height, allocator, location)
-	if alloc_error != .None do return image.Image{}, alloc_error
+	result := image.image_make(header.width, header.height, allocator, location) or alloc_error { return image.Image{}, alloc_error }
 	keep_result := false
 	defer if !keep_result do image.image_destroy(&result, allocator, location)
 
@@ -506,14 +500,12 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 		idat_stream = joined
 	}
 
-	inflated, inflated_err := png_alloc_bytes_scratch(expected_inflated_size, allocator, location)
-	if inflated_err != .None {
+	inflated := png_alloc_bytes_scratch(expected_inflated_size, allocator, location) or inflated_err {
 		return image.Image{}, inflated_err
 	}
 	defer memory.free_slice(inflated, allocator, location)
 
-	inflated_length, zlib_error := zlib.decompress_into(inflated, idat_stream)
-	if zlib_error != .None {
+	inflated_length := zlib.decompress_into(inflated, idat_stream) or zlib_error {
 		return image.Image{}, image_error_from_compress(zlib_error)
 	}
 	if inflated_length != expected_inflated_size {

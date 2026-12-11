@@ -97,8 +97,7 @@ parse_openssh_ed25519_private_key :: proc(pem: string) -> (kp: Ed25519_Keypair, 
 
 	decoded_buf: [3072]u8
 	defer crypto.wipe_value(&decoded_buf)
-	decoded, dec_err := base.base64_decode_into(decoded_buf[:], transmute(string)b64_clean[:clean_len])
-	if dec_err != .None do return {}, .Key_Parse_Failed
+	decoded := base.base64_decode_into(decoded_buf[:], transmute(string)b64_clean[:clean_len]) or { return {}, .Key_Parse_Failed }
 
 	if len(decoded) < len(OPENSSH_AUTH_MAGIC) do return {}, .Key_Parse_Failed
 	if transmute(string)decoded[:len(OPENSSH_AUTH_MAGIC)] != OPENSSH_AUTH_MAGIC do return {}, .Key_Parse_Failed
@@ -118,8 +117,7 @@ parse_openssh_ed25519_private_key :: proc(pem: string) -> (kp: Ed25519_Keypair, 
 	priv_section, ok6 := wire_read_bytes(&r)
 	if !ok5 || !ok6 do return {}, .Key_Parse_Failed
 
-	pub_from_header, pub_ok := parse_ed25519_public_blob(pub_blob)
-	if !pub_ok do return {}, .Key_Parse_Failed
+	pub_from_header := parse_ed25519_public_blob(pub_blob) or { return {}, .Key_Parse_Failed }
 
 	pr := wire_reader_make(priv_section)
 	check1, c1ok := wire_read_u32(&pr)
@@ -281,10 +279,8 @@ known_hosts_check :: proc(known_hosts_text: string, host: string, port: u16, ser
 		if !matched do continue
 
 		blob_buf: [128]u8
-		blob, berr := base.base64_decode_into(blob_buf[:], key_b64)
-		if berr != .None do continue
-		entry_pub, pok := parse_ed25519_public_blob(blob)
-		if !pok do continue
+		blob := base.base64_decode_into(blob_buf[:], key_b64) or { continue }
+		entry_pub := parse_ed25519_public_blob(blob) or { continue }
 		if crypto.constant_time_equal(entry_pub[:], server_pub[:]) {
 			return .Match
 		}
@@ -298,11 +294,9 @@ format_known_host_line :: proc(out: []u8, host: string, port: u16, pub: ed25519.
 	target_buf: [320]u8
 	target := format_host_target(target_buf[:], host, port)
 	blob_buf: [64]u8
-	blob, bok := encode_ed25519_public_blob(blob_buf[:], pub)
-	if !bok do return "", false
+	blob := encode_ed25519_public_blob(blob_buf[:], pub) or { return "", false }
 	b64_buf: [128]u8
-	b64, eerr := base.base64_encode_into(b64_buf[:], blob)
-	if eerr != .None do return "", false
+	b64 := base.base64_encode_into(b64_buf[:], blob) or { return "", false }
 
 	need := len(target) + 1 + len("ssh-ed25519") + 1 + len(b64) + 1
 	if need > len(out) do return "", false

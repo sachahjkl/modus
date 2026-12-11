@@ -222,8 +222,7 @@ encode :: proc(
 // Decodes a QOI byte stream into an RGBA8 `image.Image` allocated using `allocator`.
 decode :: proc(data: []u8, allocator: Allocator = context.allocator, location := #caller_location) -> (img: image.Image, error: image.Image_Error) {
 	if allocator.procedure == nil do return image.Image{}, .Invalid_Argument
-	header, header_error := decode_header(data)
-	if header_error != .None do return image.Image{}, header_error
+	header := decode_header(data) or header_error { return image.Image{}, header_error }
 
 	// Validate the trailing 8-byte QOI end marker.
 	chunks_end := len(data) - QOI_END_MARKER_SIZE
@@ -232,8 +231,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 	}
 	if data[chunks_end + 7] != 1 do return image.Image{}, .Invalid_Data
 
-	result, alloc_error := image.image_make(header.width, header.height, allocator, location)
-	if alloc_error != .None do return image.Image{}, alloc_error
+	result := image.image_make(header.width, header.height, allocator, location) or alloc_error { return image.Image{}, alloc_error }
 	keep_result := false
 	defer if !keep_result do image.image_destroy(&result, allocator, location)
 

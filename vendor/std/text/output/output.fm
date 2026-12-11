@@ -132,7 +132,7 @@ style_begin :: proc(writer: ^Output_Writer, style: Output_Style, location := #ca
 	if writer == nil do return .Invalid_Argument
 	if style == writer.active_style do return .None
 	if writer.active_style != .Plain {
-		if err := style_end(writer, location); err != .None do return err
+		style_end(writer, location) or err { return err }
 	}
 	if style == .Plain do return .None
 	writer.active_style = style
@@ -190,7 +190,7 @@ write_plain :: proc(writer: ^Output_Writer, text: string, location := #caller_lo
 // Writes text wrapped in style, restoring `.Plain` afterward.
 write_styled :: proc(writer: ^Output_Writer, style: Output_Style, text: string, location := #caller_location) -> io.Error {
 	if writer == nil do return .Invalid_Argument
-	if err := style_begin(writer, style, location); err != .None do return err
+	style_begin(writer, style, location) or err { return err }
 	if _, err := strings.builder_write_string(&writer.builder, text, location); err != .None do return err
 	return style_end(writer, location)
 }
@@ -217,8 +217,7 @@ write_float :: proc(writer: ^Output_Writer, value: f64, precision: int = 2, loca
 	if digits < 0 do digits = 0
 	if digits > 9 do digits = 9
 	scratch: [128]u8
-	formatted, ok := strconv.format_f64(scratch[:], value, .Fixed, digits)
-	if !ok do return .Invalid_Argument
+	formatted := strconv.format_f64(scratch[:], value, .Fixed, digits) or { return .Invalid_Argument }
 	_, err := strings.builder_write_string(&writer.builder, formatted, location)
 	return err
 }

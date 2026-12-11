@@ -140,12 +140,9 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 	if data[0] != 'P' || data[1] != '6' do return image.Image{}, .Invalid_Signature
 
 	cursor := 2
-	width, width_ok := ppm_read_uint(data, &cursor)
-	if !width_ok do return image.Image{}, .Invalid_Header
-	height, height_ok := ppm_read_uint(data, &cursor)
-	if !height_ok do return image.Image{}, .Invalid_Header
-	max_value, max_ok := ppm_read_uint(data, &cursor)
-	if !max_ok do return image.Image{}, .Invalid_Header
+	width := ppm_read_uint(data, &cursor) or { return image.Image{}, .Invalid_Header }
+	height := ppm_read_uint(data, &cursor) or { return image.Image{}, .Invalid_Header }
+	max_value := ppm_read_uint(data, &cursor) or { return image.Image{}, .Invalid_Header }
 	if max_value != 255 do return image.Image{}, .Unsupported_Format
 	if cursor >= len(data) || !is_ppm_whitespace(data[cursor]) do return image.Image{}, .Invalid_Header
 	cursor += 1 // single whitespace byte separating header from raster data
@@ -157,8 +154,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 	required_bytes := pixel_count * 3
 	if required_bytes > len(data) - cursor do return image.Image{}, .Truncated_Input
 
-	result, alloc_error := image.image_make(width, height, allocator, location)
-	if alloc_error != .None do return image.Image{}, alloc_error
+	result := image.image_make(width, height, allocator, location) or alloc_error { return image.Image{}, alloc_error }
 
 	for pixel_index in 0 ..< pixel_count {
 		src := cursor + pixel_index * 3

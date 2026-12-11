@@ -77,8 +77,7 @@ image_byte_size :: proc "contextless" (width: int, height: int) -> (byte_count: 
 
 // Validates dimensions and backing slice capacity of `img`, returning its required byte count.
 image_validate :: proc "contextless" (img: Image) -> (byte_count: int, error: Image_Error) {
-	size, valid := image_byte_size(img.width, img.height)
-	if !valid do return 0, .Invalid_Dimensions
+	size := image_byte_size(img.width, img.height) or { return 0, .Invalid_Dimensions }
 	if len(img.pixels) < size do return 0, .Invalid_Argument
 	return size, .None
 }
@@ -86,10 +85,8 @@ image_validate :: proc "contextless" (img: Image) -> (byte_count: int, error: Im
 // Allocates a zero-initialized RGBA8 `Image` of `width` by `height` using `allocator`.
 image_make :: proc(width: int, height: int, allocator: Allocator = context.allocator, location := #caller_location) -> (img: Image, error: Image_Error) {
 	if allocator.procedure == nil do return Image{}, .Invalid_Argument
-	byte_count, valid_size := image_byte_size(width, height)
-	if !valid_size do return Image{}, .Invalid_Dimensions
-	pixels, alloc_err := memory.allocate_bytes(byte_count, 4, allocator, location)
-	if alloc_err != .None {
+	byte_count := image_byte_size(width, height) or { return Image{}, .Invalid_Dimensions }
+	pixels := memory.allocate_bytes(byte_count, 4, allocator, location) or alloc_err {
 		if alloc_err == .Invalid_Argument do return Image{}, .Invalid_Argument
 		return Image{}, .Out_Of_Memory
 	}

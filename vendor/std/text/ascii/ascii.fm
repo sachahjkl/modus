@@ -27,8 +27,7 @@ upper_byte :: proc "contextless" (c: u8) -> u8 {
 // Returns an ASCII-lowercased copy of text allocated with allocator.
 lower :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
 	if len(text) == 0 do return "", .None
-	out, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
-	if alloc_err != .None do return "", alloc_err
+	out := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location) or alloc_err { return "", alloc_err }
 	src := transmute([]u8)text
 	for index in 0 ..< len(src) {
 		out[index] = lower_byte(src[index])
@@ -39,8 +38,7 @@ lower :: proc(text: string, allocator: Allocator = context.allocator, location :
 // Returns an ASCII-uppercased copy of text allocated with allocator.
 upper :: proc(text: string, allocator: Allocator = context.allocator, location := #caller_location) -> (result: string, err: memory.Allocator_Error) {
 	if len(text) == 0 do return "", .None
-	out, alloc_err := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location)
-	if alloc_err != .None do return "", alloc_err
+	out := memory.allocate_bytes_non_zeroed(len(text), 1, allocator, location) or alloc_err { return "", alloc_err }
 	src := transmute([]u8)text
 	for index in 0 ..< len(src) {
 		out[index] = upper_byte(src[index])

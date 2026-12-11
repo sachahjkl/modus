@@ -70,8 +70,7 @@ platform_performance_processors :: proc() -> (processors: Set, err: Error) {
 	needed: u32
 	_ = GetSystemCpuSetInformation(nil, 0, &needed, process, 0)
 	if needed == 0 do return {}, .Refused
-	information, allocate_error := memory.make_slice(u8, int(needed), os.heap_allocator())
-	if allocate_error != .None do return {}, .Out_Of_Memory
+	information := memory.make_slice(u8, int(needed), os.heap_allocator()) or { return {}, .Out_Of_Memory }
 	defer memory.free(information, os.heap_allocator())
 	records := (^Cpu_Set_Information)(raw_data(information))
 	if !bool(GetSystemCpuSetInformation(records, needed, &needed, process, 0)) do return {}, .Refused

@@ -38,10 +38,8 @@ linux_performance_processors :: proc(sysfs: string) -> (processors: Set, err: Er
 	name: [64]u8
 	for processor in 0 ..< PROCESSOR_MOST {
 		if !set_contains(online, processor) do continue
-		capacity_text, capacity_read := sysfs_read(sysfs, processor_file_name(name[:], processor, "/cpu_capacity"), text[:])
-		if !capacity_read do return online, whole
-		capacity, valid := decimal_parse(capacity_text)
-		if !valid do return online, whole
+		capacity_text := sysfs_read(sysfs, processor_file_name(name[:], processor, "/cpu_capacity"), text[:]) or { return online, whole }
+		capacity := decimal_parse(capacity_text) or { return online, whole }
 		if capacity > highest {
 			fastest = {}
 			highest = capacity
@@ -178,8 +176,7 @@ platform_pin_process :: proc(processors: Set) -> Error {
 		return .Too_Many_Processors if status == .EINVAL else .Refused
 	}
 	for _ in 0 ..< PIN_PASS_MOST {
-		changed, err := linux_pin_threads(&mask, effective)
-		if err != .None do return err
+		changed := linux_pin_threads(&mask, effective) or err { return err }
 		if !changed do return .None
 	}
 	return .Refused

@@ -363,7 +363,7 @@ write_row :: proc(fields: []string, delimiter: u8 = ',', allocator: Allocator = 
 	builder := strings.builder_make(0, allocator, location)
 	defer strings.destroy(&builder, location)
 
-	if err := append_row_to_builder(&builder, fields, actual_delimiter, location); err != .None {
+	append_row_to_builder(&builder, fields, actual_delimiter, location) or err {
 		return "", err
 	}
 	return clone_bytes_as_string(transmute([]u8)strings.to_string(&builder), allocator, location)
@@ -376,7 +376,7 @@ write_table :: proc(table: Table, options: Options = {}, allocator: Allocator = 
 	defer strings.destroy(&builder, location)
 
 	if len(table.headers) > 0 {
-		if err := append_row_to_builder(&builder, table.headers, actual_delimiter, location); err != .None {
+		append_row_to_builder(&builder, table.headers, actual_delimiter, location) or err {
 			return "", err
 		}
 		if strings.builder_write_byte(&builder, '\n', location) != .None {
@@ -385,7 +385,7 @@ write_table :: proc(table: Table, options: Options = {}, allocator: Allocator = 
 	}
 
 	for index in 0 ..< len(table.rows) {
-		if err := append_row_to_builder(&builder, table.rows[index].fields, actual_delimiter, location); err != .None {
+		append_row_to_builder(&builder, table.rows[index].fields, actual_delimiter, location) or err {
 			return "", err
 		}
 		if strings.builder_write_byte(&builder, '\n', location) != .None {

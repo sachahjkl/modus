@@ -320,8 +320,7 @@ jpeg_decode_block :: proc "contextless" (
 	// AC coefficients in zigzag order.
 	k := 1
 	for k < 64 {
-		rs, ac_ok := jpeg_huffman_decode(reader, ac_tbl)
-		if !ac_ok do return false
+		rs := jpeg_huffman_decode(reader, ac_tbl) or { return false }
 		run := int(rs >> 4)
 		size := int(rs & 0x0F)
 		if size == 0 {
@@ -656,8 +655,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, location :=
 		if !ac_tables[components[i].ac_table_id].defined do return image.Image{}, .Invalid_Header
 	}
 
-	result, alloc_err := image.image_make(width, height, allocator, location)
-	if alloc_err != .None do return image.Image{}, alloc_err
+	result := image.image_make(width, height, allocator, location) or alloc_err { return image.Image{}, alloc_err }
 	keep_result := false
 	defer if !keep_result do image.image_destroy(&result, allocator, location)
 

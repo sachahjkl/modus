@@ -54,8 +54,7 @@ expect_trap :: proc(state: ^T, body: proc[..](), message: string, place: Source_
 		return false
 	}
 	allocator := context.allocator
-	executable, path_error := os.executable_path(allocator, loc)
-	if path_error != .None {
+	executable := os.executable_path(allocator, loc) or path_error {
 		failf(state, "expect_trap cannot find its executable: {}", path_error, loc = loc)
 		return false
 	}
@@ -70,8 +69,7 @@ expect_trap :: proc(state: ^T, body: proc[..](), message: string, place: Source_
 	}
 	command := [1]string{executable}
 	environment := [2]string{filter_entry, trap_entry}
-	output, run_error := os.process_run(os.Process_Desc{command = command[:], env = environment[:]}, allocator, loc)
-	if run_error != .None {
+	output := os.process_run(os.Process_Desc{command = command[:], env = environment[:]}, allocator, loc) or run_error {
 		failf(state, "expect_trap cannot start its child process: {}", run_error, loc = loc)
 		return false
 	}

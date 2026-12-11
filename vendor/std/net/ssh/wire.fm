@@ -130,8 +130,7 @@ wire_read_u8 :: proc "contextless" (r: ^Wire_Reader) -> (v: u8, ok: bool) {
 }
 
 wire_read_bool :: proc "contextless" (r: ^Wire_Reader) -> (v: bool, ok: bool) {
-	b, rok := wire_read_u8(r)
-	if !rok do return false, false
+	b := wire_read_u8(r) or { return false, false }
 	return b != 0, true
 }
 
@@ -152,8 +151,7 @@ wire_read_u64 :: proc "contextless" (r: ^Wire_Reader) -> (v: u64, ok: bool) {
 }
 
 wire_read_bytes :: proc "contextless" (r: ^Wire_Reader) -> (s: []u8, ok: bool) {
-	n, nok := wire_read_u32(r)
-	if !nok do return nil, false
+	n := wire_read_u32(r) or { return nil, false }
 	length := int(n)
 	if length < 0 || r.offset + length > len(r.data) do return nil, false
 	s = r.data[r.offset : r.offset + length]
@@ -162,8 +160,7 @@ wire_read_bytes :: proc "contextless" (r: ^Wire_Reader) -> (s: []u8, ok: bool) {
 }
 
 wire_read_string :: proc "contextless" (r: ^Wire_Reader) -> (s: string, ok: bool) {
-	b, bok := wire_read_bytes(r)
-	if !bok do return "", false
+	b := wire_read_bytes(r) or { return "", false }
 	return transmute(string)b, true
 }
 
@@ -505,14 +502,13 @@ packet_encode :: proc "contextless" (
 		_ = memory.bytes_copy(out[4 + packet_len : total_wire], tag[:])
 		cipher.seq += 1
 	case .Aes128_Gcm:
-		tag, serr := aes.gcm_seal_128(
+		tag := aes.gcm_seal_128(
 			out[4 : 4 + packet_len],
 			cipher.aes_key,
 			cipher.aes_iv,
 			out[0:4],
 			out[4 : 4 + packet_len],
-		)
-		if serr != .None do return nil, .Protocol_Error
+		) or { return nil, .Protocol_Error }
 		_ = memory.bytes_copy(out[4 + packet_len : total_wire], tag[:])
 		aes_gcm_increment_iv(&cipher.aes_iv)
 		cipher.seq += 1

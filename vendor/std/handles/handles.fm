@@ -122,17 +122,14 @@ pool_destroy :: proc(pool: ^Pool($Element), location := #caller_location) {
 pool_allocate_capacity :: proc(pool: ^Pool($Element), new_capacity: int, location: Source_Place) -> bool {
 	if pool == nil || pool.allocator.procedure == nil || new_capacity <= len(pool.slots) do return false
 
-	new_elements, elements_err := memory.make_slice(Element, new_capacity, pool.allocator, location)
-	if elements_err != .None do return false
+	new_elements := memory.make_slice(Element, new_capacity, pool.allocator, location) or { return false }
 
-	new_dense_to_slot, map_err := memory.make_slice(u32, new_capacity, pool.allocator, location)
-	if map_err != .None {
+	new_dense_to_slot := memory.make_slice(u32, new_capacity, pool.allocator, location) or {
 		memory.free_slice(new_elements, pool.allocator, location)
 		return false
 	}
 
-	new_slots, slots_err := memory.make_slice(Slot, new_capacity, pool.allocator, location)
-	if slots_err != .None {
+	new_slots := memory.make_slice(Slot, new_capacity, pool.allocator, location) or {
 		memory.free_slice(new_dense_to_slot, pool.allocator, location)
 		memory.free_slice(new_elements, pool.allocator, location)
 		return false

@@ -277,8 +277,7 @@ compress_block :: proc(
 ) -> (written: int, ok: bool) {
 	if allocator.procedure == nil do return 0, false
 	if len(source) == 0 do return 0, true
-	table, alloc_err := memory.new([HASH_TABLE_SIZE]u32, allocator, location)
-	if alloc_err != .None do return 0, false
+	table := memory.new([HASH_TABLE_SIZE]u32, allocator, location) or { return 0, false }
 	defer memory.free_ptr(table, allocator, location)
 	return compress_block_with_table(destination, source, table)
 }
@@ -294,8 +293,7 @@ compress_block_alloc :: proc(source: []u8, allocator: Allocator = context.alloca
 	}
 	if out_err != .None do return nil, false
 
-	table, table_err := memory.new([HASH_TABLE_SIZE]u32, allocator, location)
-	if table_err != .None {
+	table := memory.new([HASH_TABLE_SIZE]u32, allocator, location) or {
 		memory.free_slice(output_buffer, allocator, location)
 		return nil, false
 	}
@@ -526,8 +524,7 @@ lz4_block_max_size_bytes :: proc "contextless" (code: u8) -> (size: int, ok: boo
 lz4_effective_block_code :: proc "contextless" (options: Frame_Options) -> (code: u8, block_size: int, ok: bool) {
 	effective := options.block_max_size_code
 	if effective == 0 do effective = BLOCK_MAX_64KB
-	size, valid := lz4_block_max_size_bytes(effective)
-	if !valid do return 0, 0, false
+	size := lz4_block_max_size_bytes(effective) or { return 0, 0, false }
 	return effective, size, true
 }
 
@@ -652,8 +649,7 @@ frame_compress :: proc(
 	}
 	if out_err != .None do return nil, false
 
-	table, table_err := memory.new([HASH_TABLE_SIZE]u32, allocator, location)
-	if table_err != .None {
+	table := memory.new([HASH_TABLE_SIZE]u32, allocator, location) or {
 		memory.free_slice(output_buffer, allocator, location)
 		return nil, false
 	}
@@ -730,8 +726,7 @@ lz4_parse_frame_header :: proc "contextless" (source: []u8) -> (header: Lz4_Pars
 	if (block_desc & 0x8F) != 0 do return {}, false
 
 	block_code := (block_desc >> 4) & 0x07
-	block_max_size, valid_code := lz4_block_max_size_bytes(block_code)
-	if !valid_code do return {}, false
+	block_max_size := lz4_block_max_size_bytes(block_code) or { return {}, false }
 
 	has_block_checksum := (flags & 0x10) != 0
 	has_content_size := (flags & 0x08) != 0
@@ -763,8 +758,7 @@ lz4_parse_frame_header :: proc "contextless" (source: []u8) -> (header: Lz4_Pars
 // Decompresses a standard LZ4 Frame (`0x184D2204`) from `source` into `destination`.
 // Verifies frame magic, header checksum, optional block checksums, content size, and content checksum.
 frame_decompress :: proc "contextless" (destination: []u8, source: []u8) -> (written: int, ok: bool) {
-	hdr, hdr_ok := lz4_parse_frame_header(source)
-	if !hdr_ok do return 0, false
+	hdr := lz4_parse_frame_header(source) or { return 0, false }
 	if hdr.has_content_size && hdr.expected_content_size > u64(len(destination)) do return 0, false
 
 	pos := hdr.payload_offset
@@ -795,8 +789,7 @@ frame_decompress :: proc "contextless" (destination: []u8, source: []u8) -> (wri
 		} else {
 			block_out_limit := len(destination) - dst_pos
 			if block_out_limit > hdr.block_max_size do block_out_limit = hdr.block_max_size
-			decoded_count, dec_ok := decompress_block(destination[dst_pos : dst_pos + block_out_limit], block_bytes)
-			if !dec_ok do return 0, false
+			decoded_count := decompress_block(destination[dst_pos : dst_pos + block_out_limit], block_bytes) or { return 0, false }
 			dst_pos += decoded_count
 		}
 	}
@@ -875,8 +868,7 @@ frame_decompress_alloc :: proc(
 	location := #caller_location,
 ) -> (decompressed: []u8, ok: bool) {
 	if allocator.procedure == nil || maximum_output_size < 0 do return nil, false
-	hdr, hdr_ok := lz4_parse_frame_header(source)
-	if !hdr_ok do return nil, false
+	hdr := lz4_parse_frame_header(source) or { return nil, false }
 
 	if hdr.has_content_size {
 		if maximum_output_size > 0 && hdr.expected_content_size > u64(maximum_output_size) do return nil, false
@@ -891,8 +883,7 @@ frame_decompress_alloc :: proc(
 			}
 			if alloc_err != .None do return nil, false
 		}
-		written, dec_ok := frame_decompress(buffer, source)
-		if !dec_ok {
+		written := frame_decompress(buffer, source) or {
 			memory.free_slice(buffer, allocator, location)
 			return nil, false
 		}
@@ -957,8 +948,7 @@ frame_decompress_alloc :: proc(
 				memory.free_slice(buffer, allocator, location)
 				return nil, false
 			}
-			decoded_count, dec_ok := decompress_block(buffer[dst_pos : dst_pos + block_out_limit], block_bytes)
-			if !dec_ok {
+			decoded_count := decompress_block(buffer[dst_pos : dst_pos + block_out_limit], block_bytes) or {
 				memory.free_slice(buffer, allocator, location)
 				return nil, false
 			}

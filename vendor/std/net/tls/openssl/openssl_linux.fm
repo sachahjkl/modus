@@ -115,8 +115,7 @@ load_libssl :: proc() -> (lib: dynlib.Library, ok: bool) {
 
 @(private)
 openssl_available :: proc() -> bool {
-	lib, ok := load_libssl()
-	if !ok do return false
+	lib := load_libssl() or { return false }
 	_ = dynlib.unload_library(lib)
 	return true
 }
@@ -127,8 +126,7 @@ openssl_context_init :: proc(
 	trust_store: ^tls.Trust_Store,
 	alpn:        string,
 ) -> (out: Context, err: tls.Tls_Error) {
-	lib, lib_ok := load_libssl()
-	if !lib_ok do return {}, .Unsupported_Platform
+	lib := load_libssl() or { return {}, .Unsupported_Platform }
 
 	p_method, ok1 := dynlib.symbol_address(lib, "TLS_client_method")
 	p_ctx_new, ok2 := dynlib.symbol_address(lib, "SSL_CTX_new")
@@ -355,8 +353,7 @@ openssl_connect_dispatch :: proc(
 	if user_data != nil {
 		return openssl_connect_internal((^Context)(user_data), false, stream, tcp, server_name, verify_hostname)
 	}
-	temp_ctx, err := openssl_context_init(verify_peer || verify_hostname, trust_store, alpn)
-	if err != .None do return err
+	temp_ctx := openssl_context_init(verify_peer || verify_hostname, trust_store, alpn) or err { return err }
 	conn_err := openssl_connect_internal(&temp_ctx, true, stream, tcp, server_name, verify_hostname)
 	if conn_err != .None {
 		openssl_context_destroy(&temp_ctx)

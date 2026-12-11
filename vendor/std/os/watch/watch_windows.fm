@@ -61,8 +61,7 @@ platform_watcher_create :: proc(path: string, allocator: Allocator, location: So
 		return Watcher{}, .Open_Failed
 	}
 
-	path_utf16, encode_err := utf16.encode_alloc(path, allocator, location)
-	if encode_err != .None {
+	path_utf16 := utf16.encode_alloc(path, allocator, location) or {
 		return Watcher{}, .Out_Of_Memory
 	}
 	defer memory.free_slice(path_utf16, allocator, location)
@@ -88,15 +87,13 @@ platform_watcher_create :: proc(path: string, allocator: Allocator, location: So
 		return Watcher{}, .Watch_Failed
 	}
 
-	buffer, buffer_err := memory.allocate_bytes(WINDOWS_WATCH_BUFFER_SIZE, 8, allocator, location)
-	if buffer_err != .None {
+	buffer := memory.allocate_bytes(WINDOWS_WATCH_BUFFER_SIZE, 8, allocator, location) or {
 		_ = windows.CloseHandle(event_handle)
 		_ = windows.CloseHandle(directory_handle)
 		return Watcher{}, .Out_Of_Memory
 	}
 
-	overlapped, ov_err := memory.new(windows.OVERLAPPED, allocator, location)
-	if ov_err != .None {
+	overlapped := memory.new(windows.OVERLAPPED, allocator, location) or {
 		memory.free_slice(buffer, allocator, location)
 		_ = windows.CloseHandle(event_handle)
 		_ = windows.CloseHandle(directory_handle)
@@ -228,8 +225,7 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 			unit_count := name_byte_length / 2
 			units := ([^]u16)(&watcher.platform.buffer[offset + header_size])[:unit_count]
 			// Keep: a name that Windows gives opens again (src/md/features/utf16.md).
-			decoded_name, decode_err := utf16.decode_alloc(units, .Keep, allocator, location)
-			if decode_err != .None {
+			decoded_name := utf16.decode_alloc(units, .Keep, allocator, location) or {
 				free_windows_collected_events(&collected, allocator, location)
 				_ = arm_windows_watch(watcher)
 				return nil, .Out_Of_Memory
@@ -261,8 +257,7 @@ platform_watcher_poll :: proc(watcher: ^Watcher, timeout_milliseconds: int, allo
 		return nil, .None
 	}
 
-	result, slice_err := memory.make_slice(Watch_Event, collected.count, allocator, location)
-	if slice_err != .None {
+	result := memory.make_slice(Watch_Event, collected.count, allocator, location) or {
 		free_windows_collected_events(&collected, allocator, location)
 		return nil, .Out_Of_Memory
 	}

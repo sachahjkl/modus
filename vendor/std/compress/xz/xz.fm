@@ -324,8 +324,7 @@ parse_header :: proc "contextless" (source: []u8) -> (header: Header, error: com
 		if source[index] != magic[index] do return Header{}, .Invalid_Header
 	}
 	if source[6] != 0x00 || (source[7] & 0xF0) != 0 do return Header{}, .Invalid_Header
-	check_type, check_ok := xz_decode_check_type(source[7] & 0x0F)
-	if !check_ok do return Header{}, .Unsupported_Format
+	check_type := xz_decode_check_type(source[7] & 0x0F) or { return Header{}, .Unsupported_Format }
 
 	expected_crc := read_u32_le_at(source, 8)
 	actual_crc := hash.crc32(source[6:8])
@@ -446,14 +445,12 @@ compress :: proc(
 
 	for index in 0 ..< filter_count {
 		spec := filters[index]
-		id_len, id_ok := encode_vli(block_header[header_pos:], u64(spec.filter_id))
-		if !id_ok {
+		id_len := encode_vli(block_header[header_pos:], u64(spec.filter_id)) or {
 			return nil, .Invalid_Data
 		}
 		header_pos += id_len
 
-		ps_len, ps_ok := encode_vli(block_header[header_pos:], u64(spec.property_len))
-		if !ps_ok {
+		ps_len := encode_vli(block_header[header_pos:], u64(spec.property_len)) or {
 			return nil, .Invalid_Data
 		}
 		header_pos += ps_len
@@ -518,21 +515,18 @@ compress :: proc(
 	index_buffer[index_pos] = 0x00 // Index indicator
 	index_pos += 1
 
-	rec_len, rec_ok := encode_vli(index_buffer[index_pos:], 1)
-	if !rec_ok {
+	rec_len := encode_vli(index_buffer[index_pos:], 1) or {
 		return nil, .Invalid_Data
 	}
 	index_pos += rec_len
 
 	unpadded_size := u64(block_header_size + lzma2_len + check_size)
-	up_len, up_ok := encode_vli(index_buffer[index_pos:], unpadded_size)
-	if !up_ok {
+	up_len := encode_vli(index_buffer[index_pos:], unpadded_size) or {
 		return nil, .Invalid_Data
 	}
 	index_pos += up_len
 
-	uc_len, uc_ok := encode_vli(index_buffer[index_pos:], u64(len(source)))
-	if !uc_ok {
+	uc_len := encode_vli(index_buffer[index_pos:], u64(len(source))) or {
 		return nil, .Invalid_Data
 	}
 	index_pos += uc_len
@@ -561,8 +555,7 @@ compress :: proc(
 		return nil, .Out_Of_Memory
 	}
 
-	out, fin_ok := compress.writer_finish(&writer, location)
-	if !fin_ok do return nil, .Out_Of_Memory
+	out := compress.writer_finish(&writer, location) or { return nil, .Out_Of_Memory }
 	return out, .None
 }
 
@@ -624,8 +617,7 @@ xz_decode_one_block :: proc(
 		raw_id, id_used, id_ok := decode_vli(header_slice[hpos:header_body_end])
 		if !id_ok do return {}, .Invalid_Header
 		hpos += id_used
-		filter_id, known := xz_decode_filter_id(raw_id)
-		if !known do return {}, .Unsupported_Format
+		filter_id := xz_decode_filter_id(raw_id) or { return {}, .Unsupported_Format }
 
 		prop_size, ps_used, ps_ok := decode_vli(header_slice[hpos:header_body_end])
 		if !ps_ok || prop_size > u64(header_body_end - hpos - ps_used) || prop_size > 8 {
@@ -721,8 +713,7 @@ xz_decode_one_block :: proc(
 		block_max_out = int(declared_uncompressed_size)
 	}
 
-	block_data, dec_err := lzma.lzma2_decompress(lzma2_slice, dict_prop, block_max_out, allocator, location)
-	if dec_err != .None do return {}, dec_err
+	block_data := lzma.lzma2_decompress(lzma2_slice, dict_prop, block_max_out, allocator, location) or dec_err { return {}, dec_err }
 	defer memory.free_slice(block_data, allocator, location)
 
 	if has_uncompressed_size && u64(len(block_data)) != declared_uncompressed_size {
@@ -794,8 +785,7 @@ decompress :: proc(
 	location := #caller_location,
 ) -> (decompressed: []u8, header: Header, error: compress.Error) {
 	if allocator.procedure == nil || maximum_output_size < 0 do return nil, Header{}, .Invalid_Argument
-	parsed_header, header_err := parse_header(source)
-	if header_err != .None do return nil, Header{}, header_err
+	parsed_header := parse_header(source) or header_err { return nil, Header{}, header_err }
 	if len(source) < STREAM_HEADER_SIZE * 2 + 8 do return nil, Header{}, .Truncated_Input
 
 	output_writer := compress.Byte_Writer{allocator = allocator}
@@ -815,8 +805,7 @@ decompress :: proc(
 		}
 		if source[cursor] == 0x00 do break
 
-		rec, block_err := xz_decode_one_block(source, &cursor, parsed_header.check_type, check_size, &output_writer, maximum_output_size, allocator, location)
-		if block_err != .None {
+		rec := xz_decode_one_block(source, &cursor, parsed_header.check_type, check_size, &output_writer, maximum_output_size, allocator, location) or block_err {
 			return nil, Header{}, block_err
 		}
 		if block_count < len(block_records) {
@@ -901,7 +890,6 @@ decompress :: proc(
 		cursor += 1
 	}
 
-	out, fin_ok := compress.writer_finish(&output_writer, location)
-	if !fin_ok do return nil, Header{}, .Out_Of_Memory
+	out := compress.writer_finish(&output_writer, location) or { return nil, Header{}, .Out_Of_Memory }
 	return out, parsed_header, .None
 }

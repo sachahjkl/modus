@@ -25,13 +25,11 @@ Agent_Identity :: struct {
 agent_list_identities :: proc(out: []Agent_Identity, agent_path: string = "") -> (count: int, err: Error) {
 	req := [1]u8{SSH_AGENTC_REQUEST_IDENTITIES}
 	resp_buf: [16384]u8
-	resp, aerr := platform_agent_exchange(agent_path, req[:], resp_buf[:])
-	if aerr != .None do return 0, aerr
+	resp := platform_agent_exchange(agent_path, req[:], resp_buf[:]) or aerr { return 0, aerr }
 	if len(resp) < 5 || resp[0] != SSH_AGENT_IDENTITIES_ANSWER do return 0, .Protocol_Error
 
 	r := wire_reader_make(resp[1:])
-	nkeys, nok := wire_read_u32(&r)
-	if !nok do return 0, .Protocol_Error
+	nkeys := wire_read_u32(&r) or { return 0, .Protocol_Error }
 
 	for _ in 0 ..< int(nkeys) {
 		blob, bok := wire_read_bytes(&r)
@@ -39,8 +37,7 @@ agent_list_identities :: proc(out: []Agent_Identity, agent_path: string = "") ->
 		if !bok || !cok do break
 		if len(blob) == 0 || len(blob) > 1024 do continue
 		kr := wire_reader_make(blob)
-		kt, ktok := wire_read_string(&kr)
-		if !ktok do continue
+		kt := wire_read_string(&kr) or { continue }
 		if kt == "ssh-ed25519" || kt == "ssh-rsa" {
 			if count < len(out) {
 				out[count].is_rsa = kt == "ssh-rsa"
@@ -68,8 +65,7 @@ agent_sign :: proc(key_blob: []u8, data: []u8, sig_out: []u8, agent_path: string
 	if w.failed do return nil, .Buffer_Too_Small
 
 	resp_buf: [1024]u8
-	resp, aerr := platform_agent_exchange(agent_path, wire_written(&w), resp_buf[:])
-	if aerr != .None do return nil, aerr
+	resp := platform_agent_exchange(agent_path, wire_written(&w), resp_buf[:]) or aerr { return nil, aerr }
 	if len(resp) < 5 || resp[0] != SSH_AGENT_SIGN_RESPONSE do return nil, .Auth_Denied
 
 	r := wire_reader_make(resp[1:])

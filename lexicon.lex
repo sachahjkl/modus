@@ -69,7 +69,7 @@ lexicon {
   source        = here(),
   inputs        = {
     lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
-    std = github("sachahjkl/formula", path = "library", commit = "661d0db526e2db5abe0045a10445dc1579a133bf"),
+    std = github("sachahjkl/formula", path = "library", commit = "e87081cc48905bbeab10e013c5283ff938acaad0"),
   },
   outputs       = {
     catalog = described({

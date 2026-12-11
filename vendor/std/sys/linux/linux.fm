@@ -3593,7 +3593,7 @@ memory_protect :: proc(memory: []u8, protection: i32) -> bool {
 }
 
 // Returns monotonic clock time in nanoseconds, or -1 on error.
-monotonic_nanoseconds :: proc() -> i64 {
+monotonic_nanoseconds :: proc "contextless" () -> i64 {
 	timestamp: Time_Specification
 	status: i64
 	if linux_slots.clock_gettime != nil {
