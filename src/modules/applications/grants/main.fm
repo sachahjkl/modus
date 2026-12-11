@@ -865,7 +865,10 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 	interface.element_name(&frame, viewport, "Grant list")
 	list_active := list_result.focused || frame.state.focus == 0
 	page_step := max(viewport.height - ROW_HEIGHT, ROW_HEIGHT)
-	activate_selected := list_result.activated
+	// Do not wire list_result.activated here: pointer release on the viewport
+	// fires activated right after the row's own pointer-press handler toggled
+	// collapse, causing a group to collapse on press and reopen on release.
+	activate_selected := false
 
 	// Keyboard: the keys that the focused controls did not take.
 	for &key in frame.input.keys[:frame.input.key_count] {
@@ -920,7 +923,7 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 			scroll_offset += page_step
 			redraw = true
 			key.taken = true
-		case (key.code == display.KEY_ENTER || key.code == display.KEY_SPACE) && frame.state.focus == 0:
+		case (key.code == display.KEY_ENTER || key.code == display.KEY_SPACE) && list_active:
 			activate_selected = true
 			key.taken = true
 		case key.character == 'r' || key.character == 'R':
