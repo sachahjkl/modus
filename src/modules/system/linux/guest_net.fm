@@ -193,8 +193,7 @@ guest_net_open :: proc "contextless" (net: ^Linux_Guest_Net, ctx: ^system.Contex
 		net^ = {}
 		return false
 	}
-	info, info_ok := guest_net_call(net, .Info, GUEST_NET_TAG_INFO)
-	if !info_ok {
+	info := guest_net_call(net, .Info, GUEST_NET_TAG_INFO) or {
 		system.close(dma_handle)
 		net^ = {}
 		return false
@@ -226,8 +225,7 @@ guest_net_pump :: proc "contextless" (
 
 	// 1. Drain completed RX and TX records from the frame service.
 	for {
-		rec, got := ring.pop(&net.frames_ring.completions)
-		if !got {
+		rec := ring.pop(&net.frames_ring.completions) or {
 			break
 		}
 		if rec.tag < u32(net.max_rx_in_flight) {
@@ -279,8 +277,7 @@ guest_net_pump :: proc "contextless" (
 	for net.free_tx_count > 0 && !ring.full(&net.frames_ring.commands) {
 		place := net.free_tx[net.free_tx_count - 1]
 		dst := guest_net_place_bytes(net, place)
-		frame_len, popped := linux_net_tx_pop(dev, dst[:NET_FRAME_MAX_BYTES])
-		if !popped {
+		frame_len := linux_net_tx_pop(dev, dst[:NET_FRAME_MAX_BYTES]) or {
 			break
 		}
 		if frame_len < GUEST_NET_MIN_FRAME_BYTES || frame_len > frame.FRAME_LIMIT {

@@ -65,8 +65,7 @@ enter_commands_loop :: proc "contextless" (cpu: ^Processor, index: u32, executed
 			thread.word_changed = true
 			break
 		}
-		command, ok := ring.pop(&thread.ring.commands)
-		if !ok {
+		command := ring.pop(&thread.ring.commands) or {
 			break
 		}
 		executed_any = true
@@ -349,8 +348,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Log:
 		_ = handle_find(process, v[0], .Log, {.Write}) or_return
-		form, form_known := enum_word.member_of_word(op.Log_Record_Form, v[5])
-		if !form_known {
+		form := enum_word.member_of_word(op.Log_Record_Form, v[5]) or {
 			return .Argument_Refused
 		}
 		switch form {
@@ -364,8 +362,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if v[2] > op.LOG_TEXT_BYTES_MOST || !user_range(process, v[1], v[2], false) {
 			return .Argument_Refused
 		}
-		level, level_known := enum_word.member_of_word(op.Log_Level, v[3])
-		if !level_known {
+		level := enum_word.member_of_word(op.Log_Level, v[3]) or {
 			return .Argument_Refused
 		}
 		name := transmute([]u8)process_name(process)
@@ -619,8 +616,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			}
 			copied: errors.Error_Record
 			user_copy_from_process(&copied, v[2], size_of(errors.Error_Record))
-			accepted, error_ok := op.stop_error_of_operation(cause == .Itself, outcome, v[2], copied)
-			if !error_ok {
+			accepted := op.stop_error_of_operation(cause == .Itself, outcome, v[2], copied) or {
 				return .Argument_Refused
 			}
 			stop_error = accepted
@@ -797,8 +793,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Budget_Read:
-		kind, kind_known := enum_word.member_of_word(op.Budget_Read_Kind, v[1])
-		if !kind_known {
+		kind := enum_word.member_of_word(op.Budget_Read_Kind, v[1]) or {
 			return .Argument_Refused
 		}
 		slot := handle_find(process, v[0], .Budget, {.Read}) or_return
@@ -899,8 +894,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 	case .Device_Create:
 		_ = handle_find(process, v[0], .Machine, {.Devices}) or_return
 		require_control() or_return
-		device_kind, device_kind_known := enum_word.member_of_word(op.Device_Kind, v[1])
-		if !device_kind_known {
+		device_kind := enum_word.member_of_word(op.Device_Kind, v[1]) or {
 			return .Argument_Refused
 		}
 		slot: Handle_Slot
@@ -991,8 +985,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Inspect:
 		_ = handle_find(process, v[0], .Machine, {.Inspect}) or_return
-		inspect_kind, inspect_kind_known := enum_word.member_of_word(op.Inspect_Kind, v[1])
-		if !inspect_kind_known {
+		inspect_kind := enum_word.member_of_word(op.Inspect_Kind, v[1]) or {
 			return .Argument_Refused
 		}
 		switch inspect_kind {
@@ -1242,8 +1235,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 	case .Fault_Handler_Set:
 		// The fault ring (fault_ring.odin): configure a handler or answer a
 		// delivered fault record.
-		action, action_known := enum_word.member_of_word(op.Fault_Handler_Action, v[1])
-		if !action_known {
+		action := enum_word.member_of_word(op.Fault_Handler_Action, v[1]) or {
 			return .Argument_Refused
 		}
 		if action == .Answer {
@@ -1312,8 +1304,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				return .Argument_Refused
 			}
 		}
-		kinds, known := op.fault_kinds_of_argument(v[2])
-		if !known {
+		kinds := op.fault_kinds_of_argument(v[2]) or {
 			return .Argument_Refused
 		}
 		switch action {

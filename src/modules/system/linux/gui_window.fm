@@ -255,8 +255,7 @@ gui_window_present_from_gpu :: proc "contextless" (
 		limits := gui_window_size_limits()
 		open_w := clamp(LINUX_GUI_OPEN_LOGICAL_WIDTH, limits.least_width, limits.largest_width)
 		open_h := clamp(LINUX_GUI_OPEN_LOGICAL_HEIGHT, limits.least_height, limits.largest_height)
-		opened_win, ok := display.open(ctx, open_w, open_h, LINUX_GUI_WINDOW_TITLE)
-		if !ok {
+		opened_win := display.open(ctx, open_w, open_h, LINUX_GUI_WINDOW_TITLE) or {
 			return false
 		}
 		win.window = opened_win

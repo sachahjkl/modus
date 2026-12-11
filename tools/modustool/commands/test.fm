@@ -173,12 +173,10 @@ discover_test_files_walk :: proc(
 	out: ^collections.Array(Test_Case),
 ) {
 	if !os.is_dir(dir) do return
-	entries, ok := list_dir(arena, dir)
-	if !ok do return
+	entries := list_dir(arena, dir) or { return }
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
-		full, join_ok := join_path(arena, dir, entry.name)
-		if !join_ok do continue
+		full := join_path(arena, dir, entry.name) or { continue }
 		if entry.is_dir {
 			discover_test_files_walk(arena, full, domain, out)
 		} else if strings.has_suffix(entry.name, "_test.fm") {
@@ -528,8 +526,7 @@ cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		}
 	}
 
-	res_bytes, alloc_ok := memory.arena_allocate_bytes(arena, len(cases) * size_of(Test_Case_Result), align_of(Test_Case_Result))
-	if !alloc_ok {
+	res_bytes := memory.arena_allocate_bytes(arena, len(cases) * size_of(Test_Case_Result), align_of(Test_Case_Result)) or {
 		err_str("modustool: test: cannot allocate test results buffer\n")
 		return EXIT_FAILURE
 	}

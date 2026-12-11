@@ -98,8 +98,7 @@ Icon_Font :: struct {
 
 // icon_font_open parses the embedded Lucide TrueType font with no allocation.
 icon_font_open :: proc "contextless" () -> (font: Icon_Font, ok: bool) {
-	file, problem := vector_font.font_open(DATA)
-	if problem != .None {
+	file := vector_font.font_open(DATA) or {
 		return {}, false
 	}
 	return Icon_Font{file = file, ready = true}, true
@@ -136,8 +135,7 @@ icon_outline_to_path :: proc "contextless" (font: ^Icon_Font, icon: rune, x, y, 
 	if font == nil || !font.ready || size <= 0 || len(out_points) < 2 {
 		return 0, false
 	}
-	glyph, glyph_problem := vector_font.glyph_of(&font.file, icon)
-	if glyph_problem != .None {
+	glyph := vector_font.glyph_of(&font.file, icon) or {
 		return 0, false
 	}
 	outline_points: [512]vector_font.Outline_Point

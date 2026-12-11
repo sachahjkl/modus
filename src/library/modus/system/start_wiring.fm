@@ -79,8 +79,7 @@ start_wiring_give :: proc "contextless" (process: Handle, budget: Handle, record
 	if len(wiring.ends) == 0 && !module_declares_record_streams(file) {
 		return .Succeeded
 	}
-	capacity, capacity_ok := output.wiring_ring_capacity(u64(len(wiring.ends)))
-	if !capacity_ok {
+	capacity := output.wiring_ring_capacity(u64(len(wiring.ends))) or {
 		return .Argument_Refused
 	}
 	memory := memory_create(ring.pages(capacity), budget) or_return

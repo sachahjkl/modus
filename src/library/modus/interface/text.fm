@@ -148,8 +148,7 @@ interface_spacing_of :: proc "contextless" (font: Font) -> (spacing: text_render
 // font, in 1/64 of a pixel: the sum of the advances of its placed glyphs.
 // 0 when the process has not opened the face.
 interface_width_subpixels :: proc "contextless" (font: Font, text: string) -> i64 {
-	spacing, ok := interface_spacing_of(font)
-	if !ok {
+	spacing := interface_spacing_of(font) or {
 		return 0
 	}
 	width, _ := text_rendering.text_width(&spacing, transmute([]u8)text)

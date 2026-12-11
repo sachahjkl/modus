@@ -35,8 +35,7 @@ work_command :: proc "contextless" (arguments: []Value) -> Value {
 	if len(name) > op.PROCESS_NAME_BYTES_MOST {
 		return fail("work: the name of a process has ", i64(op.PROCESS_NAME_BYTES_MOST), " bytes at most, not ", i64(len(name)))
 	}
-	report, ok := system_report()
-	if !ok {
+	report := system_report() or {
 		return {}
 	}
 	slot := process_slot_named(report, name)
@@ -54,8 +53,7 @@ work_command :: proc "contextless" (arguments: []Value) -> Value {
 		time_column("processor", .Microseconds),
 		time_column("step_debt", .Microseconds),
 	}
-	table, made := made_table("Service_Work", columns[:])
-	if !made {
+	table := made_table("Service_Work", columns[:]) or {
 		return fail("work: the line has no room for the description")
 	}
 	for &sandbox in sandboxes {

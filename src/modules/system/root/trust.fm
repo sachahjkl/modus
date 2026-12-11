@@ -227,8 +227,7 @@ trust_check :: proc "contextless" () {
 	for word in ([2]u64{trust.key_floor_state, trust.version_floor_state}) {
 		// The trust record comes through the boot report of the kernel: a
 		// word that names no state is said, never read as a state.
-		state, state_known := info.floor_state_of_word(word)
-		if !state_known {
+		state := info.floor_state_of_word(word) or {
 			system.log_fact(.Warning, Floor_State_Unknown{floor_state = word})
 			continue
 		}

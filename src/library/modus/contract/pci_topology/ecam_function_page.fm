@@ -75,7 +75,7 @@ ecam_function_page_address :: proc "contextless" (
 	device: u8,
 	function: u8,
 ) -> (physical_page: u64, refusal: Ecam_Refusal) {
-	if reg_ref := ecam_region_validate(region); reg_ref != .None {
+	ecam_region_validate(region) or reg_ref {
 		return 0, reg_ref
 	}
 	if bus < region.start_bus || bus > region.end_bus {
@@ -105,12 +105,10 @@ ecam_functions_disjoint :: proc "contextless" (
 	bus_a, dev_a, fn_a: u8,
 	bus_b, dev_b, fn_b: u8,
 ) -> (disjoint: bool, refusal: Ecam_Refusal) {
-	addr_a, ref_a := ecam_function_page_address(region, bus_a, dev_a, fn_a)
-	if ref_a != .None {
+	addr_a := ecam_function_page_address(region, bus_a, dev_a, fn_a) or ref_a {
 		return false, ref_a
 	}
-	addr_b, ref_b := ecam_function_page_address(region, bus_b, dev_b, fn_b)
-	if ref_b != .None {
+	addr_b := ecam_function_page_address(region, bus_b, dev_b, fn_b) or ref_b {
 		return false, ref_b
 	}
 	return addr_a != addr_b, .None

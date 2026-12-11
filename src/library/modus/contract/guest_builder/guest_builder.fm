@@ -594,7 +594,7 @@ validate_build_spec :: proc "contextless" (spec: ^Guest_Build_Spec) -> Guest_Bui
 // encode_build_spec validates spec and writes its canonical little-endian wire
 // representation into output_buffer. Refused calls leave output_buffer unchanged.
 encode_build_spec :: proc "contextless" (spec: ^Guest_Build_Spec, output_buffer: []u8) -> (written: int, refusal: Guest_Builder_Refusal) {
-	if validation := validate_build_spec(spec); validation != .None {
+	validate_build_spec(spec) or validation {
 		return 0, validation
 	}
 	required := spec_wire_size(spec.input_count)
@@ -686,7 +686,7 @@ decode_build_spec :: proc "contextless" (wire_bytes: []u8) -> (spec: Guest_Build
 	archive_offset := offset + 8 + MAX_COMMAND_BYTES
 	copy(decoded.initial_archive_hash[:], wire_bytes[archive_offset:archive_offset + blake3.HASH_SIZE])
 	decoded.initial_archive_size = byte_order.read_u64_little_endian(wire_bytes, archive_offset + blake3.HASH_SIZE)
-	if validation := validate_build_spec(&decoded); validation != .None {
+	validate_build_spec(&decoded) or validation {
 		return {}, validation
 	}
 	return decoded, .None
@@ -696,8 +696,7 @@ decode_build_spec :: proc "contextless" (wire_bytes: []u8) -> (spec: Guest_Build
 // validated Guest_Build_Spec. Refused specs return a zero hash.
 build_spec_hash :: proc "contextless" (spec: ^Guest_Build_Spec) -> (hash: blake3.Hash, refusal: Guest_Builder_Refusal) {
 	encoded: [SPEC_WIRE_SIZE]u8
-	written, encode_refusal := encode_build_spec(spec, encoded[:])
-	if encode_refusal != .None {
+	written := encode_build_spec(spec, encoded[:]) or encode_refusal {
 		return {}, encode_refusal
 	}
 	return blake3.derive_key(BUILD_SPEC_HASH_DOMAIN, encoded[:written]), .None

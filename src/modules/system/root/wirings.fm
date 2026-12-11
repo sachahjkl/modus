@@ -613,8 +613,7 @@ next_service_tag :: proc "contextless" () -> u32 {
 // wire_begin starts an asynchronous Wire (List_Page or Apply) delegated to `wiring`.
 wire_begin :: proc "contextless" (asker: ^Started, record: ring.Record, values: ^[7]u64) -> (outcome: call_outcome.Call_Outcome, held: bool) {
 	command := root_ring.Root_Command.Wire
-	step, step_ok := root_ring.wire_step_of_word(record.values[0])
-	if !step_ok {
+	step := root_ring.wire_step_of_word(record.values[0]) or {
 		lent_handles_close(asker)
 		values^ = root_ring.word_refusal(command, 1, record.values[0], u64(max(root_ring.Wire_Step)))
 		return .Argument_Refused, false
@@ -970,8 +969,7 @@ wiring_request_step :: proc "contextless" (wait: ^system.Wait) {
 			// Asynchronous Register_Process / Grant_Asker_Budget / Abort completion.
 			continue
 		}
-		resp, resp_ok := ws.response_from_record(record, wiring_request.command)
-		if !resp_ok {
+		resp := ws.response_from_record(record, wiring_request.command) or {
 			// The wiring service answered what its contract does not hold.
 			wiring_request_fail(.Answer_Unreadable, errors.ring_fail(u32(wiring_request.root_command), .Malformed, .Wirings))
 			continue

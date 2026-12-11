@@ -53,8 +53,7 @@ Start_Row_Spec :: struct {
 encode_start_list_v6 :: proc(arena: ^memory.Arena, rows: []Start_Row_Spec) -> (bytes: []u8, ok: bool) {
 	if len(rows) == 0 do return nil, false
 	total := 24 + len(rows) * 64
-	buf, aok := memory.arena_allocate_bytes(arena, total, 8)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 
 	// Header: "STARTLST", version=6, row_count, wiring_count=0, wiring_pages=0.
 	magic := transmute([]u8)string("STARTLST")
@@ -84,8 +83,7 @@ encode_start_list_v6 :: proc(arena: ^memory.Arena, rows: []Start_Row_Spec) -> (b
 
 // Encodes canonical empty Modus `IMGTREEF` v2 manifest (40 bytes).
 encode_empty_image_tree_v2 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
-	buf, aok := memory.arena_allocate_bytes(arena, 40, 8)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, 40, 8) or { return nil, false }
 	magic := transmute([]u8)string("IMGTREEF")
 	_ = memory.bytes_copy(buf[0:8], magic)
 	write_u32_le(buf, 8, 2)
@@ -132,8 +130,7 @@ MACHINE_FATAL_MARKERS :: [3]string{
 
 @(private = "file")
 cstr_dup :: proc(arena: ^memory.Arena, s: string) -> (ptr: [^]u8, ok: bool) {
-	buf, aok := memory.arena_allocate_bytes(arena, len(s) + 1, 1)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, len(s) + 1, 1) or { return nil, false }
 	if len(s) > 0 do _ = memory.bytes_copy(buf[:len(s)], transmute([]u8)s)
 	buf[len(s)] = 0
 	return raw_data(buf), true
@@ -275,8 +272,7 @@ qemu_session_start :: proc(
 	}
 	argv[0] = exec_cstr
 	for i in 0 ..< len(arg_slice) {
-		p, pok := cstr_dup(arena, arg_slice[i])
-		if !pok do return sess, false
+		p := cstr_dup(arena, arg_slice[i]) or { return sess, false }
 		argv[i + 1] = p
 	}
 	argv[len(arg_slice) + 1] = nil
@@ -636,8 +632,7 @@ build_console_scenario_volume :: proc(
 	if !mres.ok do return "", 0, false
 
 	// Collect every built module in `CONSOLE_SCENARIO_MODULES` (plus transitive imports).
-	names, nok := split_by_byte(arena, CONSOLE_SCENARIO_MODULES, ',')
-	if !nok do return "", 0, false
+	names := split_by_byte(arena, CONSOLE_SCENARIO_MODULES, ',') or { return "", 0, false }
 
 	// Expand with any built modules from `WORK_MODULES_DIR` required as transitive imports.
 	want_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
@@ -660,8 +655,7 @@ build_console_scenario_volume :: proc(
 
 	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	// Always place `root` first, then remaining modules in deterministic order.
-	entries, lok := list_dir(arena, WORK_MODULES_DIR)
-	if !lok do return "", 0, false
+	entries := list_dir(arena, WORK_MODULES_DIR) or { return "", 0, false }
 	dir_names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for e in entries {
 		if e.is_dir {
@@ -711,24 +705,20 @@ build_console_scenario_volume :: proc(
 	if !kok || !seed_ok do return "", 0, false
 
 	mod_slice := collections.to_slice(&bmods)
-	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, extra_res[:], seed)
-	if !sign_ok do return "", 0, false
+	signed_img := signed_boot_image_encode(arena, kbytes, mod_slice, extra_res[:], seed) or { return "", 0, false }
 	img_path, _ := join_path(arena, work_dir, "boot_console.image")
 	if os.write_entire_file(img_path, signed_img) != .None do return "", 0, false
 
 	bres := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
 	if !bres.ok do return "", 0, false
-	efi_bytes, eok := read_file_bytes(arena, bres.efi_path)
-	if !eok do return "", 0, false
+	efi_bytes := read_file_bytes(arena, bres.efi_path) or { return "", 0, false }
 
 	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vfiles[:])
-	vslab, valloc := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024)
-	if !valloc do return "", 0, false
+	vslab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return "", 0, false }
 	defer _ = os.memory_free(vslab)
 	varena := memory.arena_make(vslab)
-	vbytes, enc_ok := volume_encode(&varena, vfiles[:])
-	if !enc_ok do return "", 0, false
+	vbytes := volume_encode(&varena, vfiles[:]) or { return "", 0, false }
 	vpath, _ := join_path(arena, work_dir, "boot_console_volume.img")
 	if os.write_entire_file(vpath, vbytes) != .None do return "", 0, false
 	return vpath, len(mod_slice), true
@@ -774,8 +764,7 @@ build_desktop_scenario_volume :: proc(
 	}
 
 	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	entries, lok := list_dir(arena, WORK_MODULES_DIR)
-	if !lok do return "", 0, false
+	entries := list_dir(arena, WORK_MODULES_DIR) or { return "", 0, false }
 	dir_names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for e in entries {
 		if e.is_dir {
@@ -823,8 +812,7 @@ build_desktop_scenario_volume :: proc(
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
 	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
 	if !append_desktop_resources(arena, &extra_res) do return "", 0, false
-	t_bytes, ok3 := encode_image_tree_v2(arena, collections.to_slice(&extra_res))
-	if !ok3 do return "", 0, false
+	t_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return "", 0, false }
 	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = t_bytes})
 
 	kbytes, kok := read_file_bytes(arena, kres.module_path)
@@ -832,24 +820,20 @@ build_desktop_scenario_volume :: proc(
 	if !kok || !seed_ok do return "", 0, false
 
 	mod_slice := collections.to_slice(&bmods)
-	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), seed)
-	if !sign_ok do return "", 0, false
+	signed_img := signed_boot_image_encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), seed) or { return "", 0, false }
 	img_path, _ := join_path(arena, work_dir, "boot_desktop.image")
 	if os.write_entire_file(img_path, signed_img) != .None do return "", 0, false
 
 	bres := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
 	if !bres.ok do return "", 0, false
-	efi_bytes, eok := read_file_bytes(arena, bres.efi_path)
-	if !eok do return "", 0, false
+	efi_bytes := read_file_bytes(arena, bres.efi_path) or { return "", 0, false }
 
 	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vfiles[:])
-	vslab, valloc := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024)
-	if !valloc do return "", 0, false
+	vslab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return "", 0, false }
 	defer _ = os.memory_free(vslab)
 	varena := memory.arena_make(vslab)
-	vbytes, enc_ok := volume_encode(&varena, vfiles[:])
-	if !enc_ok do return "", 0, false
+	vbytes := volume_encode(&varena, vfiles[:]) or { return "", 0, false }
 	vpath, _ := join_path(arena, work_dir, "boot_desktop_volume.img")
 	if os.write_entire_file(vpath, vbytes) != .None do return "", 0, false
 	return vpath, len(mod_slice), true
@@ -980,8 +964,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "console", &sess)
 			return false
 		}
-		next_cur, wok := qemu_session_wait_for(arena, &sess, step.expect, cursor, 15000, cursor2)
-		if !wok {
+		next_cur := qemu_session_wait_for(arena, &sess, step.expect, cursor, 15000, cursor2) or {
 			print_session_failure(arena, "console", &sess)
 			return false
 		}
@@ -1018,8 +1001,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if !vok do return false
 
 	// Pick an ephemeral free localhost TCP port for QMP.
-	probe_l, perr := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1)
-	if perr != .None {
+	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
 		err_str("modustool: [FAIL] machine desktop: cannot allocate QMP port\n")
 		return false
 	}
@@ -1078,8 +1060,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "desktop", &sess)
 			return false
 		}
-		next_cur, wok := qemu_session_wait_for(arena, &sess, step.expect, cursor, 20000)
-		if !wok {
+		next_cur := qemu_session_wait_for(arena, &sess, step.expect, cursor, 20000) or {
 			print_session_failure(arena, "desktop", &sess)
 			return false
 		}
@@ -1134,8 +1115,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, CONSOLE_SCENARIO_MODULES, opts.clean)
 	if !mres.ok do return false
 
-	kbytes, kok := read_file_bytes(arena, kres.module_path)
-	if !kok do return false
+	kbytes := read_file_bytes(arena, kres.module_path) or { return false }
 	khash, _ := blake3_hex(arena, blake3.hash(kbytes))
 	kput := cache_client_put(arena, server.bound_address, khash, kbytes)
 	if !kput.ok || (kput.status != .Created && kput.status != .Ok) {
@@ -1167,8 +1147,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 			if !added do break
 		}
 	}
-	entries, lok := list_dir(arena, WORK_MODULES_DIR)
-	if !lok do return false
+	entries := list_dir(arena, WORK_MODULES_DIR) or { return false }
 	dir_names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for e in entries {
 		if e.is_dir {
@@ -1184,8 +1163,7 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 			_ = sb_append_str(&mp_b, WORK_MODULES_DIR); _ = sb_append_byte(&mp_b, '/')
 			_ = sb_append_str(&mp_b, name); _ = sb_append_byte(&mp_b, '/')
 			_ = sb_append_str(&mp_b, name); _ = sb_append_str(&mp_b, ".module")
-			mbytes, mok := read_file_bytes(arena, strings.to_string(&mp_b))
-			if !mok do continue
+			mbytes := read_file_bytes(arena, strings.to_string(&mp_b)) or { continue }
 			mh, _ := blake3_hex(arena, blake3.hash(mbytes))
 			put_r := cache_client_put(arena, server.bound_address, mh, mbytes)
 			if !put_r.ok || (put_r.status != .Created && put_r.status != .Ok) {
@@ -1232,26 +1210,21 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 		{name = "rescue_list", data = s_bytes},
 		{name = "image_tree", data = t_bytes},
 	}
-	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
-	if !seed_ok do return false
-	signed_img, sign_ok := signed_boot_image_encode(arena, kget.body, collections.to_slice(&cons_mods), extra_res[:], seed)
-	if !sign_ok do return false
+	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return false }
+	signed_img := signed_boot_image_encode(arena, kget.body, collections.to_slice(&cons_mods), extra_res[:], seed) or { return false }
 	img_path, _ := join_path(arena, consumer_dir, "boot_cached.image")
 	if os.write_entire_file(img_path, signed_img) != .None do return false
 
 	bres := build_boot_formula(arena, tc, opts.release, cons_kern_path, img_path, consumer_dir)
 	if !bres.ok do return false
-	efi_bytes, eok := read_file_bytes(arena, bres.efi_path)
-	if !eok do return false
+	efi_bytes := read_file_bytes(arena, bres.efi_path) or { return false }
 
 	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vfiles[:])
-	vslab, valloc := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024)
-	if !valloc do return false
+	vslab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return false }
 	defer _ = os.memory_free(vslab)
 	varena := memory.arena_make(vslab)
-	vbytes, enc_ok := volume_encode(&varena, vfiles[:])
-	if !enc_ok do return false
+	vbytes := volume_encode(&varena, vfiles[:]) or { return false }
 	vol_path, _ := join_path(arena, consumer_dir, "boot_cached_volume.img")
 	if os.write_entire_file(vol_path, vbytes) != .None do return false
 

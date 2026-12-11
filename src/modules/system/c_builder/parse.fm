@@ -86,8 +86,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 	if tag_refusal != .None || tag != .Record {
 		return false
 	}
-	count, count_refusal := declaration_eval.output_read_u32(&reader)
-	if count_refusal != .None {
+	count := declaration_eval.output_read_u32(&reader) or {
 		return false
 	}
 	found_path := false
@@ -97,13 +96,11 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 	found_exports := false
 
 	for _ in 0 ..< count {
-		field, field_refusal := declaration_eval.output_read_string(&reader)
-		if field_refusal != .None {
+		field := declaration_eval.output_read_string(&reader) or {
 			return false
 		}
 		start := reader.offset
-		value_tag, value_refusal := declaration_eval.output_read_tag(&reader)
-		if value_refusal != .None {
+		value_tag := declaration_eval.output_read_tag(&reader) or {
 			return false
 		}
 		switch field {
@@ -131,8 +128,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 			if found_assembly || value_tag != .List {
 				return false
 			}
-			n, list_ok := parse_path_list_value(&reader, out.assembly[:])
-			if !list_ok {
+			n := parse_path_list_value(&reader, out.assembly[:]) or {
 				return false
 			}
 			out.assembly_count = n
@@ -141,8 +137,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 			if found_headers || value_tag != .List {
 				return false
 			}
-			n, list_ok := parse_path_list_value(&reader, out.headers[:])
-			if !list_ok {
+			n := parse_path_list_value(&reader, out.headers[:]) or {
 				return false
 			}
 			out.header_count = n
@@ -151,8 +146,7 @@ arguments_parse :: proc "contextless" (arguments: []u8, out: ^Build_Arguments) -
 			if found_exports || value_tag != .Text {
 				return false
 			}
-			value, text_refusal := declaration_eval.output_read_string(&reader)
-			if text_refusal != .None {
+			value := declaration_eval.output_read_string(&reader) or {
 				return false
 			}
 			out.exports = value

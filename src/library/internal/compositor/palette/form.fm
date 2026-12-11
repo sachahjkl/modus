@@ -412,8 +412,7 @@ form_candidates_set :: proc "contextless" (form: ^Form, memory: []u8, count: u64
 	if !kind_ok || candidate_kind == .None || facts &~ palette_table.CANDIDATES_CLOSED != 0 || !palette_table.candidate_page_valid(count, total, first) || first != u64(max(form.candidate_first_asked, 0)) {
 		return
 	}
-	copied, ok := palette_table.candidates_copy(memory, count, &form.candidates)
-	if !ok {
+	copied := palette_table.candidates_copy(memory, count, &form.candidates) or {
 		return
 	}
 	form.candidate_count = copied

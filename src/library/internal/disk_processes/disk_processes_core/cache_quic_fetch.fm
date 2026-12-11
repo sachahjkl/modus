@@ -246,8 +246,7 @@ fetcher_exchange_once :: proc "contextless" (
 	if !fetcher.configured {
 		return {}, .Not_Configured
 	}
-	req_len, enc_refusal := object_cache.encode_request(request, fetcher.request_buf[:])
-	if enc_refusal != .None {
+	req_len := object_cache.encode_request(request, fetcher.request_buf[:]) or {
 		return {}, .Bad_Response
 	}
 	if !fetcher.connected || fetcher.connection.state != .Connected {

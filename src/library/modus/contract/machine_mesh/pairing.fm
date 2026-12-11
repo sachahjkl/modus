@@ -203,14 +203,13 @@ pairing_code_of_text :: proc "contextless" (text: []u8) -> (secret: [PAIRING_COD
 	}
 	value: u64
 	for character in text {
-		digit: u64
-		switch character {
+		digit: u64 = switch character {
 		case 'A' ..= 'Z':
-			digit = u64(character - 'A')
+			u64(character - 'A')
 		case 'a' ..= 'z':
-			digit = u64(character - 'a')
+			u64(character - 'a')
 		case '2' ..= '7':
-			digit = u64(character - '2') + 26
+			u64(character - '2') + 26
 		case:
 			return {}, .Refused_Bad_Code_Text
 		}
@@ -251,8 +250,7 @@ pairing_begin :: proc "contextless" (
 	secret: [PAIRING_CODE_SECRET_SIZE]u8,
 	now_ms: u64,
 ) -> Pairing_Status {
-	checked_side, side_ok := pairing_side_of_word(u64(side))
-	if !side_ok {
+	checked_side := pairing_side_of_word(u64(side)) or {
 		return .Refused_Bad_Side
 	}
 	if key_is_zero(own_identity) {

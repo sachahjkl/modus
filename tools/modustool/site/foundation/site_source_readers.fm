@@ -677,8 +677,7 @@ console_commands_read :: proc(content, file: string) -> (commands: []Console_Com
 		if !has_about || !rt.str_has_prefix(rest[after_about:], ", ") || !rt.str_has_suffix(rest, ")") {
 			return nil, wrong
 		}
-		tail, tail_ok := console_command_tail_read(rest[after_about + len(", "):len(rest) - 1])
-		if !tail_ok {
+		tail := console_command_tail_read(rest[after_about + len(", "):len(rest) - 1]) or {
 			return nil, join(file, ", line ", rt.fmt_int(index + 1), ": after the help of a command come its procedure, its units `{...}`, then the named arguments `forms = {.<Form>, ...}` and `optional_last = true`, each once")
 		}
 		params_slice := rt.arr_slice(&parameters)

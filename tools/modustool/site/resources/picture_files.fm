@@ -168,8 +168,7 @@ png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_
 	}
 
 	zlib_opts := deflate.Options{mode = deflate_mode}
-	compressed, zlib_err := zlib.compress(filtered, zlib_opts, memory.arena_allocator(rt.site_arena))
-	if zlib_err != .None {
+	compressed := zlib.compress(filtered, zlib_opts, memory.arena_allocator(rt.site_arena)) or {
 		return nil, .Invalid_Data
 	}
 
@@ -209,8 +208,7 @@ png_encode :: proc(width, height, channels: int, pixels: []u8) -> (file: []u8, e
 // pixels: the same width, height and channels, 8 bits for each channel, and
 // each byte.
 png_has_pixels :: proc(file: []u8, width, height, channels: int, pixels: []u8) -> bool {
-	header, hdr_err := png.decode_header(file)
-	if hdr_err != .None {
+	header := png.decode_header(file) or {
 		return false
 	}
 	if header.width != width || header.height != height || int(header.channels) != channels || header.bit_depth != 8 {
@@ -285,8 +283,7 @@ Picture_Compression_Count :: struct {
 // png_files_under adds the path of each PNG file in a folder and in its
 // folders to `paths`.
 png_files_under :: proc(folder: string, paths: ^collections.Array(string)) -> bool {
-	entries, listed := rt.list_dir(folder)
-	if !listed {
+	entries := rt.list_dir(folder) or {
 		rt.err_str(foundation.join("modustool: cannot list ", folder, "\n"))
 		return false
 	}
@@ -328,21 +325,18 @@ pictures_compress :: proc(folders: []string) -> (count: Picture_Compression_Coun
 // picture_compress compresses one file when its data is stored.
 picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 	count.picture_count += 1
-	before, read_ok := rt.read_file(p)
-	if !read_ok {
+	before := rt.read_file(p) or {
 		rt.err_str(foundation.join("modustool: cannot read ", p, "\n"))
 		return false
 	}
-	stored, readable := png_data_is_stored(before)
-	if !readable {
+	stored := png_data_is_stored(before) or {
 		rt.err_str(foundation.join("modustool: ", p, " is not a PNG file that the tool can read\n"))
 		return false
 	}
 	if !stored {
 		return true
 	}
-	header, hdr_err := png.decode_header(before)
-	if hdr_err != .None {
+	header := png.decode_header(before) or {
 		rt.err_str(foundation.join("modustool: cannot decode ", p, "\n"))
 		return false
 	}
@@ -350,8 +344,7 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 		rt.err_str(rt.fmt2("modustool: {} has {} bits for each channel; the tool writes 8\n", p, int(header.bit_depth)))
 		return false
 	}
-	picture, dec_ok := rt.png_decode(before)
-	if !dec_ok {
+	picture := rt.png_decode(before) or {
 		rt.err_str(foundation.join("modustool: cannot decode ", p, "\n"))
 		return false
 	}
@@ -369,8 +362,7 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 	} else {
 		channels = 4
 	}
-	after, encode_error := png_encode(picture.width, picture.height, channels, pixels)
-	if encode_error != .None {
+	after := png_encode(picture.width, picture.height, channels, pixels) or {
 		rt.err_str(foundation.join("modustool: cannot encode ", p, "\n"))
 		return false
 	}
@@ -394,8 +386,7 @@ picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
 // compression and of the site read such a file. It gives nil when the
 // encoder refuses the pixels.
 png_with_stored_data :: proc(width, height, channels: int, pixels: []u8) -> []u8 {
-	out, err := png_encode_with(width, height, channels, pixels, .None, .Stored)
-	if err != .None {
+	out := png_encode_with(width, height, channels, pixels, .None, .Stored) or {
 		return nil
 	}
 	return out

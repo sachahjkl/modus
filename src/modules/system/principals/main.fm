@@ -90,8 +90,7 @@ reply_bad_command :: proc "contextless" (command: ring.Record, kind: errors.Kind
 
 @(private = "file")
 handle_command :: proc "contextless" (command: ^ring.Record) {
-	parsed, ok := rd.principals_ring_command_from_word(command.kind)
-	if !ok {
+	parsed := rd.principals_ring_command_from_word(command.kind) or {
 		reply_bad_command(command^, .Unsupported, 0, i64(command.kind))
 		return
 	}
@@ -219,8 +218,7 @@ handle_command :: proc "contextless" (command: ^ring.Record) {
 			return
 		}
 		intrinsics.mem_copy_non_overlapping(&copied_client_key_input, rawptr(&service_region_base[input_offset]), size_of(rd.Client_Key_Input))
-		serial, refusal := pc.client_key_command(&service_state, &copied_client_key_input)
-		if refusal != .None {
+		serial := pc.client_key_command(&service_state, &copied_client_key_input) or refusal {
 			system.log_fact(.Warning, Command_Refused{command_kind = u64(command.kind), refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,

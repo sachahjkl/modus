@@ -328,8 +328,7 @@ builder_join :: proc "contextless" (builder: ^Frame_Tree_Builder, parents: ^[MAX
 	first := builder.stack_first[builder.stack_depth - 2]
 	frames := builder.stack_frames[builder.stack_depth - 2] + right_frames
 	builder.stack_depth -= 2
-	index, index_ok := frame_parent_index(builder.frame_count, first, frames)
-	if !index_ok {
+	index := frame_parent_index(builder.frame_count, first, frames) or {
 		return false
 	}
 	parents[parent_count^] = Frame_Parent {
@@ -359,8 +358,7 @@ frame_verify_with :: proc "contextless" (
 	if hash_is_zero(object_hash) {
 		return .Refuse_Malformed
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(object_kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(object_kind)) or {
 		return .Refuse_Malformed
 	}
 	if object_size > payload_bound_for_kind(checked_kind) {

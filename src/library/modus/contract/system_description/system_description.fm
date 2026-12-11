@@ -274,8 +274,7 @@ trust_resources :: proc "contextless" (image: []u8) -> (description, signature: 
 // kernel_check compares the kernel module file with entry 0 of the
 // description.
 kernel_check :: proc "contextless" (description: []u8, kernel_file: []u8) -> (result: Check) {
-	list, valid := entries(description)
-	if !valid {
+	list := entries(description) or {
 		return format_refused(description)
 	}
 	entry := &list[0]
@@ -326,8 +325,7 @@ image_check_without_bytes :: proc "contextless" (description: []u8, image: []u8)
 
 @(private)
 image_check_in_form :: proc "contextless" (description: []u8, image: []u8, hash_bytes: bool) -> (result: Check) {
-	list, valid := entries(description)
-	if !valid {
+	list := entries(description) or {
 		return format_refused(description)
 	}
 	modules, resources, image_valid := info.image_tables(image)
@@ -370,8 +368,7 @@ image_check_in_form :: proc "contextless" (description: []u8, image: []u8, hash_
 		if result.fault != .None {
 			return
 		}
-		bytes, inside := info.image_entry_bytes(image, image_entry)
-		if !inside {
+		bytes := info.image_entry_bytes(image, image_entry) or {
 			result.fault = .Outside_Image
 			return
 		}

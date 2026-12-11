@@ -255,8 +255,7 @@ edit_palette_open :: proc "contextless" (h: int) {
 }
 
 edit_menu_action_run :: proc "contextless" (window: ^display.Window, action_word: u32, h: int) {
-	action, ok := enum_word.member_of_word(Edit_Menu_Action, u64(action_word))
-	if !ok {
+	action := enum_word.member_of_word(Edit_Menu_Action, u64(action_word)) or {
 		return
 	}
 	switch action {
@@ -954,12 +953,10 @@ undo :: proc "contextless" () {
 		system.log_fact(.Info, Undo_Without_Version{})
 		return
 	}
-	generations, listed := versions_list("undo")
-	if !listed {
+	generations := versions_list("undo") or {
 		return
 	}
-	step, problem := text_model.walk_back(&walk, generations)
-	if problem != .None {
+	step := text_model.walk_back(&walk, generations) or problem {
 		system.log_fact(.Info, Walk_Refused{action = value_kinds.text_field("undo", ACTION_FIELD_BYTES), walk_problem = value_kinds.text_field(text_model.walk_problem_texts[problem], WALK_PROBLEM_FIELD_BYTES)})
 		return
 	}
@@ -970,8 +967,7 @@ undo :: proc "contextless" () {
 
 redo :: proc "contextless" () {
 	group_commit()
-	step, problem := text_model.walk_forward(&walk)
-	if problem != .None {
+	step := text_model.walk_forward(&walk) or problem {
 		system.log_fact(.Info, Walk_Refused{action = value_kinds.text_field("redo", ACTION_FIELD_BYTES), walk_problem = value_kinds.text_field(text_model.walk_problem_texts[problem], WALK_PROBLEM_FIELD_BYTES)})
 		return
 	}
@@ -1145,8 +1141,7 @@ line_number_go :: proc "contextless" () {
 			break
 		}
 	}
-	place, found := text_model.place_of_line(&layout, number - 1)
-	if !found {
+	place := text_model.place_of_line(&layout, number - 1) or {
 		problem_shown = .No_Such_Line
 		return
 	}
@@ -1380,8 +1375,7 @@ format_lex_document :: proc "contextless" () {
 		problem_shown = .Full
 		return
 	}
-	written, fmt_err := edit_format_lex_buffer(string(src_room[:length]), out_room)
-	if fmt_err != .None {
+	written := edit_format_lex_buffer(string(src_room[:length]), out_room) or {
 		return
 	}
 	group_commit()
@@ -1466,8 +1460,7 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 	room := transfer_bytes(0, max(event.byte_count, 0))
 	defer system.arena_reset(&transfer_arena)
 	if field_focus != .Text {
-		pasted, paste_problem := display.paste_read(window, event, room, .Single_Line)
-		if paste_problem != .None {
+		pasted := display.paste_read(window, event, room, .Single_Line) or {
 			return
 		}
 		switch field_focus {
@@ -1490,8 +1483,7 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 		}
 		return
 	}
-	pasted, paste_problem := display.paste_read(window, event, room, .Multi_Line)
-	if paste_problem != .None {
+	pasted := display.paste_read(window, event, room, .Multi_Line) or paste_problem {
 		if paste_problem == .Too_Large {
 			problem_shown = .Full
 		}

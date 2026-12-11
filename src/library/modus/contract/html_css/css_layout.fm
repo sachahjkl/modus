@@ -500,8 +500,7 @@ parse_box_shorthand :: proc "contextless" (raw: []u8) -> (top, right, bottom, le
 		for pos < len(raw) && !html_is_space(raw[pos]) {
 			pos += 1
 		}
-		v, vok := parse_px_value(raw[start:pos])
-		if !vok {
+		v := parse_px_value(raw[start:pos]) or {
 			return 0, 0, 0, 0, false
 		}
 		vals[count] = v
@@ -804,8 +803,7 @@ parse_selector :: proc "contextless" (sheet: ^Css_Stylesheet, raw: []u8) -> Css_
 			for pos < len(s) && html_is_tag_char(s[pos]) {
 				pos += 1
 			}
-			name, stored := css_name_store(sheet, s[start:pos])
-			if !stored {
+			name := css_name_store(sheet, s[start:pos]) or {
 				return {}
 			}
 			if kind == '.' {

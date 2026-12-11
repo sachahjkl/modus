@@ -199,8 +199,7 @@ pages_sum :: proc "contextless" (a, b: u64) -> u64 {
 // with the pages counted against the share, until the budget drains.
 // false: the process holds none of that growth.
 screen_budget_release :: proc "contextless" (side: screen_budgets.Side, growth: u64, holder: string) -> bool {
-	handle, held := screen_budgets.release(&screen_budget_table, side, growth)
-	if !held {
+	handle := screen_budgets.release(&screen_budget_table, side, growth) or {
 		if screen_budgets.line_allowed(&screen_budget_lines, system.time()) {
 			system.log_fact(.Warning, Screen_Budget_Release_Refused{growth = growth, holder = module_name_field(holder)})
 		}

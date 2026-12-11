@@ -221,8 +221,7 @@ interface_text_at_scale_draw :: proc "contextless" (table: ^Draw_Table, fields: 
 		return
 	}
 	face := interface_face_of(font)
-	spacing, ok := interface_spacing_of(font)
-	if !ok {
+	spacing := interface_spacing_of(font) or {
 		return
 	}
 	placed: [INTERFACE_TEXT_LIMIT]text_rendering.Placed_Glyph

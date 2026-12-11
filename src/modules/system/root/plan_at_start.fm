@@ -53,8 +53,7 @@ plan_at_start_begin :: proc "contextless" (chosen: ^disk_process.Grant_Row) {
 		plans_module   = plans_name != "" && len(system.image_find(image, plans_name)) != 0,
 		storage_module = storage_name != "" && len(system.image_find(image, storage_name)) != 0,
 	}
-	skip, begun := role_policy.plan_at_start_begin(&plan_at_start, facts, system.time(), START_POLICY_HANG_BOUND_MILLISECONDS)
-	if !begun {
+	skip := role_policy.plan_at_start_begin(&plan_at_start, facts, system.time(), START_POLICY_HANG_BOUND_MILLISECONDS) or {
 		return
 	}
 	switch skip {

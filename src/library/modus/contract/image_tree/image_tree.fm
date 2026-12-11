@@ -404,8 +404,7 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, problem: Proble
 			if entry.reserved_u16 != 0 || entry.reserved_u32 != 0 {
 				return {}, .Bad_Entry
 			}
-			kind, kind_ok := entry_kind_of_word(u64(entry.kind))
-			if !kind_ok {
+			kind := entry_kind_of_word(u64(entry.kind)) or {
 				return {}, .Bad_Entry_Kind
 			}
 			if entry.name_length == 0 {
@@ -485,8 +484,7 @@ validate_against_resources :: proc "contextless" (bytes: []u8, resources: []info
 	}
 	for entry_index: u32 = 0; entry_index < header.entry_count; entry_index += 1 {
 		entry := read_entry(bytes, header.node_count, entry_index)
-		kind, kind_ok := entry_kind_of_word(u64(entry.kind))
-		if !kind_ok {
+		kind := entry_kind_of_word(u64(entry.kind)) or {
 			return {}, .Bad_Entry_Kind
 		}
 		switch kind {
@@ -542,8 +540,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 		previous_name := ""
 		for local_index: u32 = 0; local_index < node.entry_count; local_index += 1 {
 			entry := &entries[node.first_entry + local_index]
-			kind, kind_ok := entry_kind_of_word(u64(entry.kind))
-			if !kind_ok {
+			kind := entry_kind_of_word(u64(entry.kind)) or {
 				return 0, .Bad_Entry_Kind
 			}
 			if refusal, _, _ := store.name_refusal(entry.name); refusal != .None {
@@ -900,8 +897,7 @@ node_find_entry :: proc "contextless" (bytes: []u8, header: Header, pool_start: 
 		candidate_name := entry_name_slice(bytes, pool_start, candidate)
 		order := compare_bytes(candidate_name, name)
 		if order == 0 {
-			decoded_kind, ok := entry_kind_of_word(u64(candidate.kind))
-			if !ok {
+			decoded_kind := entry_kind_of_word(u64(candidate.kind)) or {
 				return {}, .Object, false
 			}
 			return candidate, decoded_kind, true
@@ -944,8 +940,7 @@ resolve_from_node :: proc "contextless" (bytes: []u8, header: Header, pool_start
 // subtree_resolve validates manifest and path and returns the node index of
 // the named subtree from ROOT_NODE. Use ROOT_NODE directly for the root tree.
 subtree_resolve :: proc "contextless" (manifest: []u8, path: string) -> (node_index: u32, problem: Lookup_Problem, path_problem: store.Object_Path_Problem) {
-	header, val_problem := validate(manifest)
-	if val_problem != .None {
+	header := validate(manifest) or {
 		return 0, .Manifest_Invalid, .None
 	}
 	_, p_problem, _, _ := store.object_path_validate(path)
@@ -984,8 +979,7 @@ lookup_in_grants :: proc "contextless" (
 	problem: Lookup_Problem,
 	path_problem: store.Object_Path_Problem,
 ) {
-	header, val_problem := validate(manifest)
-	if val_problem != .None {
+	header := validate(manifest) or {
 		return {}, 0, .Manifest_Invalid, .None
 	}
 	_, p_problem, _, _ := store.object_path_validate(path)
@@ -1089,8 +1083,7 @@ node_entry_at :: proc "contextless" (manifest: []u8, node_index: u32, index: int
 		return {}, false
 	}
 	entry := read_entry(manifest, header.node_count, node.first_entry + u32(index))
-	kind, kind_ok := entry_kind_of_word(u64(entry.kind))
-	if !kind_ok {
+	kind := entry_kind_of_word(u64(entry.kind)) or {
 		return {}, false
 	}
 	pool_start := name_pool_offset(header)

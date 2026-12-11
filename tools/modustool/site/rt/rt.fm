@@ -46,8 +46,7 @@ scratch_arena: memory.Arena
 scratch_enter :: proc() -> ^memory.Arena {
 	prev := site_arena
 	if len(scratch_slab) == 0 {
-		slab, ok := os.memory_allocate(128 * 1024 * 1024)
-		if !ok do return prev
+		slab := os.memory_allocate(128 * 1024 * 1024) or { return prev }
 		scratch_slab = slab
 		scratch_arena = memory.arena_make(slab)
 	}
@@ -66,15 +65,13 @@ scratch_leave :: proc(prev: ^memory.Arena) {
 
 alloc_bytes :: proc(count: int, align: int = 8) -> []u8 {
 	if count <= 0 do return nil
-	b, ok := memory.arena_allocate_bytes(site_arena, count, align)
-	if !ok do return nil
+	b := memory.arena_allocate_bytes(site_arena, count, align) or { return nil }
 	return b
 }
 
 alloc_slice :: proc($T: typeid, count: int) -> []T {
 	if count <= 0 do return nil
-	s, ok := memory.arena_allocate_slice(site_arena, T, count)
-	if !ok do return nil
+	s := memory.arena_allocate_slice(site_arena, T, count) or { return nil }
 	return s
 }
 
@@ -496,14 +493,12 @@ str_trim :: proc(s, cutset: string) -> string {
 }
 
 str_to_lower :: proc(s: string) -> string {
-	out, err := strings.to_lower(s, site_alloc())
-	if err != .None do return s
+	out := strings.to_lower(s, site_alloc()) or { return s }
 	return out
 }
 
 str_to_upper :: proc(s: string) -> string {
-	out, err := strings.to_upper(s, site_alloc())
-	if err != .None do return s
+	out := strings.to_upper(s, site_alloc()) or { return s }
 	return out
 }
 
@@ -568,8 +563,7 @@ str_split :: proc(s, sep: string) -> []string {
 
 str_split_byte :: proc(s: string, sep: u8) -> []string {
 	sep_buf := [1]u8{sep}
-	parts, err := strings.split(s, transmute(string)(sep_buf[:]), site_alloc())
-	if err != .None do return nil
+	parts := strings.split(s, transmute(string)(sep_buf[:]), site_alloc()) or { return nil }
 	return parts
 }
 
@@ -662,8 +656,7 @@ read_file :: proc(p: string) -> ([]u8, bool) {
 }
 
 read_text :: proc(p: string) -> (string, bool) {
-	bytes, err := os.read_entire_file(p, site_alloc())
-	if err != .None do return "", false
+	bytes := os.read_entire_file(p, site_alloc()) or { return "", false }
 	return transmute(string)bytes, true
 }
 
@@ -806,8 +799,7 @@ run_capture :: proc(executable: string, args: []string) -> (stdout_text: string,
 	for i in 0 ..< len(args) {
 		cmd[i + 1] = args[i]
 	}
-	res, err := os.process_run(os.Process_Desc{command = cmd}, site_alloc())
-	if err != .None do return "", -1, false
+	res := os.process_run(os.Process_Desc{command = cmd}, site_alloc()) or { return "", -1, false }
 	return transmute(string)res.stdout_bytes, res.exit_code, true
 }
 
@@ -835,20 +827,17 @@ png_encode :: proc(width, height: int, rgba_pixels: []u8) -> (bytes: []u8, ok: b
 }
 
 png_dimensions :: proc(data: []u8) -> (width, height: int, ok: bool) {
-	hdr, err := png.decode_header(data)
-	if err != .None do return 0, 0, false
+	hdr := png.decode_header(data) or { return 0, 0, false }
 	return hdr.width, hdr.height, true
 }
 
 base64url_encode :: proc(data: []u8) -> string {
-	encoded, err := encoding.base64url_encode(data, false, site_alloc())
-	if err != .None do return ""
+	encoded := encoding.base64url_encode(data, false, site_alloc()) or { return "" }
 	return encoded
 }
 
 base64_decode :: proc(text: string) -> ([]u8, bool) {
-	decoded, err := encoding.base64_decode(text, true, site_alloc())
-	if err != .None do return nil, false
+	decoded := encoding.base64_decode(text, true, site_alloc()) or { return nil, false }
 	return decoded, true
 }
 

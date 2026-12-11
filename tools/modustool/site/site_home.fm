@@ -188,8 +188,7 @@ site_boot_name_box_width :: proc(window_width: int) -> int {
 // title of the guide and the words of the heading as its text. It writes
 // nothing when the guide is not a page of the site.
 site_home_guide_link :: proc(site: ^Site, b: ^strings.Builder, from_page, document, heading: string) -> bool {
-	page, is_page := rt.map_str_get(&site.documents, document)
-	if !is_page {
+	page := rt.map_str_get(&site.documents, document) or {
 		return false
 	}
 	title := ""

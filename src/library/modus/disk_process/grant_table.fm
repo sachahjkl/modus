@@ -392,8 +392,7 @@ table_client_key_add :: proc "contextless" (table: ^Grant_Table, key: [CLIENT_KE
 	if key == {} {
 		return .Zero_Key
 	}
-	valid_uses, uses_ok := remote.client_uses_of_word(remote.client_uses_word(uses))
-	if !uses_ok {
+	valid_uses := remote.client_uses_of_word(remote.client_uses_word(uses)) or {
 		return .Bad_Uses
 	}
 	if place := table_client_key_find(table, key); place >= 0 {
@@ -891,8 +890,7 @@ table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant
 	}
 	for place in 0 ..< device_grant_count {
 		row_place := kept[TABLE_OFFSET_DEVICE_GRANTS + place * rd.DEVICE_GRANT_ENCODED_SIZE:][:rd.DEVICE_GRANT_ENCODED_SIZE]
-		grant, dec_ref := rd.device_grant_decode(row_place)
-		if dec_ref != .None {
+		grant := rd.device_grant_decode(row_place) or {
 			return {}, .Bad_Device_Grants
 		}
 		if _, add_ref := rd.device_grant_table_add(&table.device_grants, grant); add_ref != .None {

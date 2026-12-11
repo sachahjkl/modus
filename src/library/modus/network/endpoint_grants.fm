@@ -31,8 +31,7 @@ grant_word_refusal :: proc "contextless" (command: datagram.Control, argument: i
 // completion, for a word with an unknown bit: the service then maps no
 // region, opens no ring and makes no endpoint.
 endpoint_add_grant :: proc "contextless" (word: u64) -> (grant: datagram.Grant, refusal: [7]u64, ok: bool) {
-	unpacked, known := datagram.grant_unpack(word)
-	if !known {
+	unpacked := datagram.grant_unpack(word) or {
 		return {}, grant_word_refusal(.Endpoint_Add, 3, word), false
 	}
 	return unpacked, {}, true
@@ -47,8 +46,7 @@ endpoint_add_grant :: proc "contextless" (word: u64) -> (grant: datagram.Grant, 
 // its grant now: after a revocation, a client grant on an endpoint that was
 // made for a listen port would send from that port.
 endpoint_grant_change :: proc "contextless" (form: Endpoint_Form, current: ^datagram.Grant, word: u64) -> (refusal: [7]u64, ok: bool) {
-	new_grant, known := datagram.grant_unpack(word)
-	if !known {
+	new_grant := datagram.grant_unpack(word) or {
 		return grant_word_refusal(.Endpoint_Grant, 2, word), false
 	}
 	same_form := new_grant.tcp == form.tcp && new_grant.listen == form.listen && (!new_grant.listen || new_grant.port == form.local_port)

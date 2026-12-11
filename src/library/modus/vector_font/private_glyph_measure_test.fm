@@ -83,8 +83,7 @@ measure_glyphs :: proc(sample: ^Measure_Sample, scale: int, render_memory: ^Rend
 					widest = max(widest, count)
 				}
 			} else {
-				box, problem := glyph_render_placed(sample.font, sample.measures, style, character, 0, 1, render_memory)
-				if problem != .None {
+				box := glyph_render_placed(sample.font, sample.measures, style, character, 0, 1, render_memory) or {
 					continue
 				}
 				if batch == 0 {
@@ -199,8 +198,7 @@ private_glyph_measure :: proc(t: ^testing.T) {
 	file_backing := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
 	defer _rt.heap_free(raw_data(file_backing))
 	file_arena := memory.arena_make(file_backing)
-	bytes, read_err := os.read_entire_file(path, memory.arena_allocator(&file_arena))
-	if read_err != .None {
+	bytes := os.read_entire_file(path, memory.arena_allocator(&file_arena)) or {
 		line_buf: [512]u8
 		if line, err := format.to_buffer(line_buf[:], "vector_font: private glyph, dense outlines: not measured; {0} does not read\n", path); err == .None {
 			_ = os.write_standard_output(line)

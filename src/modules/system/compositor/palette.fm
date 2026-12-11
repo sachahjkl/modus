@@ -1221,8 +1221,7 @@ palette_commands_overlay_apps :: proc "contextless" (table: ^interface.Draw_Tabl
 		if entry.kind != .Module {
 			continue
 		}
-		meta, has_meta := palette_app_metadata(palette.entry_name(entry))
-		if !has_meta {
+		meta := palette_app_metadata(palette.entry_name(entry)) or {
 			continue
 		}
 		chosen := first + slot == palette_panel.choice

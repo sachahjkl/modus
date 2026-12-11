@@ -125,8 +125,7 @@ renderer_mark_inside :: proc "contextless" (start, length: u64, size: int) -> (i
 // renderer_intake_take reads one command record and gives what the
 // renderer draws.
 renderer_intake_take :: proc "contextless" (intake: ^Renderer_Intake, record: ring.Record) -> Renderer_Event {
-	kind, kind_ok := kind_of_ring_word(record.kind)
-	if !kind_ok {
+	kind := kind_of_ring_word(record.kind) or {
 		intake.records_refused += 1
 		return {}
 	}
@@ -186,8 +185,7 @@ renderer_intake_take :: proc "contextless" (intake: ^Renderer_Intake, record: ri
 		return {}
 	case .Code_Runs:
 		first, second := renderer_take(intake, record.tag)
-		target, target_ok := enum_word.member_of_word(Kind, record.values[0])
-		if !target_ok {
+		target := enum_word.member_of_word(Kind, record.values[0]) or {
 			intake.runs_refused += 1
 			return {}
 		}

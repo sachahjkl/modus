@@ -1095,16 +1095,15 @@ simd_bitwise :: proc "contextless" (step: ^Simd_Step, opcode: u8) -> Step_Outcom
 	if outcome != .Running {
 		return outcome
 	}
-	integer_opcode: u8
-	switch opcode {
+	integer_opcode: u8 = switch opcode {
 	case 0x54:
-		integer_opcode = 0xDB
+		0xDB
 	case 0x55:
-		integer_opcode = 0xDF
+		0xDF
 	case 0x56:
-		integer_opcode = 0xEB
+		0xEB
 	case:
-		integer_opcode = 0xEF
+		0xEF
 	}
 	result, _ := vector_integer_binary(integer_opcode, simd_destination(step), source)
 	simd_set_destination(step, result)
@@ -1740,20 +1739,19 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 		}
 		return simd_bitwise(step, opcode)
 	case 0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F:
-		operation: Float_Operation
-		switch opcode {
+		operation: Float_Operation = switch opcode {
 		case 0x58:
-			operation = .Add
+			.Add
 		case 0x59:
-			operation = .Multiply
+			.Multiply
 		case 0x5C:
-			operation = .Subtract
+			.Subtract
 		case 0x5D:
-			operation = .Minimum
+			.Minimum
 		case 0x5E:
-			operation = .Divide
+			.Divide
 		case:
-			operation = .Maximum
+			.Maximum
 		}
 		return simd_float_arithmetic(step, operation, prefix)
 	case 0x6E:
@@ -1903,8 +1901,7 @@ simd_run :: proc "contextless" (step: ^Simd_Step, opcode: u8, prefix: Simd_Prefi
 	if outcome != .Running {
 		return outcome
 	}
-	result, known := vector_integer_binary(opcode, simd_destination(step), source)
-	if !known {
+	result := vector_integer_binary(opcode, simd_destination(step), source) or {
 		return simd_invalid(step)
 	}
 	simd_set_destination(step, result)

@@ -337,7 +337,7 @@ node_add :: proc "contextless" (graph: ^Audio_Graph, class: Media_Class, name: s
 				routes_refresh(graph, .Stream_Input)
 			}
 		case:
-			if route := stream_route(graph, &node); route != .None {
+			stream_route(graph, &node) or route {
 				node = {}
 				return 0, route
 			}

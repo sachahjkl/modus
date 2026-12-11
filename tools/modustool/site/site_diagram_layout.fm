@@ -64,15 +64,13 @@ site_diagram_ceiling_divide :: proc(value, divisor: int) -> int {
 // site_diagram_font_open reads the font of the diagrams from its bytes,
 // which the font keeps.
 site_diagram_font_open :: proc(bytes: []u8) -> (font: Site_Diagram_Font, problem: string) {
-	file, file_problem := vector_font.font_open(bytes)
-	if file_problem != .None {
+	file := vector_font.font_open(bytes) or file_problem {
 		return Site_Diagram_Font{}, rt.fmt2("the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[file_problem])
 	}
 	if file.units_per_em <= 0 {
 		return Site_Diagram_Font{}, rt.fmt1("the font of the diagrams {} has no units in its em", SITE_DIAGRAM_FONT_SOURCE)
 	}
-	pairs, pairs_problem := vector_font.pair_table_open(&file)
-	if pairs_problem != .None {
+	pairs := vector_font.pair_table_open(&file) or pairs_problem {
 		return Site_Diagram_Font{}, rt.fmt2("the pairs of the font of the diagrams {}: {}", SITE_DIAGRAM_FONT_SOURCE, vector_font.font_problem_names[pairs_problem])
 	}
 	font.file = file

@@ -642,8 +642,7 @@ mark_font_write :: proc() -> bool {
 // this file, so the bytes are compared, not the outlines.
 mark_font_check :: proc() -> bool {
 	expected := mark_font_of_the_repository() or_return
-	data, read_ok := rt.read_file(MARK_FONT_FILE)
-	if !read_ok {
+	data := rt.read_file(MARK_FONT_FILE) or {
 		rt.err_str(rt.fmt1("modustool: test failed: cannot read {}: run modustool logo\n", MARK_FONT_FILE))
 		return false
 	}

@@ -363,8 +363,7 @@ window_zoom_load_from_record :: proc "contextless" (record: chosen_values.Record
 // chosen_values role store (non-blocking via display_kept's worker thread).
 window_zoom_persist :: proc "contextless" () {
 	buf: [chosen_values.TEXT_BYTES_MOST]u8
-	encoded, ok := window_zoom_encode(&window_zoom_table, buf[:])
-	if !ok {
+	encoded := window_zoom_encode(&window_zoom_table, buf[:]) or {
 		return
 	}
 	changes: [1]chosen_values.Change

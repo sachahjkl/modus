@@ -431,8 +431,7 @@ site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.
 	}
 	covered := rt.map_str_make(bool)
 	for entry in entries {
-		page_ids, is_page := rt.map_str_get(&ids, entry.page)
-		if !is_page {
+		page_ids := rt.map_str_get(&ids, entry.page) or {
 			rt.arr_push(&problems, rt.fmt3("{}: the entry \"{}\" names {}, which is not a page of the site", SITE_SEARCH_INDEX, entry.title, entry.page))
 			continue
 		}

@@ -227,8 +227,7 @@ keeper_change :: proc "contextless" (keeper: ^Keeper, changes: []chosen_values.C
 // press of the principal on the desktop holds for this run even when
 // nothing keeps it.
 keeper_change_for_this_run :: proc "contextless" (keeper: ^Keeper, changes: []chosen_values.Change) -> Change_Result {
-	written, problem := chosen_values.write_record(keeper_record(keeper), changes, keeper.scratch_bytes[:])
-	if problem != .None {
+	written := chosen_values.write_record(keeper_record(keeper), changes, keeper.scratch_bytes[:]) or {
 		return .No_Room
 	}
 	if keeper.store_open && !keeper.read && !pending_take(keeper, changes) {
@@ -278,8 +277,7 @@ pending_take :: proc "contextless" (keeper: ^Keeper, changes: []chosen_values.Ch
 		}
 	}
 	pending, _ := chosen_values.read_record(keeper.pending_bytes[:keeper.pending_length])
-	written, problem := chosen_values.write_record(pending, record_changes[:len(changes)], keeper.pending_scratch[:])
-	if problem != .None {
+	written := chosen_values.write_record(pending, record_changes[:len(changes)], keeper.pending_scratch[:]) or {
 		return false
 	}
 	after, _ := chosen_values.read_record(keeper.pending_scratch[:written])

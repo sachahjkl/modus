@@ -196,8 +196,7 @@ service_control_run :: proc "contextless" (service: ^Service) {
 		ring_memory, region_memory := Handle(command.values[0]), Handle(command.values[1])
 		// A word that names no command holds no handle that this process
 		// knows of: it closes nothing.
-		service_command, known := service_command_of_record(command)
-		if !known {
+		service_command := service_command_of_record(command) or {
 			log(.Warning, "service: the root service sent a command of the kind ", u64(command.kind), ", which names no service command: it is refused")
 			continue
 		}
@@ -331,8 +330,7 @@ service_run :: proc "contextless" (service: ^Service) -> (calls: int) {
 			continue
 		}
 		for _ in 0 ..< ring.CAPACITY {
-			command, has_command := receive(&connection.calls.commands)
-			if !has_command {
+			command := receive(&connection.calls.commands) or {
 				break
 			}
 			send(&connection.calls.completions, connection_call_execute(service, &connection, command))
@@ -380,8 +378,7 @@ connection_end :: proc "contextless" (connection: ^Connection) {
 // service. It gives the count of calls.
 connection_serve :: proc "contextless" (service: ^Service, connection: ^Connection) -> (calls: int) {
 	for _ in 0 ..< ring.CAPACITY {
-		command, has_command := receive(&connection.calls.commands)
-		if !has_command {
+		command := receive(&connection.calls.commands) or {
 			break
 		}
 		serving = connection

@@ -727,8 +727,7 @@ wide_grant_terms_validate_fields :: proc "contextless" (terms: ^Wide_Grant_Terms
 	if terms.reserved_pad != 0 {
 		return .Invalid_Authority
 	}
-	authorities, auth_ok := wide_authorities_from_word(terms.authorities_word)
-	if !auth_ok {
+	authorities := wide_authorities_from_word(terms.authorities_word) or {
 		return .Invalid_Authority
 	}
 	is_machine_grant := (authorities & MACHINE_AUTHORITIES) != {}
@@ -793,8 +792,7 @@ wide_grant_terms_seal :: proc "contextless" (terms: ^Wide_Grant_Terms) -> Wide_G
 	if field_refusal != .None {
 		return field_refusal
 	}
-	digest, hash_refusal := wide_grant_terms_compute_hash(terms)
-	if hash_refusal != .None {
+	digest := wide_grant_terms_compute_hash(terms) or hash_refusal {
 		return hash_refusal
 	}
 	terms.terms_hash = digest
@@ -808,8 +806,7 @@ wide_grant_terms_validate :: proc "contextless" (terms: ^Wide_Grant_Terms) -> Wi
 	if field_refusal != .None {
 		return field_refusal
 	}
-	expected_hash, hash_refusal := wide_grant_terms_compute_hash(terms)
-	if hash_refusal != .None {
+	expected_hash := wide_grant_terms_compute_hash(terms) or hash_refusal {
 		return hash_refusal
 	}
 	if terms.terms_hash == (blake3.Hash{}) || terms.terms_hash != expected_hash {
@@ -904,8 +901,7 @@ wide_grant_proof_make :: proc "contextless" (
 		terms_hash                 = terms.terms_hash,
 		verifier_key_or_token_hash = verifier_key_or_token_hash,
 	}
-	tag, tag_ok := wide_grant_proof_tag(authority_key, &proof)
-	if !tag_ok {
+	tag := wide_grant_proof_tag(authority_key, &proof) or {
 		return {}, .Invalid_Proof
 	}
 	proof.proof_tag = tag
@@ -950,8 +946,7 @@ wide_grant_proof_validate :: proc "contextless" (
 	if !tag_ok || !tags_equal(proof.proof_tag, expected_tag) {
 		return .Invalid_Proof
 	}
-	kind, kind_ok := proof_kind_from_word(proof.proof_kind_word)
-	if !kind_ok {
+	kind := proof_kind_from_word(proof.proof_kind_word) or {
 		return .Invalid_Proof
 	}
 	origin, origin_ok := proof_origin_from_word(proof.origin_word)
@@ -1010,15 +1005,13 @@ act_record_seal :: proc "contextless" (record: ^Act_Record) -> Wide_Grant_Refusa
 	if record.grant_serial == 0 {
 		return .Chain_Tampered
 	}
-	kind, kind_ok := act_kind_from_word(record.act_kind_word)
-	if !kind_ok {
+	kind := act_kind_from_word(record.act_kind_word) or {
 		return .Chain_Tampered
 	}
 	if act_kind_requires_target_window(kind) && record.target_window_id == 0 {
 		return .Window_Not_In_Scope
 	}
-	digest, hash_refusal := act_record_compute_hash(record)
-	if hash_refusal != .None {
+	digest := act_record_compute_hash(record) or hash_refusal {
 		return hash_refusal
 	}
 	record.record_hash = digest
@@ -1031,15 +1024,13 @@ act_record_validate :: proc "contextless" (record: ^Act_Record) -> Wide_Grant_Re
 	if record.grant_serial == 0 {
 		return .Chain_Tampered
 	}
-	kind, kind_ok := act_kind_from_word(record.act_kind_word)
-	if !kind_ok {
+	kind := act_kind_from_word(record.act_kind_word) or {
 		return .Chain_Tampered
 	}
 	if act_kind_requires_target_window(kind) && record.target_window_id == 0 {
 		return .Window_Not_In_Scope
 	}
-	expected_hash, hash_refusal := act_record_compute_hash(record)
-	if hash_refusal != .None {
+	expected_hash := act_record_compute_hash(record) or hash_refusal {
 		return hash_refusal
 	}
 	if record.record_hash == (blake3.Hash{}) || record.record_hash != expected_hash {

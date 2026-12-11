@@ -39,12 +39,10 @@ locks_layout_refuses_bad_sizes :: proc() -> int {
 @(private = "file")
 locks_layout_non_overlap :: proc() -> int {
 	for appearance in graphics.Appearance {
-		tokens, tok_ok := layout.tokens_for(appearance, .Standard)
-		if !tok_ok do return 10
+		tokens := layout.tokens_for(appearance, .Standard) or { return 10 }
 		for size in ([2][2]int{{WIDTH, HEIGHT}, {1024, 768}}) {
 			window := interface.Area{0, 0, size[0], size[1]}
-			places, ok := locks_window_layout(&locks_test_tree, size[0], size[1], tokens)
-			if !ok do return 11
+			places := locks_window_layout(&locks_test_tree, size[0], size[1], tokens) or { return 11 }
 
 			rows: [32]interface.Area
 			row_count := 0

@@ -185,8 +185,7 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 
 	for index in u32(0) ..< request.row_count {
 		entry := &request.rows[index]
-		class, class_ok := disk_row_class_from_word(u64(entry.class_word))
-		if !class_ok {
+		class := disk_row_class_from_word(u64(entry.class_word)) or {
 			return {refusal = .Unknown_Row_Class, offending_index = index}
 		}
 
@@ -197,8 +196,7 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 			if entry.client_key != ([32]u8{}) || entry.client_uses_word != 0 {
 				return {refusal = .Unexpected_Field_Data, offending_index = index}
 			}
-			name, name_ok := entry_nickname_valid(entry)
-			if !name_ok {
+			name := entry_nickname_valid(entry) or {
 				return {refusal = .Invalid_Nickname, offending_index = index}
 			}
 			if entry.module_hash == (blake3.Hash{}) {
@@ -232,8 +230,7 @@ validate_disk_rows_set_request :: proc "contextless" (request: ^Disk_Rows_Set_Re
 			if start_policy_rows >= 1 {
 				return {refusal = .Multiple_Start_Policy_Rows, offending_index = index}
 			}
-			name, name_ok := entry_nickname_valid(entry)
-			if !name_ok {
+			name := entry_nickname_valid(entry) or {
 				return {refusal = .Invalid_Nickname, offending_index = index}
 			}
 			if entry.module_hash == (blake3.Hash{}) {

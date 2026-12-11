@@ -227,8 +227,7 @@ set_walk :: proc "contextless" (bytes: []u8, owner: string) -> (head: Set_Head, 
 		if defaults_length > len(bytes) - start || locks_length > len(bytes) - start - defaults_length {
 			return {}, {}, false, .Too_Short
 		}
-		owner_values, records_problem := records_read(bytes[start:][:defaults_length], bytes[start + defaults_length:][:locks_length])
-		if records_problem != .None {
+		owner_values := records_read(bytes[start:][:defaults_length], bytes[start + defaults_length:][:locks_length]) or records_problem {
 			return {}, {}, false, records_problem
 		}
 		if !owner_fits_page(owner_values) {
@@ -346,8 +345,7 @@ owner_page_read :: proc "contextless" (page: []u8) -> (values: Owner_Values, ok:
 	if len(page) < OWNER_PAGE_HEADER_SIZE {
 		return {}, false
 	}
-	state, state_known := enum_word.member_of_word(Owner_Page_State, word_at(page, 0))
-	if !state_known {
+	state := enum_word.member_of_word(Owner_Page_State, word_at(page, 0)) or {
 		return {}, false
 	}
 	switch state {

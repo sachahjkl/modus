@@ -1026,8 +1026,7 @@ text_input_paste :: proc "contextless" (text: []u8, count: ^int, state: ^Interfa
 		text_delete_range(text, count, lo, hi)
 		caret = lo
 	}
-	next_pos, ok := text_insert_at(text, count, caret, pasted)
-	if !ok {
+	next_pos := text_insert_at(text, count, caret, pasted) or {
 		return false
 	}
 	if state != nil {

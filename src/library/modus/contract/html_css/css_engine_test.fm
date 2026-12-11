@@ -295,8 +295,7 @@ borders_take_room_and_paint :: proc(t: ^testing.T) {
 	for record in records[:count] {
 		primitive, problem := draw_record.read(record)
 		testing.expect_value(t, problem, draw_record.Problem.None)
-		rectangle, is_rectangle := primitive.(draw_record.Draw_Rectangle)
-		if !is_rectangle {
+		rectangle := primitive.(draw_record.Draw_Rectangle) or {
 			continue
 		}
 		if record.element == u32(b.node_index) + 1 && rectangle.color == draw_record.opaque(0xFF0000) {

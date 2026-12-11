@@ -211,13 +211,11 @@ retention_page_after :: proc "contextless" (workspace: ^Retention_Workspace, pag
 
 @(private = "file")
 retention_mark_tree :: proc "contextless" (workspace: ^Retention_Workspace, port: ^pr.Private_Store_Port, tree_bytes: []u8, depth: int) -> Retention_Refusal {
-	count, tree_refusal := tree_hash.tree_validate(tree_bytes)
-	if tree_refusal != .None {
+	count := tree_hash.tree_validate(tree_bytes) or {
 		return .None // Not a tree: it names nothing.
 	}
 	for index in 0 ..< count {
-		entry, ok := tree_hash.tree_entry_at(tree_bytes, index)
-		if !ok {
+		entry := tree_hash.tree_entry_at(tree_bytes, index) or {
 			return .None
 		}
 		kind := Retention_Kind.Blob
@@ -227,7 +225,7 @@ retention_mark_tree :: proc "contextless" (workspace: ^Retention_Workspace, port
 		case .Tree, .Part: // A part is a node of a tree: it and its entries are kept.
 			kind = .Tree
 		}
-		if refusal := retention_mark_object(workspace, port, kind, entry.hash, depth + 1); refusal != .None {
+		retention_mark_object(workspace, port, kind, entry.hash, depth + 1) or refusal {
 			return refusal
 		}
 	}
@@ -242,7 +240,7 @@ retention_mark_recipe :: proc "contextless" (workspace: ^Retention_Workspace, po
 	for index in 0 ..< min(spec.input_count, pr.MAX_RECIPE_INPUTS) {
 		input := &spec.inputs[index]
 		kind: Retention_Kind = input.kind == .Tree ? .Tree : .Blob
-		if refusal := retention_mark_object(workspace, port, kind, input.hash, 0); refusal != .None {
+		retention_mark_object(workspace, port, kind, input.hash, 0) or refusal {
 			return refusal
 		}
 	}
@@ -264,8 +262,7 @@ retention_mark_recipe :: proc "contextless" (workspace: ^Retention_Workspace, po
 // directories (build) do not match.
 @(private = "file")
 retention_name_key :: proc "contextless" (text: string) -> (key: [RETENTION_NAME_HASH_BYTES]u8, ok: bool) {
-	hash, parsed := pr.hash_of_blob_object_name(text)
-	if !parsed {
+	hash := pr.hash_of_blob_object_name(text) or {
 		return {}, false
 	}
 	return hash, true
@@ -283,7 +280,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 	port := &state.store
 	// An active build on state protects its inputs and guest images.
 	if state.building != nil {
-		if refusal := retention_mark_recipe(workspace, port, state.building); refusal != .None {
+		retention_mark_recipe(workspace, port, state.building) or refusal {
 			result.refusal = refusal
 			return result
 		}
@@ -300,7 +297,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 				spec = job.from_ring ? &job.spec : (registry != nil ? registered_recipe(registry, job.recipe_hash) : nil)
 			}
 			if spec != nil {
-				if refusal := retention_mark_recipe(workspace, port, spec); refusal != .None {
+				retention_mark_recipe(workspace, port, spec) or refusal {
 					result.refusal = refusal
 					return result
 				}
@@ -310,7 +307,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 	// Explicit pins (e.g. active outputs or principal-pinned roots) keep their
 	// object and recursive tree closure alive.
 	for hash in pins {
-		if refusal := retention_mark_object(workspace, port, .Unknown, hash, 0); refusal != .None {
+		retention_mark_object(workspace, port, .Unknown, hash, 0) or refusal {
 			result.refusal = refusal
 			return result
 		}
@@ -318,7 +315,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 	// A put names an object of any kind: a tree is walked, so its children
 	// stay while the put stays.
 	for hash in extra {
-		if refusal := retention_mark_object(workspace, port, .Unknown, hash, 0); refusal != .None {
+		retention_mark_object(workspace, port, .Unknown, hash, 0) or refusal {
 			result.refusal = refusal
 			return result
 		}
@@ -326,7 +323,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 	if registry != nil {
 		for &item in registry.recipes {
 			if item.active {
-				if refusal := retention_mark_recipe(workspace, port, &item.spec); refusal != .None {
+				retention_mark_recipe(workspace, port, &item.spec) or refusal {
 					result.refusal = refusal
 					return result
 				}
@@ -364,7 +361,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 				workspace.entry_names = {arena = workspace.entry_names_arena[:]}
 				workspace.recipe.entry_names = &workspace.entry_names
 				if _, decode_refusal := pr.recipe_object_decode(bytes, &workspace.recipe); decode_refusal == .None {
-					if refusal := retention_mark_recipe(workspace, port, &workspace.recipe); refusal != .None {
+					retention_mark_recipe(workspace, port, &workspace.recipe) or refusal {
 						result.refusal = refusal
 						return result
 					}
@@ -381,7 +378,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 				continue
 			}
 			output_kind: Retention_Kind = record.output_kind == .Tree ? .Tree : .Blob
-			if refusal := retention_mark_object(workspace, port, output_kind, record.output_hash, 0); refusal != .None {
+			retention_mark_object(workspace, port, output_kind, record.output_hash, 0) or refusal {
 				result.refusal = refusal
 				return result
 			}
@@ -407,8 +404,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 		}
 		for row in page {
 			text := string(workspace.name_bytes[row.name_offset:][:row.name_count])
-			key, is_blob := retention_name_key(text)
-			if !is_blob {
+			key := retention_name_key(text) or {
 				continue
 			}
 			if retention_marked(workspace, key) {

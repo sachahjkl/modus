@@ -281,8 +281,7 @@ decode_tpm_response_header :: proc "contextless" (response: []u8) -> (header: Re
 	if len(response) < TPM_HEADER_SIZE {
 		return {}, .Response_Truncated
 	}
-	tag, tag_ok := response_tag_of_word(u64(byte_order.read_u16_big_endian(response, 0)))
-	if !tag_ok {
+	tag := response_tag_of_word(u64(byte_order.read_u16_big_endian(response, 0))) or {
 		return {}, .Response_Tag_Unknown
 	}
 	size := byte_order.read_u32_big_endian(response, 2)

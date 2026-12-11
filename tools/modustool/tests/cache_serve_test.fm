@@ -67,24 +67,20 @@ test_tcp_exchange :: proc(stream: socket.Tcp_Stream, req_frame: []u8, resp_buf: 
 		if err != .None || n <= 0 do return {}, false
 		received += n
 	}
-	decoded, dref := object_cache.decode_response(resp_buf[:total])
-	if dref != .None do return {}, false
+	decoded := object_cache.decode_response(resp_buf[:total]) or { return {}, false }
 	return decoded, true
 }
 
 @(private = "file")
 test_http_get :: proc(arena: ^memory.Arena, addr: net.Socket_Address, target: string) -> (response_text: string, ok: bool) {
-	stream, cerr := socket.tcp_connect(addr)
-	if cerr != .None do return "", false
+	stream := socket.tcp_connect(addr) or { return "", false }
 	defer socket.tcp_close(&stream)
 	_ = socket.tcp_set_timeout(stream, 5000 * temporal.Millisecond)
 
-	req, rok := commands.fmt_arena(arena, "GET {} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target)
-	if !rok do return "", false
+	req := commands.fmt_arena(arena, "GET {} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target) or { return "", false }
 	if socket.tcp_write_all(stream, transmute([]u8)req) != .None do return "", false
 
-	buf, aok := memory.arena_allocate_bytes(arena, 256 * 1024, 8)
-	if !aok do return "", false
+	buf := memory.arena_allocate_bytes(arena, 256 * 1024, 8) or { return "", false }
 	total := 0
 	for total < len(buf) {
 		n, rerr := socket.tcp_read(stream, buf[total:])
@@ -632,8 +628,7 @@ run_one_cs :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, 
 }
 
 run_cache_serve_tests :: proc() -> int {
-	slab, ok := os.memory_allocate(64 * 1024 * 1024)
-	if !ok do return 1
+	slab := os.memory_allocate(64 * 1024 * 1024) or { return 1 }
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 

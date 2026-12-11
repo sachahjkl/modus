@@ -168,8 +168,7 @@ remote_cache_note_completion :: proc "contextless" (record: ring.Record) {
 @(private = "file")
 remote_cache_drain_completions :: proc "contextless" () {
 	for _ in 0 ..< ring.CAPACITY {
-		record, got := system.receive(&remote_cache.datagrams.completions)
-		if !got {
+		record := system.receive(&remote_cache.datagrams.completions) or {
 			break
 		}
 		remote_cache_note_completion(record)
@@ -211,8 +210,7 @@ remote_cache_transport_send :: proc "contextless" (bytes: []u8, _: rawptr) -> bo
 	if !remote_cache.net_ready || len(bytes) == 0 || len(bytes) > datagram.DATA_LIMIT {
 		return false
 	}
-	slot_idx, slot_ok := remote_cache_acquire_send_slot()
-	if !slot_ok {
+	slot_idx := remote_cache_acquire_send_slot() or {
 		return false
 	}
 	place := REMOTE_CACHE_SEND_FIRST + slot_idx
@@ -380,8 +378,7 @@ remote_cache_load_publisher_from_store :: proc "contextless" (principal: u64, cf
 	if status != .Ok || len(bytes) != len(seed_buf) || object_cache.hash_is_zero(seed_buf) {
 		return false
 	}
-	pub, pub_ok := remote_cache_derive_public(&seed_buf)
-	if !pub_ok {
+	pub := remote_cache_derive_public(&seed_buf) or {
 		return false
 	}
 	cfg.used = true
@@ -652,8 +649,7 @@ publisher_key :: proc "c" (
 			if !random.fill_for_a_key(&remote_cache.generator, seed[:], random.seed_strength(&remote_cache.generator), error) {
 				return .Wrong_State, 0
 			}
-			pub, pub_ok := remote_cache_derive_public(&seed)
-			if !pub_ok {
+			pub := remote_cache_derive_public(&seed) or {
 				return call_outcome.fail(error, .Wrong_State, .Refused, .Requests)
 			}
 			if !remote_cache_persist_publisher_to_store(principal, &seed) {
@@ -710,8 +706,7 @@ configure_publisher :: proc "c" (
 	if !seed_ok || object_cache.hash_is_zero(seed) {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
 	}
-	pub, pub_ok := remote_cache_derive_public(&seed)
-	if !pub_ok {
+	pub := remote_cache_derive_public(&seed) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
 	}
 	principal := caller_principal()

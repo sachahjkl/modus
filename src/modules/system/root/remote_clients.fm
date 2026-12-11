@@ -150,8 +150,7 @@ remote_client_command :: proc "contextless" (caller: ^Started, record: ring.Reco
 	case .Allow:
 		// The uses are a word of the caller: the border refuses a bit that
 		// names no use, no use, and Input without View.
-		asked, asked_known := remote.client_uses_of_word(record.values[5])
-		if !asked_known {
+		asked := remote.client_uses_of_word(record.values[5]) or {
 			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .None, REMOTE_CLIENT_USES_ARGUMENT, i64(min(record.values[5], 1 << 62)), i64(remote.client_uses_word({.Calls, .View, .Input})))
 		}
 		if place >= 0 {

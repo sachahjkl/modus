@@ -174,8 +174,7 @@ checkpoint_ring_push :: proc "contextless" (checkpoints: ^Checkpoint_Ring, check
 		return false
 	}
 	if checkpoints.count > 0 {
-		latest, latest_ok := checkpoint_ring_get(checkpoints, checkpoints.count - 1)
-		if !latest_ok {
+		latest := checkpoint_ring_get(checkpoints, checkpoints.count - 1) or {
 			return false
 		}
 		if replay_position_compare(checkpoint.position, latest.position) <= 0 {
@@ -234,8 +233,7 @@ step_back_to_position_plan :: proc "contextless" (checkpoints: ^Checkpoint_Ring,
 	if checkpoints == nil || checkpoints.capacity == 0 || checkpoints.capacity > CHECKPOINT_RING_CAPACITY {
 		return {status = .Invalid_Request}
 	}
-	chosen, found := checkpoint_ring_nearest_at_or_before(checkpoints, target)
-	if !found {
+	chosen := checkpoint_ring_nearest_at_or_before(checkpoints, target) or {
 		return {status = .No_Prior_Checkpoint, target_position = target}
 	}
 	points, steps := forward_range_steps(chosen.position, target)
@@ -365,8 +363,7 @@ watch_back_plan :: proc "contextless" (
 	if search_end.point_number == 0 && search_end.instruction_count == 0 {
 		return {status = .Not_Found, watch_address = watch_address, watch_length = watch_length}
 	}
-	chosen, found := checkpoint_ring_nearest_before(checkpoints, search_end)
-	if !found {
+	chosen := checkpoint_ring_nearest_before(checkpoints, search_end) or {
 		return {
 			status        = .No_Prior_Checkpoint,
 			range_end     = search_end,
@@ -434,8 +431,7 @@ watch_back_plan :: proc "contextless" (
 	if chosen.position.point_number == 0 && chosen.position.instruction_count == 0 {
 		return {status = .Not_Found, watch_address = watch_address, watch_length = watch_length}
 	}
-	prior, prior_found := checkpoint_ring_nearest_before(checkpoints, chosen.position)
-	if !prior_found {
+	prior := checkpoint_ring_nearest_before(checkpoints, chosen.position) or {
 		return {
 			status        = .No_Prior_Checkpoint,
 			range_end     = chosen.position,

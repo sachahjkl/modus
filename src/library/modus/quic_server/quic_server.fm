@@ -204,8 +204,7 @@ endpoint_open :: proc "contextless" (
 	deadline := system.time() + INFO_WAIT_MILLISECONDS
 	for {
 		for _ in 0 ..< system.records_of_turn(&datagrams.completions) {
-			record, has := system.receive(&datagrams.completions)
-			if !has {
+			record := system.receive(&datagrams.completions) or {
 				break
 			}
 			if record.tag != CALL_TAG {
@@ -227,8 +226,7 @@ endpoint_open :: proc "contextless" (
 		if now >= deadline {
 			// Check once more after waking at the deadline before timing out.
 			for _ in 0 ..< system.records_of_turn(&datagrams.completions) {
-				record, has := system.receive(&datagrams.completions)
-				if !has {
+				record := system.receive(&datagrams.completions) or {
 					break
 				}
 				if record.tag == CALL_TAG {
@@ -445,8 +443,7 @@ validate_remote :: proc "contextless" (endpoint: ^Endpoint, peer: quic.Remote, p
 	if endpoint == nil || place < 0 || place >= endpoint.record_capacity {
 		return false
 	}
-	tag, ok := validate_tag_pack(place, generation)
-	if !ok {
+	tag := validate_tag_pack(place, generation) or {
 		return false
 	}
 	return command_push_or_hold(
@@ -503,8 +500,7 @@ completions_drain_bounded :: proc "contextless" (
 	held_commands_push(endpoint)
 	turn_limit := system.records_of_turn(&endpoint.datagrams.completions)
 	for _ in 0 ..< turn_limit {
-		record, has := ring.pop(&endpoint.datagrams.completions)
-		if !has {
+		record := ring.pop(&endpoint.datagrams.completions) or {
 			break
 		}
 		popped += 1
@@ -626,8 +622,7 @@ exchange :: proc "contextless" (
 		}
 		// QUIC authenticates every packet; skipping UDP checksum verification
 		// avoids a redundant pass over payload bytes.
-		data, whole := network.udp_data_read(buf[:record.values[1]], u32(record.values[2]), endpoint.local_address, .Do_Not_Verify)
-		if !whole {
+		data := network.udp_data_read(buf[:record.values[1]], u32(record.values[2]), endpoint.local_address, .Do_Not_Verify) or {
 			endpoint.datagrams_malformed += 1
 			continue
 		}
@@ -665,8 +660,7 @@ exchange :: proc "contextless" (
 		}
 		sent := 0
 		for endpoint.free_count > 0 {
-			place, has := place_take(endpoint)
-			if !has {
+			place := place_take(endpoint) or {
 				break
 			}
 			length, peer := quic.server_datagram_send(server, data_bytes(endpoint, place), now_microseconds)

@@ -992,8 +992,7 @@ global_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) 
 align_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> Refusal_Record {
 	blanks_skip(cursor)
 	place := place_here(cursor)
-	alignment, ok := number_read(cursor)
-	if !ok {
+	alignment := number_read(cursor) or {
 		return refuse(.Number_Not_Valid, place)
 	}
 	if alignment < 1 || alignment > ALIGNMENT_MOST || alignment & (alignment - 1) != 0 {
@@ -1088,8 +1087,7 @@ export_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) 
 			}
 			blanks_skip(cursor)
 			type_place := place_here(cursor)
-			type, known := type_of_word(word_read(cursor), false)
-			if !known {
+			type := type_of_word(word_read(cursor), false) or {
 				return refuse(.Type_Unknown, type_place)
 			}
 			declaration.parameters[declaration.parameter_count] = type
@@ -1110,8 +1108,7 @@ export_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) 
 		cursor.position += 1
 		blanks_skip(cursor)
 		type_place := place_here(cursor)
-		type, known := type_of_word(word_read(cursor), true)
-		if !known {
+		type := type_of_word(word_read(cursor), true) or {
 			return refuse(.Type_Unknown, type_place)
 		}
 		declaration.result = type
@@ -1139,14 +1136,13 @@ number_read :: proc "contextless" (cursor: ^Cursor) -> (value: i128, ok: bool) {
 	digits := 0
 	for cursor.position < cursor.end && is_word_byte(cursor.text[cursor.position]) {
 		character := cursor.text[cursor.position]
-		digit: i128
-		switch {
+		digit: i128 = switch {
 		case character >= '0' && character <= '9':
-			digit = i128(character - '0')
+			i128(character - '0')
 		case base == 16 && character >= 'a' && character <= 'f':
-			digit = i128(character - 'a' + 10)
+			i128(character - 'a' + 10)
 		case base == 16 && character >= 'A' && character <= 'F':
-			digit = i128(character - 'A' + 10)
+			i128(character - 'A' + 10)
 		case:
 			return 0, false
 		}
@@ -1196,8 +1192,7 @@ byte_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) ->
 	for {
 		blanks_skip(cursor)
 		place := place_here(cursor)
-		value, ok := signed_number_read(cursor)
-		if !ok {
+		value := signed_number_read(cursor) or {
 			return refuse(.Number_Not_Valid, place)
 		}
 		if value < -128 || value > 255 {
@@ -1220,8 +1215,7 @@ byte_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) ->
 zero_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> Refusal_Record {
 	blanks_skip(cursor)
 	place := place_here(cursor)
-	count, ok := number_read(cursor)
-	if !ok {
+	count := number_read(cursor) or {
 		return refuse(.Number_Not_Valid, place)
 	}
 	extent := i128(workspace.extents[cursor.section^]) + count
@@ -1250,8 +1244,7 @@ quad_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) ->
 		character := cursor.text[cursor.position]
 		value := [8]u8{}
 		if (character == '-' || is_digit(character)) && !is_local_reference_here(cursor) {
-			number, ok := signed_number_read(cursor)
-			if !ok {
+			number := signed_number_read(cursor) or {
 				return refuse(.Number_Not_Valid, place)
 			}
 			if number < i128(min(i64)) || number > i128(max(u64)) {

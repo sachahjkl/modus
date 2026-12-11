@@ -81,8 +81,7 @@ sound_settings_sync :: proc "contextless" () {
 	if seen == settings_seen {
 		return
 	}
-	choice, ok := settings.read(settings_page)
-	if !ok {
+	choice := settings.read(settings_page) or {
 		return
 	}
 	settings_seen = seen
@@ -173,8 +172,7 @@ sound_tone_start :: proc "contextless" () -> bool {
 	if tone_stream != 0 {
 		return false
 	}
-	id, refusal := sound_graph.node_add(&audio_graph, .Stream_Output, "test tone", 2, timed_stream.FRAME_RATE)
-	if refusal != .None {
+	id := sound_graph.node_add(&audio_graph, .Stream_Output, "test tone", 2, timed_stream.FRAME_RATE) or {
 		return false
 	}
 	tone_stream = id

@@ -116,8 +116,7 @@ pages_load :: proc "contextless" (ctx: ^system.Context) {
 	// must follow the rules and come once, each page must fit.
 	loaded, refused := 0, 0
 	for place in 0 ..< PAGE_CAPACITY {
-		name, name_ok := web.page_index_entry(index[:], place)
-		if !name_ok {
+		name := web.page_index_entry(index[:], place) or {
 			refused += 1
 			continue
 		}

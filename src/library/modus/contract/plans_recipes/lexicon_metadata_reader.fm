@@ -37,8 +37,7 @@ read_text_field :: proc "contextless" (reader: ^declaration_eval.Output_Reader) 
 	if tag_refusal != .None || tag != .Text {
 		return "", false
 	}
-	value, val_refusal := declaration_eval.output_read_string(reader)
-	if val_refusal != .None {
+	value := declaration_eval.output_read_string(reader) or {
 		return "", false
 	}
 	return value, true
@@ -46,35 +45,29 @@ read_text_field :: proc "contextless" (reader: ^declaration_eval.Output_Reader) 
 
 @(private = "file")
 read_subjects_value :: proc "contextless" (reader: ^declaration_eval.Output_Reader, detail: ^Lexicon_Refusal_Detail, field_name: string) -> (subjects: module.Subjects, refusal: Lexicon_Refusal) {
-	tag, tag_refusal := declaration_eval.output_read_tag(reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return {}, .Bad_Evaluation
 	}
 	switch tag {
 	case .Member:
-		name, name_refusal := declaration_eval.output_read_string(reader)
-		if name_refusal != .None {
+		name := declaration_eval.output_read_string(reader) or {
 			return {}, .Bad_Evaluation
 		}
-		member, ok := lexicon_metadata.subject_of_member(name)
-		if !ok {
+		member := lexicon_metadata.subject_of_member(name) or {
 			detail_set(detail, .Subject_Unknown, field_name)
 			return {}, .Metadata_Refused
 		}
 		return {member}, .None
 	case .Flag_Set:
-		count, count_refusal := declaration_eval.output_read_u32(reader)
-		if count_refusal != .None {
+		count := declaration_eval.output_read_u32(reader) or {
 			return {}, .Bad_Evaluation
 		}
 		out: module.Subjects
 		for _ in 0 ..< count {
-			name, name_refusal := declaration_eval.output_read_string(reader)
-			if name_refusal != .None {
+			name := declaration_eval.output_read_string(reader) or {
 				return {}, .Bad_Evaluation
 			}
-			member, ok := lexicon_metadata.subject_of_member(name)
-			if !ok {
+			member := lexicon_metadata.subject_of_member(name) or {
 				detail_set(detail, .Subject_Unknown, field_name)
 				return {}, .Metadata_Refused
 			}
@@ -90,16 +83,14 @@ read_subjects_value :: proc "contextless" (reader: ^declaration_eval.Output_Read
 
 @(private = "file")
 read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out_entries: []lexicon_metadata.Keyword_Entry, detail: ^Lexicon_Refusal_Detail) -> (count: int, refusal: Lexicon_Refusal) {
-	tag, tag_refusal := declaration_eval.output_read_tag(reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return 0, .Bad_Evaluation
 	}
 	if tag != .List {
 		detail_set(detail, .Field_Type, "keywords")
 		return 0, .Metadata_Refused
 	}
-	n, count_refusal := declaration_eval.output_read_u32(reader)
-	if count_refusal != .None {
+	n := declaration_eval.output_read_u32(reader) or {
 		return 0, .Bad_Evaluation
 	}
 	if int(n) > lexicon_metadata.KEYWORDS_MOST {
@@ -108,12 +99,11 @@ read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reade
 	}
 	seen: [lexicon_metadata.KEYWORDS_MOST]string
 	for index in 0 ..< int(n) {
-		word, ok := read_text_field(reader)
-		if !ok {
+		word := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "keywords")
 			return 0, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.keyword_validate(word); mr != .None {
+		lexicon_metadata.keyword_validate(word) or mr {
 			detail_set(detail, mr, "keywords")
 			return 0, .Metadata_Refused
 		}
@@ -139,16 +129,14 @@ read_screenshots_list :: proc "contextless" (
 	path_data: rawptr = nil,
 	on_path: proc "contextless" (data: rawptr, kind: Metadata_Path_Kind, path: string) -> bool = nil,
 ) -> Lexicon_Refusal {
-	tag, tag_refusal := declaration_eval.output_read_tag(reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return .Bad_Evaluation
 	}
 	if tag != .List {
 		detail_set(detail, .Field_Type, "screenshots")
 		return .Metadata_Refused
 	}
-	n, count_refusal := declaration_eval.output_read_u32(reader)
-	if count_refusal != .None {
+	n := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
 	if int(n) > lexicon_metadata.SCREENSHOTS_MOST {
@@ -161,38 +149,34 @@ read_screenshots_list :: proc "contextless" (
 			detail_set(detail, .Field_Type, "screenshots")
 			return .Metadata_Refused
 		}
-		fcount, fref := declaration_eval.output_read_u32(reader)
-		if fref != .None {
+		fcount := declaration_eval.output_read_u32(reader) or {
 			return .Bad_Evaluation
 		}
 		has_path := false
 		has_caption := false
 		path_value := ""
 		for _ in 0 ..< fcount {
-			fname, nref := declaration_eval.output_read_string(reader)
-			if nref != .None {
+			fname := declaration_eval.output_read_string(reader) or {
 				return .Bad_Evaluation
 			}
 			switch fname {
 			case "path":
-				val, ok := read_text_field(reader)
-				if !ok {
+				val := read_text_field(reader) or {
 					detail_set(detail, .Field_Type, "screenshots")
 					return .Metadata_Refused
 				}
-				if mr := lexicon_metadata.relative_path_validate(val, ".png"); mr != .None {
+				lexicon_metadata.relative_path_validate(val, ".png") or mr {
 					detail_set(detail, mr, "screenshots")
 					return .Metadata_Refused
 				}
 				path_value = val
 				has_path = true
 			case "caption":
-				val, ok := read_text_field(reader)
-				if !ok {
+				val := read_text_field(reader) or {
 					detail_set(detail, .Field_Type, "screenshots")
 					return .Metadata_Refused
 				}
-				if mr := lexicon_metadata.about_validate(val); mr != .None {
+				lexicon_metadata.about_validate(val) or mr {
 					detail_set(detail, mr, "screenshots")
 					return .Metadata_Refused
 				}
@@ -215,28 +199,24 @@ read_screenshots_list :: proc "contextless" (
 
 @(private = "file")
 read_lexicon_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_Reader, meta: ^lexicon_metadata.Lexicon_Metadata, detail: ^Lexicon_Refusal_Detail) -> Lexicon_Refusal {
-	tag, tag_refusal := declaration_eval.output_read_tag(reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return .Bad_Evaluation
 	}
 	if tag != .Record {
 		detail_set(detail, .Field_Type, "deprecated")
 		return .Metadata_Refused
 	}
-	fcount, fref := declaration_eval.output_read_u32(reader)
-	if fref != .None {
+	fcount := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
 	has_reason := false
 	for _ in 0 ..< fcount {
-		fname, nref := declaration_eval.output_read_string(reader)
-		if nref != .None {
+		fname := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
 		switch fname {
 		case "reason":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "deprecated")
 				return .Metadata_Refused
 			}
@@ -250,12 +230,11 @@ read_lexicon_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_
 			}
 			has_reason = true
 		case "successor":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "deprecated")
 				return .Metadata_Refused
 			}
-			if mr := lexicon_metadata.address_validate(val, false); mr != .None {
+			lexicon_metadata.address_validate(val, false) or {
 				detail_set(detail, .Deprecated_Successor_Not_Https, "deprecated")
 				return .Metadata_Refused
 			}
@@ -280,28 +259,24 @@ read_lexicon_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_
 
 @(private = "file")
 read_output_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_Reader, detail: ^Lexicon_Refusal_Detail) -> Lexicon_Refusal {
-	tag, tag_refusal := declaration_eval.output_read_tag(reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return .Bad_Evaluation
 	}
 	if tag != .Record {
 		detail_set(detail, .Field_Type, "deprecated")
 		return .Metadata_Refused
 	}
-	fcount, fref := declaration_eval.output_read_u32(reader)
-	if fref != .None {
+	fcount := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
 	has_reason := false
 	for _ in 0 ..< fcount {
-		fname, nref := declaration_eval.output_read_string(reader)
-		if nref != .None {
+		fname := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
 		switch fname {
 		case "reason":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "deprecated")
 				return .Metadata_Refused
 			}
@@ -311,8 +286,7 @@ read_output_deprecated :: proc "contextless" (reader: ^declaration_eval.Output_R
 			}
 			has_reason = true
 		case "replaced_by":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "deprecated")
 				return .Metadata_Refused
 			}
@@ -338,16 +312,14 @@ read_vulnerabilities_list :: proc "contextless" (
 	out_vulns: []lexicon_metadata.Vulnerability_Statement,
 	detail: ^Lexicon_Refusal_Detail,
 ) -> (count: int, has_affected: bool, refusal: Lexicon_Refusal) {
-	tag, tag_refusal := declaration_eval.output_read_tag(reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return 0, false, .Bad_Evaluation
 	}
 	if tag != .List {
 		detail_set(detail, .Field_Type, "vulnerabilities")
 		return 0, false, .Metadata_Refused
 	}
-	n, count_refusal := declaration_eval.output_read_u32(reader)
-	if count_refusal != .None {
+	n := declaration_eval.output_read_u32(reader) or {
 		return 0, false, .Bad_Evaluation
 	}
 	if int(n) > lexicon_metadata.VULNERABILITIES_MOST {
@@ -361,8 +333,7 @@ read_vulnerabilities_list :: proc "contextless" (
 			detail_set(detail, .Field_Type, "vulnerabilities")
 			return 0, false, .Metadata_Refused
 		}
-		fcount, fref := declaration_eval.output_read_u32(reader)
-		if fref != .None {
+		fcount := declaration_eval.output_read_u32(reader) or {
 			return 0, false, .Bad_Evaluation
 		}
 		id_val := ""
@@ -371,18 +342,16 @@ read_vulnerabilities_list :: proc "contextless" (
 		has_state := false
 		note_val := ""
 		for _ in 0 ..< fcount {
-			fname, nref := declaration_eval.output_read_string(reader)
-			if nref != .None {
+			fname := declaration_eval.output_read_string(reader) or {
 				return 0, false, .Bad_Evaluation
 			}
 			switch fname {
 			case "id":
-				val, ok := read_text_field(reader)
-				if !ok {
+				val := read_text_field(reader) or {
 					detail_set(detail, .Field_Type, "vulnerabilities")
 					return 0, false, .Metadata_Refused
 				}
-				if mr := lexicon_metadata.vulnerability_id_validate(val); mr != .None {
+				lexicon_metadata.vulnerability_id_validate(val) or mr {
 					detail_set(detail, mr, "vulnerabilities")
 					return 0, false, .Metadata_Refused
 				}
@@ -394,20 +363,17 @@ read_vulnerabilities_list :: proc "contextless" (
 					detail_set(detail, .Vulnerability_State_Unknown, "vulnerabilities")
 					return 0, false, .Metadata_Refused
 				}
-				mname, mref := declaration_eval.output_read_string(reader)
-				if mref != .None {
+				mname := declaration_eval.output_read_string(reader) or {
 					return 0, false, .Bad_Evaluation
 				}
-				st, sok := lexicon_metadata.vulnerability_state_of_member(mname)
-				if !sok {
+				st := lexicon_metadata.vulnerability_state_of_member(mname) or {
 					detail_set(detail, .Vulnerability_State_Unknown, "vulnerabilities")
 					return 0, false, .Metadata_Refused
 				}
 				state_val = st
 				has_state = true
 			case "note":
-				val, ok := read_text_field(reader)
-				if !ok {
+				val := read_text_field(reader) or {
 					detail_set(detail, .Field_Type, "vulnerabilities")
 					return 0, false, .Metadata_Refused
 				}
@@ -463,12 +429,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 ) -> (handled: bool, refusal: Lexicon_Refusal) {
 	switch field_name {
 	case "about":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "about")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.about_validate(val); mr != .None {
+		lexicon_metadata.about_validate(val) or mr {
 			detail_set(detail, mr, "about")
 			return true, .Metadata_Refused
 		}
@@ -478,12 +443,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "license":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "license")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.spdx_validate(val); mr != .None {
+		lexicon_metadata.spdx_validate(val) or mr {
 			detail_set(detail, mr, "license")
 			return true, .Metadata_Refused
 		}
@@ -493,12 +457,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "documentation":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "documentation")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.relative_path_validate(val, ".md"); mr != .None {
+		lexicon_metadata.relative_path_validate(val, ".md") or mr {
 			detail_set(detail, mr, "documentation")
 			return true, .Metadata_Refused
 		}
@@ -508,12 +471,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "changelog":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "changelog")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.relative_path_validate(val, ".md"); mr != .None {
+		lexicon_metadata.relative_path_validate(val, ".md") or mr {
 			detail_set(detail, mr, "changelog")
 			return true, .Metadata_Refused
 		}
@@ -523,12 +485,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "home":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "home")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.address_validate(val, false); mr != .None {
+		lexicon_metadata.address_validate(val, false) or mr {
 			detail_set(detail, mr, "home")
 			return true, .Metadata_Refused
 		}
@@ -538,12 +499,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "issues":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "issues")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.address_validate(val, false); mr != .None {
+		lexicon_metadata.address_validate(val, false) or mr {
 			detail_set(detail, mr, "issues")
 			return true, .Metadata_Refused
 		}
@@ -553,12 +513,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "security_contact":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "security_contact")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.address_validate(val, true); mr != .None {
+		lexicon_metadata.address_validate(val, true) or mr {
 			detail_set(detail, mr, "security_contact")
 			return true, .Metadata_Refused
 		}
@@ -568,12 +527,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "funding":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "funding")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.address_validate(val, false); mr != .None {
+		lexicon_metadata.address_validate(val, false) or mr {
 			detail_set(detail, mr, "funding")
 			return true, .Metadata_Refused
 		}
@@ -583,12 +541,11 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "mark":
-		val, ok := read_text_field(reader)
-		if !ok {
+		val := read_text_field(reader) or {
 			detail_set(detail, .Field_Type, "mark")
 			return true, .Metadata_Refused
 		}
-		if mr := lexicon_metadata.relative_path_validate(val, ".png"); mr != .None {
+		lexicon_metadata.relative_path_validate(val, ".png") or mr {
 			detail_set(detail, mr, "mark")
 			return true, .Metadata_Refused
 		}
@@ -600,8 +557,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 	case "screenshots":
 		return true, read_screenshots_list(reader, detail)
 	case "subjects":
-		subjects, ref := read_subjects_value(reader, detail, "subjects")
-		if ref != .None {
+		subjects := read_subjects_value(reader, detail, "subjects") or ref {
 			return true, ref
 		}
 		if meta != nil {
@@ -613,8 +569,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 		if meta != nil {
 			entries = meta.keywords[:]
 		}
-		count, ref := read_keywords_list(reader, entries, detail)
-		if ref != .None {
+		count := read_keywords_list(reader, entries, detail) or ref {
 			return true, ref
 		}
 		if meta != nil {
@@ -644,8 +599,7 @@ output_description_record_read :: proc "contextless" (
 		detail_set(detail, .Output_Without_About, output_name)
 		return 0, .Output_Without_About
 	}
-	fcount, fref := declaration_eval.output_read_u32(reader)
-	if fref != .None {
+	fcount := declaration_eval.output_read_u32(reader) or {
 		return 0, .Bad_Evaluation
 	}
 	has_about := false
@@ -656,18 +610,16 @@ output_description_record_read :: proc "contextless" (
 		summary.name_length = u8(n)
 	}
 	for _ in 0 ..< fcount {
-		fname, nref := declaration_eval.output_read_string(reader)
-		if nref != .None {
+		fname := declaration_eval.output_read_string(reader) or {
 			return 0, .Bad_Evaluation
 		}
 		switch fname {
 		case "about":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "about")
 				return 0, .Metadata_Refused
 			}
-			if mr := lexicon_metadata.about_validate(val); mr != .None {
+			lexicon_metadata.about_validate(val) or mr {
 				detail_set(detail, mr, "about")
 				return 0, .Metadata_Refused
 			}
@@ -677,12 +629,11 @@ output_description_record_read :: proc "contextless" (
 			}
 			has_about = true
 		case "documentation":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "documentation")
 				return 0, .Metadata_Refused
 			}
-			if mr := lexicon_metadata.relative_path_validate(val, ".md"); mr != .None {
+			lexicon_metadata.relative_path_validate(val, ".md") or mr {
 				detail_set(detail, mr, "documentation")
 				return 0, .Metadata_Refused
 			}
@@ -690,8 +641,7 @@ output_description_record_read :: proc "contextless" (
 				_ = on_path(path_data, .Documentation, val)
 			}
 		case "license":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "license")
 				return 0, .Metadata_Refused
 			}
@@ -701,10 +651,10 @@ output_description_record_read :: proc "contextless" (
 					cb:   proc "contextless" (data: rawptr, kind: Metadata_Path_Kind, path: string) -> bool,
 				}
 				v := Visit{data = path_data, cb = on_path}
-				if mr := lexicon_metadata.spdx_validate_with_refs(val, &v, proc "contextless" (d: rawptr, ref_name: string) -> bool {
+				lexicon_metadata.spdx_validate_with_refs(val, &v, proc "contextless" (d: rawptr, ref_name: string) -> bool {
 					vp := (^Visit)(d)
 					return vp.cb(vp.data, .License_Ref, ref_name)
-				}); mr != .None {
+				}) or mr {
 					detail_set(detail, mr, "license")
 					return 0, .Metadata_Refused
 				}
@@ -717,22 +667,20 @@ output_description_record_read :: proc "contextless" (
 				summary.license_length = u16(len(val))
 			}
 		case "home":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "home")
 				return 0, .Metadata_Refused
 			}
-			if mr := lexicon_metadata.address_validate(val, false); mr != .None {
+			lexicon_metadata.address_validate(val, false) or mr {
 				detail_set(detail, mr, "home")
 				return 0, .Metadata_Refused
 			}
 		case "mark":
-			val, ok := read_text_field(reader)
-			if !ok {
+			val := read_text_field(reader) or {
 				detail_set(detail, .Field_Type, "mark")
 				return 0, .Metadata_Refused
 			}
-			if mr := lexicon_metadata.relative_path_validate(val, ".png"); mr != .None {
+			lexicon_metadata.relative_path_validate(val, ".png") or mr {
 				detail_set(detail, mr, "mark")
 				return 0, .Metadata_Refused
 			}
@@ -740,12 +688,11 @@ output_description_record_read :: proc "contextless" (
 				_ = on_path(path_data, .Mark, val)
 			}
 		case "screenshots":
-			if ref := read_screenshots_list(reader, detail, path_data, on_path); ref != .None {
+			read_screenshots_list(reader, detail, path_data, on_path) or ref {
 				return 0, ref
 			}
 		case "subjects":
-			subjects, ref := read_subjects_value(reader, detail, "subjects")
-			if ref != .None {
+			subjects := read_subjects_value(reader, detail, "subjects") or ref {
 				return 0, ref
 			}
 			if summary != nil {
@@ -761,12 +708,10 @@ output_description_record_read :: proc "contextless" (
 				detail_set(detail, .Category_Unknown, "category")
 				return 0, .Metadata_Refused
 			}
-			cname, nref2 := declaration_eval.output_read_string(reader)
-			if nref2 != .None {
+			cname := declaration_eval.output_read_string(reader) or {
 				return 0, .Bad_Evaluation
 			}
-			cat, cok := lexicon_metadata.category_of_member(cname)
-			if !cok {
+			cat := lexicon_metadata.category_of_member(cname) or {
 				detail_set(detail, .Category_Unknown, "category")
 				return 0, .Metadata_Refused
 			}
@@ -774,7 +719,7 @@ output_description_record_read :: proc "contextless" (
 				summary.category = cat
 			}
 		case "deprecated":
-			if ref := read_output_deprecated(reader, detail); ref != .None {
+			read_output_deprecated(reader, detail) or ref {
 				return 0, ref
 			}
 			if summary != nil {
@@ -805,25 +750,21 @@ output_description_record_read :: proc "contextless" (
 // first-level field is wrapped in `described(value, { about = "...", ... })`.
 @(private)
 lexicon_outputs_validate :: proc "contextless" (reader: ^declaration_eval.Output_Reader, detail: ^Lexicon_Refusal_Detail) -> Lexicon_Refusal {
-	tag, tag_ref := declaration_eval.output_read_tag(reader)
-	if tag_ref != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return .Bad_Evaluation
 	}
 	if tag != .Record {
 		detail_set(detail, .Field_Type, "outputs")
 		return .Metadata_Refused
 	}
-	count, count_ref := declaration_eval.output_read_u32(reader)
-	if count_ref != .None {
+	count := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
 	for _ in 0 ..< count {
-		out_name, name_ref := declaration_eval.output_read_string(reader)
-		if name_ref != .None {
+		out_name := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
-		vtag, vref := declaration_eval.output_read_tag(reader)
-		if vref != .None {
+		vtag := declaration_eval.output_read_tag(reader) or {
 			return .Bad_Evaluation
 		}
 		if vtag != .Described {
@@ -853,13 +794,11 @@ lexicon_outputs_metadata_read :: proc "contextless" (evaluation: []u8, out: []le
 	if t2, r2 := declaration_eval.output_read_tag(&reader); r2 != .None || t2 != .Record {
 		return 0, .Not_A_Lexicon
 	}
-	fcount, cref := declaration_eval.output_read_u32(&reader)
-	if cref != .None {
+	fcount := declaration_eval.output_read_u32(&reader) or {
 		return 0, .Bad_Evaluation
 	}
 	for _ in 0 ..< fcount {
-		fname, nref := declaration_eval.output_read_string(&reader)
-		if nref != .None {
+		fname := declaration_eval.output_read_string(&reader) or {
 			return 0, .Bad_Evaluation
 		}
 		if fname != "outputs" {
@@ -872,17 +811,14 @@ lexicon_outputs_metadata_read :: proc "contextless" (evaluation: []u8, out: []le
 		if oref != .None || otag != .Record {
 			return 0, .Bad_Evaluation
 		}
-		ocount, ocref := declaration_eval.output_read_u32(&reader)
-		if ocref != .None {
+		ocount := declaration_eval.output_read_u32(&reader) or {
 			return 0, .Bad_Evaluation
 		}
 		for index in 0 ..< int(ocount) {
-			oname, onref := declaration_eval.output_read_string(&reader)
-			if onref != .None {
+			oname := declaration_eval.output_read_string(&reader) or {
 				return 0, .Bad_Evaluation
 			}
-			vtag, vref := declaration_eval.output_read_tag(&reader)
-			if vref != .None {
+			vtag := declaration_eval.output_read_tag(&reader) or {
 				return 0, .Bad_Evaluation
 			}
 			if vtag != .Described {
@@ -919,13 +855,11 @@ lexicon_output_description_read :: proc "contextless" (
 	if t2, r2 := declaration_eval.output_read_tag(&reader); r2 != .None || t2 != .Record {
 		return 0, false, .Not_A_Lexicon
 	}
-	fcount, cref := declaration_eval.output_read_u32(&reader)
-	if cref != .None {
+	fcount := declaration_eval.output_read_u32(&reader) or {
 		return 0, false, .Bad_Evaluation
 	}
 	for _ in 0 ..< fcount {
-		fname, nref := declaration_eval.output_read_string(&reader)
-		if nref != .None {
+		fname := declaration_eval.output_read_string(&reader) or {
 			return 0, false, .Bad_Evaluation
 		}
 		if fname != "outputs" {
@@ -938,13 +872,11 @@ lexicon_output_description_read :: proc "contextless" (
 		if oref != .None || otag != .Record {
 			return 0, false, .Bad_Evaluation
 		}
-		ocount, ocref := declaration_eval.output_read_u32(&reader)
-		if ocref != .None {
+		ocount := declaration_eval.output_read_u32(&reader) or {
 			return 0, false, .Bad_Evaluation
 		}
 		for _ in 0 ..< ocount {
-			oname, onref := declaration_eval.output_read_string(&reader)
-			if onref != .None {
+			oname := declaration_eval.output_read_string(&reader) or {
 				return 0, false, .Bad_Evaluation
 			}
 			if oname != output_name {
@@ -953,8 +885,7 @@ lexicon_output_description_read :: proc "contextless" (
 				}
 				continue
 			}
-			vtag, vref := declaration_eval.output_read_tag(&reader)
-			if vref != .None {
+			vtag := declaration_eval.output_read_tag(&reader) or {
 				return 0, false, .Bad_Evaluation
 			}
 			if vtag != .Described {
@@ -984,13 +915,11 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 	if t2, r2 := declaration_eval.output_read_tag(&reader); r2 != .None || t2 != .Record {
 		return 0, .Not_A_Lexicon
 	}
-	fcount, cref := declaration_eval.output_read_u32(&reader)
-	if cref != .None {
+	fcount := declaration_eval.output_read_u32(&reader) or {
 		return 0, .Bad_Evaluation
 	}
 	for _ in 0 ..< fcount {
-		fname, nref := declaration_eval.output_read_string(&reader)
-		if nref != .None {
+		fname := declaration_eval.output_read_string(&reader) or {
 			return 0, .Bad_Evaluation
 		}
 		if fname != "inputs" {
@@ -1003,13 +932,11 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 		if iref != .None || itag != .Record {
 			return 0, .Bad_Evaluation
 		}
-		icount, icref := declaration_eval.output_read_u32(&reader)
-		if icref != .None {
+		icount := declaration_eval.output_read_u32(&reader) or {
 			return 0, .Bad_Evaluation
 		}
 		for index in 0 ..< int(icount) {
-			iname, inref := declaration_eval.output_read_string(&reader)
-			if inref != .None {
+			iname := declaration_eval.output_read_string(&reader) or {
 				return 0, .Bad_Evaluation
 			}
 			item: Lexicon_Input_Source
@@ -1019,18 +946,15 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 			item.provenance = .Source
 
 			vstart := reader.offset
-			vtag, vref := declaration_eval.output_read_tag(&reader)
-			if vref != .None {
+			vtag := declaration_eval.output_read_tag(&reader) or {
 				return 0, .Bad_Evaluation
 			}
 			if vtag == .Record {
-				sfcount, sfref := declaration_eval.output_read_u32(&reader)
-				if sfref != .None {
+				sfcount := declaration_eval.output_read_u32(&reader) or {
 					return 0, .Bad_Evaluation
 				}
 				for _ in 0 ..< sfcount {
-					sfname, sfnref := declaration_eval.output_read_string(&reader)
-					if sfnref != .None {
+					sfname := declaration_eval.output_read_string(&reader) or {
 						return 0, .Bad_Evaluation
 					}
 					switch sfname {
@@ -1047,8 +971,7 @@ lexicon_inputs_sources_read :: proc "contextless" (evaluation: []u8, out: []Lexi
 						if pref != .None || ptag != .Member {
 							return 0, .Bad_Evaluation
 						}
-						pname, pnref := declaration_eval.output_read_string(&reader)
-						if pnref != .None {
+						pname := declaration_eval.output_read_string(&reader) or {
 							return 0, .Bad_Evaluation
 						}
 						if prov, pok := lexicon_metadata.source_provenance_of_member(pname); pok {
@@ -1096,8 +1019,7 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 	if t2, r2 := declaration_eval.output_read_tag(&reader); r2 != .None || t2 != .Record {
 		return .Not_A_Lexicon
 	}
-	fcount, cref := declaration_eval.output_read_u32(&reader)
-	if cref != .None {
+	fcount := declaration_eval.output_read_u32(&reader) or {
 		return .Bad_Evaluation
 	}
 	Ref_Visit :: struct {
@@ -1106,8 +1028,7 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 	}
 	rv := Ref_Visit{data = data, cb = visit}
 	for _ in 0 ..< fcount {
-		fname, nref := declaration_eval.output_read_string(&reader)
-		if nref != .None {
+		fname := declaration_eval.output_read_string(&reader) or {
 			return .Bad_Evaluation
 		}
 		switch fname {
@@ -1158,7 +1079,7 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 				return .Bad_Evaluation
 			}
 		case "screenshots":
-			if ref := read_screenshots_list(&reader, nil, data, visit); ref != .None {
+			read_screenshots_list(&reader, nil, data, visit) or ref {
 				return ref
 			}
 		case "outputs":
@@ -1166,13 +1087,11 @@ lexicon_metadata_paths_visit :: proc "contextless" (
 			if oref != .None || otag != .Record {
 				return .Bad_Evaluation
 			}
-			ocount, ocref := declaration_eval.output_read_u32(&reader)
-			if ocref != .None {
+			ocount := declaration_eval.output_read_u32(&reader) or {
 				return .Bad_Evaluation
 			}
 			for _ in 0 ..< ocount {
-				oname, onref := declaration_eval.output_read_string(&reader)
-				if onref != .None {
+				oname := declaration_eval.output_read_string(&reader) or {
 					return .Bad_Evaluation
 				}
 				vtag, vref := declaration_eval.output_read_tag(&reader)

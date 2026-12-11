@@ -666,7 +666,7 @@ Dead_Key_State :: struct {
 // chosen form".
 key_press :: proc "contextless" (state: ^Dead_Key_State, layout: settings.Keyboard_Layout, held: Level_Keys, code: u32, modifier_key: bool) -> (accent_alone: rune, character: rune) {
 	waiting := state.accent
-	if accent := dead_accent_of(layout, held, code); accent != .None {
+	dead_accent_of(layout, held, code) or accent {
 		if waiting != .None {
 			// A dead key while an accent waits: the waiting accent alone.
 			state.accent = .None

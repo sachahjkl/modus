@@ -194,8 +194,7 @@ underrun :: proc "contextless" (periods: ^Periods, anchor: timed_stream.Anchor, 
 // device took them faster than their time. until: the time at which the
 // next period can go.
 refill_hold :: proc "contextless" (periods: ^Periods, anchor: timed_stream.Anchor, now: u64) -> (held: bool, until: u64) {
-	end, known := timed_stream.time_of_frame(anchor, periods.next_frame)
-	if !known {
+	end := timed_stream.time_of_frame(anchor, periods.next_frame) or {
 		return false, 0
 	}
 	if end <= now || end - now <= AHEAD_OF_THE_DEVICE_LIMIT_NANOSECONDS {

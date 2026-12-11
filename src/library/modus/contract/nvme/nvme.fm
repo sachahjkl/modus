@@ -235,8 +235,7 @@ doorbell_offset_in_bar :: proc "contextless" (
 	dstrd: u8,
 	bar_size: u64,
 ) -> (offset: u64, refusal: Nvme_Refusal) {
-	computed, off_refusal := doorbell_offset(queue_id, is_cq, dstrd)
-	if off_refusal != .None {
+	computed := doorbell_offset(queue_id, is_cq, dstrd) or off_refusal {
 		return 0, off_refusal
 	}
 	if bar_size < 4 || computed > bar_size - 4 {
@@ -371,8 +370,7 @@ queue_pair_complete :: proc "contextless" (
 	if !cid_is_in_flight(qp, entry.command_id) {
 		return {}, 0, qp.cq_head, .Unknown_Command_Id
 	}
-	parsed_sct, sct_ok := completion_status_code_type(entry)
-	if !sct_ok {
+	parsed_sct := completion_status_code_type(entry) or {
 		return {}, 0, qp.cq_head, .Bad_Status_Code_Type
 	}
 	sc := completion_status_code(entry)
@@ -397,7 +395,7 @@ queue_pair_complete :: proc "contextless" (
 
 // build_identify_controller builds an Admin Identify Controller (CNS = 0x01) SQE.
 build_identify_controller :: proc "contextless" (command_id: u16, prp1: u64) -> (entry: Submission_Entry, refusal: Nvme_Refusal) {
-	if addr_refusal := validate_page_aligned_address(prp1); addr_refusal != .None {
+	validate_page_aligned_address(prp1) or addr_refusal {
 		return {}, addr_refusal
 	}
 	return Submission_Entry {
@@ -414,7 +412,7 @@ build_identify_namespace :: proc "contextless" (command_id: u16, nsid: u32, prp1
 	if nsid == 0 || nsid == BROADCAST_NSID {
 		return {}, .Bad_Namespace_Id
 	}
-	if addr_refusal := validate_page_aligned_address(prp1); addr_refusal != .None {
+	validate_page_aligned_address(prp1) or addr_refusal {
 		return {}, addr_refusal
 	}
 	return Submission_Entry {
@@ -442,7 +440,7 @@ build_create_io_cq :: proc "contextless" (
 	if !is_valid_queue_size(queue_size) {
 		return {}, .Bad_Queue_Size
 	}
-	if addr_refusal := validate_page_aligned_address(prp1); addr_refusal != .None {
+	validate_page_aligned_address(prp1) or addr_refusal {
 		return {}, addr_refusal
 	}
 	cdw10 := u32(queue_id) | (u32(queue_size - 1) << 16)
@@ -471,7 +469,7 @@ build_create_io_sq :: proc "contextless" (
 	if !is_valid_queue_size(queue_size) {
 		return {}, .Bad_Queue_Size
 	}
-	if addr_refusal := validate_page_aligned_address(prp1); addr_refusal != .None {
+	validate_page_aligned_address(prp1) or addr_refusal {
 		return {}, addr_refusal
 	}
 	cdw10 := u32(queue_id) | (u32(queue_size - 1) << 16)
@@ -507,7 +505,7 @@ build_io_rw :: proc "contextless" (opcode: Io_Opcode, params: Io_Transfer_Params
 	if u64(params.sector_count) > params.namespace_blocks || params.lba > params.namespace_blocks - u64(params.sector_count) {
 		return {}, .Lba_Out_Of_Range
 	}
-	if addr_refusal := validate_page_aligned_address(params.prp1); addr_refusal != .None {
+	validate_page_aligned_address(params.prp1) or addr_refusal {
 		return {}, addr_refusal
 	}
 	if total_bytes > PAGE_SIZE {

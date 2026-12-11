@@ -188,8 +188,7 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 	lines := foundation.lines_of_text(content)
 	file :: checks.PROPERTIES_FILE
 
-	objective_lines, has_objective := site_section_lines(lines, "## Objective")
-	if !has_objective {
+	objective_lines := site_section_lines(lines, "## Objective") or {
 		return Site_Principles{}, file + ": no line \"## Objective\"; the site takes the objective and its rules from that section"
 	}
 	objective_paragraphs := site_paragraphs(objective_lines)
@@ -209,8 +208,7 @@ site_properties_parse :: proc(content: string) -> (principles: Site_Principles, 
 	}
 	principles.rules = rt.arr_slice(&rules)
 
-	summary_lines, has_summary := site_section_lines(lines, "## Summary")
-	if !has_summary {
+	summary_lines := site_section_lines(lines, "## Summary") or {
 		return Site_Principles{}, file + ": no line \"## Summary\"; the site takes the status of each property from its table"
 	}
 	statuses := rt.arr_make(string)

@@ -160,8 +160,7 @@ text_inside :: proc "contextless" (file: []u8, offset, count: u32) -> (value, li
 // module keeps each of these rules, and the functions of this package read
 // it as it is.
 check :: proc "contextless" (file: []u8) -> Problem {
-	head, error := module.header(file)
-	if error != .None {
+	head := module.header(file) or error {
 		return {kind = .Header, header = error}
 	}
 	for kind in module.Table_Kind {
@@ -284,8 +283,7 @@ function_check :: proc "contextless" (file: []u8, index: u32, function: module.F
 		}
 		detail_at := at + u64(offset_of(module.Function, parameter_details)) + 4 * u64(number)
 		if type == .Record || type == .Table {
-			described, valid := module.record_type(file, function.parameter_details[number])
-			if !valid {
+			described := module.record_type(file, function.parameter_details[number]) or {
 				return {kind = .Function, table = .Functions, index = index, offset = detail_at, value = u64(function.parameter_details[number]), limit = u64(max(module.count(file, .Records), 1))}
 			}
 			// A record of a table has no handle: one call lends at most 16.

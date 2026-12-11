@@ -298,7 +298,7 @@ present_list_encode :: proc "contextless" (list: []u8, rectangles: []Rect, width
 		return .Buffer_Too_Short
 	}
 	for rectangle in rectangles {
-		if problem := rect_fits_in_bounds(rectangle, width, height); problem != .None {
+		rect_fits_in_bounds(rectangle, width, height) or problem {
 			return problem
 		}
 	}
@@ -332,7 +332,7 @@ present_list_decode :: proc "contextless" (list: []u8, count: u64, width, height
 			width  = byte_order.read_u32_little_endian(list, place + 8),
 			height = byte_order.read_u32_little_endian(list, place + 12),
 		}
-		if rectangle_problem := rect_fits_in_bounds(rectangle, width, height); rectangle_problem != .None {
+		rect_fits_in_bounds(rectangle, width, height) or rectangle_problem {
 			return {}, rectangle_problem
 		}
 		rectangles[index] = rectangle
@@ -779,12 +779,10 @@ ctrl_header_decode :: proc "contextless" (source: []u8) -> (header: Ctrl_Header,
 	if len(source) < CTRL_HEADER_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	command_type, type_ok := command_type_of_word(byte_order.read_u32_little_endian(source, 0))
-	if !type_ok {
+	command_type := command_type_of_word(byte_order.read_u32_little_endian(source, 0)) or {
 		return {}, .Unknown_Command_Type
 	}
-	flags, flags_ok := header_flags_of_word(byte_order.read_u32_little_endian(source, 4))
-	if !flags_ok {
+	flags := header_flags_of_word(byte_order.read_u32_little_endian(source, 4)) or {
 		return {}, .Unknown_Header_Flags
 	}
 	if source[21] != 0 || source[22] != 0 || source[23] != 0 {
@@ -847,8 +845,7 @@ display_info_response_encode :: proc "contextless" (response: Display_Info_Respo
 
 // display_info_response_decode validates and decodes a 408-byte display info response.
 display_info_response_decode :: proc "contextless" (source: []u8) -> (response: Display_Info_Response, problem: Validation_Problem) {
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
@@ -880,7 +877,7 @@ resource_create_2d_encode :: proc "contextless" (resource_id: u32, format: Pixel
 	if _, format_ok := pixel_format_of_word(u32(format)); !format_ok {
 		return 0, .Unknown_Pixel_Format
 	}
-	if dim_problem := dimensions_validate(width, height); dim_problem != .None {
+	dimensions_validate(width, height) or dim_problem {
 		return 0, dim_problem
 	}
 	if len(destination) < RESOURCE_CREATE_2D_SIZE {
@@ -906,8 +903,7 @@ resource_create_2d_decode :: proc "contextless" (source: []u8) -> (request: Reso
 	if len(source) < RESOURCE_CREATE_2D_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Resource_Create_2D {
@@ -917,13 +913,12 @@ resource_create_2d_decode :: proc "contextless" (source: []u8) -> (request: Reso
 	if resource_id == 0 {
 		return {}, .Zero_Resource_Id
 	}
-	format, format_ok := pixel_format_of_word(byte_order.read_u32_little_endian(source, 28))
-	if !format_ok {
+	format := pixel_format_of_word(byte_order.read_u32_little_endian(source, 28)) or {
 		return {}, .Unknown_Pixel_Format
 	}
 	width := byte_order.read_u32_little_endian(source, 32)
 	height := byte_order.read_u32_little_endian(source, 36)
-	if dim_problem := dimensions_validate(width, height); dim_problem != .None {
+	dimensions_validate(width, height) or dim_problem {
 		return {}, dim_problem
 	}
 	return Resource_Create_2D_Request{
@@ -961,8 +956,7 @@ resource_unref_decode :: proc "contextless" (source: []u8) -> (request: Resource
 	if len(source) < RESOURCE_UNREF_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Resource_Unref {
@@ -1077,10 +1071,10 @@ set_scanout_encode :: proc "contextless" (scanout_id, resource_id: u32, rect: Re
 	if resource_id == 0 {
 		return 0, .Zero_Resource_Id
 	}
-	if dim_problem := dimensions_validate(resource_width, resource_height); dim_problem != .None {
+	dimensions_validate(resource_width, resource_height) or dim_problem {
 		return 0, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, resource_width, resource_height); rect_problem != .None {
+	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return 0, rect_problem
 	}
 	if len(destination) < SET_SCANOUT_SIZE {
@@ -1105,8 +1099,7 @@ set_scanout_decode :: proc "contextless" (source: []u8, resource_width, resource
 	if len(source) < SET_SCANOUT_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Set_Scanout {
@@ -1121,10 +1114,10 @@ set_scanout_decode :: proc "contextless" (source: []u8, resource_width, resource
 	if resource_id == 0 {
 		return {}, .Zero_Resource_Id
 	}
-	if dim_problem := dimensions_validate(resource_width, resource_height); dim_problem != .None {
+	dimensions_validate(resource_width, resource_height) or dim_problem {
 		return {}, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, resource_width, resource_height); rect_problem != .None {
+	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return {}, rect_problem
 	}
 	return Set_Scanout_Request{
@@ -1140,10 +1133,10 @@ transfer_to_host_2d_encode :: proc "contextless" (resource_id: u32, rect: Rect, 
 	if resource_id == 0 {
 		return 0, .Zero_Resource_Id
 	}
-	if dim_problem := dimensions_validate(resource_width, resource_height); dim_problem != .None {
+	dimensions_validate(resource_width, resource_height) or dim_problem {
 		return 0, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, resource_width, resource_height); rect_problem != .None {
+	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return 0, rect_problem
 	}
 	if len(destination) < TRANSFER_TO_HOST_2D_SIZE {
@@ -1169,8 +1162,7 @@ transfer_to_host_2d_decode :: proc "contextless" (source: []u8, resource_width, 
 	if len(source) < TRANSFER_TO_HOST_2D_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Transfer_To_Host_2D {
@@ -1185,10 +1177,10 @@ transfer_to_host_2d_decode :: proc "contextless" (source: []u8, resource_width, 
 	if resource_id == 0 {
 		return {}, .Zero_Resource_Id
 	}
-	if dim_problem := dimensions_validate(resource_width, resource_height); dim_problem != .None {
+	dimensions_validate(resource_width, resource_height) or dim_problem {
 		return {}, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, resource_width, resource_height); rect_problem != .None {
+	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return {}, rect_problem
 	}
 	return Transfer_To_Host_2D_Request{
@@ -1204,10 +1196,10 @@ resource_flush_encode :: proc "contextless" (resource_id: u32, rect: Rect, resou
 	if resource_id == 0 {
 		return 0, .Zero_Resource_Id
 	}
-	if dim_problem := dimensions_validate(resource_width, resource_height); dim_problem != .None {
+	dimensions_validate(resource_width, resource_height) or dim_problem {
 		return 0, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, resource_width, resource_height); rect_problem != .None {
+	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return 0, rect_problem
 	}
 	if len(destination) < RESOURCE_FLUSH_SIZE {
@@ -1232,8 +1224,7 @@ resource_flush_decode :: proc "contextless" (source: []u8, resource_width, resou
 	if len(source) < RESOURCE_FLUSH_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Resource_Flush {
@@ -1247,10 +1238,10 @@ resource_flush_decode :: proc "contextless" (source: []u8, resource_width, resou
 	if resource_id == 0 {
 		return {}, .Zero_Resource_Id
 	}
-	if dim_problem := dimensions_validate(resource_width, resource_height); dim_problem != .None {
+	dimensions_validate(resource_width, resource_height) or dim_problem {
 		return {}, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, resource_width, resource_height); rect_problem != .None {
+	rect_fits_in_bounds(rect, resource_width, resource_height) or rect_problem {
 		return {}, rect_problem
 	}
 	return Resource_Flush_Request{
@@ -1283,8 +1274,7 @@ get_capset_info_decode :: proc "contextless" (source: []u8) -> (request: Get_Cap
 	if len(source) < GET_CAPSET_INFO_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Get_Capset_Info {
@@ -1322,8 +1312,7 @@ capset_info_response_encode :: proc "contextless" (response: Capset_Info_Respons
 
 // capset_info_response_decode validates and decodes a 40-byte capset info response.
 capset_info_response_decode :: proc "contextless" (source: []u8) -> (response: Capset_Info_Response, problem: Validation_Problem) {
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
@@ -1335,8 +1324,7 @@ capset_info_response_decode :: proc "contextless" (source: []u8) -> (response: C
 	if len(source) < RESP_CAPSET_INFO_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	capset_id, capset_ok := capset_id_of_word(byte_order.read_u32_little_endian(source, 24))
-	if !capset_ok {
+	capset_id := capset_id_of_word(byte_order.read_u32_little_endian(source, 24)) or {
 		return {}, .Unknown_Capset_Id
 	}
 	if byte_order.read_u32_little_endian(source, 36) != 0 {
@@ -1386,8 +1374,7 @@ ctx_create_decode :: proc "contextless" (source: []u8) -> (request: Ctx_Create_R
 	if len(source) < CTX_CREATE_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Ctx_Create {
@@ -1404,8 +1391,7 @@ ctx_create_decode :: proc "contextless" (source: []u8) -> (request: Ctx_Create_R
 	if context_init & ~CONTEXT_INIT_CAPSET_ID_MASK != 0 {
 		return {}, .Unknown_Capset_Id
 	}
-	capset_id, capset_ok := capset_id_of_word(context_init & CONTEXT_INIT_CAPSET_ID_MASK)
-	if !capset_ok {
+	capset_id := capset_id_of_word(context_init & CONTEXT_INIT_CAPSET_ID_MASK) or {
 		return {}, .Unknown_Capset_Id
 	}
 	request.header = header
@@ -1484,8 +1470,7 @@ ctx_resource_decode :: proc "contextless" (source: []u8) -> (request: Ctx_Resour
 	if len(source) < CTX_RESOURCE_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Ctx_Attach_Resource && header.command_type != .Ctx_Detach_Resource {
@@ -1531,15 +1516,13 @@ get_capset_decode :: proc "contextless" (source: []u8) -> (request: Get_Capset_R
 	if len(source) < GET_CAPSET_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Get_Capset {
 		return {}, .Unexpected_Response_Type
 	}
-	capset_id, capset_ok := capset_id_of_word(byte_order.read_u32_little_endian(source, 24))
-	if !capset_ok {
+	capset_id := capset_id_of_word(byte_order.read_u32_little_endian(source, 24)) or {
 		return {}, .Unknown_Capset_Id
 	}
 	return Get_Capset_Request{
@@ -1572,8 +1555,7 @@ capset_response_encode :: proc "contextless" (header: Ctrl_Header, data: []u8, d
 // capset_response_decode validates a Response_Ok_Capset and returns a slice
 // over its bytes. The length comes from the used length of the device.
 capset_response_decode :: proc "contextless" (source: []u8) -> (response: Capset_Response, problem: Validation_Problem) {
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
@@ -1619,8 +1601,7 @@ resource_map_blob_decode :: proc "contextless" (source: []u8) -> (request: Resou
 	if len(source) < RESOURCE_MAP_BLOB_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Resource_Map_Blob {
@@ -1661,8 +1642,7 @@ map_info_response_encode :: proc "contextless" (response: Map_Info_Response, des
 
 // map_info_response_decode validates a Response_Ok_Map_Info and its cache type.
 map_info_response_decode :: proc "contextless" (source: []u8) -> (response: Map_Info_Response, problem: Validation_Problem) {
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if command_type_is_error(header.command_type) {
@@ -1674,8 +1654,7 @@ map_info_response_decode :: proc "contextless" (source: []u8) -> (response: Map_
 	if len(source) < RESP_MAP_INFO_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	cache, cache_ok := map_cache_of_word(byte_order.read_u32_little_endian(source, 24))
-	if !cache_ok {
+	cache := map_cache_of_word(byte_order.read_u32_little_endian(source, 24)) or {
 		return {}, .Unknown_Map_Cache
 	}
 	if byte_order.read_u32_little_endian(source, 28) != 0 {
@@ -1710,8 +1689,7 @@ resource_unmap_blob_decode :: proc "contextless" (source: []u8) -> (request: Res
 	if len(source) < RESOURCE_UNMAP_BLOB_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Resource_Unmap_Blob {
@@ -1811,8 +1789,7 @@ resource_create_blob_decode :: proc "contextless" (source: []u8) -> (request: Re
 	if len(source) < RESOURCE_CREATE_BLOB_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Resource_Create_Blob {
@@ -1822,19 +1799,17 @@ resource_create_blob_decode :: proc "contextless" (source: []u8) -> (request: Re
 	if resource_id == 0 {
 		return {}, .Zero_Resource_Id
 	}
-	blob_memory, memory_ok := blob_memory_of_word(byte_order.read_u32_little_endian(source, 28))
-	if !memory_ok {
+	blob_memory := blob_memory_of_word(byte_order.read_u32_little_endian(source, 28)) or {
 		return {}, .Unknown_Blob_Memory
 	}
-	blob_flags, flags_ok := blob_flags_of_word(byte_order.read_u32_little_endian(source, 32))
-	if !flags_ok {
+	blob_flags := blob_flags_of_word(byte_order.read_u32_little_endian(source, 32)) or {
 		return {}, .Unknown_Blob_Flags
 	}
 	entry_count := byte_order.read_u32_little_endian(source, 36)
 	if entry_count > MAX_BACKING_ENTRIES {
 		return {}, .Too_Many_Backing_Entries
 	}
-	if rules_problem := blob_rules_check(header.ctx_id, blob_memory, entry_count); rules_problem != .None {
+	blob_rules_check(header.ctx_id, blob_memory, entry_count) or rules_problem {
 		return {}, rules_problem
 	}
 	blob_id := byte_order.read_u64_little_endian(source, 40)
@@ -1905,8 +1880,7 @@ submit_3d_decode :: proc "contextless" (source: []u8) -> (frame: Submit_3D_Frame
 	if len(source) < SUBMIT_3D_HEADER_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Submit_3D {
@@ -1951,10 +1925,10 @@ set_scanout_blob_encode :: proc "contextless" (
 	if _, format_ok := pixel_format_of_word(u32(format)); !format_ok {
 		return 0, .Unknown_Pixel_Format
 	}
-	if dim_problem := dimensions_validate(width, height); dim_problem != .None {
+	dimensions_validate(width, height) or dim_problem {
 		return 0, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, width, height); rect_problem != .None {
+	rect_fits_in_bounds(rect, width, height) or rect_problem {
 		return 0, rect_problem
 	}
 	if len(destination) < SET_SCANOUT_BLOB_SIZE {
@@ -1987,8 +1961,7 @@ set_scanout_blob_decode :: proc "contextless" (source: []u8) -> (request: Set_Sc
 	if len(source) < SET_SCANOUT_BLOB_SIZE {
 		return {}, .Buffer_Too_Short
 	}
-	header, header_problem := ctrl_header_decode(source)
-	if header_problem != .None {
+	header := ctrl_header_decode(source) or header_problem {
 		return {}, header_problem
 	}
 	if header.command_type != .Set_Scanout_Blob {
@@ -2007,17 +1980,16 @@ set_scanout_blob_decode :: proc "contextless" (source: []u8) -> (request: Set_Sc
 	if resource_id == 0 {
 		return {}, .Zero_Resource_Id
 	}
-	format, format_ok := pixel_format_of_word(format_word)
-	if !format_ok {
+	format := pixel_format_of_word(format_word) or {
 		return {}, .Unknown_Pixel_Format
 	}
 	if padding != 0 {
 		return {}, .Non_Zero_Padding
 	}
-	if dim_problem := dimensions_validate(width, height); dim_problem != .None {
+	dimensions_validate(width, height) or dim_problem {
 		return {}, dim_problem
 	}
-	if rect_problem := rect_fits_in_bounds(rect, width, height); rect_problem != .None {
+	rect_fits_in_bounds(rect, width, height) or rect_problem {
 		return {}, rect_problem
 	}
 	strides: [4]u32

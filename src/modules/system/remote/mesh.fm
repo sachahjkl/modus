@@ -335,8 +335,7 @@ mesh_waiting_role_service :: proc "contextless" (buffer: []u8, client: ^Record_C
 	if frame_status != .Ok || frame.message != .Role_Call {
 		return "", false
 	}
-	call, read_ok := machine_wire.role_call_read(frame.body)
-	if !read_ok {
+	call := machine_wire.role_call_read(frame.body) or {
 		return "", false
 	}
 	grant, granted := machine_wire.machine_grant_of(&mesh, client.key)
@@ -360,8 +359,7 @@ mesh_role_connection_clear :: proc "contextless" () {
 // the root Connect or service ready handshake is still in progress.
 mesh_role_connection_prepare :: proc "contextless" (buffer: []u8, client: ^Record_Client) -> (pending: bool) {
 	mesh_role_connection_clear()
-	service_name, has_service := mesh_waiting_role_service(buffer, client)
-	if !has_service {
+	service_name := mesh_waiting_role_service(buffer, client) or {
 		return false
 	}
 	connection, refused_outcome, _, is_pending := connection_find(service_name, client)
@@ -635,8 +633,7 @@ mesh_pairing_offer :: proc "contextless" (code_text: ^[machine_mesh.PAIRING_CODE
 	if !mesh.has_identity {
 		return call_outcome.fail(error, .Wrong_State, .State, .None, 0)
 	}
-	uses, uses_known := remote.client_uses_of_word(uses_word)
-	if !uses_known {
+	uses := remote.client_uses_of_word(uses_word) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, i64(uses_word), i64(remote.client_uses_word({.Calls, .View, .Input})))
 	}
 	random_bytes: [8]u8
@@ -659,8 +656,7 @@ mesh_pairing_join :: proc "contextless" (code_text: []u8, uses_word: u64, error:
 	if !mesh.has_identity {
 		return call_outcome.fail(error, .Wrong_State, .State, .None, 0)
 	}
-	uses, uses_known := remote.client_uses_of_word(uses_word)
-	if !uses_known {
+	uses := remote.client_uses_of_word(uses_word) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, i64(uses_word), i64(remote.client_uses_word({.Calls, .View, .Input})))
 	}
 	status := machine_mesh.pairing_join(&mesh.pairing, mesh.identity.public_key, code_text, system.time())
@@ -815,8 +811,7 @@ mesh_object_accept :: proc "contextless" (
 	if _, paired := machine_mesh.paired_machine_find(&mesh.paired, peer_identity); !paired {
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Records, 1)
 	}
-	kind, kind_ok := object_cache.cache_object_kind_of_word(kind_word)
-	if !kind_ok {
+	kind := object_cache.cache_object_kind_of_word(kind_word) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, i64(kind_word))
 	}
 	// The bytes that the store takes for this object count in the share of

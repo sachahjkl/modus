@@ -178,8 +178,7 @@ storage_image_tree_init :: proc "contextless" (ctx: ^system.Context) {
 		}
 	}
 	resources := system.image_resources(storage_image)
-	header, problem := image_tree.validate_against_resources(manifest_bytes, resources)
-	if problem != .None {
+	header := image_tree.validate_against_resources(manifest_bytes, resources) or problem {
 		system.log_fact(.Warning, Image_Tree_Unavailable{problem = u64(problem)})
 		return
 	}
@@ -441,8 +440,7 @@ image_object_cached_handle :: proc "contextless" (resolved: image_tree.Resolved_
 		}
 	}
 
-	pages, pages_ok := object_cache.pages_for_bytes(resolved.size)
-	if !pages_ok {
+	pages := object_cache.pages_for_bytes(resolved.size) or {
 		return 0, .Quota_Full
 	}
 
@@ -679,8 +677,7 @@ private_object_cached_handle :: proc "contextless" (
 	if state.size > format.OBJECT_SIZE_LIMIT {
 		return 0, .Quota_Full
 	}
-	pages, pages_ok := object_cache.pages_for_bytes(state.size)
-	if !pages_ok {
+	pages := object_cache.pages_for_bytes(state.size) or {
 		return 0, .Quota_Full
 	}
 	// Pre-check and evict before memory_create, state_read, and blake3.hash so
@@ -812,8 +809,7 @@ map_object :: proc "c" (
 	req_bytes := request.bytes[:request.count]
 	// Copy request out of the shared call region once before validating.
 	copy(map_request_scratch[:len(req_bytes)], req_bytes)
-	req, req_problem := storage_object.map_object_request_decode(map_request_scratch[:len(req_bytes)])
-	if req_problem != .None {
+	req := storage_object.map_object_request_decode(map_request_scratch[:len(req_bytes)]) or req_problem {
 		if req_problem == .Invalid_Path && len(req_bytes) >= storage_object.MAP_OBJECT_REQUEST_HEADER_SIZE {
 			path_bytes := map_request_scratch[storage_object.MAP_OBJECT_REQUEST_HEADER_SIZE:len(req_bytes)]
 			_, p_problem, _, _ := format.object_path_validate(string(path_bytes))
@@ -1109,8 +1105,7 @@ pin_object :: proc "c" (request: ^system.Bytes_To_Read, error: ^errors.Error_Rec
 	req_bytes := request.bytes[:request.count]
 	copied: [storage_object.PIN_REQUEST_SIZE]u8
 	copy(copied[:], req_bytes)
-	req, problem := storage_object.pin_request_decode(copied[:])
-	if problem != .None {
+	req := storage_object.pin_request_decode(copied[:]) or {
 		return refuse(error, .Argument_Refused, .Bad_Value, .Bytes, 1), 0
 	}
 	if !pin_store_authorized(&caller, req.store_index) {
@@ -1149,8 +1144,7 @@ unpin_object :: proc "c" (request: ^system.Bytes_To_Read, error: ^errors.Error_R
 	req_bytes := request.bytes[:request.count]
 	copied: [storage_object.UNPIN_REQUEST_SIZE]u8
 	copy(copied[:], req_bytes)
-	req, problem := storage_object.unpin_request_decode(copied[:])
-	if problem != .None {
+	req := storage_object.unpin_request_decode(copied[:]) or {
 		return refuse(error, .Argument_Refused, .Bad_Value, .Bytes, 1), 0
 	}
 	if !pin_store_authorized(&caller, req.store_index) {
@@ -1215,8 +1209,7 @@ list_pins :: proc "c" (answer: ^system.Bytes_To_Append, error: ^errors.Error_Rec
 			hash         = info_row.hash,
 		}
 	}
-	encoded_len, enc_problem := storage_object.list_pins_answer_encode(u32(total), list_pins_records_scratch[:written], list_pins_wire_scratch[:ans_rem])
-	if enc_problem != .None {
+	encoded_len := storage_object.list_pins_answer_encode(u32(total), list_pins_records_scratch[:written], list_pins_wire_scratch[:ans_rem]) or {
 		return refuse(error, .Budget_Or_Capacity_Exhausted, .Full, .Records), 0
 	}
 	_ = system.bytes_append(answer, list_pins_wire_scratch[:encoded_len])

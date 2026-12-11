@@ -39,13 +39,11 @@ scheduler_layout_refuses_bad_sizes :: proc() -> int {
 @(private = "file")
 scheduler_layout_non_overlap :: proc() -> int {
 	for appearance in graphics.Appearance {
-		tokens, tok_ok := layout.tokens_for(appearance, .Standard)
-		if !tok_ok do return 10
+		tokens := layout.tokens_for(appearance, .Standard) or { return 10 }
 		for size in ([2][2]int{{WIDTH, HEIGHT}, {1280, 864}}) {
 			window := interface.Area{0, 0, size[0], size[1]}
 			for measured in ([2]bool{false, true}) {
-				places, ok := scheduler_window_layout(&scheduler_test_tree, size[0], size[1], .Strategies, measured, 4, tokens)
-				if !ok do return 11
+				places := scheduler_window_layout(&scheduler_test_tree, size[0], size[1], .Strategies, measured, 4, tokens) or { return 11 }
 				cards := [4]interface.Area{places.head_card, places.measures_card, places.processors_card, places.stress_card}
 				for a, i in cards {
 					if !area_inside(a, window) do return 12
@@ -72,8 +70,7 @@ scheduler_layout_non_overlap :: proc() -> int {
 					if places.processors_cols[i].x + places.processors_cols[i].width > places.processors_cols[i + 1].x do return 17
 				}
 			}
-			sp, sok := scheduler_window_layout(&scheduler_test_tree, size[0], size[1], .Shares, false, 4, tokens)
-			if !sok do return 18
+			sp := scheduler_window_layout(&scheduler_test_tree, size[0], size[1], .Shares, false, 4, tokens) or { return 18 }
 			if !area_inside(sp.head_card, window) do return 19
 			if !area_inside(sp.shares_card, window) do return 20
 			if !areas_apart(sp.head_card, sp.shares_card) do return 21

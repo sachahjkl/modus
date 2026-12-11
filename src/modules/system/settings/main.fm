@@ -433,8 +433,7 @@ kept_write :: proc "contextless" (changes: []chosen_values.Change, write_languag
 			record, _ = chosen_values.read_record(kept_record_bytes[:kept_record_length])
 		}
 		written_bytes: [system.PAGE_SIZE]u8
-		written, problem := chosen_values.write_record(record, changes, written_bytes[:])
-		if problem != .None {
+		written := chosen_values.write_record(record, changes, written_bytes[:]) or problem {
 			system.log_fact(.Warning, Kept_Record_Refused{problem = value_kinds.text_field(chosen_values.RECORD_PROBLEM_NAMES[problem], PROBLEM_FIELD_BYTES)})
 			return false
 		}
@@ -505,8 +504,7 @@ appearance_edge_step :: proc "contextless" (wait: ^system.Wait) -> u64 {
 	if date_page != nil {
 		system.wait_word(wait, &date_page.change_count, intrinsics.atomic_load_explicit(&date_page.change_count, .Acquire))
 	}
-	choice, ok := settings.read(page)
-	if !ok {
+	choice := settings.read(page) or {
 		return system.WAIT_FOREVER
 	}
 	now := system.time()
@@ -809,8 +807,7 @@ set_tiling_modifier :: proc "c" (tiling_modifier: settings.Tiling_Modifier, erro
 	if !acts_for_principal() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
-	member, valid := enum_word.member_of_word(settings.Tiling_Modifier, u64(tiling_modifier))
-	if !valid {
+	member := enum_word.member_of_word(settings.Tiling_Modifier, u64(tiling_modifier)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, i64(tiling_modifier))
 	}
 	if settings.setting_locked(kept_plan, .Tiling_Modifier) {
@@ -872,8 +869,7 @@ set_time_zone :: proc "c" (zone: ^string, error: ^errors.Error_Record) -> (outco
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
 	zone_buffer: [32]u8
-	given, zone_ok := copied(zone^, zone_buffer[:])
-	if !zone_ok {
+	given := copied(zone^, zone_buffer[:]) or {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(len(zone^)), settings.ZONE_TEXT_SIZE)
 	}
 	minutes, problem, detail_value, detail_found := settings.zone_parse_checked(given)
@@ -1055,8 +1051,7 @@ reset :: proc "c" (setting: settings.Setting, error: ^errors.Error_Record) -> (o
 	if !acts_for_principal() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
-	member, ok := enum_word.member_of_word(settings.Setting, u64(setting))
-	if !ok {
+	member := enum_word.member_of_word(settings.Setting, u64(setting)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, i64(setting))
 	}
 	if settings.setting_locked(kept_plan, member) {
@@ -1611,8 +1606,7 @@ frame_texts_of :: proc "contextless" (texts: ^Frame_Texts, choice: settings.Choi
 	texts.list_count = int(min(list.count, settings.LANGUAGE_LIST_CAPACITY))
 	texts.lines_shown = 0
 	for index in 0 ..< texts.list_count {
-		tag, tag_ok := language_tag.tag_write(list.locales[index], texts.tag_buffers[index][:])
-		if !tag_ok {
+		tag := language_tag.tag_write(list.locales[index], texts.tag_buffers[index][:]) or {
 			break
 		}
 		buffer := texts.line_buffers[index][:]
@@ -3251,8 +3245,7 @@ settings_apply_quick_value :: proc "contextless" (choice: settings.Choice, setti
 }
 
 settings_menu_action_run :: proc "contextless" (action_word: u32, choice: settings.Choice, height: int, has_modules: bool) -> bool {
-	action, ok := enum_word.member_of_word(Settings_Menu_Action, u64(action_word))
-	if !ok {
+	action := enum_word.member_of_word(Settings_Menu_Action, u64(action_word)) or {
 		return false
 	}
 	switch action {
@@ -3820,8 +3813,7 @@ apply_requested_category :: proc "contextless" () -> bool {
 		return false
 	}
 	requested := settings.take_requested_category(page)
-	target, ok := open_category_to_navigation(requested)
-	if !ok {
+	target := open_category_to_navigation(requested) or {
 		return false
 	}
 	navigation_category = target

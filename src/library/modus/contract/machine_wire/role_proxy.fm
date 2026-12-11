@@ -66,8 +66,7 @@ role_call_write :: proc "contextless" (output: []u8, call: Role_Call) -> []u8 {
 	if len(call.arguments) > ROLE_ARGUMENT_LIMIT || call.role == .None {
 		return nil
 	}
-	body, ok := frame_begin(output, .Role_Call, ROLE_CALL_HEADER_SIZE + len(call.arguments))
-	if !ok {
+	body := frame_begin(output, .Role_Call, ROLE_CALL_HEADER_SIZE + len(call.arguments)) or {
 		return nil
 	}
 	byte_order.write_u64_little_endian(body, 0, call.identifier)
@@ -101,8 +100,7 @@ role_reply_write :: proc "contextless" (output: []u8, reply: Role_Reply) -> []u8
 	if len(reply.result) > ROLE_RESULT_LIMIT || (reply.outcome != .Succeeded && (reply.value != 0 || len(reply.result) != 0)) {
 		return nil
 	}
-	body, ok := frame_begin(output, .Role_Reply, ROLE_REPLY_HEADER_SIZE + len(reply.result))
-	if !ok {
+	body := frame_begin(output, .Role_Reply, ROLE_REPLY_HEADER_SIZE + len(reply.result)) or {
 		return nil
 	}
 	byte_order.write_u64_little_endian(body, 0, reply.identifier)

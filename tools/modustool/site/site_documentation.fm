@@ -345,14 +345,13 @@ site_outline_html :: proc(page: Site_Page) -> string {
 	// its branches are inside it.
 	branches_are_open := false
 	for entry in site_outline_entries(page.body) {
-		class: string
-		switch entry.level {
+		class: string = switch entry.level {
 		case 2:
-			class = "outline-level-2"
+			"outline-level-2"
 		case 3:
-			class = "outline-level-3"
+			"outline-level-3"
 		case:
-			class = "outline-symbol"
+			"outline-symbol"
 		}
 		is_branch := entry.level != 2
 		if is_branch && !branches_are_open {

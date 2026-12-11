@@ -59,8 +59,7 @@ resizable_take :: proc "contextless" (client: ^Client, record: ring.Record) {
 		return
 	}
 	// The limits are logical pixels, as the wanted size of the window.
-	limits, problem := display.size_limits_of_words({record.values[0], record.values[1], record.values[2], record.values[3]}, client.wanted_width, client.wanted_height)
-	if problem != .None {
+	limits := display.size_limits_of_words({record.values[0], record.values[1], record.values[2], record.values[3]}, client.wanted_width, client.wanted_height) or problem {
 		if !client.resizable_refusal_logged {
 			client.resizable_refusal_logged = true
 			system.log_fact(.Warning, Resizable_Refused{limits_problem = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], LIMITS_PROBLEM_FIELD_BYTES), window = window_field(client.title[:])})
@@ -144,7 +143,7 @@ surface_resize_take :: proc "contextless" (client: ^Client, record: ring.Record)
 		screen_side_limit = bar.surface_screen_side_limit(screen.width, screen.height),
 	}
 	facts.is_budget, facts.can_spend, facts.budget_pages = surface_budget_facts(budget, kind, rights)
-	if refusal := bar.surface_resize_refusal(facts); refusal != .None {
+	bar.surface_resize_refusal(facts) or {
 		refused(client, serial)
 		return
 	}

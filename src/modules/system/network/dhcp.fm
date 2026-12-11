@@ -88,12 +88,10 @@ dhcp_arrived :: proc "contextless" (packet: network.Packet, now: u64) {
 	if !dhcp_in_use {
 		return
 	}
-	data, ok := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify)
-	if !ok {
+	data := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify) or {
 		return
 	}
-	output, problem := dhcp_client.client_receive(&dhcp, data, dhcp_message[:], now)
-	if problem != .None {
+	output := dhcp_client.client_receive(&dhcp, data, dhcp_message[:], now) or problem {
 		system.log_fact(.Warning, Address_Reply_Refused{reply_problem = value_kinds.text_field(REPLY_PROBLEM_NAMES[problem], 24)})
 		return
 	}
@@ -118,8 +116,7 @@ dhcp_output :: proc "contextless" (output: dhcp_client.Output) {
 	if !output.send {
 		return
 	}
-	place, taken := send_place_take()
-	if !taken {
+	place := send_place_take() or {
 		return // The next send of the client comes after its wait.
 	}
 	frame_bytes := place_bytes(place)

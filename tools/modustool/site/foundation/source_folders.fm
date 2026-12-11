@@ -303,8 +303,7 @@ SYSTEM_GRANTS_FILE :: SYSTEM_LIBRARY_FOLDER + "/grants.fm"
 // packed-refs in the common folder.
 git_commit_read :: proc() -> string {
 	read_trimmed :: proc(p: string) -> string {
-		text, ok := rt.read_text(p)
-		if !ok {
+		text := rt.read_text(p) or {
 			return ""
 		}
 		return rt.str_trim_space(text)

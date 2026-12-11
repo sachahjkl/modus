@@ -161,12 +161,10 @@ scope_key_valid_for_role :: proc "contextless" (role: role_contract.Role, key: S
 // rescue mode, contract conformance, and holder multiplicity, then records the
 // holder. Any refusal leaves registry unchanged.
 bind_holder :: proc "contextless" (registry: ^Role_Registry, request: Bind_Request) -> Bind_Result {
-	role, role_ok := role_contract.role_from_word(u64(request.role))
-	if !role_ok {
+	role := role_contract.role_from_word(u64(request.role)) or {
 		return {refusal = .Unknown_Role, holder_index = -1}
 	}
-	origin, origin_ok := holder_origin_from_word(u64(request.origin))
-	if !origin_ok {
+	origin := holder_origin_from_word(u64(request.origin)) or {
 		return {refusal = .Invalid_Origin, holder_index = -1}
 	}
 	if request.process_slot == 0 {

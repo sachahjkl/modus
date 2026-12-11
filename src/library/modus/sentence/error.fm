@@ -74,8 +74,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 			write_part(writer, unit)
 		}
 	}
-	kind, kind_ok := errors.kind_of_word(record.kind)
-	if !kind_ok {
+	kind := errors.kind_of_word(record.kind) or {
 		// The number of the kind is on the detail lines: in the sentence it
 		// is a code that the reader cannot act on (docs/WRITING.md).
 		write_part(writer, "the call failed with an error kind that this process does not know, so the cause is not known")
@@ -150,8 +149,7 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 		}
 	case .Handle_Ended:
 		handle(writer, record, argument)
-		end, end_ok := errors.end_of_word(record.found)
-		if !end_ok {
+		end := errors.end_of_word(record.found) or {
 			write_part(writer, " ended")
 			return
 		}

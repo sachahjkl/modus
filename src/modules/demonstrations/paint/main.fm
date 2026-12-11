@@ -849,8 +849,7 @@ store_list :: proc "contextless" (request: ^Store_Request, remove_partials := fa
 				}
 				continue
 			}
-			name, is_picture := paint_model.picture_name_of_object(object)
-			if !is_picture {
+			name := paint_model.picture_name_of_object(object) or {
 				continue
 			}
 			// A page of the store holds at most LIST_ROWS objects, so the
@@ -959,8 +958,7 @@ picture_grow :: proc "contextless" (width, height: int) -> paint_model.Extend_Ou
 	if new_width == picture.width && new_height == picture.height {
 		return .Unchanged
 	}
-	pixels, ok := paint_model.picture_pixels_for(new_width, new_height)
-	if !ok {
+	pixels := paint_model.picture_pixels_for(new_width, new_height) or {
 		return .Too_Large
 	}
 	if !picture_memory_hold(pixels) {
@@ -1184,8 +1182,7 @@ check_taken :: proc "contextless" (request: ^Store_Request) {
 // not kept.
 name_take_first_free :: proc "contextless" (numbers: ^paint_model.Picture_Numbers) {
 	room: [paint_model.NAME_LIMIT]u8
-	name, ok := paint_model.first_free_name(numbers, &room)
-	if !ok {
+	name := paint_model.first_free_name(numbers, &room) or {
 		message = "no free name: this picture is not kept"
 		keep.named = false
 		return

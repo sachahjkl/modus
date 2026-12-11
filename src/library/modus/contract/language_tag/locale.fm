@@ -325,7 +325,7 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 		case in_extension:
 			switch {
 			case len(subtag) == 1:
-				if found := keyword_set(&locale, &value); found != .None {
+				keyword_set(&locale, &value) or found {
 					return {}, found, value.place
 				}
 				switch subtag {
@@ -339,7 +339,7 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 				if !letter(subtag[1]) {
 					return {}, .Malformed, start
 				}
-				if found := keyword_set(&locale, &value); found != .None {
+				keyword_set(&locale, &value) or found {
 					return {}, found, value.place
 				}
 				keyword: Keyword
@@ -418,7 +418,7 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 		if keywords_seen == {} {
 			return {}, .Malformed, len(text)
 		}
-		if found := keyword_set(&locale, &value); found != .None {
+		keyword_set(&locale, &value) or found {
 			return {}, found, value.place
 		}
 	}

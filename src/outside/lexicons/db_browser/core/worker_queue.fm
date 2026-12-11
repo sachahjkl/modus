@@ -177,8 +177,7 @@ worker_sync_dirty_pages :: proc "contextless" (
 		}
 	}
 
-	gen, committed := sync.commit(sync.user_data, new_size)
-	if !committed {
+	gen := sync.commit(sync.user_data, new_size) or {
 		return 0, ranges_written, false
 	}
 

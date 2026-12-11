@@ -217,8 +217,7 @@ vm_serial_push_byte :: proc "contextless" (vm: ^Browser_Vm_State, value: u8) -> 
 @(private = "file")
 vm_handle_syscall :: proc "contextless" (vm: ^Browser_Vm_State) {
 	raw_number := vm.cpu.registers[int(software.General_Register.Rax)]
-	syscall_number, valid := vm_syscall_number_from_word(raw_number)
-	if !valid {
+	syscall_number := vm_syscall_number_from_word(raw_number) or {
 		vm.cpu.registers[int(software.General_Register.Rax)] = max(u64)
 		vm.run_state = .Faulted_Invalid_Syscall
 		return

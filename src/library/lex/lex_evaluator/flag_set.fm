@@ -245,8 +245,7 @@ refuse_member_twice_of_bits :: proc "contextless" (eval: ^Evaluation, file: []u8
 
 @(private = "file")
 enum_set_value :: proc "contextless" (eval: ^Evaluation, file: []u8, enum_index: u32, bits: u64, place: Set_Place) -> (Value, bool) {
-	value, ok := host_to_value(eval, {kind = .Enum_Set, integer = i64(bits), file = file, detail = enum_index})
-	if !ok {
+	value := host_to_value(eval, {kind = .Enum_Set, integer = i64(bits), file = file, detail = enum_index}) or {
 		return refuse(eval, {refusal = .Calls_Full, chunk_id = place.chunk_id, node = place.node})
 	}
 	return value, true

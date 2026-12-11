@@ -768,8 +768,7 @@ program_build_start :: proc(build: ^Guest_Program_Build, code: []u8, spec: ^cont
 	build.output_disk = gp_output_disk_buf[:out_len]
 	parsed, parse_refusal := guest_os.linux_image_parse(kernel, u64(len(build.memory)))
 	assert(parse_refusal == .None && parsed.kind == .Elf)
-	staged, archive_refusal := guest_regions.initial_archive_stage(build.memory, parsed, u64(len(build.memory)), spec, raw_data(archive), u64(len(archive)))
-	if archive_refusal != .None {
+	staged := guest_regions.initial_archive_stage(build.memory, parsed, u64(len(build.memory)), spec, raw_data(archive), u64(len(archive))) or archive_refusal {
 		return archive_refusal
 	}
 	assert(contract.runner_prepare(&build.runner, spec, nil, build.input_disk, build.output_disk) == .None)
@@ -798,8 +797,7 @@ guest_program_build_start :: proc(build: ^Guest_Program_Build, input_disk: []u8,
 guest_program_build_run :: proc(t: ^testing.T, build: ^Guest_Program_Build) {
 	reported := u64(0)
 	for build.exits < GUEST_PROGRAM_EXITS_MOST {
-		exit, ok := software_guest_run(&build.software, &build.registers)
-		if !ok {
+		exit := software_guest_run(&build.software, &build.registers) or {
 			build.stopped = true
 			testing.expect(t, false, "the guest program stopped unexpectedly")
 			return

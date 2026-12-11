@@ -545,8 +545,7 @@ create :: proc "contextless" () {
 	unlock_hints = file.hints
 	signing_public_key, unlock_public_key = file.signing_public_key, file.unlock_public_key
 	principal_form = .Passphrase
-	derived, sealed := passphrase_file_seal(&secrets, &file, &file_bytes)
-	if !sealed {
+	derived := passphrase_file_seal(&secrets, &file, &file_bytes) or {
 		return
 	}
 	file_obj_buf: [32]u8
@@ -3339,8 +3338,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 // principal never reads or opens any secret of that principal.
 principal_header_read_slot :: proc "contextless" (slot: u64) -> (target_id: principals.Principal_Identifier, target_name: [principals.NAME_LIMIT]u8, target_name_len: int, form: principals.Principal_Record_Form, found: bool) {
 	file_obj_buf: [32]u8
-	file_obj, obj_ok := principals.principal_file_object_name(&file_obj_buf, slot)
-	if !obj_ok {
+	file_obj := principals.principal_file_object_name(&file_obj_buf, slot) or {
 		return {}, {}, 0, .Unknown, false
 	}
 	buffer: [principals.PRINCIPAL_FILE_LIMIT + 1]u8
@@ -3373,8 +3371,7 @@ principal_header_read_slot :: proc "contextless" (slot: u64) -> (target_id: prin
 // It gives false when the store holds no file for `slot` or its pin refuses.
 principal_file_read_slot :: proc "contextless" (slot: u64) -> (found: bool) {
 	file_obj_buf: [32]u8
-	file_obj, obj_ok := principals.principal_file_object_name(&file_obj_buf, slot)
-	if !obj_ok {
+	file_obj := principals.principal_file_object_name(&file_obj_buf, slot) or {
 		return false
 	}
 	buffer: [principals.PRINCIPAL_FILE_LIMIT + 1]u8

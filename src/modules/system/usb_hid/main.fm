@@ -93,8 +93,7 @@ decode_and_log_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw:
 		return 0
 	case .Boot_Keyboard:
 		events: [usb_hid.MAX_KEYBOARD_EVENTS]usb_hid.Keyboard_Event
-		n, ref := usb_hid.keyboard_parse_report(&keyboard_state, raw, events[:])
-		if ref != .None {
+		n := usb_hid.keyboard_parse_report(&keyboard_state, raw, events[:]) or {
 			return 0
 		}
 		for i in 0 ..< n {
@@ -107,8 +106,7 @@ decode_and_log_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw:
 		return n
 	case .Boot_Mouse:
 		events: [usb_hid.MAX_MOUSE_EVENTS]usb_hid.Mouse_Event
-		n, ref := usb_hid.mouse_parse_report(&mouse_state, raw, events[:])
-		if ref != .None {
+		n := usb_hid.mouse_parse_report(&mouse_state, raw, events[:]) or {
 			return 0
 		}
 		for i in 0 ..< n {
@@ -182,15 +180,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	found_intr_interval: u8
 
 	for idx in u64(0) ..< device_count {
-		dev_reply, dev_ok := usb_call(.List_Device, {0 = idx})
-		if !dev_ok {
+		dev_reply := usb_call(.List_Device, {0 = idx}) or {
 			continue
 		}
 		iface_class := u8((dev_reply.values[4] >> 24) & 0xFF)
 		iface_subclass := u8((dev_reply.values[4] >> 32) & 0xFF)
 		iface_protocol := u8((dev_reply.values[4] >> 40) & 0xFF)
-		kind, is_hid := usb_hid.classify_interface_codes(iface_class, iface_subclass, iface_protocol)
-		if !is_hid {
+		kind := usb_hid.classify_interface_codes(iface_class, iface_subclass, iface_protocol) or {
 			continue
 		}
 		found_kind = kind

@@ -197,8 +197,7 @@ region_range_valid :: proc "contextless" (offset: u64, length: u64) -> bool {
 // handle_command validates and executes one command record from service_ring.
 @(private = "file")
 handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) -> (display_notified: bool) {
-	parsed, ok := powerbox.service_ring_command_from_word(command.kind)
-	if !ok {
+	parsed := powerbox.service_ring_command_from_word(command.kind) or {
 		ring.push(
 			&service_ring.completions,
 			ring.Record{

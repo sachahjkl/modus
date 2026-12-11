@@ -124,8 +124,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.ready()
 	for {
 		for _ in 0 ..< ring.CAPACITY {
-			command, ok := system.receive(&queue.commands)
-			if !ok {
+			command := system.receive(&queue.commands) or {
 				break
 			}
 			system.send(&queue.completions, system.export_serve(file, base, region, ring_memory, command, true))

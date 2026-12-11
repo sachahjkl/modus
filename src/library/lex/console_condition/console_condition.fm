@@ -222,8 +222,7 @@ member_read :: proc "contextless" (text: string, place: int, which: value_kinds.
 // and that the field can hold an Integer: no negative value for an
 // unsigned field, and none past the bytes of the field.
 value_check :: proc "contextless" (item: module.Field, kind: module.Type, value: i64) -> Refusal {
-	type, type_ok := module.field_type(item)
-	if !type_ok {
+	type := module.field_type(item) or {
 		return .Not_Comparable
 	}
 	switch type {
@@ -359,8 +358,7 @@ text_view_condition_holds :: proc "contextless" (row: []u8, item: module.Field, 
 		if area == nil {
 			return false, false, false
 		}
-		text, readable := value_kinds.text_view_read(module.field_bytes(row, item), area)
-		if !readable {
+		text := value_kinds.text_view_read(module.field_bytes(row, item), area) or {
 			return false, true, false
 		}
 		equal, read_area = string(text) == condition.text, true

@@ -40,13 +40,11 @@ processors_layout_refuses_bad_sizes :: proc() -> int {
 @(private = "file")
 processors_layout_non_overlap :: proc() -> int {
 	for appearance in graphics.Appearance {
-		tokens, tok_ok := layout.tokens_for(appearance, .Standard)
-		if !tok_ok do return 10
+		tokens := layout.tokens_for(appearance, .Standard) or { return 10 }
 		for size in ([2][2]int{{WIDTH, HEIGHT}, {1024, 576}}) {
 			window := interface.Area{0, 0, size[0], size[1]}
 			for proc_count in ([3]int{1, 4, PROCESSOR_ROWS}) {
-				places, ok := processors_window_layout(&processors_test_tree, size[0], size[1], proc_count, tokens)
-				if !ok do return 11
+				places := processors_window_layout(&processors_test_tree, size[0], size[1], proc_count, tokens) or { return 11 }
 				if !area_inside(places.header, window) do return 12
 				if !area_inside(places.picture, window) do return 13
 				if !area_inside(places.panel, window) do return 14

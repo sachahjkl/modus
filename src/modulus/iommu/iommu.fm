@@ -164,7 +164,7 @@ dmar_read :: proc "contextless" (table: []u8) -> (dmar: Dmar, problem: Dmar_Prob
 				segment               = segment,
 				includes_every_device = table[offset + 4] & UNIT_INCLUDES_EVERY_DEVICE != 0,
 			}
-			if scope_problem := scopes_read(&dmar, table[offset + UNIT_SIZE:offset + length], u8(dmar.unit_count), false); scope_problem != .None {
+			scopes_read(&dmar, table[offset + UNIT_SIZE:offset + length], u8(dmar.unit_count), false) or scope_problem {
 				return dmar, scope_problem
 			}
 			dmar.unit_count += 1
@@ -185,7 +185,7 @@ dmar_read :: proc "contextless" (table: []u8) -> (dmar: Dmar, problem: Dmar_Prob
 				return dmar, .Bad_Structure
 			}
 			dmar.reserved_ranges[dmar.reserved_range_count] = {start = start, end = last + 1}
-			if scope_problem := scopes_read(&dmar, table[offset + RESERVED_MEMORY_SIZE:offset + length], u8(dmar.reserved_range_count), true); scope_problem != .None {
+			scopes_read(&dmar, table[offset + RESERVED_MEMORY_SIZE:offset + length], u8(dmar.reserved_range_count), true) or scope_problem {
 				return dmar, scope_problem
 			}
 			dmar.reserved_range_count += 1

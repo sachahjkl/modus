@@ -145,8 +145,7 @@ mark_picture_pixels :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells) -> [
 // the same pixels give the same bytes.
 mark_pixels_png :: proc(name: string, width, height, channels: int, pixels: []u8) -> (file: []u8, ok: bool) {
 	for strategy in Png_Filter_Strategy {
-		output, err := png_encode_with(width, height, channels, pixels, strategy, .Auto)
-		if err != .None {
+		output := png_encode_with(width, height, channels, pixels, strategy, .Auto) or {
 			rt.err_str(foundation.join("modustool: cannot encode ", name, "\n"))
 			return nil, false
 		}
@@ -161,8 +160,7 @@ mark_pixels_png :: proc(name: string, width, height, channels: int, pixels: []u8
 // for the large picture for a developer, which is written often and loaded
 // by no reader of the site.
 mark_pixels_png_quick :: proc(name: string, width, height, channels: int, pixels: []u8) -> (file: []u8, ok: bool) {
-	output, err := png_encode_with(width, height, channels, pixels, .Adaptive, .Auto)
-	if err != .None {
+	output := png_encode_with(width, height, channels, pixels, .Adaptive, .Auto) or {
 		rt.err_str(foundation.join("modustool: cannot encode ", name, "\n"))
 		return nil, false
 	}
@@ -559,22 +557,19 @@ mark_generate :: proc(request: Mark_Request) -> (file: []u8, refusal: string) {
 		still := mark.still_cells(request.picture.drawn_mark)
 		file, ok = mark_cells_file(request, &still)
 	case .Frame:
-		cells, found := mark.animation_frame_cells(request.animation, request.frame)
-		if !found {
+		cells := mark.animation_frame_cells(request.animation, request.frame) or {
 			return nil, "the frame is not in the table of the animations"
 		}
 		file, ok = mark_cells_file(request, &cells)
 	case .Animation:
 		file, ok = mark_animation_png(request.picture, request.animation)
 	case .Tile_Map:
-		tile_map, built := mark_tile_map_build(request.picture, request.has_animation, request.animation, request.with_forms, request.width_most)
-		if !built {
+		tile_map := mark_tile_map_build(request.picture, request.has_animation, request.animation, request.with_forms, request.width_most) or {
 			return nil, "the tile map cannot be built from the tables of the animations"
 		}
 		file, ok = mark_tile_map_png(&tile_map)
 	case .Table:
-		tile_map, built := mark_tile_map_build(request.picture, request.has_animation, request.animation, request.with_forms, request.width_most)
-		if !built {
+		tile_map := mark_tile_map_build(request.picture, request.has_animation, request.animation, request.with_forms, request.width_most) or {
 			return nil, "the tile map cannot be built from the tables of the animations"
 		}
 		b := rt.sb_make()

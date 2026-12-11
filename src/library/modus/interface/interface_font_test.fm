@@ -421,8 +421,7 @@ TEXT_PARTS :: [4]Rectangle{{0, 0, 37, 64}, {37, 0, 151, 30}, {37, 30, 151, 64}, 
 @(private = "file")
 interface_text_reference :: proc(canvas: graphics.Canvas, box: Rectangle, origin: i64, text: string, font: Font, color: graphics.Color) {
 	view := graphics.view(canvas, box.left, box.top, box.right - box.left, box.bottom - box.top)
-	spacing, ok := interface_spacing_of(font)
-	if !ok {
+	spacing := interface_spacing_of(font) or {
 		return
 	}
 	placed: [INTERFACE_TEXT_LIMIT]text_rendering.Placed_Glyph

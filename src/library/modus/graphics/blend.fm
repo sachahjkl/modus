@@ -407,14 +407,13 @@ blend_glyph_rows_in_order :: #force_inline proc "contextless" (canvas_row: [^]Co
 		value_of :: #force_inline proc "contextless" (values: ^[256]u32, coverage, generation, under, front: u32, $SHIFT: uint, square_root: ^[4096]u8) -> u32 #no_bounds_check {
 			value := values[coverage]
 			if value & 0xFF000000 != generation {
-				result: u32
-				switch coverage {
+				result: u32 = switch coverage {
 				case 0:
-					result = under
+					under
 				case 255:
-					result = front
+					front
 				case:
-					result = u32(square_root[(under * under * (255 - coverage) + front * front * coverage) >> 12])
+					u32(square_root[(under * under * (255 - coverage) + front * front * coverage) >> 12])
 				}
 				value = result << SHIFT | generation
 				values[coverage] = value

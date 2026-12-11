@@ -170,7 +170,7 @@ vt_color_to_rgb :: proc "contextless" (color: Vt_Color, default_rgb: [3]u8) -> [
 // vt_required_arena_bytes computes the minimum backing buffer size needed to
 // initialize a Vt_Emulator for opts (primary + alt grids + scrollback + slack).
 vt_required_arena_bytes :: proc "contextless" (opts: Terminal_Options) -> (bytes: u64, refusal: Vt_Refusal) {
-	if ref := terminal_options_validate(opts); ref != .None {
+	terminal_options_validate(opts) or ref {
 		return 0, ref
 	}
 	cell_size := u64(size_of(Vt_Cell))
@@ -244,10 +244,10 @@ vt_init :: proc "contextless" (emu: ^Vt_Emulator, opts: Terminal_Options, backin
 		return .Nil_Input
 	}
 	emu^ = {}
-	if ref := terminal_options_validate(opts); ref != .None {
+	terminal_options_validate(opts) or ref {
 		return ref
 	}
-	if ref := fixed_arena_init(&emu.arena, backing); ref != .None {
+	fixed_arena_init(&emu.arena, backing) or ref {
 		return ref
 	}
 	vtable := fixed_arena_allocator(&emu.arena)

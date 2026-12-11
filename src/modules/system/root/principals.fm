@@ -78,8 +78,7 @@ session_change :: proc "contextless" (number: u64, event: principals.Session_Eve
 		return false
 	}
 	record := &principal_records[number]
-	next, ok := principals.session_next(record.state, event)
-	if !ok {
+	next := principals.session_next(record.state, event) or {
 		system.log_fact(.Warning, Session_Event_Refused{principal = number, event_code = u64(event), state_code = u64(record.state)})
 		return false
 	}
@@ -89,8 +88,7 @@ session_change :: proc "contextless" (number: u64, event: principals.Session_Eve
 
 // seat_change changes the seat: the one place that writes it.
 seat_change :: proc "contextless" (event: principals.Seat_Event, principal: u64 = principals.MACHINE) -> bool {
-	next, ok := principals.seat_next(seat, event, principal)
-	if !ok {
+	next := principals.seat_next(seat, event, principal) or {
 		system.log_fact(.Warning, Seat_Event_Refused{principal = principal, event_code = u64(event), state_code = u64(seat.state)})
 		return false
 	}
@@ -697,13 +695,11 @@ storage_completions_drain :: proc "contextless" (holder: ^Started) {
 		return
 	}
 	for {
-		record, ok := root_receive(&holder.service.completions, system.name_of(holder.name[:]))
-		if !ok {
+		record := root_receive(&holder.service.completions, system.name_of(holder.name[:])) or {
 			break
 		}
 		if record.tag == 0 {
-			completion, known := enum_word.member_of_word(isolated.Service_Completion, u64(record.kind))
-			if !known {
+			completion := enum_word.member_of_word(isolated.Service_Completion, u64(record.kind)) or {
 				continue
 			}
 			switch completion {

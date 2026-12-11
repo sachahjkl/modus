@@ -476,8 +476,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 		}
 		return needed, 0, .Succeeded
 	}
-	mapping, alone := object_only_here(process, region_index)
-	if !alone {
+	mapping := object_only_here(process, region_index) or {
 		return 0, 0, .Wrong_State
 	}
 	if reclaimable || pin {
@@ -1146,8 +1145,7 @@ waiters_on_pages_wake :: proc "contextless" (process: ^Process, address: u64, pa
 		} else {
 			entries := ([^]u64)(entry)
 			for at in 0 ..< run {
-				frame, ok := word_table.word_physical_of_size(entries[at], virtual + at * PAGE_SIZE, .Size_4K)
-				if !ok {
+				frame := word_table.word_physical_of_size(entries[at], virtual + at * PAGE_SIZE, .Size_4K) or {
 					continue
 				}
 				seen += 1

@@ -356,8 +356,7 @@ Parallel_Test_Ctx :: struct {
 @(private)
 parallel_hash_task :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ctx: rawptr) {
 	ctx := (^Parallel_Test_Ctx)(raw_ctx)
-	buf, ok := memory.arena_allocate_bytes(worker_arena, 64, 8)
-	if !ok do return
+	buf := memory.arena_allocate_bytes(worker_arena, 64, 8) or { return }
 	for i in 0 ..< 64 {
 		buf[i] = u8((task_index * 31 + i) & 0xFF)
 	}
@@ -951,8 +950,7 @@ run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, are
 }
 
 run_all :: proc() -> int {
-	slab, ok := os.memory_allocate(16 * 1024 * 1024)
-	if !ok do return -1
+	slab := os.memory_allocate(16 * 1024 * 1024) or { return -1 }
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 

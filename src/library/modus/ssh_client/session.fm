@@ -288,8 +288,7 @@ client_receive_kex_ecdh_reply :: proc "contextless" (s: ^Client_Session, wire: [
 		return 0, u_status
 	}
 	dec := decoder_init(payload[:plen])
-	msg_byte, m_ok := decode_byte(&dec)
-	if !m_ok {
+	msg_byte := decode_byte(&dec) or {
 		return 0, .Truncated
 	}
 	msg_type, t_ok := message_type_of_byte(msg_byte)
@@ -453,8 +452,7 @@ client_receive_service_accept :: proc "contextless" (s: ^Client_Session, expecte
 		return 0, u_status
 	}
 	dec := decoder_init(payload[:plen])
-	msg_byte, m_ok := decode_byte(&dec)
-	if !m_ok {
+	msg_byte := decode_byte(&dec) or {
 		return 0, .Truncated
 	}
 	msg_type, t_ok := message_type_of_byte(msg_byte)
@@ -585,8 +583,7 @@ client_receive_userauth_response :: proc "contextless" (s: ^Client_Session, wire
 	if plen < 1 {
 		return 0, .Truncated
 	}
-	msg_type, t_ok := message_type_of_byte(payload[0])
-	if !t_ok {
+	msg_type := message_type_of_byte(payload[0]) or {
 		return 0, .Unexpected_Message
 	}
 	#partial switch msg_type {
@@ -655,12 +652,10 @@ client_receive_channel_open_confirmation :: proc "contextless" (s: ^Client_Sessi
 		return 0, u_status
 	}
 	dec := decoder_init(payload[:plen])
-	msg_byte, m_ok := decode_byte(&dec)
-	if !m_ok {
+	msg_byte := decode_byte(&dec) or {
 		return 0, .Truncated
 	}
-	msg_type, t_ok := message_type_of_byte(msg_byte)
-	if !t_ok {
+	msg_type := message_type_of_byte(msg_byte) or {
 		return 0, .Unexpected_Message
 	}
 	if msg_type == .Channel_Open_Failure {
@@ -897,12 +892,10 @@ client_receive_channel_message :: proc "contextless" (
 		return .None, 0, 0, u_status
 	}
 	dec := decoder_init(payload[:plen])
-	msg_byte, m_ok := decode_byte(&dec)
-	if !m_ok {
+	msg_byte := decode_byte(&dec) or {
 		return .None, 0, 0, .Truncated
 	}
-	msg_type, t_ok := message_type_of_byte(msg_byte)
-	if !t_ok {
+	msg_type := message_type_of_byte(msg_byte) or {
 		return .None, 0, 0, .Unexpected_Message
 	}
 
@@ -987,8 +980,7 @@ client_receive_channel_message :: proc "contextless" (
 		return .Request_Failure, 0, n, .Ok
 
 	case .Disconnect:
-		reason, r_ok := decode_u32(&dec)
-		if !r_ok {
+		reason := decode_u32(&dec) or {
 			return .None, 0, 0, .Truncated
 		}
 		s.last_disconnect_code = reason

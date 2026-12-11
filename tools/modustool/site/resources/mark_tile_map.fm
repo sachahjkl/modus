@@ -68,8 +68,7 @@ mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_F
 		frame_start := 0
 		at := 0
 		for at < duration {
-			row, row_found := mark.animation_frame(animation, frame)
-			if !row_found {
+			row := mark.animation_frame(animation, frame) or {
 				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
 				return {}, false
 			}
@@ -89,8 +88,7 @@ mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_F
 				form         = -1,
 			}
 			if with_forms && pose.form != .Natural {
-				drawn, drawn_found := mark.form_cells(pose.form, animation, frame)
-				if !drawn_found {
+				drawn := mark.form_cells(pose.form, animation, frame) or {
 					rt.err_str(rt.fmt3("modustool: the frame {} of the animation {} of the mark has no form {}\n", frame, mark.animation_names[animation], mark.form_names[pose.form]))
 					return {}, false
 				}
@@ -200,8 +198,7 @@ mark_form_pixels :: proc(picture: Mark_Picture, drawn: ^mark.Form_Cells) -> []u8
 	pixels := rt.alloc_bytes(width * height * 4, 1)
 	for y in 0 ..< height {
 		for x in 0 ..< width {
-			c, covered := mark.form_cells_pixel(drawn, cell, x - mark.FORM_REACH_LEFT * cell, y - mark.FORM_REACH_UP * cell, picture.variant, picture.on_light)
-			if !covered {
+			c := mark.form_cells_pixel(drawn, cell, x - mark.FORM_REACH_LEFT * cell, y - mark.FORM_REACH_UP * cell, picture.variant, picture.on_light) or {
 				continue // Transparent: the four bytes stay 0.
 			}
 			base := (y * width + x) * 4
@@ -357,8 +354,7 @@ mark_sprites :: proc(has_animation := false, only := mark.Animation.Blink) -> (s
 		count := mark.animation_frame_count(animation)
 		places := rt.alloc_slice(int, count)
 		for frame in 1 ..= count {
-			cells, found := mark.animation_frame_cells(animation, frame)
-			if !found {
+			cells := mark.animation_frame_cells(animation, frame) or {
 				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", mark.animation_names[animation], frame))
 				return {}, false
 			}

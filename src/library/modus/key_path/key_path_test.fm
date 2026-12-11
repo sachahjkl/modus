@@ -57,8 +57,7 @@ pointer_record :: proc(x: int, buttons: u64) -> ring.Record {
 @(private = "file")
 read_some :: proc(target: ^ring.Queue, count: int, read: ^Read_List) {
 	for _ in 0 ..< count {
-		record, ok := ring.pop(target)
-		if !ok {
+		record := ring.pop(target) or {
 			return
 		}
 		if read.count < len(read.items) {

@@ -122,16 +122,15 @@ variable_length_integer_size :: proc "contextless" (value: u64) -> int {
 // - the value does not fit in `size`, or is over `VARIABLE_LENGTH_INTEGER_LARGEST`;
 // - `offset` is negative, or `bytes` has no room for `size` bytes at `offset`.
 variable_length_integer_write :: proc "contextless" (bytes: []u8, offset: int, value: u64, size: int) -> int {
-	prefix: u8
-	switch size {
+	prefix: u8 = switch size {
 	case 1:
-		prefix = 0
+		0
 	case 2:
-		prefix = 1
+		1
 	case 4:
-		prefix = 2
+		2
 	case 8:
-		prefix = 3
+		3
 	case:
 		return 0
 	}

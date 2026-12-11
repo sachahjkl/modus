@@ -90,8 +90,7 @@ log_output_open :: proc "contextless" () {
 	if map_status != .Succeeded {
 		return
 	}
-	queue, opened := ring.compartment_open(address, pages, output.compartment_size(size_of(output.Log_Output_Record)))
-	if !opened {
+	queue := ring.compartment_open(address, pages, output.compartment_size(size_of(output.Log_Output_Record))) or {
 		memory_unmap(address)
 		return
 	}
@@ -140,8 +139,7 @@ log_output_push :: proc "contextless" (record: ^output.Log_Output_Record) {
 		// comes from no reader. Both end the output, as for a record
 		// output; and a queue that nobody pops would fill.
 		for _ in 0 ..< ring.count(&log_output_queue.completions) {
-			completion, popped := ring.pop(&log_output_queue.completions)
-			if !popped {
+			completion := ring.pop(&log_output_queue.completions) or {
 				break
 			}
 			kind, _, _, known := output.completion_of_record(completion)

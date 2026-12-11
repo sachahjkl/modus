@@ -119,8 +119,7 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 	}
 
 	// 1. Active wide grant.
-	wide_rec, wide_answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Wide_Grant)})
-	if !wide_answered {
+	wide_rec := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Wide_Grant)}) or {
 		snap.has_error = true
 		return false, "the root service gave no answer."
 	}
@@ -131,8 +130,7 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 	_ = grants_model.snapshot_set_wide_grant_completion(snap, wide_rec.values)
 
 	// 2. Running processes with revocable or revoked grants in this session.
-	proc_rec, proc_answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Process), 1 = 0})
-	if !proc_answered {
+	proc_rec := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Process), 1 = 0}) or {
 		snap.has_error = true
 		return false, "the root service gave no answer."
 	}
@@ -143,8 +141,7 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 	proc_total, _ := grants_model.snapshot_add_process_completion(snap, proc_rec.values)
 	proc_fetch := min(proc_total, u64(grants_model.PROCESS_ROW_CAPACITY))
 	for idx in u64(1) ..< proc_fetch {
-		rec, answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Process), 1 = idx})
-		if !answered {
+		rec := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Process), 1 = idx}) or {
 			snap.has_error = true
 			return false, "the root service gave no answer."
 		}
@@ -159,8 +156,7 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 	}
 
 	// 3. Remembered disk grants in this principal's table.
-	disk_rec, disk_answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Disk_Grant), 1 = 0})
-	if !disk_answered {
+	disk_rec := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Disk_Grant), 1 = 0}) or {
 		snap.has_error = true
 		return false, "the root service gave no answer."
 	}
@@ -171,8 +167,7 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 	disk_total, _ := grants_model.snapshot_add_disk_completion(snap, disk_rec.values)
 	disk_fetch := min(disk_total, u64(grants_model.DISK_ROW_CAPACITY))
 	for idx in u64(1) ..< disk_fetch {
-		rec, answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Disk_Grant), 1 = idx})
-		if !answered {
+		rec := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Disk_Grant), 1 = idx}) or {
 			snap.has_error = true
 			return false, "the root service gave no answer."
 		}
@@ -187,8 +182,7 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 	}
 
 	// 4. Principal hardware Device_Grant bindings.
-	dev_rec, dev_answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Device_Grant), 1 = 0})
-	if !dev_answered {
+	dev_rec := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Device_Grant), 1 = 0}) or {
 		snap.has_error = true
 		return false, "the root service gave no answer."
 	}
@@ -199,8 +193,7 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 	dev_total, _ := grants_model.snapshot_add_device_grant_completion(snap, dev_rec.values)
 	dev_fetch := min(dev_total, u64(grants_model.DEVICE_GRANT_ROW_CAPACITY))
 	for idx in u64(1) ..< dev_fetch {
-		rec, answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Device_Grant), 1 = idx})
-		if !answered {
+		rec := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Device_Grant), 1 = idx}) or {
 			snap.has_error = true
 			return false, "the root service gave no answer."
 		}

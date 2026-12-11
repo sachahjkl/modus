@@ -225,7 +225,7 @@ canonical :: proc "contextless" (tag: string, buffer: []u8) -> (form: string, ok
 // file stores each tag in its canonical case, so two tags are equal when
 // their bytes are.
 canonical_check :: proc "contextless" (tag: string) -> Tag_Problem {
-	if found := problem(tag); found != .None {
+	problem(tag) or found {
 		return found
 	}
 	buffer: [TAG_CAPACITY]u8

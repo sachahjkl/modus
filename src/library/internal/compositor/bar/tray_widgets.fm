@@ -471,7 +471,7 @@ Tray_Press :: struct {
 // tray_press takes a press of the left button. Every kind but Not_Taken
 // takes the press: nothing under the card or the button receives it.
 tray_press :: proc "contextless" (state: ^Tray_State, layout: Layout, screen_width, notification_count, point_x, point_y: int) -> Tray_Press {
-	if under := tray_widget_button_at(layout, screen_width, point_x, point_y); under != .None {
+	tray_widget_button_at(layout, screen_width, point_x, point_y) or under {
 		state.chosen = .None
 		if state.open == under {
 			state.open = .None
@@ -484,7 +484,7 @@ tray_press :: proc "contextless" (state: ^Tray_State, layout: Layout, screen_wid
 	if widget == .None {
 		return {}
 	}
-	if part := tray_part_at(layout, screen_width, widget, notification_count, point_x, point_y); part != .None {
+	tray_part_at(layout, screen_width, widget, notification_count, point_x, point_y) or part {
 		if tray_part_closes_card(part) {
 			state.open, state.chosen = .None, .None
 		}

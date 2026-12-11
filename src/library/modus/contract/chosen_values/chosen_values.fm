@@ -397,8 +397,7 @@ write_record :: proc "contextless" (record: Record, changes: []Change, out: []u8
 	count := 0
 	text_bytes := 0
 	for {
-		entry, ok := result_of(record, changes, count)
-		if !ok {
+		entry := result_of(record, changes, count) or {
 			break
 		}
 		count += 1

@@ -456,8 +456,7 @@ repair_visit_entry :: proc "contextless" (one: ^tree.Walk, _: []u8, value: []u8)
 		}
 		return
 	}
-	kind, kind_ok := format.entry_kind_of_word(entry.kind)
-	if !kind_ok {
+	kind := format.entry_kind_of_word(entry.kind) or {
 		return
 	}
 	switch kind {
@@ -627,8 +626,7 @@ offline_repair_build :: proc "contextless" (state: ^State, reader: ^Block_Reader
 	for i in 0 ..< ws.leaf_count {
 		block_counts.commit_leaf_add(&ws.commit, ws.leaves[i].first)
 	}
-	new_root, ok := block_counts.commit_finish(&ws.commit)
-	if !ok {
+	new_root := block_counts.commit_finish(&ws.commit) or {
 		state.counts.root = old_root
 		status := Offline_Repair_Status.Full
 		if ws.commit.failure == .No_Block {

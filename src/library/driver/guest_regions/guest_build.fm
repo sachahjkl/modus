@@ -82,8 +82,7 @@ initial_archive_stage :: proc "contextless" (ram: []u8, parsed: guest_os.Linux_I
 	if count != spec.initial_archive_size || source == nil {
 		return nil, .Initial_Archive_Size_Invalid
 	}
-	address, place_refusal := guest_os.linux_initial_archive_place(parsed, count, min(ceiling, u64(len(ram))))
-	if place_refusal != .None {
+	address := guest_os.linux_initial_archive_place(parsed, count, min(ceiling, u64(len(ram)))) or {
 		return nil, .Initial_Archive_Too_Large
 	}
 	archive = ram[address:][:count]
@@ -151,8 +150,7 @@ guest_build_run :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, machine
 		return outcome^
 	}
 	memory_bytes := spec.memory_pages * system.PAGE_SIZE
-	staging_bytes, staging_fits := kernel_staging_bytes(u64(len(kernel)), memory_bytes)
-	if !staging_fits {
+	staging_bytes := kernel_staging_bytes(u64(len(kernel)), memory_bytes) or {
 		return refuse(runner, &outcome, .Memory_Too_Small, .Kernel)
 	}
 	staging := memory_bytes - staging_bytes
@@ -177,15 +175,13 @@ guest_build_run :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, machine
 		return refuse(runner, &outcome, boot_refusal == .Memory_Too_Small ? .Memory_Too_Small : .Malformed_Disk_Image, .Kernel)
 	}
 	// The initial archive goes below the copy of the image, checked there.
-	archive, archive_refusal := initial_archive_stage(guest_ram, parsed, staging, spec, raw_data(initial_archive), u64(len(initial_archive)))
-	if archive_refusal != .None {
+	archive := initial_archive_stage(guest_ram, parsed, staging, spec, raw_data(initial_archive), u64(len(initial_archive))) or archive_refusal {
 		return refuse(runner, &outcome, archive_refusal, .Initial_Archive)
 	}
 	guest_memory := guest_os.Guest_Memory{guest_ram}
 	guest_os.linux_machine_start(machine, guest_memory, input_disk, output_disk)
 	places := guest_os.linux_machine_places()
-	registers, start_refusal := guest_os.linux_boot_prepare(guest_memory, kernel_copy, parsed, places[:], spec.command[:spec.command_length], archive, staging)
-	if start_refusal != .None {
+	registers := guest_os.linux_boot_prepare(guest_memory, kernel_copy, parsed, places[:], spec.command[:spec.command_length], archive, staging) or start_refusal {
 		outcome.boot_refusal = start_refusal
 		return refuse(runner, &outcome, .Invalid_Command_Text, .Spec)
 	}

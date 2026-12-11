@@ -63,8 +63,7 @@ site_try_add :: proc(site: ^Site) {
 // `<source>.trust` when present, else computing it from the signed image).
 @(private = "file")
 site_browser_machine_copy_image :: proc(site: ^Site, source_path, target_name: string) -> bool {
-	bytes, read_ok := rt.read_file(source_path)
-	if !read_ok {
+	bytes := rt.read_file(source_path) or {
 		rt.err_str(foundation.join("modustool: site: cannot read ", source_path, "\n"))
 		return false
 	}
@@ -72,8 +71,7 @@ site_browser_machine_copy_image :: proc(site: ^Site, source_path, target_name: s
 	trust_name := foundation.join(target_name, build.BROWSER_MACHINE_TRUST_SUFFIX)
 	source_trust := foundation.join(source_path, build.BROWSER_MACHINE_TRUST_SUFFIX)
 	if rt.file_exists(source_trust) && !rt.is_dir(source_trust) {
-		trust_bytes, trust_ok := rt.read_file(source_trust)
-		if !trust_ok {
+		trust_bytes := rt.read_file(source_trust) or {
 			rt.err_str(foundation.join("modustool: site: cannot read ", source_trust, "\n"))
 			return false
 		}
@@ -94,8 +92,7 @@ site_browser_machine_copy_image :: proc(site: ^Site, source_path, target_name: s
 site_browser_machine_copy_artifacts :: proc(site: ^Site, browser_machine_folder, release_image_path, boot_image_path: string) -> (copied: int, ok: bool) {
 	kernel_src := foundation.join(browser_machine_folder, "/", build.BROWSER_MACHINE_KERNEL_FILE)
 	if rt.file_exists(kernel_src) && !rt.is_dir(kernel_src) {
-		bytes, read_ok := rt.read_file(kernel_src)
-		if !read_ok {
+		bytes := rt.read_file(kernel_src) or {
 			rt.err_str(foundation.join("modustool: site: cannot read ", kernel_src, "\n"))
 			return copied, false
 		}
@@ -134,8 +131,7 @@ site_browser_machine_write :: proc(site: ^Site) -> bool {
 	for file in files {
 		site_write_file(site, file.name, transmute([]u8)file.text) or_return
 	}
-	copied, ok := site_browser_machine_copy_artifacts(site, build.BROWSER_MACHINE_FOLDER, build.BOOT_IMAGE_RELEASE, build.BOOT_IMAGE)
-	if !ok {
+	copied := site_browser_machine_copy_artifacts(site, build.BROWSER_MACHINE_FOLDER, build.BOOT_IMAGE_RELEASE, build.BOOT_IMAGE) or {
 		return false
 	}
 	if copied > 0 {

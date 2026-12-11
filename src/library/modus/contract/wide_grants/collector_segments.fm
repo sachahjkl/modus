@@ -666,8 +666,7 @@ space_index_load :: proc "contextless" (store: ^Space_Store) -> Space_Refusal {
 			return .Store_Damaged
 		}
 		previous_number = space_number
-		state, state_ok := enum_word.member_of_word(Space_Index_State, byte_order.read_u64_little_endian(row, SPACE_INDEX_ROW_STATE_AT))
-		if !state_ok {
+		state := enum_word.member_of_word(Space_Index_State, byte_order.read_u64_little_endian(row, SPACE_INDEX_ROW_STATE_AT)) or {
 			return .Store_Damaged
 		}
 		space := &store.spaces[space_number - 1]
@@ -688,8 +687,7 @@ space_index_load :: proc "contextless" (store: ^Space_Store) -> Space_Refusal {
 		if !kind_ok || kind != .Audit {
 			return .Store_Damaged
 		}
-		forwarding, forwarding_ok := space_forwarding_of_word(u64(byte_order.read_u32_little_endian(row, SPACE_INDEX_ROW_FORWARDING_AT)))
-		if !forwarding_ok {
+		forwarding := space_forwarding_of_word(u64(byte_order.read_u32_little_endian(row, SPACE_INDEX_ROW_FORWARDING_AT))) or {
 			return .Store_Damaged
 		}
 		bound := byte_order.read_u32_little_endian(row, SPACE_INDEX_ROW_BOUND_AT)
@@ -794,8 +792,7 @@ space_segments_load :: proc "contextless" (store: ^Space_Store, space_number: u3
 	if space.active && !space_window_take(store, space_number) {
 		return .Memory_Refused
 	}
-	present, map_refusal := slot_map_load(store, space_number, space.ring)
-	if map_refusal != .None {
+	present := slot_map_load(store, space_number, space.ring) or map_refusal {
 		return map_refusal
 	}
 	if !space.active {
@@ -1121,7 +1118,7 @@ space_store_ready :: proc "contextless" (store: ^Space_Store) -> Space_Refusal {
 // removes nothing. A refused write or remove stops the pass, and the next
 // pass goes on. It gives the spaces removed in this pass.
 space_closed_pass :: proc "contextless" (store: ^Space_Store, date_ms: i64, date_known: bool, retention_ms: i64) -> (removed: int, refusal: Space_Refusal) {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return 0, ready
 	}
 	if store.index_dirty {
@@ -1271,7 +1268,7 @@ space_segments_verify :: proc "contextless" (store: ^Space_Store, space_number: 
 // slots of the segments that left take later segments. The records that
 // left leave the ring too, and count as removed. A refusal changes nothing.
 space_rotate_before :: proc "contextless" (store: ^Space_Store, space_number: u32, serial: u64) -> Space_Refusal {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return ready
 	}
 	space := space_of(store, space_number)
@@ -1317,7 +1314,7 @@ space_rotate_before :: proc "contextless" (store: ^Space_Store, space_number: u3
 	if space.count == 0 {
 		space.first_serial = space.next_serial
 	}
-	if persisted := space_index_persist(store); persisted != .None {
+	space_index_persist(store) or persisted {
 		space^ = before
 		return persisted
 	}

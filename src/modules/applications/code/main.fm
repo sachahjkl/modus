@@ -506,8 +506,7 @@ create_new_module :: proc "contextless" () {
 // carries once after an edit or mode toggle so draw() stays strictly O(visible cells).
 refresh_source_preview :: proc "contextless" () {
 	source_preview_line_count = 0
-	written, ok := formula_emit_module(&module_ast, source_preview_buf[:])
-	if !ok {
+	written := formula_emit_module(&module_ast, source_preview_buf[:]) or {
 		source_preview_len = 0
 		return
 	}

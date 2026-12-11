@@ -279,8 +279,7 @@ host_sleep_ms :: proc "c" (ctx: rawptr, ms: u32) {
 host_poll_key :: proc "c" (ctx: rawptr, pressed: ^i32, doom_key: ^u8) -> i32 {
 	s := (^Doom_State)(ctx)
 	events_drain(s)
-	item, ok := key_queue_pop(&s.keys)
-	if !ok {
+	item := key_queue_pop(&s.keys) or {
 		return 0
 	}
 	pressed^ = item.pressed ? 1 : 0

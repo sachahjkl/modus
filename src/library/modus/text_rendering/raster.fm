@@ -371,8 +371,7 @@ band_next :: proc "contextless" (job: ^Raster_Job) -> (first_row, row_count: int
 	first_row = job.next_row
 	row_count = min(rows_limit, job.row_end - first_row)
 	job.next_row += row_count
-	target, ok := vector_font.accumulation_of(cells, job.thirds, row_count)
-	if !ok {
+	target := vector_font.accumulation_of(cells, job.thirds, row_count) or {
 		job.failed = true
 		job.next_row = job.row_end
 		return first_row, 0, nil

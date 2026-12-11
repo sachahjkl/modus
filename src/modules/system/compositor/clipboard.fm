@@ -111,8 +111,7 @@ clipboard_request_take :: proc "contextless" (index: int, record: ring.Record) {
 	if now < client.last_pointer_input_ms || now - client.last_pointer_input_ms > CLIPBOARD_POINTER_AUTH_WINDOW_MS {
 		return
 	}
-	action, ok := display.clipboard_action_of_word(record.values[0])
-	if !ok {
+	action := display.clipboard_action_of_word(record.values[0]) or {
 		return
 	}
 	switch action {
@@ -194,8 +193,7 @@ clipboard_copy_key :: proc "contextless" (action: display.Copy_Action = .Copy) {
 	clipboard_lend_end()
 	// The window that the keys reach: a window that the screen does not
 	// show copies nothing that the principal did not see.
-	in_front, shown := front_window_shown()
-	if !shown {
+	in_front := front_window_shown() or {
 		system.log_fact(.Info, Copy_Key_Without_Window{})
 		return
 	}
@@ -282,7 +280,7 @@ clipboard_copy_take :: proc "contextless" (index: int, record: ring.Record) {
 			facts.memory_bytes = pages * system.PAGE_SIZE
 		}
 	}
-	if refusal := clipboard_rules.copy_refusal(facts); refusal != .None {
+	clipboard_rules.copy_refusal(facts) or {
 		if facts.through && !facts.names_held {
 			system.close(memory)
 		}

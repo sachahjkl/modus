@@ -71,8 +71,7 @@ browser_keyboard_layout_poll :: proc "contextless" () {
 		return
 	}
 	word := intrinsics.atomic_load_explicit(&page.keyboard_layout_hint, .Acquire)
-	hint, ok := info.browser_keyboard_layout_hint_of_word(word)
-	if !ok {
+	hint := info.browser_keyboard_layout_hint_of_word(word) or {
 		browser_resize_keyboard_layout_last_seq = seq
 		return
 	}

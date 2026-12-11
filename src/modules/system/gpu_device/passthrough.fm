@@ -156,8 +156,7 @@ passthrough_probe :: proc "contextless" (
 	if _, vendor_ok := gpu_vendor_of_word(u64(id.vendor_id)); !vendor_ok {
 		return .Unsupported_Vendor
 	}
-	ecam_page, ecam_ref := pci_topology.ecam_function_page_address(ecam, id.bus, id.device, id.function)
-	if ecam_ref != .None {
+	ecam_page := pci_topology.ecam_function_page_address(ecam, id.bus, id.device, id.function) or {
 		return .Ecam_Refused
 	}
 

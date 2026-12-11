@@ -337,8 +337,7 @@ store_index_has_room :: proc "contextless" (state: ^Powerbox_State) -> bool {
 // that pays no more refuses the store with Table_Full. Each refusal leaves
 // the table as it was.
 register_session_store :: proc "contextless" (state: ^Powerbox_State, principal: u64, name: string, store_id: u64) -> powerbox.Picker_Store_Refusal {
-	candidate, ok := powerbox.picker_candidate_make(name, store_id)
-	if !ok {
+	candidate := powerbox.picker_candidate_make(name, store_id) or {
 		return .Not_Display_Text
 	}
 	if store_index_find(state, .Name, principal, candidate.name_hash, store_id) || store_index_find(state, .Id, principal, candidate.name_hash, store_id) {
@@ -399,8 +398,7 @@ register_start_grant :: proc "contextless" (
 	case .None, .Plan_Difference:
 		return 0, false
 	case .Network_Endpoint:
-		rights, rights_ok := powerbox.network_endpoint_rights_from_word(item.network_rights_word)
-		if !rights_ok {
+		rights := powerbox.network_endpoint_rights_from_word(item.network_rights_word) or {
 			return 0, false
 		}
 		net_rights = rights
@@ -462,8 +460,7 @@ register_always_grant :: proc "contextless" (
 	case .None, .Plan_Difference:
 		return false
 	case .Network_Endpoint:
-		rights, rights_ok := powerbox.network_endpoint_rights_from_word(item.network_rights_word)
-		if !rights_ok {
+		rights := powerbox.network_endpoint_rights_from_word(item.network_rights_word) or {
 			return false
 		}
 		net_rights = rights
@@ -529,8 +526,7 @@ grant_covers_item :: proc "contextless" (grant: ^Held_Grant, item: ^powerbox.Req
 		if !powerbox.request_item_same_target(&grant.target_item, item) {
 			return false
 		}
-		asked_rights, rights_ok := powerbox.network_endpoint_rights_from_word(item.network_rights_word)
-		if !rights_ok {
+		asked_rights := powerbox.network_endpoint_rights_from_word(item.network_rights_word) or {
 			return false
 		}
 		return asked_rights <= grant.network_rights
@@ -538,8 +534,7 @@ grant_covers_item :: proc "contextless" (grant: ^Held_Grant, item: ^powerbox.Req
 		if item.former_grant_serial == 0 || item.former_grant_serial != grant.handle_id {
 			return false
 		}
-		asked_mode, mode_ok := powerbox.store_access_mode_from_word(item.store_access_word)
-		if !mode_ok {
+		asked_mode := powerbox.store_access_mode_from_word(item.store_access_word) or {
 			return false
 		}
 		return store_mode_covers(grant.store_access, asked_mode)
@@ -562,8 +557,7 @@ always_row_covers_item :: proc "contextless" (row: ^Always_Grant_Row, item: ^pow
 		if !powerbox.request_item_same_target(&row.target_item, item) {
 			return false
 		}
-		asked_rights, rights_ok := powerbox.network_endpoint_rights_from_word(item.network_rights_word)
-		if !rights_ok {
+		asked_rights := powerbox.network_endpoint_rights_from_word(item.network_rights_word) or {
 			return false
 		}
 		return asked_rights <= row.network_rights
@@ -573,8 +567,7 @@ always_row_covers_item :: proc "contextless" (row: ^Always_Grant_Row, item: ^pow
 		if row.store_id == 0 {
 			return false
 		}
-		asked_mode, mode_ok := powerbox.store_access_mode_from_word(item.store_access_word)
-		if !mode_ok {
+		asked_mode := powerbox.store_access_mode_from_word(item.store_access_word) or {
 			return false
 		}
 		return store_mode_covers(row.store_access, asked_mode)
@@ -1398,7 +1391,7 @@ picker_page_take :: proc "contextless" (state: ^Powerbox_State, display_holder_s
 	if state.trusted_display_slot == 0 || display_holder_slot != state.trusted_display_slot {
 		return .Untrusted_Answer
 	}
-	if refusal := powerbox.picker_page_request_validate(request); refusal != .None {
+	powerbox.picker_page_request_validate(request) or refusal {
 		return refusal
 	}
 	entry: ^Pending_Dialog

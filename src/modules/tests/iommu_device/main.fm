@@ -374,8 +374,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wait := system.wait_begin()
 		changed := false
 		for {
-			command, ok := system.receive(&clients.commands)
-			if !ok {
+			command := system.receive(&clients.commands) or {
 				break
 			}
 			completion := ring.Record{kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = command.tag, values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))}

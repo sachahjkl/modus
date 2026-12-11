@@ -233,8 +233,7 @@ gear_mesh_generate :: proc "contextless" (
 	counts: Gear_Mesh_Counts,
 	refusal: Gear_Mesh_Refusal,
 ) {
-	needed, teeth_ok := gear_mesh_counts(spec.teeth)
-	if !teeth_ok {
+	needed := gear_mesh_counts(spec.teeth) or {
 		return {}, .Teeth_Out_Of_Range
 	}
 	if !float_is_finite(spec.inner_radius) || !float_is_finite(spec.outer_radius) ||
@@ -338,12 +337,10 @@ scene_view_projection :: proc "contextless" (width, height: u32) -> (transform: 
 		return {}, false
 	}
 	aspect := f32(width) / f32(height)
-	projection, proj_ok := webgpu_subset.matrix_4x4_perspective_turns(0.125, aspect, 1.0, 60.0)
-	if !proj_ok {
+	projection := webgpu_subset.matrix_4x4_perspective_turns(0.125, aspect, 1.0, 60.0) or {
 		return {}, false
 	}
-	view, view_ok := webgpu_subset.matrix_4x4_look_at({0.0, 0.0, 16.5}, {0.0, 0.0, 0.0}, {0.0, 1.0, 0.0})
-	if !view_ok {
+	view := webgpu_subset.matrix_4x4_look_at({0.0, 0.0, 16.5}, {0.0, 0.0, 0.0}, {0.0, 1.0, 0.0}) or {
 		return {}, false
 	}
 	return webgpu_subset.matrix_4x4_multiply(projection, view), true

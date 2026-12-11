@@ -100,8 +100,7 @@ closure_header_write :: proc "contextless" (header: ^Closure_Stream_Header, out:
 	if header == nil {
 		return 0, .Buffer_Too_Small
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(header.root_kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(header.root_kind)) or {
 		return 0, .Bad_Object_Kind
 	}
 	if hash_is_zero(header.root_hash) {
@@ -147,8 +146,7 @@ closure_header_read :: proc "contextless" (input: []u8) -> (header: Closure_Stre
 			return {}, .Reserved_Nonzero
 		}
 	}
-	root_kind, kind_ok := cache_object_kind_of_word(u64(input[56]))
-	if !kind_ok {
+	root_kind := cache_object_kind_of_word(u64(input[56])) or {
 		return {}, .Bad_Object_Kind
 	}
 	root_hash: blake3.Hash
@@ -174,8 +172,7 @@ closure_record_header_write :: proc "contextless" (record: ^Closure_Record_Heade
 	if record == nil {
 		return 0, .Buffer_Too_Small
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(record.kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(record.kind)) or {
 		return 0, .Bad_Object_Kind
 	}
 	if hash_is_zero(record.hash) {
@@ -202,8 +199,7 @@ closure_record_header_read :: proc "contextless" (input: []u8) -> (record: Closu
 	if len(input) < CLOSURE_RECORD_HEADER_SIZE {
 		return {}, .Truncated
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(input[0]))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(input[0])) or {
 		return {}, .Bad_Object_Kind
 	}
 	if input[1] != 0 || input[2] != 0 || input[3] != 0 {
@@ -231,8 +227,7 @@ closure_record_verify :: proc "contextless" (record: ^Closure_Record_Header, pay
 	if record == nil {
 		return .Buffer_Too_Small
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(record.kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(record.kind)) or {
 		return .Bad_Object_Kind
 	}
 	if hash_is_zero(record.hash) {
@@ -283,8 +278,7 @@ closure_realisation_verify :: proc "contextless" (
 	if len(raw_realisation) > REALISATION_WIRE_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	decoded, dec_ref := decode_realisation_record(raw_realisation)
-	if dec_ref != .None {
+	decoded := decode_realisation_record(raw_realisation) or {
 		return {}, .Bad_Realisation
 	}
 	if !hashes_equal_constant_time(decoded.output_hash, header.root_hash) || decoded.output_kind != header.root_kind {
@@ -321,8 +315,7 @@ closure_realisation_verify :: proc "contextless" (
 		if bytes_all_zero(signer_copy[:]) {
 			return {}, .Bad_Signature
 		}
-		signing_bytes, sign_ok := realisation_signing_bytes(&decoded)
-		if !sign_ok {
+		signing_bytes := realisation_signing_bytes(&decoded) or {
 			return {}, .Bad_Realisation
 		}
 		if !verify_signature(decoded.signer_public_key, signing_bytes[:], decoded.signature, user_data) {
@@ -341,8 +334,7 @@ closure_stream_verify_buffer :: proc "contextless" (
 	verify_signature: Signature_Verify_Proc = nil,
 	user_data: rawptr = nil,
 ) -> (header: Closure_Stream_Header, realisation: Realisation_Record, refusal: Closure_Stream_Refusal) {
-	hdr, hdr_ref := closure_header_read(data)
-	if hdr_ref != .None {
+	hdr := closure_header_read(data) or hdr_ref {
 		return {}, {}, hdr_ref
 	}
 	if len(trusted_signers) > 0 && !hdr.has_realisation {
@@ -355,8 +347,7 @@ closure_stream_verify_buffer :: proc "contextless" (
 		if cursor + CLOSURE_RECORD_HEADER_SIZE > len(data) {
 			return {}, {}, .Truncated
 		}
-		rec, rec_ref := closure_record_header_read(data[cursor:cursor + CLOSURE_RECORD_HEADER_SIZE])
-		if rec_ref != .None {
+		rec := closure_record_header_read(data[cursor:cursor + CLOSURE_RECORD_HEADER_SIZE]) or rec_ref {
 			return {}, {}, rec_ref
 		}
 		cursor += CLOSURE_RECORD_HEADER_SIZE
@@ -365,7 +356,7 @@ closure_stream_verify_buffer :: proc "contextless" (
 			return {}, {}, .Truncated
 		}
 		payload := data[cursor:cursor + int(rec.size)]
-		if ver_ref := closure_record_verify(&rec, payload); ver_ref != .None {
+		closure_record_verify(&rec, payload) or ver_ref {
 			return {}, {}, ver_ref
 		}
 		cursor += int(rec.size)
@@ -380,14 +371,13 @@ closure_stream_verify_buffer :: proc "contextless" (
 		if cursor + REALISATION_WIRE_SIZE > len(data) {
 			return {}, {}, .Truncated
 		}
-		real, real_ref := closure_realisation_verify(
+		real := closure_realisation_verify(
 			&hdr,
 			data[cursor:cursor + REALISATION_WIRE_SIZE],
 			trusted_signers,
 			verify_signature,
 			user_data,
-		)
-		if real_ref != .None {
+		) or real_ref {
 			return {}, {}, real_ref
 		}
 		realisation = real

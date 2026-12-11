@@ -123,8 +123,7 @@ hardware_key_approve_verify :: proc "contextless" (
 	slot.has_challenge = false
 	slot.pending_nonce = {}
 
-	assertion, dec_ref := hardware_keys.hardware_key_assertion_decode(wire_assertion)
-	if dec_ref != .None {
+	assertion := hardware_keys.hardware_key_assertion_decode(wire_assertion) or dec_ref {
 		return dec_ref
 	}
 	ver_ref := hardware_keys.hardware_key_assertion_verify(

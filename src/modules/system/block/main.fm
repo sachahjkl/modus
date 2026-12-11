@@ -278,12 +278,10 @@ probe_virtio_gpt :: proc "contextless" (total_sectors: u64, scratch_virt: [^]u8,
 	if !virtio_read_sectors_sync(total_sectors - gpt_disk.GPT_TAIL_SECTORS, gpt_disk.GPT_TAIL_SECTORS, gpt_tail_buf[:], scratch_virt, scratch_phys) {
 		return
 	}
-	layout, problem := gpt_disk.gpt_validate_regions(gpt_head_buf[:], gpt_tail_buf[:], total_sectors)
-	if problem != .None {
+	layout := gpt_disk.gpt_validate_regions(gpt_head_buf[:], gpt_tail_buf[:], total_sectors) or {
 		return
 	}
-	win, found := gpt_disk.partition_window_find(layout, gpt_disk.GUID_MODUS_STORE)
-	if !found {
+	win := gpt_disk.partition_window_find(layout, gpt_disk.GUID_MODUS_STORE) or {
 		return
 	}
 	partition_window = win
@@ -555,8 +553,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 			result := call_outcome.Call_Outcome.Succeeded
 			values: [7]u64
-			kind, kind_ok := block.command_of_ring_word(command.kind)
-			if !kind_ok {
+			kind := block.command_of_ring_word(command.kind) or {
 				complete(command.tag, .Operation_Unsupported, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)))
 				changed += 1
 				continue

@@ -1711,8 +1711,7 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	interface.background(frame, whole)
 	measure_rows := system.measure_run()
 	shown := min(processors, 4)
-	places, layout_ok := scheduler_window_layout(&scheduler_layout_tree, window.width, window.height, view, measure_rows, int(shown), scheduler_tokens)
-	if !layout_ok {
+	places := scheduler_window_layout(&scheduler_layout_tree, window.width, window.height, view, measure_rows, int(shown), scheduler_tokens) or {
 		interface.window_frame_end(&window_memory.drawing, frame, window)
 		return
 	}

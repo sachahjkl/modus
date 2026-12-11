@@ -123,8 +123,7 @@ realisation_hardware_key_verify :: proc "contextless" (
 	gate.has_challenge = false
 	gate.pending_nonce = {}
 
-	assertion, dec_ref := hardware_keys.hardware_key_assertion_decode(wire_assertion)
-	if dec_ref != .None {
+	assertion := hardware_keys.hardware_key_assertion_decode(wire_assertion) or dec_ref {
 		return dec_ref
 	}
 	scope_buf: [REALISATION_SCOPE_BYTES]u8

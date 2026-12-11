@@ -423,8 +423,7 @@ realisation_signing_bytes :: proc "contextless" (record: ^Realisation_Record) ->
 	if hash_is_zero(record.recipe_hash) || hash_is_zero(record.output_hash) {
 		return {}, false
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(record.output_kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(record.output_kind)) or {
 		return {}, false
 	}
 	domain := REALISATION_SIGNING_DOMAIN
@@ -447,8 +446,7 @@ put_object_signing_bytes :: proc "contextless" (
 	object_size: u64,
 	uploader_public_key: [PUBLIC_KEY_SIZE]u8,
 ) -> (signing_bytes: [PUT_OBJECT_SIGNING_BYTES_SIZE]u8, ok: bool) {
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(object_kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(object_kind)) or {
 		return {}, false
 	}
 	if hash_is_zero(object_hash) {
@@ -482,8 +480,7 @@ encode_realisation_record :: proc "contextless" (record: ^Realisation_Record, ou
 	if hash_is_zero(record.recipe_hash) || hash_is_zero(record.output_hash) {
 		return 0, .Zero_Hash
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(record.output_kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(record.output_kind)) or {
 		return 0, .Bad_Object_Kind
 	}
 	if len(output) < REALISATION_WIRE_SIZE {
@@ -509,8 +506,7 @@ decode_realisation_record :: proc "contextless" (input: []u8) -> (record: Realis
 	if len(input) > REALISATION_WIRE_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(input[64]))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(input[64])) or {
 		return {}, .Bad_Object_Kind
 	}
 	if input[65] != 0 || input[66] != 0 || input[67] != 0 {
@@ -567,7 +563,7 @@ validate_offset :: proc "contextless" (offset: u64) -> Wire_Refusal {
 
 // release_pointer_check checks each field of a pointer but its signature.
 release_pointer_check :: proc "contextless" (pointer: ^Release_Pointer) -> Wire_Refusal {
-	if name_refusal := release_pointer_name_check(pointer); name_refusal != .None {
+	release_pointer_name_check(pointer) or name_refusal {
 		return name_refusal
 	}
 	if pointer.number == 0 {
@@ -590,7 +586,7 @@ release_pointer_make :: proc "contextless" (publisher_public_key: [PUBLIC_KEY_SI
 	copy(pointer.name[:], name)
 	pointer.number = number
 	pointer.tree_hash = tree
-	if check_refusal := release_pointer_check(&pointer); check_refusal != .None {
+	release_pointer_check(&pointer) or check_refusal {
 		return {}, check_refusal
 	}
 	return pointer, .None
@@ -618,7 +614,7 @@ encode_release_pointer :: proc "contextless" (pointer: ^Release_Pointer, output:
 	if pointer == nil {
 		return 0, .Bad_Name
 	}
-	if check_refusal := release_pointer_check(pointer); check_refusal != .None {
+	release_pointer_check(pointer) or check_refusal {
 		return 0, check_refusal
 	}
 	if len(output) < RELEASE_POINTER_WIRE_SIZE {
@@ -663,13 +659,13 @@ decode_release_pointer :: proc "contextless" (input: []u8) -> (pointer: Release_
 	if len(input) > RELEASE_POINTER_WIRE_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	if head_refusal := release_pointer_head_read(input, &pointer); head_refusal != .None {
+	release_pointer_head_read(input, &pointer) or head_refusal {
 		return {}, head_refusal
 	}
 	pointer.number = byte_order.read_u64_little_endian(input, 104)
 	copy(pointer.tree_hash[:], input[112:144])
 	copy(pointer.signature[:], input[144:208])
-	if check_refusal := release_pointer_check(&pointer); check_refusal != .None {
+	release_pointer_check(&pointer) or check_refusal {
 		return {}, check_refusal
 	}
 	return pointer, .None
@@ -682,8 +678,7 @@ validate_request :: proc "contextless" (request: ^Cache_Request) -> (checked_kin
 	if request == nil {
 		return {}, 0, .Bad_Request_Kind
 	}
-	kind, kind_ok := cache_request_kind_of_word(u64(request.kind))
-	if !kind_ok {
+	kind := cache_request_kind_of_word(u64(request.kind)) or {
 		return {}, 0, .Bad_Request_Kind
 	}
 	switch kind {
@@ -701,11 +696,10 @@ validate_request :: proc "contextless" (request: ^Cache_Request) -> (checked_kin
 		if hash_is_zero(request.object_hash) {
 			return {}, 0, .Zero_Hash
 		}
-		obj_kind, obj_ok := cache_object_kind_of_word(u64(request.object_kind))
-		if !obj_ok {
+		obj_kind := cache_object_kind_of_word(u64(request.object_kind)) or {
 			return {}, 0, .Bad_Object_Kind
 		}
-		if off_ref := validate_offset(request.offset); off_ref != .None {
+		validate_offset(request.offset) or off_ref {
 			return {}, 0, off_ref
 		}
 		if obj_kind == .Tree && request.offset != 0 {
@@ -721,8 +715,7 @@ validate_request :: proc "contextless" (request: ^Cache_Request) -> (checked_kin
 		if hash_is_zero(request.object_hash) {
 			return {}, 0, .Zero_Hash
 		}
-		obj_kind, obj_ok := cache_object_kind_of_word(u64(request.object_kind))
-		if !obj_ok {
+		obj_kind := cache_object_kind_of_word(u64(request.object_kind)) or {
 			return {}, 0, .Bad_Object_Kind
 		}
 		if request.object_size > payload_bound_for_kind(obj_kind) {
@@ -738,12 +731,12 @@ validate_request :: proc "contextless" (request: ^Cache_Request) -> (checked_kin
 		}
 		return kind, REALISATION_WIRE_SIZE, .None
 	case .Put_Release_Pointer:
-		if pointer_refusal := release_pointer_check(&request.release_pointer); pointer_refusal != .None {
+		release_pointer_check(&request.release_pointer) or pointer_refusal {
 			return {}, 0, pointer_refusal
 		}
 		return kind, RELEASE_POINTER_WIRE_SIZE, .None
 	case .Get_Release_Pointer:
-		if name_refusal := release_pointer_name_check(&request.release_pointer); name_refusal != .None {
+		release_pointer_name_check(&request.release_pointer) or name_refusal {
 			return {}, 0, name_refusal
 		}
 		return kind, GET_RELEASE_POINTER_BODY_SIZE, .None
@@ -751,7 +744,7 @@ validate_request :: proc "contextless" (request: ^Cache_Request) -> (checked_kin
 		if hash_is_zero(request.object_hash) {
 			return {}, 0, .Zero_Hash
 		}
-		if off_ref := validate_offset(request.offset); off_ref != .None {
+		validate_offset(request.offset) or off_ref {
 			return {}, 0, off_ref
 		}
 		if u64(len(request.payload)) > FRAME_PAYLOAD_BYTES {
@@ -860,8 +853,7 @@ inspect_request_header :: proc "contextless" (header: []u8) -> (kind: Cache_Requ
 	case .Other_Version:
 		return {}, 0, .Unsupported_Version
 	}
-	checked_kind, kind_ok := cache_request_kind_of_word(u64(header[12]))
-	if !kind_ok {
+	checked_kind := cache_request_kind_of_word(u64(header[12])) or {
 		return {}, 0, .Bad_Request_Kind
 	}
 	if header[13] != 0 || header[14] != 0 || header[15] != 0 {
@@ -930,15 +922,14 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 		if hash_is_zero(request.object_hash) {
 			return {}, .Zero_Hash
 		}
-		obj_kind, obj_ok := cache_object_kind_of_word(u64(body[32]))
-		if !obj_ok {
+		obj_kind := cache_object_kind_of_word(u64(body[32])) or {
 			return {}, .Bad_Object_Kind
 		}
 		if body[33] != 0 || body[34] != 0 || body[35] != 0 {
 			return {}, .Reserved_Nonzero
 		}
 		offset := byte_order.read_u64_little_endian(body, 36)
-		if off_ref := validate_offset(offset); off_ref != .None {
+		validate_offset(offset) or off_ref {
 			return {}, off_ref
 		}
 		if obj_kind == .Tree && offset != 0 {
@@ -968,8 +959,7 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 		if hash_is_zero(request.object_hash) {
 			return {}, .Zero_Hash
 		}
-		obj_kind, obj_ok := cache_object_kind_of_word(u64(body[32]))
-		if !obj_ok {
+		obj_kind := cache_object_kind_of_word(u64(body[32])) or {
 			return {}, .Bad_Object_Kind
 		}
 		if body[33] != 0 || body[34] != 0 || body[35] != 0 {
@@ -984,14 +974,12 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 		request.object_kind = obj_kind
 		request.object_size = object_size
 	case .Put_Realisation:
-		record, record_refusal := decode_realisation_record(body)
-		if record_refusal != .None {
+		record := decode_realisation_record(body) or record_refusal {
 			return {}, record_refusal
 		}
 		request.realisation = record
 	case .Put_Release_Pointer:
-		pointer, pointer_refusal := decode_release_pointer(body)
-		if pointer_refusal != .None {
+		pointer := decode_release_pointer(body) or pointer_refusal {
 			return {}, pointer_refusal
 		}
 		request.release_pointer = pointer
@@ -1002,7 +990,7 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 		if len(body) > GET_RELEASE_POINTER_BODY_SIZE {
 			return {}, .Trailing_Bytes
 		}
-		if head_refusal := release_pointer_head_read(body, &request.release_pointer); head_refusal != .None {
+		release_pointer_head_read(body, &request.release_pointer) or head_refusal {
 			return {}, head_refusal
 		}
 	case .Put_Object_Frame:
@@ -1014,7 +1002,7 @@ decode_request :: proc "contextless" (frame: []u8) -> (request: Cache_Request, r
 			return {}, .Zero_Hash
 		}
 		offset := byte_order.read_u64_little_endian(body, 32)
-		if off_ref := validate_offset(offset); off_ref != .None {
+		validate_offset(offset) or off_ref {
 			return {}, off_ref
 		}
 		raw_frame_length := byte_order.read_u32_little_endian(body, 40)
@@ -1058,19 +1046,17 @@ validate_get_object_response :: proc "contextless" (
 	if object_size > payload_bound_for_kind(object_kind) {
 		return 0, .Too_Large
 	}
-	if off_ref := validate_offset(offset); off_ref != .None {
+	validate_offset(offset) or off_ref {
 		return 0, off_ref
 	}
-	frame_index, idx_ok := object_offset_to_frame_index(offset)
-	if !idx_ok {
+	frame_index := object_offset_to_frame_index(offset) or {
 		return 0, .Bad_Range
 	}
 	expected_length, len_ok := object_frame_length(object_size, frame_index)
 	if !len_ok || u64(payload_bytes) != expected_length {
 		return 0, .Bad_Range
 	}
-	frame_count, count_ok := object_frame_count(object_size)
-	if !count_ok {
+	frame_count := object_frame_count(object_size) or {
 		return 0, .Bad_Range
 	}
 	path, path_ok := object_frame_path(frame_count, frame_index)
@@ -1103,16 +1089,14 @@ validate_response :: proc "contextless" (response: ^Cache_Response) -> (checked_
 	if response == nil {
 		return {}, {}, 0, .Bad_Response_Status
 	}
-	kind, kind_ok := cache_request_kind_of_word(u64(response.request_kind))
-	if !kind_ok {
+	kind := cache_request_kind_of_word(u64(response.request_kind)) or {
 		return {}, {}, 0, .Bad_Request_Kind
 	}
-	status, status_ok := cache_response_status_of_word(u64(response.status))
-	if !status_ok {
+	status := cache_response_status_of_word(u64(response.status)) or {
 		return {}, {}, 0, .Bad_Response_Status
 	}
 	if status == .Busy {
-		if busy_refusal := busy_progress_check(kind, response.frames_built, response.frame_count); busy_refusal != .None {
+		busy_progress_check(kind, response.frames_built, response.frame_count) or busy_refusal {
 			return {}, {}, 0, busy_refusal
 		}
 		return kind, status, BUSY_RESPONSE_BODY_SIZE, .None
@@ -1124,8 +1108,7 @@ validate_response :: proc "contextless" (response: ^Cache_Response) -> (checked_
 	case .Has:
 		return kind, status, HAS_RESPONSE_BODY_SIZE, .None
 	case .Get_Object:
-		obj_kind, obj_ok := cache_object_kind_of_word(u64(response.object_kind))
-		if !obj_ok {
+		obj_kind := cache_object_kind_of_word(u64(response.object_kind)) or {
 			return {}, {}, 0, .Bad_Object_Kind
 		}
 		if _, check_ref := validate_get_object_response(obj_kind, response.object_size, response.offset, len(response.proof), len(response.payload)); check_ref != .None {
@@ -1141,13 +1124,12 @@ validate_response :: proc "contextless" (response: ^Cache_Response) -> (checked_
 		}
 		return kind, status, REALISATION_WIRE_SIZE, .None
 	case .Put_Object:
-		put_state, state_ok := put_object_state_of_word(u64(response.put_state))
-		if !state_ok {
+		put_state := put_object_state_of_word(u64(response.put_state)) or {
 			return {}, {}, 0, .Bad_Put_State
 		}
 		switch put_state {
 		case .Accept_Frames:
-			if off_ref := validate_offset(response.offset); off_ref != .None {
+			validate_offset(response.offset) or off_ref {
 				return {}, {}, 0, off_ref
 			}
 		case .Already_Present:
@@ -1161,7 +1143,7 @@ validate_response :: proc "contextless" (response: ^Cache_Response) -> (checked_
 	case .Put_Release_Pointer:
 		return kind, status, 0, .None
 	case .Get_Release_Pointer:
-		if pointer_refusal := release_pointer_check(&response.release_pointer); pointer_refusal != .None {
+		release_pointer_check(&response.release_pointer) or pointer_refusal {
 			return {}, {}, 0, pointer_refusal
 		}
 		return kind, status, RELEASE_POINTER_WIRE_SIZE, .None
@@ -1297,12 +1279,10 @@ inspect_response_header :: proc "contextless" (header: []u8) -> (kind: Cache_Req
 	case .Other_Version:
 		return {}, {}, 0, .Unsupported_Version
 	}
-	checked_kind, kind_ok := cache_request_kind_of_word(u64(header[12]))
-	if !kind_ok {
+	checked_kind := cache_request_kind_of_word(u64(header[12])) or {
 		return {}, {}, 0, .Bad_Request_Kind
 	}
-	checked_status, status_ok := cache_response_status_of_word(u64(header[13]))
-	if !status_ok {
+	checked_status := cache_response_status_of_word(u64(header[13])) or {
 		return {}, {}, 0, .Bad_Response_Status
 	}
 	if header[14] != 0 || header[15] != 0 {
@@ -1340,7 +1320,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		}
 		response.frames_built = byte_order.read_u64_little_endian(body, 0)
 		response.frame_count = byte_order.read_u64_little_endian(body, 8)
-		if busy_refusal := busy_progress_check(kind, response.frames_built, response.frame_count); busy_refusal != .None {
+		busy_progress_check(kind, response.frames_built, response.frame_count) or busy_refusal {
 			return {}, busy_refusal
 		}
 		return response, .None
@@ -1364,8 +1344,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		if len(body) < GET_OBJECT_RESPONSE_HEADER_SIZE {
 			return {}, .Truncated
 		}
-		obj_kind, obj_ok := cache_object_kind_of_word(u64(body[0]))
-		if !obj_ok {
+		obj_kind := cache_object_kind_of_word(u64(body[0])) or {
 			return {}, .Bad_Object_Kind
 		}
 		proof_count := body[1]
@@ -1399,8 +1378,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		response.proof = body[GET_OBJECT_RESPONSE_HEADER_SIZE:proof_end]
 		response.payload = body[proof_end:expected_body]
 	case .Get_Realisation:
-		record, record_refusal := decode_realisation_record(body)
-		if record_refusal != .None {
+		record := decode_realisation_record(body) or record_refusal {
 			return {}, record_refusal
 		}
 		response.realisation = record
@@ -1411,8 +1389,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		if len(body) > PUT_OBJECT_RESPONSE_BODY_SIZE {
 			return {}, .Trailing_Bytes
 		}
-		put_state, state_ok := put_object_state_of_word(u64(body[0]))
-		if !state_ok {
+		put_state := put_object_state_of_word(u64(body[0])) or {
 			return {}, .Bad_Put_State
 		}
 		for index in 1 ..< 8 {
@@ -1423,7 +1400,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 		next_offset := byte_order.read_u64_little_endian(body, 8)
 		switch put_state {
 		case .Accept_Frames:
-			if off_ref := validate_offset(next_offset); off_ref != .None {
+			validate_offset(next_offset) or off_ref {
 				return {}, off_ref
 			}
 		case .Already_Present:
@@ -1442,8 +1419,7 @@ decode_response :: proc "contextless" (frame: []u8) -> (response: Cache_Response
 			return {}, .Trailing_Bytes
 		}
 	case .Get_Release_Pointer:
-		pointer, pointer_refusal := decode_release_pointer(body)
-		if pointer_refusal != .None {
+		pointer := decode_release_pointer(body) or pointer_refusal {
 			return {}, pointer_refusal
 		}
 		response.release_pointer = pointer
@@ -1488,8 +1464,7 @@ verify_object_content :: proc "contextless" (
 	if hash_is_zero(expected_hash) {
 		return .Refuse_Malformed
 	}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(object_kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(object_kind)) or {
 		return .Refuse_Malformed
 	}
 	switch checked_kind {
@@ -1506,8 +1481,7 @@ verify_object_content :: proc "contextless" (
 		if len(payload) > MAX_TREE_PAYLOAD_BYTES {
 			return .Refuse_Malformed
 		}
-		computed, tree_refusal := tree_hash.tree_hash(payload)
-		if tree_refusal != .None {
+		computed := tree_hash.tree_hash(payload) or {
 			return .Refuse_Malformed
 		}
 		if hashes_equal_constant_time(computed, expected_hash) {
@@ -1550,8 +1524,7 @@ substitution_check :: proc "contextless" (
 	verify_signature: Signature_Verify_Proc = nil,
 	user_data: rawptr = nil,
 ) -> Substitution_Decision {
-	checked_mode, mode_ok := substitution_mode_of_word(u64(policy.mode))
-	if !mode_ok {
+	checked_mode := substitution_mode_of_word(u64(policy.mode)) or {
 		return .Refuse_Malformed
 	}
 	switch item in subject {
@@ -1585,8 +1558,7 @@ substitution_check :: proc "contextless" (
 			return .Refuse_Untrusted_Signer
 		}
 		record_copy := item.realisation
-		signing_bytes, signing_ok := realisation_signing_bytes(&record_copy)
-		if !signing_ok {
+		signing_bytes := realisation_signing_bytes(&record_copy) or {
 			return .Refuse_Malformed
 		}
 		if verify_signature == nil {

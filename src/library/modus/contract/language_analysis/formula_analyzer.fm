@@ -224,8 +224,7 @@ push_token_pair :: proc "contextless" (
 	sem_kind: Semantic_Token_Kind,
 	raw_kind: Formula_Raw_Kind,
 ) -> bool {
-	row_idx, ok := push_semantic_token(ws, start, end - start, sem_kind)
-	if !ok {
+	row_idx := push_semantic_token(ws, start, end - start, sem_kind) or {
 		return false
 	}
 	if ws.raw_token_count >= len(ws.raw_tokens) {
@@ -1555,7 +1554,7 @@ index_top_level_declarations :: proc "contextless" (ws: ^Formula_Analyzer_Worksp
 						param_scope_end = source_end
 					}
 				}
-				if err := index_proc_params(ws, source, open_paren, close_paren, param_scope_start, param_scope_end); err != .None {
+				index_proc_params(ws, source, open_paren, close_paren, param_scope_start, param_scope_end) or err {
 					return err
 				}
 			}
@@ -1604,7 +1603,7 @@ index_top_level_declarations :: proc "contextless" (ws: ^Formula_Analyzer_Worksp
 			}
 			if scan < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[scan], "{") {
 				if close_brace, ok := find_matching_close(ws, source, scan, '{', '}'); ok {
-					if err := index_struct_fields(ws, source, name_bytes, scan, close_brace); err != .None {
+					index_struct_fields(ws, source, name_bytes, scan, close_brace) or err {
 						return err
 					}
 				}
@@ -1654,7 +1653,7 @@ index_top_level_declarations :: proc "contextless" (ws: ^Formula_Analyzer_Worksp
 			}
 			if scan < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[scan], "{") {
 				if close_brace, ok := find_matching_close(ws, source, scan, '{', '}'); ok {
-					if err := index_enum_variants(ws, source, name_bytes, scan, close_brace); err != .None {
+					index_enum_variants(ws, source, name_bytes, scan, close_brace) or err {
 						return err
 					}
 				}
@@ -1845,7 +1844,7 @@ index_locals_and_resolve_refs :: proc "contextless" (ws: ^Formula_Analyzer_Works
 		if in_code_block {
 			// Local short declaration: `name := ...` or `a, b := ...`
 			if i + 1 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], ":=") {
-				if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+				register_local_binding(ws, source, tok, scope_end, nil) or err {
 					return err
 				}
 				continue
@@ -1855,7 +1854,7 @@ index_locals_and_resolve_refs :: proc "contextless" (ws: ^Formula_Analyzer_Works
 				raw_tok_is(source, ws.raw_tokens[i + 1], ",") &&
 				ws.raw_tokens[i + 2].kind == .Identifier &&
 				raw_tok_is(source, ws.raw_tokens[i + 3], ":=") {
-				if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+				register_local_binding(ws, source, tok, scope_end, nil) or err {
 					return err
 				}
 				continue
@@ -1865,7 +1864,7 @@ index_locals_and_resolve_refs :: proc "contextless" (ws: ^Formula_Analyzer_Works
 			if i > 0 && raw_tok_is(source, ws.raw_tokens[i - 1], "for") {
 				if (i + 1 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], "in")) ||
 					(i + 3 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], ",") && raw_tok_is(source, ws.raw_tokens[i + 3], "in")) {
-					if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+					register_local_binding(ws, source, tok, scope_end, nil) or err {
 						return err
 					}
 					continue
@@ -1874,7 +1873,7 @@ index_locals_and_resolve_refs :: proc "contextless" (ws: ^Formula_Analyzer_Works
 			if i > 2 && raw_tok_is(source, ws.raw_tokens[i - 3], "for") &&
 				raw_tok_is(source, ws.raw_tokens[i - 1], ",") &&
 				i + 1 < ws.raw_token_count && raw_tok_is(source, ws.raw_tokens[i + 1], "in") {
-				if err := register_local_binding(ws, source, tok, scope_end, nil); err != .None {
+				register_local_binding(ws, source, tok, scope_end, nil) or err {
 					return err
 				}
 				continue
@@ -1911,7 +1910,7 @@ index_locals_and_resolve_refs :: proc "contextless" (ws: ^Formula_Analyzer_Works
 					if type_start_idx < type_end_idx {
 						type_bytes = source[ws.raw_tokens[type_start_idx].start:ws.raw_tokens[type_end_idx - 1].end]
 					}
-					if err := register_local_binding(ws, source, tok, scope_end, type_bytes); err != .None {
+					register_local_binding(ws, source, tok, scope_end, type_bytes) or err {
 						return err
 					}
 					continue
@@ -1984,13 +1983,13 @@ formula_analyze_into_snapshot_with_workspace :: proc "contextless" (
 	if !seed_formula_completions(ws) {
 		return 0, .Capacity_Exceeded
 	}
-	if err := tokenize_formula(ws, source); err != .None {
+	tokenize_formula(ws, source) or err {
 		return 0, err
 	}
-	if err := index_top_level_declarations(ws, source); err != .None {
+	index_top_level_declarations(ws, source) or err {
 		return 0, err
 	}
-	if err := index_locals_and_resolve_refs(ws, source); err != .None {
+	index_locals_and_resolve_refs(ws, source) or err {
 		return 0, err
 	}
 

@@ -115,8 +115,7 @@ apply_now :: proc(state: ^Plans_State, plan: ^pr.Plan_Spec, expected: blake3.Has
 	lists: Plan_Display_Lists
 	defer difference_release(state, &difference)
 	defer lists_release(state, &lists)
-	ticket, refusal := apply_request(state, &display, "home", plan, expected, &difference, &lists)
-	if refusal != .None {
+	ticket := apply_request(state, &display, "home", plan, expected, &difference, &lists) or refusal {
 		return {}, refusal
 	}
 	record, _, poll_refusal := apply_poll(state, &display, plan.principal, ticket, 1, &difference)

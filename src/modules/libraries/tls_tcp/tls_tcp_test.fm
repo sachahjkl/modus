@@ -135,8 +135,7 @@ record_header_parse_tests :: proc() -> int {
 	for content_type in tls_tcp.Tls_Content_Type {
 		for length in ([6]u16{0, 1, 255, 256, 0x1234, u16(tls_tcp.MAX_PLAINTEXT_SIZE)}) {
 			bytes := [9]u8{u8(content_type), 0x03, 0x03, u8(length >> 8), u8(length), 0xFF, 0xFF, 0xFF, 0xFF}
-			expected, refusal := tls_tcp.record_parse_header(bytes[:], false)
-			if refusal != .None do return 14
+			expected := tls_tcp.record_parse_header(bytes[:], false) or { return 14 }
 			res, err, hdr := parse_into(bytes[:])
 			if res != (Answer{.Succeeded, 5}) || err != (errors.Error_Record{}) || hdr != expected do return 15
 		}

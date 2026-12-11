@@ -76,8 +76,7 @@ pixel_reference :: proc(canvas: graphics.Canvas, record: Draw_Record, x, y: int,
 records_reference :: proc(canvas: graphics.Canvas, table: ^Draw_Table, square_root: ^[4096]u8) {
 	HALF :: draw_record.UNITS_PER_PIXEL / 2
 	for record in table.records[:table.record_count] {
-		primitive, problem := draw_record.read(record)
-		if problem != .None {
+		primitive := draw_record.read(record) or {
 			continue
 		}
 		for y in 0 ..< canvas.height {

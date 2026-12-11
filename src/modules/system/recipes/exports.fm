@@ -157,8 +157,7 @@ register :: proc "c" (head: ^pr.Recipe_Head, inputs: ^system.Table_To_Read(pr.Re
 		}
 		return recipe_refusal_fail(error, refusal, argument, bad_index)
 	}
-	recipe_hash, register_refusal := recipes_core.register_recipe(&service_registry, &export_spec)
-	if register_refusal != .None {
+	recipe_hash := recipes_core.register_recipe(&service_registry, &export_spec) or register_refusal {
 		return recipe_refusal_fail(error, register_refusal, 1)
 	}
 	if len(result^) > 0 {
@@ -198,8 +197,7 @@ register_evaluation :: proc "c" (output: ^system.Bytes_To_Read, result: ^[]pr.Re
 	if count > 0 {
 		intrinsics.mem_copy_non_overlapping(&copied_output[0], output.bytes, int(count))
 	}
-	recipe_hash, refusal := recipes_core.register_evaluation(&service_registry, copied_output[:count], export_spec_ready())
-	if refusal != .None {
+	recipe_hash := recipes_core.register_evaluation(&service_registry, copied_output[:count], export_spec_ready()) or refusal {
 		return recipe_refusal_fail(error, refusal, 1)
 	}
 	if len(result^) > 0 {
@@ -235,8 +233,7 @@ build :: proc "c" (recipe: ^pr.Recipe_Reference, mode: i64, result: ^[]pr.Recipe
 	if mode < 0 {
 		return recipe_refusal_fail(error, .Bad_Build_Mode, 2)
 	}
-	checked_mode, mode_ok := pr.build_mode_of_word(u64(mode))
-	if !mode_ok {
+	checked_mode := pr.build_mode_of_word(u64(mode)) or {
 		return recipe_refusal_fail(error, .Bad_Build_Mode, 2)
 	}
 	copied_reference = intrinsics.volatile_load(recipe)
@@ -268,15 +265,13 @@ build_stored :: proc "c" (recipe: ^system.Bytes_To_Read, mode: i64, result: ^[]p
 	}
 	digits: [2 * blake3.HASH_SIZE]u8
 	intrinsics.mem_copy_non_overlapping(&digits[0], recipe.bytes, len(digits))
-	recipe_hash, hash_ok := pr.hash_of_hexadecimal(digits[:])
-	if !hash_ok {
+	recipe_hash := pr.hash_of_hexadecimal(digits[:]) or {
 		return recipe_refusal_fail(error, .Unknown_Recipe, 1)
 	}
 	if mode < 0 {
 		return recipe_refusal_fail(error, .Bad_Build_Mode, 2)
 	}
-	checked_mode, mode_ok := pr.build_mode_of_word(u64(mode))
-	if !mode_ok {
+	checked_mode := pr.build_mode_of_word(u64(mode)) or {
 		return recipe_refusal_fail(error, .Bad_Build_Mode, 2)
 	}
 	return build_of_hash(recipe_hash, checked_mode, result, error)
@@ -309,8 +304,7 @@ build_cancel :: proc "c" (recipe: ^system.Bytes_To_Read, error: ^errors.Error_Re
 	}
 	digits: [2 * blake3.HASH_SIZE]u8
 	intrinsics.mem_copy_non_overlapping(&digits[0], recipe.bytes, len(digits))
-	recipe_hash, hash_ok := pr.hash_of_hexadecimal(digits[:])
-	if !hash_ok {
+	recipe_hash := pr.hash_of_hexadecimal(digits[:]) or {
 		return recipe_refusal_fail(error, .Unknown_Recipe, 1)
 	}
 	switch guest_build_cancel(caller_principal(), recipe_hash) {
@@ -347,7 +341,7 @@ build_of_hash :: proc "contextless" (recipe_hash: blake3.Hash, checked_mode: pr.
 	// Building, and the history and the log give its end. Cache_Only never
 	// builds, and answers here.
 	if spec := recipes_core.registered_recipe(&service_registry, recipe_hash); spec != nil && spec.builder_source == .Object && spec.builder_hash == pr.guest_builder_hash() && checked_mode != .Cache_Only {
-		if refusal := guest_build_queue(caller_principal(), recipe_hash, checked_mode); refusal != .None {
+		guest_build_queue(caller_principal(), recipe_hash, checked_mode) or refusal {
 			return recipe_refusal_fail(error, refusal, 1)
 		}
 		export_result = {outcome = .Building, recipe_hash = recipe_hash}
@@ -415,8 +409,7 @@ put :: proc "c" (kind: i64, bytes: ^system.Bytes_To_Read, result: ^[]Object_Refe
 	if count > 0 {
 		intrinsics.mem_copy_non_overlapping(&copied_object[0], bytes.bytes, int(count))
 	}
-	hash, refusal := recipes_core.put_object(&service_state, &put_ledger, caller_principal(), system.time() / 1000, kind, copied_object[:count])
-	if refusal != .None {
+	hash := recipes_core.put_object(&service_state, &put_ledger, caller_principal(), system.time() / 1000, kind, copied_object[:count]) or refusal {
 		return recipe_refusal_fail(error, refusal, refusal == .Bad_Input_Kind ? 1 : 2)
 	}
 	if len(result^) > 0 {
@@ -443,8 +436,7 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 	}
 	principal := caller_principal()
 	now_seconds := system.time() / 1000
-	checked_kind, preflight_refusal := recipes_core.put_memory_preflight(&service_state, &put_ledger, principal, now_seconds, kind, u64(size))
-	if preflight_refusal != .None {
+	checked_kind := recipes_core.put_memory_preflight(&service_state, &put_ledger, principal, now_seconds, kind, u64(size)) or preflight_refusal {
 		return recipe_refusal_fail(error, preflight_refusal, preflight_refusal == .Bad_Input_Kind ? 1 : 3)
 	}
 	mapped, map_status := system.memory_map(memory.handle, {})
@@ -475,8 +467,7 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 		defer system.memory_unmap(priv_addr)
 		priv_bytes := ([^]u8)(priv_addr)[:size]
 		intrinsics.mem_copy_non_overlapping(raw_data(priv_bytes), raw_data(src), int(size))
-		tree_digest, hash_refusal := pr.recipe_hash_output(.Tree, priv_bytes)
-		if hash_refusal != .None {
+		tree_digest := pr.recipe_hash_output(.Tree, priv_bytes) or hash_refusal {
 			return recipe_refusal_fail(error, hash_refusal, 2)
 		}
 		digest = tree_digest
@@ -526,7 +517,7 @@ put_memory :: proc "c" (kind: i64, memory: system.Lent({.Read}), size: i64, resu
 		}
 	}
 
-	if commit_refusal := recipes_core.put_memory_commit(&put_ledger, principal, now_seconds, digest, u64(size)); commit_refusal != .None {
+	recipes_core.put_memory_commit(&put_ledger, principal, now_seconds, digest, u64(size)) or commit_refusal {
 		return recipe_refusal_fail(error, commit_refusal, 2)
 	}
 	if len(result^) > 0 {
@@ -553,8 +544,7 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 	}
 	digits: [2 * blake3.HASH_SIZE]u8
 	intrinsics.mem_copy_non_overlapping(&digits[0], output_hash_hex.bytes, len(digits))
-	root_hash, hash_ok := pr.hash_of_hexadecimal(digits[:])
-	if !hash_ok {
+	root_hash := pr.hash_of_hexadecimal(digits[:]) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
 	}
 
@@ -803,8 +793,7 @@ cache_lookup :: proc "c" (recipe: ^pr.Recipe_Reference, result: ^[]pr.Realisatio
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	}
 	copied_reference = intrinsics.volatile_load(recipe)
-	slot, found := recipes_core.query_provenance(&service_state, blake3.Hash(copied_reference.recipe_hash))
-	if !found {
+	slot := recipes_core.query_provenance(&service_state, blake3.Hash(copied_reference.recipe_hash)) or {
 		return .Succeeded, 0
 	}
 	if len(result^) > 0 {
@@ -965,7 +954,7 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_
 	system.memory_unmap(caller_address)
 	work.source_memory = source_memory
 	work.source = ([^]u8)(copy_address)[:source_size]
-	if refusal := pr.c_build_recipe(c_builder.compiler_hash, c_builder.assembler_hash, name, blake3.hash(work.source), &export_spec); refusal != .None {
+	pr.c_build_recipe(c_builder.compiler_hash, c_builder.assembler_hash, name, blake3.hash(work.source), &export_spec) or refusal {
 		return recipe_refusal_fail(error, refusal, 1)
 	}
 	export_result = recipes_core.build_recipe(&service_state, &export_spec, .Prefer_Cache, {}, nil, c_builder_invoke, nil, nil, &work)
@@ -997,8 +986,7 @@ build_c :: proc "c" (source_name: ^string, source: system.Lent({.Read}), source_
 		}
 		return recipe_refusal_fail(error, export_result.refusal, 1)
 	}
-	length, found := recipes_core.output_length(&service_state, export_result.output_hash)
-	if !found {
+	length := recipes_core.output_length(&service_state, export_result.output_hash) or {
 		return recipe_refusal_fail(error, .Cache_Miss, 1)
 	}
 	module_pages, module_size_status := system.memory_size(module.handle)

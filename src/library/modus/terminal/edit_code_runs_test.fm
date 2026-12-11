@@ -48,8 +48,7 @@ test_pair_free :: proc(pair: ^Test_Pair) {
 @(private = "file")
 test_pair_read :: proc(pair: ^Test_Pair) -> (last: Renderer_Step) {
 	for {
-		record, ok := ring.pop(&pair.sender.ring.commands)
-		if !ok {
+		record := ring.pop(&pair.sender.ring.commands) or {
 			return last
 		}
 		last = renderer_intake_take(&pair.intake, record).step

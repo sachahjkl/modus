@@ -588,8 +588,7 @@ site_boot_image_read :: proc(path: string) -> (entries: []Site_Image_Entry, prob
 	if !rt.file_exists(path) {
 		return nil, ""
 	}
-	data, ok := rt.read_file(path)
-	if !ok {
+	data := rt.read_file(path) or {
 		return nil, foundation.join(path, ": cannot read")
 	}
 	return site_boot_image_entries(data, path)

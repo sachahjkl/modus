@@ -19,8 +19,7 @@ record_parse_header :: proc "contextless" (data: []u8, allow_legacy_0301: bool) 
 	if len(data) < RECORD_HEADER_SIZE {
 		return {}, .Record_Header_Incomplete
 	}
-	ct, ct_ok := content_type_of_word(data[0])
-	if !ct_ok {
+	ct := content_type_of_word(data[0]) or {
 		return {}, .Invalid_Content_Type
 	}
 	ver := byte_order.read_u16_big_endian(data, 1)
@@ -77,8 +76,7 @@ record_encrypt :: proc "contextless" (keys: ^Traffic_Keys, inner_type: Tls_Conte
 	if !keys.active || keys.key_len == 0 {
 		return 0, .Invalid_State
 	}
-	valid_inner, inner_ok := content_type_of_word(u8(inner_type))
-	if !inner_ok {
+	valid_inner := content_type_of_word(u8(inner_type)) or {
 		return 0, .Invalid_Content_Type
 	}
 	if keys.sequence_number == max(u64) {
@@ -145,8 +143,7 @@ record_decrypt :: proc "contextless" (keys: ^Traffic_Keys, record_bytes: []u8, p
 	if keys.sequence_number == max(u64) {
 		return {}, 0, .Sequence_Exhausted
 	}
-	header, hdr_refusal := record_parse_header(record_bytes, false)
-	if hdr_refusal != .None {
+	header := record_parse_header(record_bytes, false) or hdr_refusal {
 		return {}, 0, hdr_refusal
 	}
 	if header.content_type != .Application_Data {
@@ -192,8 +189,7 @@ record_decrypt :: proc "contextless" (keys: ^Traffic_Keys, record_bytes: []u8, p
 	if idx < 0 {
 		return {}, 0, .Inner_Content_Missing
 	}
-	ct, ct_ok := content_type_of_word(inner_buf[idx])
-	if !ct_ok {
+	ct := content_type_of_word(inner_buf[idx]) or {
 		return {}, 0, .Invalid_Content_Type
 	}
 	if idx > MAX_PLAINTEXT_SIZE {

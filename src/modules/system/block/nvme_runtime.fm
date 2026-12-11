@@ -296,8 +296,7 @@ nvme_admin_run :: proc "contextless" (rt: ^Nvme_Runtime, entry: nvme.Submission_
 		if (csts & NVME_CSTS_CFS) != 0 {
 			return false
 		}
-		cqe, ready := nvme_load_cqe_acquired(&rt.admin_cq[rt.admin_qp.cq_head], rt.admin_qp.cq_phase)
-		if !ready {
+		cqe := nvme_load_cqe_acquired(&rt.admin_cq[rt.admin_qp.cq_head], rt.admin_qp.cq_phase) or {
 			intrinsics.cpu_relax()
 			continue
 		}
@@ -525,7 +524,7 @@ nvme_read_sectors_sync :: proc "contextless" (
 		chunk := min(remaining, sectors_per_page)
 		chunk_bytes := int(chunk * u64(rt.sector_size))
 		cid := nvme_next_command_id(rt)
-		sqe, build_ref := nvme.build_io_read({
+		sqe := nvme.build_io_read({
 			command_id         = cid,
 			nsid               = NVME_PRIMARY_NSID,
 			lba                = lba,
@@ -535,8 +534,7 @@ nvme_read_sectors_sync :: proc "contextless" (
 			max_transfer_bytes = rt.max_transfer_bytes,
 			prp1               = rt.identify_phys,
 			prp2               = 0,
-		})
-		if build_ref != .None {
+		}) or {
 			return false
 		}
 		sq_slot, new_tail, sub_ref := nvme.queue_pair_submit(&rt.io_qp, cid)
@@ -549,8 +547,7 @@ nvme_read_sectors_sync :: proc "contextless" (
 
 		done := false
 		for _ in u32(0) ..< limit {
-			cqe, ready := nvme_load_cqe_acquired(&rt.io_cq[rt.io_qp.cq_head], rt.io_qp.cq_phase)
-			if !ready {
+			cqe := nvme_load_cqe_acquired(&rt.io_cq[rt.io_qp.cq_head], rt.io_qp.cq_phase) or {
 				continue
 			}
 			_, _, _, comp_ref := nvme.queue_pair_complete(&rt.io_qp, cqe)
@@ -593,12 +590,10 @@ nvme_runtime_probe_gpt :: proc "contextless" (rt: ^Nvme_Runtime, head_buf: []u8,
 	if !nvme_read_sectors_sync(rt, rt.namespace_blocks - gpt_disk.GPT_TAIL_SECTORS, gpt_disk.GPT_TAIL_SECTORS, tail_buf[:gpt_disk.GPT_TAIL_BYTES]) {
 		return false
 	}
-	layout, problem := gpt_disk.gpt_validate_regions(head_buf[:gpt_disk.GPT_HEAD_BYTES], tail_buf[:gpt_disk.GPT_TAIL_BYTES], rt.namespace_blocks)
-	if problem != .None {
+	layout := gpt_disk.gpt_validate_regions(head_buf[:gpt_disk.GPT_HEAD_BYTES], tail_buf[:gpt_disk.GPT_TAIL_BYTES], rt.namespace_blocks) or {
 		return false
 	}
-	win, found := gpt_disk.partition_window_find(layout, gpt_disk.GUID_MODUS_STORE)
-	if !found {
+	win := gpt_disk.partition_window_find(layout, gpt_disk.GUID_MODUS_STORE) or {
 		return false
 	}
 	sectors_per_block := u64(block.BLOCK_SIZE) / u64(rt.sector_size)
@@ -673,8 +668,7 @@ nvme_runtime_submit_block :: proc "contextless" (
 	switch kind {
 	case .Read, .Write:
 		sectors_per_block := u64(block.BLOCK_SIZE) / u64(rt.sector_size)
-		abs_lba, win_ok := gpt_disk.partition_window_translate(rt.partition_window, first * sectors_per_block, count * sectors_per_block)
-		if !win_ok {
+		abs_lba := gpt_disk.partition_window_translate(rt.partition_window, first * sectors_per_block, count * sectors_per_block) or {
 			return .Argument_Refused, .Done, errors.ring_fail(command.kind, .Out_Of_Range, .Blocks, 1, i64(min(first, 1 << 62) + count), i64(rt.disk_blocks))
 		}
 		prp1 := region_phys + offset
@@ -768,8 +762,7 @@ nvme_runtime_harvest :: proc "contextless" (rt: ^Nvme_Runtime, out: []Nvme_Harve
 	}
 	doorbell_dirty := false
 	for count < len(out) {
-		cqe, ready := nvme_load_cqe_acquired(&rt.io_cq[rt.io_qp.cq_head], rt.io_qp.cq_phase)
-		if !ready {
+		cqe := nvme_load_cqe_acquired(&rt.io_cq[rt.io_qp.cq_head], rt.io_qp.cq_phase) or {
 			break
 		}
 		_, sc, new_cq_head, comp_ref := nvme.queue_pair_complete(&rt.io_qp, cqe)
@@ -934,8 +927,7 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 			}
 			result := call_outcome.Call_Outcome.Succeeded
 			values: [7]u64
-			kind, kind_ok := block.command_of_ring_word(command.kind)
-			if !kind_ok {
+			kind := block.command_of_ring_word(command.kind) or {
 				complete(command.tag, .Operation_Unsupported, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)))
 				changed += 1
 				continue

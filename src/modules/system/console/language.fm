@@ -184,8 +184,7 @@ type_text :: proc "contextless" (file: []u8, kind: Kind, detail: u32) -> string 
 // type_text_of_word gives the name of the type of a byte of a module file,
 // as type_text: "?" for a byte that names no type.
 type_text_of_word :: proc "contextless" (file: []u8, word: u8, detail: u32) -> string {
-	kind, kind_ok := kind_of_type_word(word)
-	if !kind_ok {
+	kind := kind_of_type_word(word) or {
 		return "?"
 	}
 	return type_text(file, kind, detail)
@@ -939,8 +938,7 @@ arguments_text :: proc "contextless" (count: i64) -> string {
 // enum_members_text gives the members of an enum as a line names them:
 // ".united_states, .french". The text lasts for one line.
 enum_members_text :: proc "contextless" (file: []u8, enum_index: u32) -> string {
-	described, problem := module.enum_type(file, enum_index)
-	if problem != .None {
+	described := module.enum_type(file, enum_index) or {
 		return "none that the module file describes"
 	}
 	start := scratch_count
@@ -1771,8 +1769,7 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 		if !known {
 			return true
 		}
-		record, record_ok := module.record_type(file, detail)
-		if !record_ok {
+		record := module.record_type(file, detail) or {
 			return true
 		}
 		cond := lex_parser.node_condition(tree, arg)
@@ -1795,7 +1792,7 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 			condition_fail(.Unknown_Field, details)
 			return false
 		}
-		if refusal := console_condition.field_check(details.item, cond.head.comparison); refusal != .None {
+		console_condition.field_check(details.item, cond.head.comparison) or refusal {
 			condition_fail(refusal, details)
 			return false
 		}
@@ -1816,13 +1813,13 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 		if val_node := lex_parser.node_at(tree, val_idx); val_node != nil {
 			if val_node.kind == .Integer {
 				details.value_type = .Integer
-				if refusal := console_condition.value_check(details.item, .Integer, lex_parser.node_integer(tree, val_idx)); refusal != .None {
+				console_condition.value_check(details.item, .Integer, lex_parser.node_integer(tree, val_idx)) or refusal {
 					condition_fail(refusal, details)
 					return false
 				}
 			} else if val_node.kind == .Text {
 				details.value_type = .Text
-				if refusal := console_condition.value_check(details.item, .Text, 0); refusal != .None {
+				console_condition.value_check(details.item, .Text, 0) or refusal {
 					condition_fail(refusal, details)
 					return false
 				}
@@ -1837,8 +1834,7 @@ pipe_stage_precheck :: proc "contextless" (tree: ^lex_parser.Syntax_Tree, idx: l
 		if !known {
 			return true
 		}
-		record, record_ok := module.record_type(file, detail)
-		if !record_ok {
+		record := module.record_type(file, detail) or {
 			return true
 		}
 		argument := lex_parser.node_text(tree, arg)

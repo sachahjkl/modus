@@ -110,8 +110,7 @@ measure_history_file_release :: proc(name: string) -> (number: Release_Number, o
 		return Release_Number{}, false
 	}
 	stem := name[:len(name) - len(MEASURE_HISTORY_FILE_EXTENSION)]
-	parsed, parsed_ok := release_number_parse(stem)
-	if !parsed_ok {
+	parsed := release_number_parse(stem) or {
 		return Release_Number{}, false
 	}
 	return parsed, release_number_text(parsed) == stem
@@ -159,8 +158,7 @@ measure_history_read :: proc(folder: string) -> (releases: []Measure_History_Rel
 	if !rt.file_exists(folder) {
 		return nil, ""
 	}
-	entries, listed := rt.list_dir(folder)
-	if !listed {
+	entries := rt.list_dir(folder) or {
 		return nil, foundation.join(folder, ": cannot list the folder")
 	}
 	found := rt.arr_make(Measure_History_Release)
@@ -170,8 +168,7 @@ measure_history_read :: proc(folder: string) -> (releases: []Measure_History_Rel
 			return nil, foundation.join(folder, "/", entry.name, ": each file of the measure history is named <release number>", MEASURE_HISTORY_FILE_EXTENSION)
 		}
 		p := foundation.join(folder, "/", entry.name)
-		data, read_ok := rt.read_text(p)
-		if !read_ok {
+		data := rt.read_text(p) or {
 			return nil, foundation.join(p, ": cannot read")
 		}
 		record, parse_problem := measure_record_parse(data)
@@ -212,8 +209,7 @@ measure_history_value :: proc(series: Measure_History_Series, line: string) -> (
 	if length == 0 || !rt.str_has_prefix(rest[length:], series.after) {
 		return "", 0, false
 	}
-	parsed, parsed_ok := rt.parse_f64(rest[:length])
-	if !parsed_ok {
+	parsed := rt.parse_f64(rest[:length]) or {
 		return "", 0, false
 	}
 	return rest[:length], parsed, true

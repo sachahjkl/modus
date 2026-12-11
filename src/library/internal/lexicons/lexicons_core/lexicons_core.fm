@@ -256,8 +256,7 @@ enter_lexicon :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, border_refusal
 	}
-	spec_hash, hash_ref := pr.lexicon_development_spec_hash(spec)
-	if hash_ref != .None {
+	spec_hash := pr.lexicon_development_spec_hash(spec) or hash_ref {
 		state.counters.total_refusals += 1
 		return {}, hash_ref
 	}
@@ -402,13 +401,11 @@ enter_named_lexicon :: proc "contextless" (
 	consent_answer: ^powerbox.Grant_Answer = nil,
 	applied_plan_hash: blake3.Hash = {},
 ) -> (ctx: Child_Console_Context, diff: pr.Lexicon_Development_Grant_Diff, refusal: pr.Lexicon_Refusal) {
-	decl, found := lookup_lexicon(state, lexicon_name)
-	if !found {
+	decl := lookup_lexicon(state, lexicon_name) or {
 		state.counters.total_refusals += 1
 		return {}, {}, .Unknown_Lexicon
 	}
-	spec, spec_ref := pr.lexicon_development_spec_from_declaration(&decl, principal, parent_console_id)
-	if spec_ref != .None {
+	spec := pr.lexicon_development_spec_from_declaration(&decl, principal, parent_console_id) or spec_ref {
 		state.counters.total_refusals += 1
 		return {}, {}, spec_ref
 	}

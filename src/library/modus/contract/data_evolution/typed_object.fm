@@ -274,8 +274,7 @@ typed_object_encoded_size :: proc "contextless" (tables: []Typed_Table_Input) ->
 		if table.description == nil {
 			return 0, {err = .Invalid_Description, description_err = .Invalid_Type_Name, table_index = u32(table_index)}
 		}
-		desc_size, desc_err := description_encoded_size(table.description)
-		if desc_err != .None {
+		desc_size := description_encoded_size(table.description) or desc_err {
 			return 0, {err = .Invalid_Description, description_err = desc_err, table_index = u32(table_index)}
 		}
 

@@ -388,12 +388,12 @@ spdx_next :: proc "contextless" (p: ^Spdx_Parser) {
 
 @(private = "file")
 spdx_parse_or :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
-	if refusal := spdx_parse_and(p); refusal != .None {
+	spdx_parse_and(p) or refusal {
 		return refusal
 	}
 	for p.current.kind == .Or {
 		spdx_next(p)
-		if refusal := spdx_parse_and(p); refusal != .None {
+		spdx_parse_and(p) or refusal {
 			return refusal
 		}
 	}
@@ -402,12 +402,12 @@ spdx_parse_or :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
 
 @(private = "file")
 spdx_parse_and :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
-	if refusal := spdx_parse_atom(p); refusal != .None {
+	spdx_parse_atom(p) or refusal {
 		return refusal
 	}
 	for p.current.kind == .And {
 		spdx_next(p)
-		if refusal := spdx_parse_atom(p); refusal != .None {
+		spdx_parse_atom(p) or refusal {
 			return refusal
 		}
 	}
@@ -422,7 +422,7 @@ spdx_parse_atom :: proc "contextless" (p: ^Spdx_Parser) -> Metadata_Refusal {
 		}
 		p.depth += 1
 		spdx_next(p)
-		if refusal := spdx_parse_or(p); refusal != .None {
+		spdx_parse_or(p) or refusal {
 			return refusal
 		}
 		if p.current.kind != .RParen {
@@ -518,7 +518,7 @@ spdx_validate_with_refs :: proc "contextless" (
 		on_ref      = on_ref,
 	}
 	spdx_next(&p)
-	if refusal := spdx_parse_or(&p); refusal != .None {
+	spdx_parse_or(&p) or refusal {
 		return refusal
 	}
 	if p.current.kind != .End {

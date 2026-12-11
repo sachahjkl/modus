@@ -90,8 +90,7 @@ debug_object_search :: proc "contextless" (debug_image: []u8, module_hash: [32]u
 		if entry.offset % info.PAGE_SIZE != 0 {
 			continue
 		}
-		object, inside := info.image_entry_bytes(debug_image, &entry)
-		if !inside {
+		object := info.image_entry_bytes(debug_image, &entry) or {
 			continue
 		}
 		if hash, described := debug_object.module_hash_of(object); described && hash == module_hash {

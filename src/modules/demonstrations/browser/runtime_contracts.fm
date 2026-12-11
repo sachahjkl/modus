@@ -95,8 +95,7 @@ document_origin_to_web_origin :: proc "contextless" (origin: ^html_css.Document_
 	if writer.full {
 		return {}, false
 	}
-	parsed, ref := origin_browser.origin_parse_url(writer_text(&writer))
-	if ref != .None {
+	parsed := origin_browser.origin_parse_url(writer_text(&writer)) or {
 		return {}, false
 	}
 	return parsed, true
@@ -105,8 +104,7 @@ document_origin_to_web_origin :: proc "contextless" (origin: ^html_css.Document_
 // browser_origin_acquire_slot acquires or reuses the isolated renderer slot
 // for an HTTP/HTTPS origin in origin_process_table.
 browser_origin_acquire_slot :: proc "contextless" (origin: ^html_css.Document_Origin) -> (process_id: u64, refusal: origin_browser.Origin_Browser_Refusal) {
-	web, is_web := document_origin_to_web_origin(origin)
-	if !is_web {
+	web := document_origin_to_web_origin(origin) or {
 		return 0, .None
 	}
 	pid, _, ref := origin_browser.origin_table_acquire(&origin_process_table, web)
@@ -131,8 +129,7 @@ browser_origin_release_slot :: proc "contextless" (process_id: u64) {
 // to requester is strictly permitted to access owner. Web origins fail closed
 // if process_id is zero.
 browser_origin_enforce :: proc "contextless" (process_id: u64, owner: ^html_css.Document_Origin) -> origin_browser.Origin_Browser_Refusal {
-	web_owner, is_web := document_origin_to_web_origin(owner)
-	if !is_web {
+	web_owner := document_origin_to_web_origin(owner) or {
 		return .None
 	}
 	if process_id == 0 {
@@ -211,8 +208,7 @@ browser_webauthn_challenge_issue :: proc "contextless" (
 	if acc == 0 {
 		return {}, .Zero_Challenge
 	}
-	scope, scope_ref := browser_webauthn_origin_scope(origin, scope_out)
-	if scope_ref != .None {
+	scope := browser_webauthn_origin_scope(origin, scope_out) or scope_ref {
 		return {}, scope_ref
 	}
 	slot: ^Webauthn_Pending_Challenge
@@ -289,12 +285,10 @@ browser_webauthn_verify_assertion :: proc "contextless" (
 	slot.nonce = {}
 
 	scope_buf: [hardware_keys.HARDWARE_KEY_SCOPE_LIMIT]u8
-	scope, scope_ref := browser_webauthn_origin_scope(origin, &scope_buf)
-	if scope_ref != .None {
+	scope := browser_webauthn_origin_scope(origin, &scope_buf) or scope_ref {
 		return last_sign_count, scope_ref
 	}
-	assertion, dec_ref := hardware_keys.hardware_key_assertion_decode(wire_assertion)
-	if dec_ref != .None {
+	assertion := hardware_keys.hardware_key_assertion_decode(wire_assertion) or dec_ref {
 		return last_sign_count, dec_ref
 	}
 	effective_last := max(last_sign_count, slot.last_sign_count)

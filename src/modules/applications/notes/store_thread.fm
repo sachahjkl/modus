@@ -226,8 +226,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 		title, title_count := note_list.title_of(text[:min(len(text), note_list.TITLE_BYTES + 4)])
 		system.log_fact(.Info, Note_Kept{generation = generation, bytes = u64(request.byte_count), title = title_field(string(title[:title_count]))})
 	case .Versions:
-		room, room_ok := read_room(nil, VERSION_ROWS_CAPACITY * size_of(storage.Version))
-		if !room_ok {
+		room := read_room(nil, VERSION_ROWS_CAPACITY * size_of(storage.Version)) or {
 			result.status = .Too_Long
 			return
 		}
@@ -245,8 +244,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 		result.generation = request.generation
 		// The size of the version comes from its row; storage.version reads
 		// it in pieces, and says Too_Small when it is larger than the row.
-		room, room_ok := read_room(nil, max(request.byte_count, 0))
-		if !room_ok {
+		room := read_room(nil, max(request.byte_count, 0)) or {
 			result.status = .Too_Long
 			result.byte_count = request.byte_count
 			return

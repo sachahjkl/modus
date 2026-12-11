@@ -268,8 +268,7 @@ wiring_row_check :: proc "contextless" (row: Wiring, number: u32, form: Wiring_L
 	} else if row.reader_index == 0 || row.reader_index > module.RECORD_STREAM_INDEX_MOST {
 		return {}, row_refusal(number, .Reader_Index, u64(row.reader_index), module.RECORD_STREAM_INDEX_MOST), false
 	}
-	pace, pace_known := wiring_pace_of_word(row.pace)
-	if !pace_known {
+	pace := wiring_pace_of_word(row.pace) or {
 		return {}, row_refusal(number, .Pace, u64(row.pace), u64(max(Wiring_Pace))), false
 	}
 	capacity := row.capacity

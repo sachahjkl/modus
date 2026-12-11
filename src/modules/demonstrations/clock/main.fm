@@ -463,8 +463,7 @@ WEEKDAY_HEADS := [7]string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
 // without debug information (src/md/infrastructure/debug_information_and_code.md).
 calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, places: Clock_Section_Places, today: calendar.Civil) {
 	year, month := calendar_month_shown(today)
-	grid, ok := clock_model.month_grid(year, month)
-	if !ok {
+	grid := clock_model.month_grid(year, month) or {
 		return
 	}
 	title: clock_model.Text_Room
@@ -493,8 +492,7 @@ calendar_draw :: #force_no_inline proc "contextless" (frame: ^interface.Frame, p
 	is_today_month := year == today.year && month == today.month
 	for row_index in 0 ..< grid.row_count {
 		for column in 0 ..< clock_model.WEEK_DAYS {
-			day, has_day := clock_model.month_grid_day(grid, row_index, column)
-			if !has_day {
+			day := clock_model.month_grid_day(grid, row_index, column) or {
 				continue
 			}
 			x, y := left + column * cell_width, top + row_index * cell_height
@@ -520,8 +518,7 @@ clock_section :: proc "contextless" (frame: ^interface.Frame, area: interface.Ar
 	font := digits_font(area.width, area.height / 4, 8)
 	labels := [3]string{"Previous", calendar_year == 0 ? "" : "Today", "Next"}
 	button_width := area.width < 420 ? 64 : 88
-	places, layout_ok := clock_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], button_width), clock_tokens)
-	if !layout_ok {
+	places := clock_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], button_width), clock_tokens) or {
 		return
 	}
 	room: clock_model.Text_Room
@@ -542,8 +539,7 @@ stopwatch_section :: proc "contextless" (frame: ^interface.Frame, area: interfac
 		labels = {"Start", "", watch.elapsed_of_runs > 0 || watch.lap_count > 0 ? "Reset" : ""}
 	}
 	BUTTON_WIDTH :: 104
-	places, layout_ok := stopwatch_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], BUTTON_WIDTH), clock_tokens)
-	if !layout_ok {
+	places := stopwatch_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], BUTTON_WIDTH), clock_tokens) or {
 		return
 	}
 	room: clock_model.Text_Room
@@ -625,8 +621,7 @@ timer_section :: proc "contextless" (frame: ^interface.Frame, area: interface.Ar
 	BUTTON_WIDTH :: 104
 	STEP_WIDTH :: 80
 	step_labels := [4]string{"-1 min", "-10 s", "+10 s", "+1 min"}
-	places, layout_ok := timer_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], BUTTON_WIDTH), buttons_row_width(step_labels[:], STEP_WIDTH), ended, clock_tokens)
-	if !layout_ok {
+	places := timer_section_layout(&clock_layout_tree, area, interface.line_height(font), buttons_row_width(labels[:], BUTTON_WIDTH), buttons_row_width(step_labels[:], STEP_WIDTH), ended, clock_tokens) or {
 		return
 	}
 	room: clock_model.Text_Room

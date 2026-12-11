@@ -309,8 +309,7 @@ Placement :: struct {
 // no record waits. The order of the checks is the order of the statuses:
 // late, too far, then overlap. It reads and changes no state.
 play_place :: proc "contextless" (play: Play, anchor: Anchor, next_frame: u64, pending_end: u64) -> (placement: Placement, decision: Placement_Decision) {
-	earliest, earliest_known := time_of_frame(anchor, next_frame)
-	if !earliest_known {
+	earliest := time_of_frame(anchor, next_frame) or {
 		return {}, .Late
 	}
 	placement.earliest = earliest
@@ -405,8 +404,7 @@ command_name :: proc "contextless" (command: i64) -> string {
 // argument_name gives the name of a value of a command, from 1, or "" for
 // a command or a value that has no name.
 argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
-	member, ok := command_of_word(command)
-	if !ok {
+	member := command_of_word(command) or {
 		return ""
 	}
 	names := ARGUMENT_NAMES[member]

@@ -724,8 +724,7 @@ font_file_open :: proc "contextless" (set: ^Font_Set, font: Outline_Font, bytes:
 	// worker thread. A refused font is closed again, all zero.
 	// The slot stays the font's, open or refused: a refused font is all
 	// zero, which is closed.
-	opened, has_room := font_slot(set, font)
-	if !has_room {
+	opened := font_slot(set, font) or {
 		return .No_Room
 	}
 	opened^ = {}

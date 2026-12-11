@@ -311,8 +311,7 @@ tiling_controller_focus_direction :: proc "contextless" (state: ^Tiling_Controll
 		return false
 	}
 	ws := state.manager.active_workspace
-	target, ok := tiling_focus_direction(&state.manager, ws, dir, state.work_area)
-	if !ok {
+	target := tiling_focus_direction(&state.manager, ws, dir, state.work_area) or {
 		return false
 	}
 	_ = layout_command_push(out, {

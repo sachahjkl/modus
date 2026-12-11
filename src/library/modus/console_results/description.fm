@@ -133,8 +133,7 @@ description_write :: proc "contextless" (buffer: []u8, name: string, columns: []
 		field_count = u32(len(columns)),
 		name_count  = u32(len(name)),
 	}
-	name_offset, name_fits := text(buffer, strings, &text_count, name)
-	if !name_fits {
+	name_offset := text(buffer, strings, &text_count, name) or {
 		return nil, size, false
 	}
 	record.name_offset = name_offset
@@ -142,8 +141,7 @@ description_write :: proc "contextless" (buffer: []u8, name: string, columns: []
 	for column, index in columns {
 		item := column_field(column)
 		item.name_count = u32(len(column.name))
-		field_name, field_fits := text(buffer, strings, &text_count, column.name)
-		if !field_fits {
+		field_name := text(buffer, strings, &text_count, column.name) or {
 			return nil, size, false
 		}
 		item.name_offset = field_name

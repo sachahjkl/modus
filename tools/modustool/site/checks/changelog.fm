@@ -649,8 +649,7 @@ release_heading_parse :: proc(line: string) -> (number: Release_Number, date: st
 	if end < 0 {
 		return Release_Number{}, "", "", false
 	}
-	parsed_number, number_ok := release_number_parse(rest[:end])
-	if !number_ok {
+	parsed_number := release_number_parse(rest[:end]) or {
 		return Release_Number{}, "", "", false
 	}
 	moment := rest[end + len("] - "):]
@@ -808,8 +807,7 @@ released_fragment_problems :: proc(changelog: Changelog, fragments: []Fragment, 
 // fragments_read reads each fragment of a folder, in the order of the names.
 fragments_read :: proc(folder: string, problems: ^collections.Array(string)) -> []Fragment {
 	fragments := rt.arr_make(Fragment)
-	entries, listed := rt.list_dir(folder)
-	if !listed {
+	entries := rt.list_dir(folder) or {
 		rt.arr_push(problems, foundation.join(folder, ": cannot list the folder"))
 		return nil
 	}
@@ -830,8 +828,7 @@ fragments_read :: proc(folder: string, problems: ^collections.Array(string)) -> 
 			rt.arr_push(problems, foundation.join(FRAGMENT_FOLDER, "/", name, ": a folder; the fragment folder holds only fragment files"))
 			continue
 		}
-		content, read_ok := rt.read_text(foundation.join(folder, "/", name))
-		if !read_ok {
+		content := rt.read_text(foundation.join(folder, "/", name)) or {
 			rt.arr_push(problems, foundation.join(FRAGMENT_FOLDER, "/", name, ": cannot read"))
 			continue
 		}
@@ -843,8 +840,7 @@ fragments_read :: proc(folder: string, problems: ^collections.Array(string)) -> 
 }
 
 changelog_read :: proc(problems: ^collections.Array(string)) -> (changelog: Changelog, ok: bool) {
-	content, read_ok := rt.read_text(CHANGELOG_FILE)
-	if !read_ok {
+	content := rt.read_text(CHANGELOG_FILE) or {
 		rt.arr_push(problems, foundation.join(CHANGELOG_FILE, ": cannot read"))
 		return Changelog{}, false
 	}
@@ -868,8 +864,7 @@ release_number_source_parse :: proc(content: string) -> (written: string, line: 
 // release_number_source_problem compares RELEASE_NUMBER in its source with
 // the newest release of CHANGELOG.md.
 release_number_source_problem :: proc(changelog: Changelog) -> string {
-	content, read_ok := rt.read_text(build.RELEASE_NUMBER_SOURCE)
-	if !read_ok {
+	content := rt.read_text(build.RELEASE_NUMBER_SOURCE) or {
 		return foundation.join(build.RELEASE_NUMBER_SOURCE, ": cannot read")
 	}
 	written, line, found := release_number_source_parse(content)

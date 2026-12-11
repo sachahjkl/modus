@@ -615,8 +615,7 @@ decode_command_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Comma
 		return {}, .Bad_Header
 	}
 	command_word := byte_order.read_u32_little_endian(input, 12)
-	command, command_ok := bridge_command_kind_from_word(command_word)
-	if !command_ok {
+	command := bridge_command_kind_from_word(command_word) or {
 		return {}, .Unknown_Command
 	}
 	request_id := byte_order.read_u64_little_endian(input, 16)
@@ -710,13 +709,11 @@ decode_response_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Resp
 		return {}, .Bad_Header
 	}
 	state_word := byte_order.read_u32_little_endian(input, 12)
-	state, state_ok := bridge_request_state_from_word(state_word)
-	if !state_ok {
+	state := bridge_request_state_from_word(state_word) or {
 		return {}, .Unknown_State
 	}
 	refusal_word := byte_order.read_u32_little_endian(input, 16)
-	decoded_refusal, refusal_ok := bridge_refusal_from_word(refusal_word)
-	if !refusal_ok {
+	decoded_refusal := bridge_refusal_from_word(refusal_word) or {
 		return {}, .Bad_Header
 	}
 	request_id := byte_order.read_u64_little_endian(input, 20)
@@ -788,7 +785,7 @@ validate_read_screen_payload :: proc "contextless" (payload: ^Read_Screen_Payloa
 }
 
 encode_read_screen_payload :: proc "contextless" (payload: ^Read_Screen_Payload, output: []u8) -> (written: int, refusal: Bridge_Refusal) {
-	if check := validate_read_screen_payload(payload); check != .None {
+	validate_read_screen_payload(payload) or check {
 		return 0, check
 	}
 	if len(output) < READ_SCREEN_PAYLOAD_SIZE {
@@ -811,8 +808,7 @@ decode_read_screen_payload :: proc "contextless" (input: []u8) -> (payload: Read
 	if len(input) > READ_SCREEN_PAYLOAD_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	format, format_ok := screen_picture_format_from_word(input[0])
-	if !format_ok {
+	format := screen_picture_format_from_word(input[0]) or {
 		return {}, .Invalid_Field
 	}
 	if input[1] != 0 || input[2] != 0 || input[3] != 0 {
@@ -824,7 +820,7 @@ decode_read_screen_payload :: proc "contextless" (input: []u8) -> (payload: Read
 		max_height      = byte_order.read_u32_little_endian(input, 8),
 		wait_settled_ms = byte_order.read_u32_little_endian(input, 12),
 	}
-	if check := validate_read_screen_payload(&candidate); check != .None {
+	validate_read_screen_payload(&candidate) or check {
 		return {}, check
 	}
 	return candidate, .None
@@ -848,7 +844,7 @@ validate_send_key_payload :: proc "contextless" (payload: ^Send_Key_Payload) -> 
 }
 
 encode_send_key_payload :: proc "contextless" (payload: ^Send_Key_Payload, output: []u8) -> (written: int, refusal: Bridge_Refusal) {
-	if check := validate_send_key_payload(payload); check != .None {
+	validate_send_key_payload(payload) or check {
 		return 0, check
 	}
 	if len(output) < SEND_KEY_PAYLOAD_SIZE {
@@ -876,7 +872,7 @@ decode_send_key_payload :: proc "contextless" (input: []u8) -> (payload: Send_Ke
 			modifiers = byte_order.read_u32_little_endian(input, 12),
 		},
 	}
-	if check := validate_send_key_payload(&candidate); check != .None {
+	validate_send_key_payload(&candidate) or check {
 		return {}, check
 	}
 	return candidate, .None
@@ -900,7 +896,7 @@ validate_send_pointer_payload :: proc "contextless" (payload: ^Send_Pointer_Payl
 }
 
 encode_send_pointer_payload :: proc "contextless" (payload: ^Send_Pointer_Payload, output: []u8) -> (written: int, refusal: Bridge_Refusal) {
-	if check := validate_send_pointer_payload(payload); check != .None {
+	validate_send_pointer_payload(payload) or check {
 		return 0, check
 	}
 	if len(output) < SEND_POINTER_PAYLOAD_SIZE {
@@ -929,7 +925,7 @@ decode_send_pointer_payload :: proc "contextless" (input: []u8) -> (payload: Sen
 			wheel   = i32(wheel_word),
 		},
 	}
-	if check := validate_send_pointer_payload(&candidate); check != .None {
+	validate_send_pointer_payload(&candidate) or check {
 		return {}, check
 	}
 	return candidate, .None
@@ -974,7 +970,7 @@ validate_read_log_facts_payload :: proc "contextless" (payload: ^Read_Log_Facts_
 }
 
 encode_read_log_facts_payload :: proc "contextless" (payload: ^Read_Log_Facts_Payload, output: []u8) -> (written: int, refusal: Bridge_Refusal) {
-	if check := validate_read_log_facts_payload(payload); check != .None {
+	validate_read_log_facts_payload(payload) or check {
 		return 0, check
 	}
 	total := READ_LOG_FACTS_BASE_SIZE + int(payload.module_filter_length) + int(payload.fact_name_filter_length)
@@ -1033,7 +1029,7 @@ decode_read_log_facts_payload :: proc "contextless" (input: []u8) -> (payload: R
 	for index in 0 ..< int(fact_len) {
 		candidate.fact_name_filter_bytes[index] = input[position + index]
 	}
-	if check := validate_read_log_facts_payload(&candidate); check != .None {
+	validate_read_log_facts_payload(&candidate) or check {
 		return {}, check
 	}
 	return candidate, .None
@@ -1318,12 +1314,10 @@ bridge_authorize_command :: proc "contextless" (
 	if bytes_all_zero(client_key[:]) {
 		return bridge_refused(.Client_Key_Missing)
 	}
-	permissions, perm_ok := bridge_permissions_from_word(policy.permissions_word)
-	if !perm_ok {
+	permissions := bridge_permissions_from_word(policy.permissions_word) or {
 		return bridge_refused(.Invalid_Permissions)
 	}
-	remote_uses, uses_ok := remote.client_uses_of_word(policy.remote_uses_word)
-	if !uses_ok {
+	remote_uses := remote.client_uses_of_word(policy.remote_uses_word) or {
 		return bridge_refused(.Invalid_Permissions)
 	}
 
@@ -1358,7 +1352,7 @@ bridge_authorize_command :: proc "contextless" (
 	case .None:
 		return bridge_refused(.Unknown_Command)
 	case .Eval_Lex:
-		if text_refusal := validate_lex_line(request.lex_line); text_refusal != .None {
+		validate_lex_line(request.lex_line) or text_refusal {
 			return bridge_refused(text_refusal)
 		}
 		switch lex_line_classify(request.lex_line) {
@@ -1385,8 +1379,7 @@ bridge_authorize_command :: proc "contextless" (
 		if !policy.has_wide_grant || policy.wide_grant_serial == 0 {
 			return bridge_refused(.Wide_Grant_Required)
 		}
-		grant_state, state_ok := wide_grants.wide_grant_state_from_word(policy.wide_grant_state_word)
-		if !state_ok {
+		grant_state := wide_grants.wide_grant_state_from_word(policy.wide_grant_state_word) or {
 			return bridge_refused(.Wide_Grant_Not_Active)
 		}
 		switch grant_state {
@@ -1520,18 +1513,16 @@ bridge_authorize_approved_act :: proc "contextless" (
 	if bytes_all_zero(client_key[:]) {
 		return bridge_refused(.Client_Key_Missing)
 	}
-	permissions, perm_ok := bridge_permissions_from_word(policy.permissions_word)
-	if !perm_ok {
+	permissions := bridge_permissions_from_word(policy.permissions_word) or {
 		return bridge_refused(.Invalid_Permissions)
 	}
-	remote_uses, uses_ok := remote.client_uses_of_word(policy.remote_uses_word)
-	if !uses_ok {
+	remote_uses := remote.client_uses_of_word(policy.remote_uses_word) or {
 		return bridge_refused(.Invalid_Permissions)
 	}
 	if .Eval_Lex not_in permissions || .Calls not_in remote_uses {
 		return bridge_refused(.Permission_Denied)
 	}
-	if text_refusal := validate_lex_line(lex_line); text_refusal != .None {
+	validate_lex_line(lex_line) or text_refusal {
 		return bridge_refused(text_refusal)
 	}
 	service, export, single_ok := lex_line_single_call(lex_line)
@@ -1549,8 +1540,7 @@ bridge_authorize_approved_act :: proc "contextless" (
 	if !policy.has_wide_grant || policy.wide_grant_serial == 0 {
 		return bridge_refused(.Wide_Grant_Required)
 	}
-	grant_state, state_ok := wide_grants.wide_grant_state_from_word(policy.wide_grant_state_word)
-	if !state_ok {
+	grant_state := wide_grants.wide_grant_state_from_word(policy.wide_grant_state_word) or {
 		return bridge_refused(.Wide_Grant_Not_Active)
 	}
 	switch grant_state {

@@ -258,8 +258,7 @@ generator_from_context :: proc "contextless" (generator: ^Generator, ctx: ^syste
 	crypto.zero_explicit(&ctx.values[op.CONTEXT_VALUE_SEED], op.CONTEXT_VALUE_SEED_COUNT * 8)
 	// A strength that names no member refuses the seed: taken for the
 	// strongest, it would let a key come from a seed that nothing measured.
-	strength, strength_ok := op.seed_strength_of_word(ctx.values[op.CONTEXT_VALUE_SEED_STRENGTH])
-	if !strength_ok {
+	strength := op.seed_strength_of_word(ctx.values[op.CONTEXT_VALUE_SEED_STRENGTH]) or {
 		crypto.zero_explicit(&seed, SEED_SIZE)
 		return false
 	}

@@ -670,8 +670,7 @@ page_write :: proc "contextless" (writer: ^Source_Writer, address: ^Address) -> 
 		return .No_Network
 	case .Modus:
 	}
-	page, found := built_in_of(address_host(address))
-	if !found {
+	page := built_in_of(address_host(address)) or {
 		put(writer, "<title>No such page</title><body>")
 		put(writer, NAVIGATION)
 		put(writer, `<h1>No such page</h1><p class="refused">The browser has no page `)

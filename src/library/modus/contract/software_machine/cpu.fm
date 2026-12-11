@@ -2633,18 +2633,17 @@ instruction_execute_opcode :: proc "contextless" (cpu: ^Processor_State, physica
 		}
 
 		sub := modrm.reg_index & 7
-		shift_op: Shift_Operation
-		switch sub {
+		shift_op: Shift_Operation = switch sub {
 		case 0:
-			shift_op = .Rol
+			.Rol
 		case 1:
-			shift_op = .Ror
+			.Ror
 		case 4, 6:
-			shift_op = .Shl
+			.Shl
 		case 5:
-			shift_op = .Shr
+			.Shr
 		case 7:
-			shift_op = .Sar
+			.Sar
 		case:
 			return record_fault(cpu, cursor.start_rip, .Invalid_Opcode, cursor.start_rip)
 		}

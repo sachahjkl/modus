@@ -276,8 +276,7 @@ linux_elf_parse :: proc "contextless" (image: []u8, memory_bytes: u64) -> (parse
 linux_image_load :: proc "contextless" (memory: Guest_Memory, image: []u8, parsed: Linux_Image) -> Linux_Boot_Refusal {
 	switch parsed.kind {
 	case .Compressed:
-		target, inside := guest_memory_range(memory, parsed.load_address, parsed.load_end - parsed.load_address)
-		if !inside {
+		target := guest_memory_range(memory, parsed.load_address, parsed.load_end - parsed.load_address) or {
 			return .Memory_Too_Small
 		}
 		copied := copy(target, image[parsed.setup_bytes:])
@@ -287,8 +286,7 @@ linux_image_load :: proc "contextless" (memory: Guest_Memory, image: []u8, parse
 	case .Elf:
 		for index in 0 ..< parsed.segment_count {
 			segment := parsed.segments[index]
-			target, inside := guest_memory_range(memory, segment.physical_address, segment.memory_bytes)
-			if !inside {
+			target := guest_memory_range(memory, segment.physical_address, segment.memory_bytes) or {
 				return .Memory_Too_Small
 			}
 			copy(target, image[segment.file_offset:][:segment.file_bytes])
@@ -489,19 +487,17 @@ linux_boot_prepare :: proc "contextless" (memory: Guest_Memory, image: []u8, par
 		return {}, .Memory_Too_Small
 	}
 	// Each check before a byte of the guest changes.
-	initial_archive_address, initial_archive_refusal := linux_initial_archive_place(parsed, u64(len(initial_archive)), min(initial_archive_ceiling, memory_bytes))
-	if initial_archive_refusal != .None {
+	initial_archive_address := linux_initial_archive_place(parsed, u64(len(initial_archive)), min(initial_archive_ceiling, memory_bytes)) or initial_archive_refusal {
 		return {}, initial_archive_refusal
 	}
-	if load_refusal := linux_image_load(memory, image, parsed); load_refusal != .None {
+	linux_image_load(memory, image, parsed) or load_refusal {
 		return {}, load_refusal
 	}
 	descriptors := LINUX_DESCRIPTORS
 	for descriptor, index in descriptors {
 		_ = guest_memory_write_u64(memory, LINUX_DESCRIPTOR_TABLE_ADDRESS + u64(index) * 8, descriptor)
 	}
-	top, tables_written := linux_page_tables_write(memory, LINUX_PAGE_TABLES_ADDRESS)
-	if !tables_written {
+	top := linux_page_tables_write(memory, LINUX_PAGE_TABLES_ADDRESS) or {
 		return {}, .Memory_Too_Small
 	}
 	line_bytes, _ := guest_memory_range(memory, LINUX_COMMAND_LINE_ADDRESS, LINUX_COMMAND_LINE_BYTES_MOST)
@@ -512,12 +508,11 @@ linux_boot_prepare :: proc "contextless" (memory: Guest_Memory, image: []u8, par
 		return {}, line_refusal
 	}
 	memory_map: [E820_MAX_ENTRIES]E820_Entry
-	map_count, map_ok := build_linux_e820({ram_bytes = memory_bytes, vcpu_count = 1}, memory_map[:])
-	if !map_ok {
+	map_count := build_linux_e820({ram_bytes = memory_bytes, vcpu_count = 1}, memory_map[:]) or {
 		return {}, .Memory_Too_Small
 	}
 	page, _ := guest_memory_range(memory, LINUX_ZERO_PAGE_ADDRESS, ZERO_PAGE_BYTES)
-	if zero_refusal := linux_zero_page_write(page, image, parsed, LINUX_COMMAND_LINE_ADDRESS, memory_map[:map_count]); zero_refusal != .None {
+	linux_zero_page_write(page, image, parsed, LINUX_COMMAND_LINE_ADDRESS, memory_map[:map_count]) or zero_refusal {
 		return {}, zero_refusal
 	}
 	// The initial archive last: the header of the image is in the zero page now.

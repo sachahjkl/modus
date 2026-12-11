@@ -294,8 +294,7 @@ unpack_integer_unit :: proc "contextless" (word: u16) -> value_kinds.Integer_Uni
 	if word == 0 {
 		return {}
 	}
-	kind, ok := value_kinds.value_kind_of(u8(word & 0xFF))
-	if !ok {
+	kind := value_kinds.value_kind_of(u8(word & 0xFF)) or {
 		return {}
 	}
 	u := value_kinds.Integer_Unit{kind = kind, unit = u8(word >> 8)}
@@ -1306,8 +1305,7 @@ dup_find :: proc "contextless" (parser: ^Parser, parent: Node_Index, name: strin
 	if parser.interner == nil || parser.dup.index.group_count <= 0 {
 		return NO_NODE, false
 	}
-	sym, sym_ok := intern_lookup(parser.interner, name)
-	if !sym_ok {
+	sym := intern_lookup(parser.interner, name) or {
 		return NO_NODE, true
 	}
 	return dup_find_sym(parser, parent, sym), true
@@ -1318,8 +1316,7 @@ dup_insert :: proc "contextless" (parser: ^Parser, parent: Node_Index, name: str
 	if parser.interner == nil || parser.dup.index.group_count <= 0 {
 		return false
 	}
-	sym, sym_ok := intern(parser.interner, name)
-	if !sym_ok {
+	sym := intern(parser.interner, name) or {
 		return false
 	}
 	return dup_insert_sym(parser, parent, sym, child)
@@ -1573,14 +1570,13 @@ decode_text_escapes :: proc "contextless" (raw: string, out: []u8) -> (written: 
 			digits := 0
 			for j < len(raw) && raw[j] != '}' {
 				c := raw[j]
-				v: u32
-				switch c {
+				v: u32 = switch c {
 				case '0' ..= '9':
-					v = u32(c - '0')
+					u32(c - '0')
 				case 'a' ..= 'f':
-					v = u32(c - 'a' + 10)
+					u32(c - 'a' + 10)
 				case 'A' ..= 'F':
-					v = u32(c - 'A' + 10)
+					u32(c - 'A' + 10)
 				case:
 					return w, esc_pos, false
 				}
@@ -2829,8 +2825,7 @@ param_annotation_read :: proc "contextless" (parser: ^Parser) -> (kind: Param_Ki
 		return .None, {}, refuse(parser, .Param_Kind_Unknown, k_start, k_start, NO_NODE)
 	}
 	kname := read_name(parser)
-	parsed_kind, ok := param_kind_of_name(kname)
-	if !ok {
+	parsed_kind := param_kind_of_name(kname) or {
 		return .None, {}, refuse(parser, .Param_Kind_Unknown, k_start, k_start + len(kname), NO_NODE)
 	}
 	if accept(parser, '[') {
@@ -2844,8 +2839,7 @@ param_annotation_read :: proc "contextless" (parser: ^Parser) -> (kind: Param_Ki
 			return .None, {}, refuse(parser, .Param_Unit_Not_Valid, u_start, u_start, NO_NODE)
 		}
 		uname := read_name(parser)
-		parsed_unit, uok := integer_unit_of_name(uname)
-		if !uok {
+		parsed_unit := integer_unit_of_name(uname) or {
 			return .None, {}, refuse(parser, .Param_Unit_Not_Valid, u_start, u_start + len(uname), NO_NODE)
 		}
 		if !accept(parser, ']') {
@@ -3098,8 +3092,7 @@ let_read :: proc "contextless" (parser: ^Parser, start: int) -> Node_Index {
 			}
 			continue
 		}
-		end, found := word_ahead(parser, "in")
-		if !found {
+		end := word_ahead(parser, "in") or {
 			scratch_push(parser, refuse(parser, .Let_In_Missing, parser.position, parser.position, NO_NODE))
 			break
 		}
@@ -3469,8 +3462,7 @@ match_pattern_read :: proc "contextless" (parser: ^Parser, arm: Node_Index, bind
 		}
 		end := console_language.number_end(text, nstart)
 		parser.position = end
-		value, fits := console_language.number_value(text, nstart, end)
-		if !fits {
+		value := console_language.number_value(text, nstart, end) or {
 			return refuse(parser, .Number_Too_Large, nstart, end, NO_NODE)
 		}
 		unit := value_kinds.Integer_Unit{}
@@ -3494,8 +3486,7 @@ match_pattern_read :: proc "contextless" (parser: ^Parser, arm: Node_Index, bind
 	case console_language.digit(character):
 		end := console_language.number_end(text, start)
 		parser.position = end
-		value, fits := console_language.number_value(text, start, end)
-		if !fits {
+		value := console_language.number_value(text, start, end) or {
 			return refuse(parser, .Number_Too_Large, start, end, NO_NODE)
 		}
 		unit := value_kinds.Integer_Unit{}

@@ -584,8 +584,7 @@ diff_seed_state :: proc(arena: ^Diff_Arena, p: ^Diff_Prng) -> (s: Diff_State) {
 
 @(test)
 diff_fuzz_alu_all_widths_and_encodings :: proc(t: ^testing.T) {
-	arena, ok := diff_arena_create(t)
-	if !ok {
+	arena := diff_arena_create(t) or {
 		return
 	}
 	defer diff_arena_destroy(arena)
@@ -673,8 +672,7 @@ diff_fuzz_alu_all_widths_and_encodings :: proc(t: ^testing.T) {
 
 @(test)
 diff_fuzz_shifts_rotates_and_double_shifts :: proc(t: ^testing.T) {
-	arena, ok := diff_arena_create(t)
-	if !ok {
+	arena := diff_arena_create(t) or {
 		return
 	}
 	defer diff_arena_destroy(arena)
@@ -805,8 +803,7 @@ diff_fuzz_shifts_rotates_and_double_shifts :: proc(t: ^testing.T) {
 
 @(test)
 diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
-	arena, ok := diff_arena_create(t)
-	if !ok {
+	arena := diff_arena_create(t) or {
 		return
 	}
 	defer diff_arena_destroy(arena)
@@ -1037,8 +1034,7 @@ diff_fuzz_unary_mul_div_bitops_and_atomics :: proc(t: ^testing.T) {
 
 @(test)
 diff_fuzz_branches_cmov_setcc_addressing_and_strings :: proc(t: ^testing.T) {
-	arena, ok := diff_arena_create(t)
-	if !ok {
+	arena := diff_arena_create(t) or {
 		return
 	}
 	defer diff_arena_destroy(arena)
@@ -1229,8 +1225,7 @@ EDGE_F64_BITS := [?]u64 {
 
 @(test)
 diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
-	arena, ok := diff_arena_create(t)
-	if !ok {
+	arena := diff_arena_create(t) or {
 		return
 	}
 	defer diff_arena_destroy(arena)
@@ -1479,8 +1474,7 @@ diff_fuzz_sse_sse2_integer_and_float :: proc(t: ^testing.T) {
 
 @(test)
 diff_fuzz_random_multi_instruction_sequences :: proc(t: ^testing.T) {
-	arena, ok := diff_arena_create(t)
-	if !ok {
+	arena := diff_arena_create(t) or {
 		return
 	}
 	defer diff_arena_destroy(arena)

@@ -33,8 +33,7 @@ FONT_ROW_BITS_MOST :: 32
 // first glyph. It gives false, after one line on the standard error, for a
 // file that does not read, a glyph of another box, or a missing character.
 bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
-	source, read_ok := rt.read_text(p)
-	if !read_ok {
+	source := rt.read_text(p) or {
 		rt.err_str(foundation.join("modustool: cannot read ", p, "\n"))
 		return false
 	}

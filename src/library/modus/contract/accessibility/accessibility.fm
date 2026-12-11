@@ -458,8 +458,7 @@ element_detail_read :: proc "contextless" (raw: Element_Detail_Record, byte_tabl
 	if raw.reserved != 0 {
 		return {}, .Detail_Invalid
 	}
-	kind, kind_ok := element_detail_kind_of_word(raw.kind)
-	if !kind_ok {
+	kind := element_detail_kind_of_word(raw.kind) or {
 		return {}, .Detail_Invalid
 	}
 	value := u64(raw.value_low) | (u64(raw.value_high) << 32)

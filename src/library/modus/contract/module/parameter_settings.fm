@@ -218,8 +218,7 @@ Parameter_Setting_Problem :: enum u8 {
 // parameter_setting_row checks one row alone: its function, its parameter,
 // its range and its two exports.
 parameter_setting_row :: proc "contextless" (file: []u8, row: Parameter_Setting) -> Parameter_Setting_Problem {
-	function, found := function_of_export(file, row.export_index)
-	if !found {
+	function := function_of_export(file, row.export_index) or {
 		return .No_Export
 	}
 	if int(row.parameter) >= min(int(function.parameter_count), PARAMETER_CAPACITY) {
@@ -263,7 +262,7 @@ parameter_settings_check :: proc "contextless" (file: []u8) -> (row_index: u32, 
 	before: Parameter_Setting
 	for index in u32(1) ..< count(file, .Parameter_Settings) {
 		row, _ := record(file, .Parameter_Settings, index, Parameter_Setting)
-		if row_problem := parameter_setting_row(file, row); row_problem != .None {
+		parameter_setting_row(file, row) or row_problem {
 			return index, row_problem
 		}
 		if index > 1 && u64(row.export_index) << 8 | u64(row.parameter) <= u64(before.export_index) << 8 | u64(before.parameter) {
@@ -284,8 +283,7 @@ parameter_setting :: proc "contextless" (file: []u8, export_index: u32, index: i
 	low, high := u32(1), count(file, .Parameter_Settings)
 	for low < high {
 		middle := low + (high - low) / 2
-		candidate, candidate_found := record(file, .Parameter_Settings, middle, Parameter_Setting)
-		if !candidate_found {
+		candidate := record(file, .Parameter_Settings, middle, Parameter_Setting) or {
 			return {}, false
 		}
 		candidate_key := u64(candidate.export_index) << 8 | u64(candidate.parameter)

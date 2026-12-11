@@ -331,8 +331,7 @@ own_records_amount_of :: proc "contextless" (caller: ^Started) -> u64 {
 	if status != .Succeeded {
 		return 0
 	}
-	amount, ok := log_scope.own_records_amount(slot, serial)
-	if !ok {
+	amount := log_scope.own_records_amount(slot, serial) or {
 		system.log_fact(.Warning, Log_Scope_Refused{slot = u64(slot), serial = u64(serial), caller = module_name_field(system.name_of(caller.name[:]))})
 		return 0
 	}
@@ -1150,8 +1149,7 @@ input_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 		device_arm_undo(&tablet)
 		return .Wrong_State
 	}
-	input_budget, input_budget_ok := budget_of(image_file_checked(input_name), input_name)
-	if !input_budget_ok {
+	input_budget := budget_of(image_file_checked(input_name), input_name) or {
 		fresh_bytes_forget(slot)
 		device_arm_undo(&tablet)
 		return .Budget_Or_Capacity_Exhausted
@@ -1302,8 +1300,7 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 	mapping_count := 0
 	for &item in system.image_entries(image) {
 		if system.name_of(item.name[:]) == display_name && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
-			file_mapping, given := image_entry_mapping(&item, isolated.FILE_ADDRESS)
-			if !given {
+			file_mapping := image_entry_mapping(&item, isolated.FILE_ADDRESS) or {
 				served^ = {}
 				return .Argument_Refused
 			}
@@ -1338,8 +1335,7 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 	// image as the source of its imports. Pass Start_Wiring so its `acts`
 	// record output receives a wiring ring for wide-grant auditing.
 	display_holder_load_error: module.Load_Error
-	display_budget, display_budget_ok := budget_of(image_file_checked(display_name), display_name)
-	if !display_budget_ok {
+	display_budget := budget_of(image_file_checked(display_name), display_name) or {
 		display_holder_place_free(served)
 		return .Budget_Or_Capacity_Exhausted
 	}
@@ -1398,8 +1394,7 @@ display_role_store_give :: proc "contextless" (served: ^Started, display_name: s
 	}
 	for &item in system.image_entries(image) {
 		if is_role_holder(system.name_of(item.name[:]), .Storage) && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset && mapping_count^ < len(mappings) {
-			mapping, given := image_entry_mapping(&item, storage.FILE_ADDRESS)
-			if !given {
+			mapping := image_entry_mapping(&item, storage.FILE_ADDRESS) or {
 				system.log_fact(.Warning, Display_Role_Store_Not_Given{outcome = .Argument_Refused})
 				return
 			}
@@ -1576,8 +1571,7 @@ root_loop_pass :: proc "contextless" () {
 // or a stop from the desktop.
 control_ring_serve :: proc "contextless" () {
 	for record in root_receive(&control.completions, "the compositor") {
-		control_word, known := enum_word.member_of_word(display.Control, u64(record.kind))
-		if !known {
+		control_word := enum_word.member_of_word(display.Control, u64(record.kind)) or {
 			system.log_fact(.Warning, Compositor_Record_Unknown{record_kind = u64(record.kind)})
 			continue
 		}
@@ -2094,8 +2088,7 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 	if item == nil {
 		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Processes, 1), false
 	}
-	which, known := enum_word.member_of_word(system.Root_Grant, grant)
-	if !known {
+	which := enum_word.member_of_word(system.Root_Grant, grant) or {
 		return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .None, 2, i64(min(grant, 1 << 62)), i64(max(system.Root_Grant))), false
 	}
 	if which not_in item.granted {
@@ -2304,8 +2297,7 @@ palette_provide :: proc "contextless" (caller: ^Started, values: ^[7]u64) -> cal
 		return root_ring.refuse(values, .Name_Already_Taken, kind, .Exists, .Processes)
 	}
 	status: call_outcome.Call_Outcome
-	initial_pages, pages_ok := palette_table.table_pages_for(palette_table.INITIAL_ENTRY_CAPACITY)
-	if !pages_ok {
+	initial_pages := palette_table.table_pages_for(palette_table.INITIAL_ENTRY_CAPACITY) or {
 		// The constants of the table give no count of pages: a fault of
 		// this service, which no caller can change.
 		return root_ring.refuse(values, .Callee_Unavailable, kind, .Refused)
@@ -2442,8 +2434,7 @@ renderer_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started,
 		return .Wrong_State
 	}
 	load_error: module.Load_Error
-	terminal_budget, terminal_budget_ok := budget_of(image_file_checked(terminal_name), terminal_name)
-	if !terminal_budget_ok {
+	terminal_budget := budget_of(image_file_checked(terminal_name), terminal_name) or {
 		fresh_bytes_forget(view)
 		return .Budget_Or_Capacity_Exhausted
 	}
@@ -2565,8 +2556,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 	// The terminal imports the drawing module: its load needs the boot
 	// image as the source of its imports.
 	load_error: module.Load_Error
-	terminal_budget, terminal_budget_ok := budget_of(image_file_checked(terminal_name), terminal_name)
-	if !terminal_budget_ok {
+	terminal_budget := budget_of(image_file_checked(terminal_name), terminal_name) or {
 		if store_conn != nil {
 			disconnect(store_conn)
 		}
@@ -2858,20 +2848,19 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		return nil, nil, 0, 0, kernel_refused(refusal, kind, status)
 	}
 	caller_name := transmute([4]u64)store_name
-	grant: u64
-	switch {
+	grant: u64 = switch {
 	case is_storage_service && fonts_only:
 		// Zero blocks, principal 0, no Acts_For_Principal, read-only: the
 		// caller can map only its granted read-only "fonts" subtree.
-		grant = isolated.caller_grant_make(0, principals.MACHINE, false) | isolated.CALLER_READS_ONLY
+		isolated.caller_grant_make(0, principals.MACHINE, false) | isolated.CALLER_READS_ONLY
 	case store_override != "":
-		grant = isolated.caller_grant_make(store_limit_override, caller.principal, false)
+		isolated.caller_grant_make(store_limit_override, caller.principal, false)
 	case history:
-		grant = isolated.caller_grant_make(HISTORY_STORE_LIMIT, caller.principal, false)
+		isolated.caller_grant_make(HISTORY_STORE_LIMIT, caller.principal, false)
 	case client.place != 0:
-		grant = client_connection_grant(caller, client)
+		client_connection_grant(caller, client)
 	case:
-		grant = grant_for(caller, service)
+		grant_for(caller, service)
 	}
 	is_storage := is_storage_service
 	is_root_proxy := caller == &disk_reader || caller == &disk_script_fonts_writer || persisted_table_keeper_is(caller) || caller == &debug_store_reader || caller == &picker_store_lister
@@ -2879,8 +2868,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	if is_storage && !fonts_only && !is_root_proxy && caller.principal != principals.MACHINE {
 		requested_blocks := grant & isolated.CALLER_AMOUNT_MASK
 		if requested_blocks != 0 {
-			granted_blocks, charge_ok := session_storage_blocks_charge(caller.principal, requested_blocks)
-			if !charge_ok {
+			granted_blocks := session_storage_blocks_charge(caller.principal, requested_blocks) or {
 				system.close(ring_memory)
 				system.close(region_memory)
 				return nil, nil, 0, 0, root_ring.refuse(refusal, .Budget_Or_Capacity_Exhausted, kind, .Budget, .Blocks)

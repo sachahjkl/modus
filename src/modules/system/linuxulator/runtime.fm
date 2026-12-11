@@ -678,8 +678,7 @@ resolve_at_path :: proc "contextless" (
 	if dirfd == linux_elf.AT_FDCWD {
 		return resolve_linux_path(string(rt.cwd[:rt.cwd_length]), raw_path, rel_out, abs_out)
 	}
-	slot, ok := fd_get(&rt.fd_table, dirfd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, dirfd) or {
 		return 0, 0, .EBADF
 	}
 	switch &d in slot^ {
@@ -693,8 +692,7 @@ resolve_at_path :: proc "contextless" (
 }
 
 write_to_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, count: u64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	if count == 0 {
@@ -806,8 +804,7 @@ write_to_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u
 }
 
 read_from_fd :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr: u64, count: u64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	if count == 0 {
@@ -940,14 +937,13 @@ handle_openat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_
 	abs_path := string(abs_buf[:abs_len])
 
 	acc_bits := flags & linux_elf.O_ACCMODE
-	access: Fd_Access_Mode
-	switch acc_bits {
+	access: Fd_Access_Mode = switch acc_bits {
 	case linux_elf.O_RDONLY:
-		access = .Read_Only
+		.Read_Only
 	case linux_elf.O_WRONLY:
-		access = .Write_Only
+		.Write_Only
 	case linux_elf.O_RDWR:
-		access = .Read_Write
+		.Read_Write
 	case:
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
@@ -1003,8 +999,7 @@ handle_openat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_
 		for i in 0 ..< rel_len {
 			dir_slot.path[i] = rel_buf[i]
 		}
-		fd, alloc_ok := fd_alloc(&rt.fd_table, dir_slot, cloexec, nonblock)
-		if !alloc_ok {
+		fd := fd_alloc(&rt.fd_table, dir_slot, cloexec, nonblock) or {
 			return i64(linux_elf.Linux_Errno.EMFILE)
 		}
 		return fd
@@ -1019,8 +1014,7 @@ handle_openat :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_
 	for i in 0 ..< rel_len {
 		file_slot.path[i] = rel_buf[i]
 	}
-	fd, alloc_ok := fd_alloc(&rt.fd_table, file_slot, cloexec, nonblock)
-	if !alloc_ok {
+	fd := fd_alloc(&rt.fd_table, file_slot, cloexec, nonblock) or {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
 	return fd
@@ -1045,8 +1039,7 @@ fill_linux_stat_from_workspace :: proc "contextless" (wst: Workspace_Stat) -> li
 }
 
 handle_fstat :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, stat_ptr: u64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	st := linux_elf.Linux_Stat{
@@ -1100,12 +1093,10 @@ handle_fstat :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, stat_ptr:
 }
 
 handle_lseek :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, offset: i64, whence_word: u64) -> i64 {
-	whence, w_ok := linux_elf.seek_whence_of_word(whence_word)
-	if !w_ok {
+	whence := linux_elf.seek_whence_of_word(whence_word) or {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	switch &s in slot^ {
@@ -1150,17 +1141,14 @@ handle_pipe2 :: proc "contextless" (rt: ^Linuxulator_Runtime, pipefd_ptr: u64, f
 	}
 	cloexec := (flags & linux_elf.O_CLOEXEC) != 0
 	nonblock := (flags & linux_elf.O_NONBLOCK) != 0
-	pipe_idx, p_ok := pipe_alloc(&rt.pipes)
-	if !p_ok {
+	pipe_idx := pipe_alloc(&rt.pipes) or {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
-	r_fd, r_ok := fd_alloc(&rt.fd_table, Fd_Pipe_Read{pipe_index = pipe_idx}, cloexec, nonblock)
-	if !r_ok {
+	r_fd := fd_alloc(&rt.fd_table, Fd_Pipe_Read{pipe_index = pipe_idx}, cloexec, nonblock) or {
 		rt.pipes.pipes[int(pipe_idx)] = {}
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
-	w_fd, w_ok := fd_alloc(&rt.fd_table, Fd_Pipe_Write{pipe_index = pipe_idx}, cloexec, nonblock)
-	if !w_ok {
+	w_fd := fd_alloc(&rt.fd_table, Fd_Pipe_Write{pipe_index = pipe_idx}, cloexec, nonblock) or {
 		rt.fd_table.slots[int(r_fd)] = Fd_Closed{}
 		rt.pipes.pipes[int(pipe_idx)] = {}
 		return i64(linux_elf.Linux_Errno.EMFILE)

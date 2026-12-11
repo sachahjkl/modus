@@ -371,8 +371,7 @@ table_sum_value :: proc "contextless" (left, right: Value) -> Value {
 		start = len(table_memory)
 	}
 	into := table_memory[start:]
-	written, refusal := console_stream.table_sum(left.file, left.detail, left.record, right.file, right.detail, right.record, into)
-	if refusal != .None {
+	written := console_stream.table_sum(left.file, left.detail, left.record, right.file, right.detail, right.record, into) or refusal {
 		left_record, _ := module.record_type(left.file, left.detail)
 		right_record, _ := module.record_type(right.file, right.detail)
 		writer := sentence.Writer {
@@ -671,8 +670,7 @@ table_columns :: proc "contextless" (arguments: []Value) -> Value {
 	if arguments[0].kind == .Stream {
 		return stream_columns(arguments[0], arguments[1].text)
 	}
-	table, ok := table_of(arguments[0])
-	if !ok {
+	table := table_of(arguments[0]) or {
 		return fail("columns: the table has no valid description")
 	}
 	columns: [COLUMN_CAPACITY]Column
@@ -688,15 +686,13 @@ table_columns :: proc "contextless" (arguments: []Value) -> Value {
 		if name == "" {
 			continue
 		}
-		item, found := table_field(table, name)
-		if !found {
+		item := table_field(table, name) or {
 			return fail("columns: the records ", type_text(table.file, .Record, arguments[0].detail), " have no field ", name, fields_text(table, name))
 		}
 		if count == COLUMN_CAPACITY {
 			return fail("columns: more than ", i64(COLUMN_CAPACITY), " fields")
 		}
-		column, column_ok := console_results.column_of_field(name, item)
-		if !column_ok {
+		column := console_results.column_of_field(name, item) or {
 			return fail("columns: the field ", name, " has a type or a kind that names nothing")
 		}
 		columns[count] = column
@@ -727,8 +723,7 @@ table_first :: proc "contextless" (arguments: []Value) -> Value {
 	if arguments[0].kind == .Stream {
 		return stream_collect("first", arguments[0], int(clamp(arguments[1].integer, 0, i64(max(int)))))
 	}
-	table, ok := table_of(arguments[0])
-	if !ok {
+	table := table_of(arguments[0]) or {
 		return fail("first: the table has no valid description")
 	}
 	kept := clamp(int(arguments[1].integer), 0, table.rows)
@@ -738,8 +733,7 @@ table_first :: proc "contextless" (arguments: []Value) -> Value {
 }
 
 table_skip :: proc "contextless" (arguments: []Value) -> Value {
-	table, ok := table_of(arguments[0])
-	if !ok {
+	table := table_of(arguments[0]) or {
 		return fail("skip: the table has no valid description")
 	}
 	skipped := arguments[1].integer <= 0 ? 0 : arguments[1].integer >= i64(table.rows) ? table.rows : int(arguments[1].integer)
@@ -749,16 +743,14 @@ table_skip :: proc "contextless" (arguments: []Value) -> Value {
 }
 
 table_count :: proc "contextless" (arguments: []Value) -> Value {
-	table, ok := table_of(arguments[0])
-	if !ok {
+	table := table_of(arguments[0]) or {
 		return fail("rows: the table has no valid description")
 	}
 	return {kind = .Integer, integer = i64(table.rows)}
 }
 
 table_one :: proc "contextless" (arguments: []Value) -> Value {
-	table, ok := table_of(arguments[0])
-	if !ok {
+	table := table_of(arguments[0]) or {
 		return fail("row: the table has no valid description")
 	}
 	number := arguments[1].integer

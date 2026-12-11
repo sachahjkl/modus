@@ -23,7 +23,7 @@ sandbox_entries_realise :: proc "contextless" (state: ^Recipes_State, spec: ^pr.
 			if refusal != .None {
 				return refusal
 			}
-			if resolve_refusal := pr.builder_sandbox_entry_resolve(sandbox, index, object, kind); resolve_refusal != .None {
+			pr.builder_sandbox_entry_resolve(sandbox, index, object, kind) or resolve_refusal {
 				return resolve_refusal
 			}
 		}
@@ -58,8 +58,7 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 		known = find_local_realisation(state, recipe)
 	}
 	if known == nil && state.boot_image_realise != nil {
-		boot_slot, boot_refusal := boot_image_materialise(state, recipe)
-		if boot_refusal != .None {
+		boot_slot := boot_image_materialise(state, recipe) or boot_refusal {
 			return {}, {}, boot_refusal
 		}
 		known = boot_slot
@@ -68,12 +67,11 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 		fetched: object_cache.Realisation_Record
 		length: u64
 		cache_policy := object_cache.Substitution_Policy{mode = .Prefer_Cache, trusted_signers = policy.trusted_signers}
-		found, fetch_refusal := state.remote_cache_fetch(state, .Tree, recipe, cache_policy, &fetched, &length, state.remote_cache_user)
-		if fetch_refusal != .None {
+		found := state.remote_cache_fetch(state, .Tree, recipe, cache_policy, &fetched, &length, state.remote_cache_user) or fetch_refusal {
 			return {}, {}, fetch_refusal
 		}
 		if found {
-			if persist_refusal := realisation_head_persist(state, &fetched, .Remote_Cache, length); persist_refusal != .None {
+			realisation_head_persist(state, &fetched, .Remote_Cache, length) or persist_refusal {
 				return {}, {}, persist_refusal
 			}
 			store_local_object(state, fetched.output_hash, .Tree, length)
@@ -89,8 +87,7 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 	// when the output is a large folder.
 	node_hash := known.record.output_hash
 	for _ in 0 ..= tree_hash.PART_LEVEL_LIMIT {
-		node, read_refusal := output_read(state, node_hash, state.cache_staging[:])
-		if read_refusal != .None {
+		node := output_read(state, node_hash, state.cache_staging[:]) or {
 			return {}, {}, .Input_Absent
 		}
 		if hash, hash_refusal := tree_hash.tree_hash(node); hash_refusal != .None || hash != node_hash {

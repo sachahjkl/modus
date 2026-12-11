@@ -83,7 +83,7 @@ c_build_written_refusal :: proc "contextless" (written: i64, bound: i64) -> erro
 // wrote: a module file that module.validate takes. A call host that wrote
 // nothing leaves the bytes of a new memory object, all zero: Malformed.
 c_build_module_refusal :: proc "contextless" (bytes: []u8) -> errors.Error_Record {
-	if refusal := module.validate(bytes); refusal != .None {
+	module.validate(bytes) or refusal {
 		return errors.error_make(.Malformed, .None, 0, i64(refusal))
 	}
 	return {}
@@ -155,12 +155,10 @@ lexicon_new_evaluation :: proc "contextless" (name: string, buffer: []u8, about:
 		return 0, false
 	}
 	empty: [tree_hash.HEADER_SIZE]u8
-	encoded, encode_refusal := tree_hash.tree_encode(nil, empty[:])
-	if encode_refusal != .None {
+	encoded := tree_hash.tree_encode(nil, empty[:]) or {
 		return 0, false
 	}
-	source, hash_refusal := tree_hash.tree_hash(empty[:encoded])
-	if hash_refusal != .None {
+	source := tree_hash.tree_hash(empty[:encoded]) or {
 		return 0, false
 	}
 	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})

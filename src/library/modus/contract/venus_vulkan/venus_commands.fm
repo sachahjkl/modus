@@ -113,10 +113,10 @@ encode_create_instance :: proc "contextless" (encoder: ^Encoder, instance: Objec
 	if instance == 0 {
 		return .Zero_Object_Id
 	}
-	if problem := string_check(application.application_name); problem != .None {
+	string_check(application.application_name) or problem {
 		return problem
 	}
-	if problem := string_check(application.engine_name); problem != .None {
+	string_check(application.engine_name) or problem {
 		return problem
 	}
 	mark := command_begin(encoder, .Create_Instance, flags) or_return
@@ -147,7 +147,7 @@ encode_enumerate_physical_devices :: proc "contextless" (encoder: ^Encoder, inst
 		return .Zero_Object_Id
 	}
 	if len(physical_devices) > 0 {
-		if problem := objects_check(physical_devices); problem != .None {
+		objects_check(physical_devices) or problem {
 			return problem
 		}
 	}
@@ -318,7 +318,7 @@ encode_allocate_command_buffers :: proc "contextless" (encoder: ^Encoder, device
 	if device == 0 || command_pool == 0 {
 		return .Zero_Object_Id
 	}
-	if problem := objects_check(command_buffers); problem != .None {
+	objects_check(command_buffers) or problem {
 		return problem
 	}
 	if _, level_ok := command_buffer_level_of_word(i32(level)); !level_ok {
@@ -415,7 +415,7 @@ encode_cmd_clear_color_image :: proc "contextless" (encoder: ^Encoder, command_b
 	if _, layout_ok := image_layout_of_word(i32(layout)); !layout_ok {
 		return .Unknown_Enum_Word
 	}
-	if problem := range_check(range); problem != .None {
+	range_check(range) or problem {
 		return problem
 	}
 	mark := command_begin(encoder, .Cmd_Clear_Color_Image, flags) or_return
@@ -662,7 +662,7 @@ encode_queue_submit :: proc "contextless" (encoder: ^Encoder, queue: Object_Id, 
 	if queue == 0 {
 		return .Zero_Object_Id
 	}
-	if problem := objects_check(command_buffers); problem != .None {
+	objects_check(command_buffers) or problem {
 		return problem
 	}
 	mark := command_begin(encoder, .Queue_Submit, flags) or_return
@@ -728,7 +728,7 @@ encode_create_ring :: proc "contextless" (encoder: ^Encoder, ring: u64, info: Ri
 	if ring == 0 || info.resource_id == 0 {
 		return .Zero_Object_Id
 	}
-	if problem := ring_create_info_check(info); problem != .None {
+	ring_create_info_check(info) or problem {
 		return problem
 	}
 	mark := command_begin(encoder, .Create_Ring, flags) or_return

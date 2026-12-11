@@ -28,12 +28,11 @@ disk_rows_set_request_of_table :: proc "contextless" (table: ^Grant_Table, princ
 	request.principal = principal
 	request.generation = generation
 	for &row in table.rows[:table.count] {
-		class: rd.Disk_Row_Class
-		switch {
+		class: rd.Disk_Row_Class = switch {
 		case .Start_Policy in row.grants:
-			class = .Start_Policy
+			.Start_Policy
 		case .Store in row.grants:
-			class = .Store
+			.Store
 		case:
 			continue
 		}

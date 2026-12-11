@@ -100,8 +100,7 @@ venus_ring_submit_command :: proc "contextless" (ring: ^Ring, stream: ^Reply_Str
 		encode_set_reply_command_stream(&encoder, stream.resource_id, stream.offset, u64(len(stream.shared))) or_return
 	}
 	encode_seek_reply_command_stream(&encoder, position) or_return
-	room, room_ok := encoder_room(&encoder, len(command))
-	if !room_ok {
+	room := encoder_room(&encoder, len(command)) or {
 		return {}, .Buffer_Too_Short
 	}
 	copy(staging[room:room + len(command)], command)

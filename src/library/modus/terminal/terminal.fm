@@ -597,8 +597,7 @@ list_keep_row :: proc "contextless" (keeping: ^List_Keeping, values: [7]u64, fir
 	if values[0] >= LIST_ROWS {
 		return
 	}
-	icon, icon_ok := enum_word.member_of_word(List_Icon, values[4])
-	if !icon_ok {
+	icon := enum_word.member_of_word(List_Icon, values[4]) or {
 		keeping.pending[values[0]] = {}
 		keeping.rows_refused += 1
 		return
@@ -704,8 +703,7 @@ edit_key_serial_take :: proc "contextless" (kept: ^u64, serial, forwarded: u64) 
 key :: proc "contextless" (terminal: ^Terminal) -> (pressed: Key, ok: bool) {
 	for {
 		record := system.receive(&terminal.ring.completions) or_return
-		given, given_ok := input_of_record(record)
-		if !given_ok {
+		given := input_of_record(record) or {
 			input_refusal_log(record)
 			continue
 		}

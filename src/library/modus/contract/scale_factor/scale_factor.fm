@@ -106,8 +106,7 @@ Scale_Problem :: enum {
 // had. The scale is the zero value with a problem, which names no member: a
 // caller reads it only with None.
 scale_of_word :: proc "contextless" (word: u64) -> (scale: Scale, problem: Scale_Problem) {
-	member, ok := enum_word.member_of_word(Scale, word)
-	if !ok {
+	member := enum_word.member_of_word(Scale, word) or {
 		return {}, .No_Member
 	}
 	return member, .None

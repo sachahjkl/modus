@@ -1058,8 +1058,7 @@ ring_open :: proc "contextless" (memory: Handle, error: ^errors.Error_Record = n
 		flags += {.Receive_Handles}
 	}
 	address := memory_map(memory, flags, error = error) or_return
-	opened, ok := ring.open(address, page_count)
-	if !ok {
+	opened := ring.open(address, page_count) or {
 		// ring_pages_refusal took this count, and ring.open reads no byte of
 		// the memory: its one other refusal is an address of no memory.
 		memory_unmap(address)
@@ -1117,8 +1116,7 @@ shared_open :: proc "contextless" (memory: Handle) -> (mapped: ring.Shared, stat
 		return {}, .Argument_Refused
 	}
 	address := memory_map(memory) or_return
-	opened, ok := ring.shared_open(address, page_count)
-	if !ok {
+	opened := ring.shared_open(address, page_count) or {
 		memory_unmap(address)
 		return {}, .Argument_Refused
 	}
@@ -1322,8 +1320,7 @@ guest_run :: proc "contextless" (process: Handle, registers: ^op.Guest_Registers
 	}
 	// The kernel writes the kind as a word: a word that names no kind is
 	// Answer_Unreadable with the record Bad_Value, never an exit.
-	kind, kind_ok := enum_word.member_of_word(op.Guest_Exit_Kind, results[0])
-	if !kind_ok {
+	kind := enum_word.member_of_word(op.Guest_Exit_Kind, results[0]) or {
 		errors.fail(error, 0, .Bad_Value, .None, 0, i64(results[0]), i64(max(op.Guest_Exit_Kind)))
 		return {}, .Answer_Unreadable
 	}

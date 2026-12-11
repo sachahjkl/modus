@@ -41,8 +41,7 @@ frames_walk :: proc "contextless" (reader: Memory_Reader, instruction, frame_poi
 	if entry != .In_Body {
 		// The procedure has no frame of its own yet: its caller is the
 		// frame of the frame pointer.
-		return_address, read := memory_word(reader, stack_pointer + (entry == .After_Frame_Pointer_Push ? 8 : 0))
-		if !read {
+		return_address := memory_word(reader, stack_pointer + (entry == .After_Frame_Pointer_Push ? 8 : 0)) or {
 			return count
 		}
 		frames[0].return_address = return_address

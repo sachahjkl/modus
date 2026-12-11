@@ -193,13 +193,11 @@ input_tree_collect :: proc "contextless" (collector: ^Input_Collector, prefix: [
 	if depth >= gb.MAX_PATH_DEPTH {
 		return .Invalid_Input_Name
 	}
-	count, tree_refusal := tree_hash.tree_validate(tree_bytes)
-	if tree_refusal != .None {
+	count := tree_hash.tree_validate(tree_bytes) or {
 		return .Malformed_Output
 	}
 	for index in 0 ..< count {
-		entry, ok := tree_hash.tree_entry_at(tree_bytes, index)
-		if !ok {
+		entry := tree_hash.tree_entry_at(tree_bytes, index) or {
 			return .Malformed_Output
 		}
 		// A part is one node of the same folder: its name is the first name
@@ -207,37 +205,33 @@ input_tree_collect :: proc "contextless" (collector: ^Input_Collector, prefix: [
 		// the folder. It counts as a level, so a chain of parts ends too.
 		if entry.kind == .Part {
 			request := pr.Recipe_Input{kind = .Tree, hash = entry.hash}
-			bytes, refusal := input_resolve(collector, &request)
-			if refusal != .None {
+			bytes := input_resolve(collector, &request) or refusal {
 				return refusal
 			}
-			if nested := input_tree_collect(collector, prefix, bytes, depth + 1); nested != .None {
+			input_tree_collect(collector, prefix, bytes, depth + 1) or nested {
 				return nested
 			}
 			continue
 		}
-		path, path_refusal := input_path_join(collector, prefix, entry.name[:entry.name_length])
-		if path_refusal != .None {
+		path := input_path_join(collector, prefix, entry.name[:entry.name_length]) or path_refusal {
 			return path_refusal
 		}
 		switch entry.kind {
 		case .Part:
 		case .Object:
 			request := pr.Recipe_Input{kind = .Blob, hash = entry.hash}
-			bytes, refusal := input_resolve(collector, &request)
-			if refusal != .None {
+			bytes := input_resolve(collector, &request) or refusal {
 				return refusal
 			}
-			if added := input_file_add(collector, path, bytes); added != .None {
+			input_file_add(collector, path, bytes) or added {
 				return added
 			}
 		case .Tree:
 			request := pr.Recipe_Input{kind = .Tree, hash = entry.hash}
-			bytes, refusal := input_resolve(collector, &request)
-			if refusal != .None {
+			bytes := input_resolve(collector, &request) or refusal {
 				return refusal
 			}
-			if nested := input_tree_collect(collector, path, bytes, depth + 1); nested != .None {
+			input_tree_collect(collector, path, bytes, depth + 1) or nested {
 				return nested
 			}
 		}
@@ -410,8 +404,7 @@ guest_builder_build :: proc "contextless" (
 		return fail(workspace, .Too_Many_Inputs)
 	}
 
-	guest_spec, spec_refusal := gb.decode_build_spec(sandbox.arguments[:sandbox.arguments_length])
-	if spec_refusal != .None {
+	guest_spec := gb.decode_build_spec(sandbox.arguments[:sandbox.arguments_length]) or spec_refusal {
 		return fail(workspace, recipe_refusal_of_guest_refusal(spec_refusal), spec_refusal)
 	}
 	if guest_spec.frozen_epoch_seconds != sandbox.frozen_date_unix {
@@ -437,7 +430,7 @@ guest_builder_build :: proc "contextless" (
 	// The backend sizes the buffers of the build here, from the spec and
 	// its budget: the output disk is checked after it.
 	if workspace.prepare_guest != nil {
-		if prepared := workspace.prepare_guest(&guest_spec, workspace.user_data); prepared != .None {
+		workspace.prepare_guest(&guest_spec, workspace.user_data) or prepared {
 			return fail(workspace, prepared)
 		}
 	}
@@ -449,8 +442,7 @@ guest_builder_build :: proc "contextless" (
 	collector := Input_Collector{state = state, workspace = workspace}
 	for index in u32(0) ..< sandbox.input_count {
 		item := &sandbox.inputs[index]
-		bytes, resolve_refusal := input_resolve(&collector, item)
-		if resolve_refusal != .None {
+		bytes := input_resolve(&collector, item) or resolve_refusal {
 			return fail(workspace, resolve_refusal)
 		}
 		name := item.name_bytes[:item.name_length]
@@ -464,7 +456,7 @@ guest_builder_build :: proc "contextless" (
 				return fail(workspace, path_refusal)
 			}
 		case .Tree:
-			if tree_refusal := input_tree_collect(&collector, name, bytes, 1); tree_refusal != .None {
+			input_tree_collect(&collector, name, bytes, 1) or tree_refusal {
 				return fail(workspace, tree_refusal)
 			}
 		}
@@ -473,8 +465,7 @@ guest_builder_build :: proc "contextless" (
 	input_files_sort(files)
 
 	// Pack read-only inputs into a sector-aligned guest builder disk input disk.
-	required, size_ok := gb.disk_image_required_size(files)
-	if !size_ok {
+	required := gb.disk_image_required_size(files) or {
 		return fail(workspace, .Buffer_Too_Small)
 	}
 	sector_mask := u64(gb.DISK_SECTOR_SIZE - 1)
@@ -602,16 +593,14 @@ builders_dispatch_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spe
 		return nil, false
 	}
 	if sandbox.builder_hash == pr.inputs_tree_builder_hash() {
-		written, refusal := pr.inputs_tree_build(sandbox, staging)
-		if refusal != .None {
+		written := pr.inputs_tree_build(sandbox, staging) or refusal {
 			call.refusal = refusal
 			return nil, false
 		}
 		return staging[:written], true
 	}
 	if sandbox.builder_hash == pr.guest_builder_hash() {
-		written, refusal := guest_builder_build(call.state, call.guest, sandbox, staging)
-		if refusal != .None {
+		written := guest_builder_build(call.state, call.guest, sandbox, staging) or refusal {
 			call.refusal = refusal
 			return nil, false
 		}

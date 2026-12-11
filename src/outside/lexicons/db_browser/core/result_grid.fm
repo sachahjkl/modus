@@ -185,12 +185,10 @@ snapshot_cell_display :: proc "contextless" (
 	col: int,
 	out: []u8,
 ) -> (text: string, alignment: Cell_Alignment, kind: Value_Kind) {
-	cell, ok := snapshot_cell_at(snap, visual_row, col)
-	if !ok {
+	cell := snapshot_cell_at(snap, visual_row, col) or {
 		return "", .Left, .None
 	}
-	vk, vk_ok := value_kind_of_word(cell.value_kind)
-	if !vk_ok {
+	vk := value_kind_of_word(cell.value_kind) or {
 		return "", .Left, .None
 	}
 	switch vk {

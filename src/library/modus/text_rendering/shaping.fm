@@ -171,8 +171,7 @@ cell_spacing :: proc "contextless" (cell_width: int) -> Spacing {
 // glyph_of gives the glyph of a character in a grid of cells: its
 // character index, or REPLACEMENT_GLYPH.
 glyph_of :: #force_inline proc "contextless" (character: rune) -> u32 {
-	index, found := font_characters.character_index(character)
-	if !found {
+	index := font_characters.character_index(character) or {
 		return REPLACEMENT_GLYPH
 	}
 	return u32(index)

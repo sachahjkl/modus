@@ -476,16 +476,15 @@ context_menu_draw :: proc "contextless" (table: ^Draw_Table, m: ^Context_Menu_St
 			draw_vertical_gradient(table, row_x, row_y, row_width, row_height, plate_col, graphics.shade(plate_col, 86))
 			draw_rectangle(table, row_x + 1, row_y, row_width - 2, 1, graphics.shade(plate_col, 136))
 		}
-		label_color: graphics.Color
-		switch {
+		label_color: graphics.Color = switch {
 		case item.disabled:
-			label_color = graphics.colors.dim
+			graphics.colors.dim
 		case chosen:
-			label_color = graphics.COLOR_WHITE
+			graphics.COLOR_WHITE
 		case item.danger:
-			label_color = graphics.colors.failed
+			graphics.colors.failed
 		case:
-			label_color = graphics.colors.text
+			graphics.colors.text
 		}
 		label_x := m.x + CONTEXT_MENU_TEXT_X
 		label_room := m.x + card_w - CONTEXT_MENU_TEXT_X - label_x

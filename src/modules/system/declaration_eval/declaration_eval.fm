@@ -150,7 +150,7 @@ evaluate :: proc "c" (
 		intrinsics.mem_copy_non_overlapping(bundle_address, bundle_mapped, int(bundle_count))
 		system.memory_unmap(bundle_mapped)
 		bundle_view = ([^]u8)(bundle_address)[:bundle_count]
-		if refusal := contract.bundle_validate(bundle_view); refusal != .None {
+		contract.bundle_validate(bundle_view) or refusal {
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, ARGUMENT_BUNDLE, 0, 0, i64(refusal))
 		}
 		config.loader = lex_evaluator.bundle_loader(&bundle_view)
@@ -188,8 +188,7 @@ evaluate :: proc "c" (
 		}
 		lex_evaluator.declaration_workspace_carve(&workspace, ([^]u8)(pools_address)[:need], pools)
 		written, ok = lex_evaluator.declaration_evaluate_to_buffer(&workspace, source_text, path_text, config, output_staging)
-		next, larger := lex_evaluator.declaration_scale_after(&workspace, scale)
-		if !larger {
+		next := lex_evaluator.declaration_scale_after(&workspace, scale) or {
 			break
 		}
 		scale = next

@@ -495,8 +495,7 @@ start_controller :: proc "contextless" (
 	if ctrl == nil || io.read_32 == nil || io.write_32 == nil {
 		return .Bad_Argument
 	}
-	regs, variant_ok := register_map_for(variant)
-	if !variant_ok {
+	regs := register_map_for(variant) or {
 		return .Bad_Argument
 	}
 	if bar_size < regs.min_bar_bytes {

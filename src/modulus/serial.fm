@@ -768,8 +768,7 @@ log_fact_operation :: proc "contextless" (process_index: u32, thread_index: u32,
 	if v[2] < op.LOG_FACT_HEAD_BYTES || v[2] > op.LOG_FACT_CALL_BYTES_MOST || !user_range(process, v[1], v[2], false) {
 		return .Argument_Refused
 	}
-	level, level_known := enum_word.member_of_word(op.Log_Level, v[3])
-	if !level_known {
+	level := enum_word.member_of_word(op.Log_Level, v[3]) or {
 		return .Argument_Refused
 	}
 	// The copy before the log lock: a page on first use takes the frame

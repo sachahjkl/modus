@@ -149,8 +149,7 @@ record_take :: proc "contextless" (index: ^Hash_Index, block: u64) -> ^Root_Reco
 // search never stops at a hole before its record.
 @(private = "file")
 record_free :: proc "contextless" (index: ^Hash_Index, block: u64) {
-	hole, found := record_place(index, block)
-	if !found {
+	hole := record_place(index, block) or {
 		return
 	}
 	capacity := u64(len(index.records))

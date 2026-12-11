@@ -259,8 +259,7 @@ pointer_labels :: proc(text: string, at: int) -> (labels: []string, end: int) {
 		} else {
 			break
 		}
-		label_end, found := pointer_label_end(text, end + separator)
-		if !found {
+		label_end := pointer_label_end(text, end + separator) or {
 			break
 		}
 		rt.arr_push(&list, text[end + separator:label_end])

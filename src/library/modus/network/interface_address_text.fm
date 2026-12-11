@@ -86,8 +86,7 @@ interface_address_of_text :: proc "contextless" (address_text, gateway_text: str
 		_, is_address := address_of_text(address_text)
 		return {}, 0, is_address ? .Prefix_Text : .Address_Text
 	}
-	local, local_ok := address_of_text(address_text[:slash])
-	if !local_ok {
+	local := address_of_text(address_text[:slash]) or {
 		return {}, 0, .Address_Text
 	}
 	prefix_text := address_text[slash + 1:]
@@ -101,8 +100,7 @@ interface_address_of_text :: proc "contextless" (address_text, gateway_text: str
 		}
 		prefix = prefix * 10 + int(character - '0')
 	}
-	gateway, gateway_ok := address_of_text(gateway_text)
-	if !gateway_ok {
+	gateway := address_of_text(gateway_text) or {
 		return {}, 0, .Gateway_Text
 	}
 	address = {local = local, gateway = gateway, prefix_length = u8(prefix)}

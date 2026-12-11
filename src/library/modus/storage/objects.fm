@@ -130,8 +130,7 @@ map_object_with_matches :: proc "contextless" (
 		expected_hash      = has_expected_hash ? expected_hash : {},
 		ambiguity_capacity = len(ambiguity_buf) >= storage_object.AMBIGUITY_TABLE_HEADER_SIZE ? amb_cap : 0,
 	}
-	req_len, enc_problem := storage_object.map_object_request_encode(req, req_buf[:])
-	if enc_problem != .None {
+	req_len := storage_object.map_object_request_encode(req, req_buf[:]) or {
 		return {}, {result = .Path_Refused}, 0, .Refused, .Argument_Refused
 	}
 
@@ -215,8 +214,7 @@ pin_object :: proc "contextless" (
 	outcome: call_outcome.Call_Outcome,
 ) {
 	req_buf: [storage_object.PIN_REQUEST_SIZE]u8
-	req_len, enc_problem := storage_object.pin_request_encode({store_index = store_index, hash = hash}, req_buf[:])
-	if enc_problem != .None {
+	req_len := storage_object.pin_request_encode({store_index = store_index, hash = hash}, req_buf[:]) or {
 		return 0, .Refused, .Argument_Refused
 	}
 	arguments := [1]isolated.Argument{{table = {records = req_buf[:req_len], count = u64(req_len)}}}
@@ -241,8 +239,7 @@ unpin_object :: proc "contextless" (
 	outcome: call_outcome.Call_Outcome,
 ) {
 	req_buf: [storage_object.UNPIN_REQUEST_SIZE]u8
-	req_len, enc_problem := storage_object.unpin_request_encode({store_index = store_index, hash = hash}, req_buf[:])
-	if enc_problem != .None {
+	req_len := storage_object.unpin_request_encode({store_index = store_index, hash = hash}, req_buf[:]) or {
 		return 0, .Refused, .Argument_Refused
 	}
 	arguments := [1]isolated.Argument{{table = {records = req_buf[:req_len], count = u64(req_len)}}}

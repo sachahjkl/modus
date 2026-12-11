@@ -170,8 +170,7 @@ connection_datagram_send :: proc "contextless" (connection: ^Connection, buffer:
 		if !plan.built {
 			continue
 		}
-		packet_end, sealed := packet_write_and_seal(connection, level, buffer, end, plan.payload_length)
-		if !sealed {
+		packet_end := packet_write_and_seal(connection, level, buffer, end, plan.payload_length) or {
 			connection_fail(connection, u64(Transport_Error.Internal_Error), 0, now)
 			return 0
 		}

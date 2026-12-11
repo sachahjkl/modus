@@ -106,8 +106,7 @@ count_entries :: proc "contextless" (connection: ^storage.Client, place: storage
 			last_count = copy(last[:], name)
 			// A kind that names no entry is a fault of the service: it is
 			// counted as neither.
-			kind, kind_ok := storage.entry_kind_of_word(row.kind)
-			if !kind_ok {
+			kind := storage.entry_kind_of_word(row.kind) or {
 				status = .Failed
 				return
 			}

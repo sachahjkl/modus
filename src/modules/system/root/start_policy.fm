@@ -177,8 +177,7 @@ start_policy_pages_give :: proc "contextless" (work: ^Start_Work) {
 	if list_entry == nil {
 		return
 	}
-	list_mapping, given := image_entry_mapping(list_entry, start_list.START_LIST_ADDRESS)
-	if !given {
+	list_mapping := image_entry_mapping(list_entry, start_list.START_LIST_ADDRESS) or {
 		return
 	}
 	start_mapping_add(work, "the machine parts page", {memory = machine_parts_memory, address = start_list.MACHINE_PARTS_PAGE_ADDRESS, first = 0, page_count = 1})
@@ -601,8 +600,7 @@ start_policy_start :: proc "contextless" (sender: ^Started, tag: u32, name: stri
 	listed := list == .In_The_List_Page
 	// A row that names a role starts the module that holds it: the start
 	// list says "display", never the module of one holder.
-	module_name, has_holder := role_target_resolve_strict(name)
-	if !has_holder {
+	module_name := role_target_resolve_strict(name) or {
 		if listed {
 			lent_handles_close(sender)
 		}

@@ -416,8 +416,7 @@ draw_record :: proc "contextless" (sink: ^Sink, file: []u8, detail: u32, bytes: 
 	}
 	sink.continuation = min(COLUMN_GAP + width + COLUMN_GAP, CONTINUATION_MOST)
 	for number in 0 ..< described.field_count {
-		item, found := module.field(file, described, number)
-		if !found {
+		item := module.field(file, described, number) or {
 			continue
 		}
 		name := module.string_at(file, item.name_offset, item.name_count)

@@ -458,8 +458,7 @@ value_place_of_word :: proc "contextless" (setting: Setting, word: u32) -> (plac
 // value_name_of gives the name of the value of a word of a setting, or ""
 // for a word that names no value of it.
 value_name_of :: proc "contextless" (setting: Setting, word: u32) -> string {
-	place, ok := value_place_of_word(setting, word)
-	if !ok {
+	place := value_place_of_word(setting, word) or {
 		return ""
 	}
 	return descriptions[setting].value_names[place]
@@ -661,7 +660,7 @@ language_list_valid :: proc "contextless" (list: Language_List) -> (problem: Lan
 	}
 	for index in 0 ..< int(list.count) {
 		locale := list.locales[index]
-		if found := language_tag.locale_valid(locale); found != .None {
+		language_tag.locale_valid(locale) or found {
 			return .Bad_Locale, index, found
 		}
 		if locale.language == {} {
@@ -1130,8 +1129,7 @@ request_category :: proc "contextless" (page: ^Page, category: Open_Category) {
 // without clearing it. Invalid words read as .Default.
 read_requested_category :: proc "contextless" (page: ^Page) -> Open_Category {
 	word := intrinsics.atomic_load_explicit(&page.requested_category, .Acquire)
-	category, ok := open_category_of_word(u64(word))
-	if !ok {
+	category := open_category_of_word(u64(word)) or {
 		return .Default
 	}
 	return category
@@ -1141,8 +1139,7 @@ read_requested_category :: proc "contextless" (page: ^Page) -> Open_Category {
 // Open_Category deep-link request to .Default. Invalid words read as .Default.
 take_requested_category :: proc "contextless" (page: ^Page) -> Open_Category {
 	word := intrinsics.atomic_exchange_explicit(&page.requested_category, u32(Open_Category.Default), .Acq_Rel)
-	category, ok := open_category_of_word(u64(word))
-	if !ok {
+	category := open_category_of_word(u64(word)) or {
 		return .Default
 	}
 	return category
@@ -1215,8 +1212,7 @@ choice_of_kept :: proc "contextless" (record: chosen_values.Record, languages_by
 // bytes that are no record of chosen values, and the defaults hold. The
 // language list is its own object: the choice holds none.
 kept_read :: proc "contextless" (bytes: []u8) -> (choice: Choice, zone_offset_minutes: i32, layers: Kept_Layers, ok: bool) {
-	record, problem := chosen_values.read_record(bytes)
-	if problem != .None {
+	record := chosen_values.read_record(bytes) or {
 		return choice_default(), 0, {}, false
 	}
 	choice, zone_offset_minutes, layers = choice_of_kept(record, nil, false)

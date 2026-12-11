@@ -229,8 +229,7 @@ load_options_read :: proc "contextless" (bytes: []u8) -> (request: Start_Request
 	}
 	record: Load_Options_Record
 	intrinsics.mem_copy_non_overlapping(&record, raw_data(bytes), LOAD_OPTIONS_SIZE)
-	read, known := enum_word.member_of_word(Start_Request, u64(record.request))
-	if !known {
+	read := enum_word.member_of_word(Start_Request, u64(record.request)) or {
 		return .Chosen, .Unknown_Word, record.request
 	}
 	return read, .Read, record.request

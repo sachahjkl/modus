@@ -205,8 +205,7 @@ measure_record_number_read :: proc(measure: Measure_Entry, started_ns: i64, name
 		if p == "" {
 			continue
 		}
-		mtime_ns, stat_ok := rt.file_mtime_ns(p)
-		if !stat_ok {
+		mtime_ns := rt.file_mtime_ns(p) or {
 			rt.arr_push(&reasons, foundation.join(p, ": no file"))
 			continue
 		}
@@ -214,8 +213,7 @@ measure_record_number_read :: proc(measure: Measure_Entry, started_ns: i64, name
 			rt.arr_push(&reasons, foundation.join(p, ": written before the start of the run"))
 			continue
 		}
-		content, read_ok := rt.read_text(p)
-		if !read_ok {
+		content := rt.read_text(p) or {
 			rt.arr_push(&reasons, foundation.join(p, ": cannot read"))
 			continue
 		}

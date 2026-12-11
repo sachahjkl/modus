@@ -63,8 +63,7 @@ format_call :: proc(arena: ^memory.Arena, loaded: Loaded_Module, export_name: st
 
 @(test)
 thin_libc_formats_doubles_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -147,8 +146,7 @@ Integer_Format_Kind :: enum u8 {
 
 @(test)
 thin_libc_formats_integers_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -210,8 +208,7 @@ thin_libc_formats_integers_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
 
 @(test)
 thin_libc_format_refuses_bad_texts_and_unknown_conversions :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -409,8 +406,7 @@ double_texts :: proc(arena: ^memory.Arena, generator: ^Generator) -> (out: []str
 		}
 	}
 
-	resp, o_ok := host_oracle_run(arena, transmute([]u8)strings.to_string(&req))
-	if !o_ok do return nil, false
+	resp := host_oracle_run(arena, transmute([]u8)strings.to_string(&req)) or { return nil, false }
 
 	rpos := 0
 	for item in collections.to_slice(&items) {
@@ -480,8 +476,7 @@ parse_call :: proc(arena: ^memory.Arena, loaded: Loaded_Module, export_name: str
 
 @(test)
 thin_libc_reads_doubles_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -529,8 +524,7 @@ thin_libc_reads_doubles_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
 
 @(test)
 thin_libc_reads_integers_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -591,8 +585,7 @@ thin_libc_reads_integers_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
 
 @(test)
 thin_libc_parse_refuses_bad_texts_bases_and_full_tables :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -711,8 +704,7 @@ aligned_arena :: proc(arena: ^memory.Arena, size: int) -> []u8 {
 
 @(test)
 thin_libc_heap_run_refuses_bad_steps_at_its_border :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -794,8 +786,7 @@ thin_libc_heap_run_refuses_bad_steps_at_its_border :: proc(t: ^testing.T) {
 
 @(test)
 thin_libc_heap_refuses_bad_arenas_and_bad_releases :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -919,8 +910,7 @@ thin_libc_heap_refuses_bad_arenas_and_bad_releases :: proc(t: ^testing.T) {
 
 @(test)
 thin_libc_heap_refuses_blocks_outside_the_arena_and_damaged_free_links :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1028,8 +1018,7 @@ thin_libc_heap_refuses_blocks_outside_the_arena_and_damaged_free_links :: proc(t
 
 @(test)
 thin_libc_heap_keeps_contents_under_random_work :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1124,8 +1113,7 @@ i64_slice_equal :: proc "contextless" (a, b: []i64) -> bool {
 
 @(test)
 thin_libc_sorts_as_the_reference :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1189,8 +1177,7 @@ JUMP_DEPTH_LIMIT :: 5000
 
 @(test)
 thin_libc_jumps_back_through_frames :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1244,8 +1231,7 @@ stream_read :: proc(arena: ^memory.Arena, loaded: Loaded_Module, text: string) -
 
 @(test)
 thin_libc_memory_streams_hold_their_bounds :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1342,8 +1328,7 @@ math_bits :: proc(loaded: Loaded_Module, operation: Math_Operation, left_bits: u
 
 @(test)
 thin_libc_math_matches_the_c_library_of_the_host :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)

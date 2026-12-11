@@ -59,8 +59,7 @@ browser_cache_status_of_word :: proc "contextless" (word: u64) -> (status: Brows
 // browser_cache_body_limit gives the largest body that a fetch of kind may
 // hold; 0 for a kind that names no member.
 browser_cache_body_limit :: proc "contextless" (kind: Browser_Cache_Object_Kind) -> int {
-	checked, ok := browser_cache_object_kind_of_word(u64(kind))
-	if !ok {
+	checked := browser_cache_object_kind_of_word(u64(kind)) or {
 		return 0
 	}
 	switch checked {
@@ -141,8 +140,7 @@ browser_cache_verify_realisation :: proc "contextless" (
 	if len(received) > REALISATION_WIRE_SIZE {
 		return {}, .Too_Large
 	}
-	decoded, refusal := decode_realisation_record(received)
-	if refusal != .None {
+	decoded := decode_realisation_record(received) or {
 		return {}, .Malformed_Record
 	}
 	if !hashes_equal_constant_time(decoded.recipe_hash, expected_recipe_hash) {

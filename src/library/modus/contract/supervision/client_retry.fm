@@ -83,8 +83,7 @@ client_call_begin :: proc "contextless" (
 	request_serial: u64,
 	snapshot: Connection_Snapshot,
 ) -> (tracker: Client_Call_Tracker, ok: bool) {
-	valid_rule, rule_ok := call_replay_rule_from_word(u64(replay_rule))
-	if !rule_ok {
+	valid_rule := call_replay_rule_from_word(u64(replay_rule)) or {
 		return {}, false
 	}
 	valid_state, state_ok := connection_state_from_word(u64(snapshot.state))
@@ -135,12 +134,10 @@ client_call_on_connection_change :: proc "contextless" (
 	if tracker == nil {
 		return .Refuse_Invalid_Input
 	}
-	valid_rule, rule_ok := call_replay_rule_from_word(u64(tracker.replay_rule))
-	if !rule_ok {
+	valid_rule := call_replay_rule_from_word(u64(tracker.replay_rule)) or {
 		return .Refuse_Invalid_Input
 	}
-	valid_state, state_ok := connection_state_from_word(u64(snapshot.state))
-	if !state_ok {
+	valid_state := connection_state_from_word(u64(snapshot.state)) or {
 		return .Refuse_Invalid_Input
 	}
 	if snapshot.holder_generation == 0 || snapshot.holder_generation < tracker.sent_holder_generation {

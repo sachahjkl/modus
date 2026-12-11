@@ -102,8 +102,7 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 	record_count := len(stream.bytes) / webgpu_subset.COMMAND_RECORD_SIZE
 	for index in 0 ..< record_count {
 		record := stream.bytes[index * webgpu_subset.COMMAND_RECORD_SIZE:][:webgpu_subset.COMMAND_RECORD_SIZE]
-		kind, kind_ok := webgpu_subset.gpu_command_kind_of_word(byte_order.read_u32_little_endian(record, 0))
-		if !kind_ok {
+		kind := webgpu_subset.gpu_command_kind_of_word(byte_order.read_u32_little_endian(record, 0)) or {
 			return .Webgpu_Stream_Invalid
 		}
 		switch kind {
@@ -144,8 +143,7 @@ record_webgpu_commands :: proc "contextless" (encoder: ^Encoder, stream: webgpu_
 
 		case .Set_Index_Buffer:
 			buffer := object_of(objects.buffer_base, byte_order.read_u32_little_endian(record, 8)) or_return
-			format, format_ok := webgpu_subset.index_format_of_word(byte_order.read_u32_little_endian(record, 12))
-			if !format_ok {
+			format := webgpu_subset.index_format_of_word(byte_order.read_u32_little_endian(record, 12)) or {
 				return .Webgpu_Stream_Invalid
 			}
 			index_type: Index_Type

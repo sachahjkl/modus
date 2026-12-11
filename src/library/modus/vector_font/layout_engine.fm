@@ -245,8 +245,7 @@ engine_stage :: proc "contextless" (font: ^Font_File, kind: Layout_Kind, script:
 				cursors[number] += 1
 			}
 		}
-		lookup, found := layout_lookup_of(font, place, next)
-		if !found {
+		lookup := layout_lookup_of(font, place, next) or {
 			return .Too_Short
 		}
 		engine_lookup_apply(&engine, lookup, mask)
@@ -348,8 +347,7 @@ engine_next :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, from, di
 // chaining substitution, else from the start.
 @(private)
 engine_lookup_apply :: proc "contextless" (engine: ^Engine, lookup: []u8, mask: u32) {
-	head, ok := lookup_head(lookup, engine.kind == .Substitution ? 7 : 9)
-	if !ok {
+	head := lookup_head(lookup, engine.kind == .Substitution ? 7 : 9) or {
 		return
 	}
 	engine.mask = mask
@@ -412,8 +410,7 @@ engine_apply_at :: proc "contextless" (engine: ^Engine, lookup: []u8, head: ^Loo
 		if !layout_budget_take(engine.budget) {
 			return false, index + 1
 		}
-		subtable, ok := engine_subtable(engine, lookup, number)
-		if !ok {
+		subtable := engine_subtable(engine, lookup, number) or {
 			continue
 		}
 		taken: bool
@@ -528,8 +525,7 @@ covered :: proc "contextless" (subtable: []u8, coverage_at: int, glyph: int) -> 
 	if coverage == nil {
 		return -1
 	}
-	found, problem := coverage_index_of(coverage, glyph)
-	if problem != .None {
+	found := coverage_index_of(coverage, glyph) or {
 		return -1
 	}
 	return found
@@ -645,8 +641,7 @@ Sequence :: struct {
 
 @(private)
 sequence_item_matches :: proc "contextless" (sequence: ^Sequence, item, glyph: int) -> bool {
-	value, ok := read_u16(sequence.data, sequence.at + 2 * item)
-	if !ok {
+	value := read_u16(sequence.data, sequence.at + 2 * item) or {
 		return false
 	}
 	switch sequence.form {
@@ -717,12 +712,10 @@ engine_records :: proc "contextless" (engine: ^Engine, records: []u8, record_cou
 		if sequence_index < 0 || sequence_index >= input_count || depth + 1 >= ENGINE_NESTING_LIMIT {
 			continue
 		}
-		nested, found := layout_lookup_of(engine.font, engine.place, lookup_index)
-		if !found {
+		nested := layout_lookup_of(engine.font, engine.place, lookup_index) or {
 			continue
 		}
-		head, ok := lookup_head(nested, engine.kind == .Substitution ? 7 : 9)
-		if !ok {
+		head := lookup_head(nested, engine.kind == .Substitution ? 7 : 9) or {
 			continue
 		}
 		position := int(positions[sequence_index])
@@ -780,8 +773,7 @@ engine_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subta
 				continue
 			}
 			input := Sequence{form = format == 1 ? .Glyphs : .Classes, data = rule, at = 4, count = glyph_count - 1, classes = classes}
-			input_count, matched := engine_match(engine, head, index, &input, nil, nil, &positions)
-			if !matched {
+			input_count := engine_match(engine, head, index, &input, nil, nil, &positions) or {
 				continue
 			}
 			records := part_at(rule, 4 + 2 * (glyph_count - 1)) or_else nil
@@ -794,8 +786,7 @@ engine_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head, subta
 			return false, index + 1
 		}
 		input := Sequence{form = .Coverages, data = subtable, at = 8, count = glyph_count - 1, base = subtable}
-		input_count, matched := engine_match(engine, head, index, &input, nil, nil, &positions)
-		if !matched {
+		input_count := engine_match(engine, head, index, &input, nil, nil, &positions) or {
 			return false, index + 1
 		}
 		records := part_at(subtable, 6 + 2 * glyph_count) or_else nil
@@ -852,8 +843,7 @@ engine_chain_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head,
 			backtrack := Sequence{form = form, data = rule, at = 2, count = backtrack_count, classes = backtrack_classes}
 			input := Sequence{form = form, data = rule, at = input_at + 2, count = input_count_word - 1, classes = input_classes}
 			lookahead := Sequence{form = form, data = rule, at = lookahead_at + 2, count = lookahead_count, classes = lookahead_classes}
-			input_count, matched := engine_match(engine, head, index, &input, &backtrack, &lookahead, &positions)
-			if !matched {
+			input_count := engine_match(engine, head, index, &input, &backtrack, &lookahead, &positions) or {
 				continue
 			}
 			records := part_at(rule, records_at + 2) or_else nil
@@ -873,8 +863,7 @@ engine_chain_context :: proc "contextless" (engine: ^Engine, head: ^Lookup_Head,
 		backtrack := Sequence{form = .Coverages, data = subtable, at = 4, count = backtrack_count, base = subtable}
 		input := Sequence{form = .Coverages, data = subtable, at = input_at + 4, count = input_count_word - 1, base = subtable}
 		lookahead := Sequence{form = .Coverages, data = subtable, at = lookahead_at + 2, count = lookahead_count, base = subtable}
-		input_count, matched := engine_match(engine, head, index, &input, &backtrack, &lookahead, &positions)
-		if !matched {
+		input_count := engine_match(engine, head, index, &input, &backtrack, &lookahead, &positions) or {
 			return false, index + 1
 		}
 		records := part_at(subtable, records_at + 2) or_else nil

@@ -90,8 +90,7 @@ fault_deliver :: proc "contextless" (thread_index: u32, address: u64) -> Fault_D
 	process := &processes[process_index]
 	// A vector that names no kind of fault has no record: no handler and no
 	// debugger can ask for it, and the record holds a kind, never a vector.
-	fault_kind, fault_kind_known := enum_word.member_of_word(op.Fault_Kind, vector)
-	if !fault_kind_known {
+	fault_kind := enum_word.member_of_word(op.Fault_Kind, vector) or {
 		return .Stops_The_Process
 	}
 	kind_bit := u64(1) << vector

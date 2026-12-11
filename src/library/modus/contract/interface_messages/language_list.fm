@@ -146,8 +146,7 @@ language_list_resolve :: proc "contextless" (list: ^Language_List, available_tag
 	}
 	count := int(list.count)
 	for list_index in 0 ..< count {
-		candidate, tag_ok := language_list_tag(list, list_index)
-		if !tag_ok {
+		candidate := language_list_tag(list, list_index) or {
 			continue
 		}
 		for {
@@ -159,8 +158,7 @@ language_list_resolve :: proc "contextless" (list: ^Language_List, available_tag
 					return available_index, available, true
 				}
 			}
-			shorter, has_shorter := language_tag.lookup_shorter(candidate)
-			if !has_shorter {
+			shorter := language_tag.lookup_shorter(candidate) or {
 				break
 			}
 			candidate = shorter

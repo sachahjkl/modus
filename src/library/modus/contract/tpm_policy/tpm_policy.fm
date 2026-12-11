@@ -200,7 +200,7 @@ storage_auth_seal_fields_check :: proc "contextless" (seal: ^Storage_Hierarchy_A
 storage_auth_seal_compute_tag :: proc "contextless" (
 	seal: ^Storage_Hierarchy_Auth_Seal,
 ) -> (tag: blake3.Hash, refusal: Tpm_Policy_Refusal) {
-	if check := storage_auth_seal_fields_check(seal); check != .None {
+	storage_auth_seal_fields_check(seal) or check {
 		return {}, check
 	}
 	body: [STORAGE_AUTH_SEAL_WIRE_SIZE - blake3.HASH_SIZE]u8
@@ -212,8 +212,7 @@ storage_auth_seal_compute_tag :: proc "contextless" (
 // storage_auth_seal_verify checks every field and the constant-time integrity
 // tag of a Storage_Hierarchy_Auth_Seal.
 storage_auth_seal_verify :: proc "contextless" (seal: ^Storage_Hierarchy_Auth_Seal) -> Tpm_Policy_Refusal {
-	expected_tag, check := storage_auth_seal_compute_tag(seal)
-	if check != .None {
+	expected_tag := storage_auth_seal_compute_tag(seal) or check {
 		return check
 	}
 	got_tag := seal.integrity_tag
@@ -232,7 +231,7 @@ storage_auth_seal_encode :: proc "contextless" (
 	if len(out) < STORAGE_AUTH_SEAL_WIRE_SIZE {
 		return 0, .Bad_Wire_Length
 	}
-	if check := storage_auth_seal_verify(seal); check != .None {
+	storage_auth_seal_verify(seal) or check {
 		return 0, check
 	}
 	body_len := STORAGE_AUTH_SEAL_WIRE_SIZE - blake3.HASH_SIZE
@@ -274,7 +273,7 @@ storage_auth_seal_decode :: proc "contextless" (
 	offset += STORAGE_HIERARCHY_AUTH_SIZE
 	copy(decoded.integrity_tag[:], wire[offset:][:blake3.HASH_SIZE])
 
-	if check := storage_auth_seal_verify(&decoded); check != .None {
+	storage_auth_seal_verify(&decoded) or check {
 		intrinsics.mem_zero_volatile(&decoded.auth_value[0], len(decoded.auth_value))
 		return {}, check
 	}
@@ -344,7 +343,7 @@ authorized_policy_signing_bytes :: proc "contextless" (
 	if out == nil {
 		return 0, .Bad_Wire_Length
 	}
-	if check := authorized_policy_unsigned_check(envelope); check != .None {
+	authorized_policy_unsigned_check(envelope) or check {
 		return 0, check
 	}
 	domain_len := len(TPM_POLICY_DOMAIN)
@@ -362,7 +361,7 @@ authorized_policy_encode :: proc "contextless" (
 	if len(out) < AUTHORIZED_POLICY_WIRE_SIZE {
 		return 0, .Bad_Wire_Length
 	}
-	if check := authorized_policy_unsigned_check(envelope); check != .None {
+	authorized_policy_unsigned_check(envelope) or check {
 		return 0, check
 	}
 	sig := envelope.signature
@@ -392,8 +391,7 @@ authorized_policy_decode :: proc "contextless" (
 	}
 	version := format_header.identity(.Authorized_Tpm_Policy).version
 	offset := format_header.HEADER_SIZE
-	kind, kind_ok := tpm_policy_kind_from_word(u64(wire[offset]))
-	if !kind_ok {
+	kind := tpm_policy_kind_from_word(u64(wire[offset])) or {
 		return {}, .Unknown_Policy_Kind
 	}
 	if wire[offset + 1] != 0 || wire[offset + 2] != 0 || wire[offset + 3] != 0 {
@@ -415,7 +413,7 @@ authorized_policy_decode :: proc "contextless" (
 	offset += TPM_POLICY_DIGEST_SIZE
 	copy(decoded.signature[:], wire[offset:][:TPM_POLICY_SIGNATURE_SIZE])
 
-	if check := authorized_policy_unsigned_check(&decoded); check != .None {
+	authorized_policy_unsigned_check(&decoded) or check {
 		return {}, check
 	}
 	if is_zero_bytes(decoded.signature[:]) {
@@ -447,7 +445,7 @@ authorized_policy_verify :: proc "contextless" (
 	if is_zero_bytes(trusted_key[:]) {
 		return .Zero_Publisher_Key
 	}
-	if check := authorized_policy_unsigned_check(envelope); check != .None {
+	authorized_policy_unsigned_check(envelope) or check {
 		return check
 	}
 	sig := envelope.signature
@@ -468,8 +466,7 @@ authorized_policy_verify :: proc "contextless" (
 	}
 
 	signing_buf: [AUTHORIZED_POLICY_SIGNING_SIZE]u8
-	written, build_refusal := authorized_policy_signing_bytes(envelope, &signing_buf)
-	if build_refusal != .None {
+	written := authorized_policy_signing_bytes(envelope, &signing_buf) or build_refusal {
 		return build_refusal
 	}
 	if !verify_sig(trusted_key, signing_buf[:written], envelope.signature, user) {

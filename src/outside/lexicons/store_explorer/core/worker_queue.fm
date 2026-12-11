@@ -122,8 +122,7 @@ inspect_object_stream :: proc "contextless" (
 	filled := u64(0)
 	for filled < total {
 		want := min(u64(len(chunk_buf)), total - filled)
-		part, prob := read_fn(user_data, filled, chunk_buf[:want])
-		if prob != .None {
+		part := read_fn(user_data, filled, chunk_buf[:want]) or prob {
 			return prob
 		}
 		if len(part) == 0 || u64(len(part)) > total - filled {

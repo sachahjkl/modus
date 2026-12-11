@@ -222,8 +222,7 @@ validate_signed_grant_structure :: proc "contextless" (grant: ^Signed_Grant) -> 
 	if key_is_zero(grant.target_hash) {
 		return {}, .Refused_Zero_Target_Hash
 	}
-	parsed_kind, kind_ok := grant_target_kind_of_word(u64(grant.target_kind))
-	if !kind_ok {
+	parsed_kind := grant_target_kind_of_word(u64(grant.target_kind)) or {
 		return {}, .Refused_Bad_Target_Kind
 	}
 	if _, rights_ok := share_rights_of_word(share_rights_word(grant.rights)); !rights_ok {
@@ -593,12 +592,10 @@ signed_grant_decode :: proc "contextless" (input: []u8) -> (grant: Signed_Grant,
 	if !format_header.accepted(format_header.header_read(input, .Signed_Grant)) || input[13] != 0 || input[14] != 0 || input[15] != 0 {
 		return {}, .Refused_Malformed_Wire
 	}
-	checked_kind, kind_ok := grant_target_kind_of_word(u64(input[12]))
-	if !kind_ok {
+	checked_kind := grant_target_kind_of_word(u64(input[12])) or {
 		return {}, .Refused_Bad_Target_Kind
 	}
-	rights, rights_ok := share_rights_of_word(byte_order.read_u64_little_endian(input, 184))
-	if !rights_ok {
+	rights := share_rights_of_word(byte_order.read_u64_little_endian(input, 184)) or {
 		return {}, .Refused_Bad_Rights
 	}
 	grant.target_kind = checked_kind

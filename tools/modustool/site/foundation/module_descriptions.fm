@@ -69,8 +69,7 @@ module_group_allowed_categories :: proc(group: Module_Group) -> (choices: []mod.
 // states. A module of a group with one category takes it, a module of
 // system states its own, and a kernel, which is in no group, states none.
 module_category_of_row :: proc(row: Module_Description) -> (category: mod.Module_Category, problem: string) {
-	group, found := module_group_of_source(row.source)
-	if !found {
+	group := module_group_of_source(row.source) or {
 		if row.target == .Hex0 {
 			if row.category != .Service {
 				return .None, join("the bootstrap seed ", row.name, " states the category ", module_category_name(row.category), ": a bootstrap seed has the category Service")

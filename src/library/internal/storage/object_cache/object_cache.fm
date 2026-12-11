@@ -432,8 +432,7 @@ evict_candidate :: proc "contextless" (
 	if cache == nil || query == nil {
 		return {}, .Invalid_Argument
 	}
-	validated_scope, scope_ok := evict_scope_of_word(u64(scope))
-	if !scope_ok {
+	validated_scope := evict_scope_of_word(u64(scope)) or {
 		return {}, .Invalid_Argument
 	}
 

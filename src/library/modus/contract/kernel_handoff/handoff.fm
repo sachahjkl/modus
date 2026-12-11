@@ -466,8 +466,7 @@ handoff_required_bytes :: proc "contextless" (tables: Handoff_Tables) -> (total:
 		u64(len(tables.frame_runs)) * size_of(Handoff_Frame_Run),
 	}
 	for s in sizes {
-		next, add_ok := checked_add_u64(cursor, s)
-		if !add_ok {
+		next := checked_add_u64(cursor, s) or {
 			return 0, false
 		}
 		cursor = next
@@ -614,8 +613,7 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 		if run.page_count == 0 {
 			return .Invalid_Frame_Run
 		}
-		run_end, end_ok := checked_add_u64(run.base_pfn, run.page_count)
-		if !end_ok {
+		run_end := checked_add_u64(run.base_pfn, run.page_count) or {
 			return .Invalid_Frame_Run
 		}
 		if _, ok := frame_owner_of_word(run.owner_kind); !ok {
@@ -637,14 +635,13 @@ validate_tables_in_memory :: proc "contextless" (tables: Handoff_Tables) -> Hand
 // out, and returns the byte count written. On any error, writes nothing and
 // returns written = 0.
 handoff_serialize :: proc "contextless" (out: []u8, metadata: Handoff_Metadata, tables: Handoff_Tables) -> (written: int, err: Handoff_Error) {
-	total, size_ok := handoff_required_bytes(tables)
-	if !size_ok {
+	total := handoff_required_bytes(tables) or {
 		return 0, .Bad_Total_Size
 	}
 	if u64(len(out)) < total {
 		return 0, .Buffer_Too_Small
 	}
-	if table_err := validate_tables_in_memory(tables); table_err != .None {
+	validate_tables_in_memory(tables) or table_err {
 		return 0, table_err
 	}
 
@@ -754,8 +751,7 @@ check_table_span :: proc "contextless" (span: Table_Span, elem_size: u64, total_
 	if span.offset < HEADER_SIZE {
 		return {}, .Bad_Table_Bounds
 	}
-	bytes, mul_ok := checked_mul_u64(u64(span.count), elem_size)
-	if !mul_ok {
+	bytes := checked_mul_u64(u64(span.count), elem_size) or {
 		return {}, .Bad_Table_Bounds
 	}
 	end, add_ok := checked_add_u64(span.offset, bytes)
@@ -981,8 +977,7 @@ handoff_validate :: proc "contextless" (buf: []u8) -> (header: Kernel_Handoff_He
 		if run.page_count == 0 {
 			return {}, .Invalid_Frame_Run
 		}
-		run_end, end_ok := checked_add_u64(run.base_pfn, run.page_count)
-		if !end_ok {
+		run_end := checked_add_u64(run.base_pfn, run.page_count) or {
 			return {}, .Invalid_Frame_Run
 		}
 		if _, ok := frame_owner_of_word(run.owner_kind); !ok {

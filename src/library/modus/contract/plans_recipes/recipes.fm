@@ -318,8 +318,7 @@ recipes_ring_command_of_word :: proc "contextless" (word: u32) -> (command: Reci
 // build_mode_to_substitution_mode converts a Build_Mode to the matching
 // object_cache.Substitution_Mode member.
 build_mode_to_substitution_mode :: proc "contextless" (mode: Build_Mode) -> (sub_mode: object_cache.Substitution_Mode, ok: bool) {
-	checked, mode_ok := build_mode_of_word(u64(mode))
-	if !mode_ok {
+	checked := build_mode_of_word(u64(mode)) or {
 		return {}, false
 	}
 	switch checked {
@@ -376,8 +375,7 @@ recipe_builder_set :: proc "contextless" (spec: ^Recipe_Spec, builder: blake3.Ha
 	if len(entry) == 0 {
 		return .None
 	}
-	number, refusal := entry_name_number(spec.entry_names, entry)
-	if refusal != .None {
+	number := entry_name_number(spec.entry_names, entry) or refusal {
 		return refusal
 	}
 	spec.builder_source = .Output_Entry
@@ -486,12 +484,12 @@ recipe_validate :: proc "contextless" (spec: ^Recipe_Spec) -> (refusal: Recipe_R
 	if non_entry_refusal, idx := recipe_validate_non_entries(spec); non_entry_refusal != .None {
 		return non_entry_refusal, idx
 	}
-	if builder_refusal := entry_name_check(spec.entry_names, spec.builder_source, spec.builder_entry); builder_refusal != .None {
+	entry_name_check(spec.entry_names, spec.builder_source, spec.builder_entry) or builder_refusal {
 		return builder_refusal, 0
 	}
 	for index in u32(0) ..< spec.input_count {
 		input := &spec.inputs[index]
-		if entry_refusal := entry_name_check(spec.entry_names, input.source, input.entry); entry_refusal != .None {
+		entry_name_check(spec.entry_names, input.source, input.entry) or entry_refusal {
 			return entry_refusal, index
 		}
 	}
@@ -709,8 +707,7 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	if !builder_source_ok || !builder_ok {
 		return {}, .Damaged_Recipe
 	}
-	builder_source, source_ok := recipe_input_source_of_word(u64(builder_source_bytes[0]))
-	if !source_ok {
+	builder_source := recipe_input_source_of_word(u64(builder_source_bytes[0])) or {
 		return {}, .Bad_Input_Kind
 	}
 	spec.builder_source = builder_source
@@ -719,12 +716,10 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	if !builder_entry_ok || !entry_bytes_match_source(builder_source, builder_entry) {
 		return {}, .Invalid_Input_Name
 	}
-	head, head_ok := take(canonical, &position, 1 + 8 + 8 + 4)
-	if !head_ok {
+	head := take(canonical, &position, 1 + 8 + 8 + 4) or {
 		return {}, .Damaged_Recipe
 	}
-	output_kind, output_kind_ok := object_cache.cache_object_kind_of_word(u64(head[0]))
-	if !output_kind_ok {
+	output_kind := object_cache.cache_object_kind_of_word(u64(head[0])) or {
 		return {}, .Bad_Output_Kind
 	}
 	spec.output_kind = output_kind
@@ -737,8 +732,7 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 	spec.input_count = input_count
 	input_entries: [MAX_RECIPE_INPUTS][]u8
 	for index in 0 ..< int(input_count) {
-		length_bytes, length_ok := take(canonical, &position, 4)
-		if !length_ok {
+		length_bytes := take(canonical, &position, 4) or {
 			return {}, .Damaged_Recipe
 		}
 		name_length := byte_order.read_u32_little_endian(length_bytes, 0)
@@ -767,8 +761,7 @@ recipe_object_decode_whole :: proc "contextless" (input: []u8, spec: ^Recipe_Spe
 		copy(item.hash[:], kind_source_and_hash[2:])
 		input_entries[index] = entry
 	}
-	arguments_length_bytes, arguments_length_ok := take(canonical, &position, 4)
-	if !arguments_length_ok {
+	arguments_length_bytes := take(canonical, &position, 4) or {
 		return {}, .Damaged_Recipe
 	}
 	arguments_length := byte_order.read_u32_little_endian(arguments_length_bytes, 0)
@@ -816,8 +809,7 @@ builder_sandbox_prepare :: proc "contextless" (spec: ^Recipe_Spec, sandbox: ^Bui
 		return .Buffer_Too_Small
 	}
 	intrinsics.mem_zero(sandbox, size_of(Builder_Sandbox_Spec))
-	rhash, hash_refusal := recipe_hash(spec)
-	if hash_refusal != .None {
+	rhash := recipe_hash(spec) or hash_refusal {
 		return hash_refusal
 	}
 	order: [MAX_RECIPE_INPUTS]u32
@@ -905,8 +897,7 @@ recipe_verify_cache_realisation :: proc "contextless" (
 	if realisation == nil {
 		return {}, .Malformed_Output
 	}
-	rhash, hash_refusal := recipe_hash(spec)
-	if hash_refusal != .None {
+	rhash := recipe_hash(spec) or hash_refusal {
 		return {}, hash_refusal
 	}
 	if realisation.output_kind != spec.output_kind {
@@ -962,8 +953,7 @@ RECIPE_OUTPUT_BYTES_MOST :: object_cache.MAX_OBJECT_BYTES
 // output bytes according to output_kind (domain-separated tree_hash for Tree,
 // plain BLAKE3 for Blob).
 recipe_hash_output :: proc "contextless" (output_kind: object_cache.Cache_Object_Kind, payload: []u8) -> (output_hash: blake3.Hash, refusal: Recipe_Refusal) {
-	checked_kind, kind_ok := object_cache.cache_object_kind_of_word(u64(output_kind))
-	if !kind_ok {
+	checked_kind := object_cache.cache_object_kind_of_word(u64(output_kind)) or {
 		return {}, .Bad_Output_Kind
 	}
 	switch checked_kind {
@@ -973,8 +963,7 @@ recipe_hash_output :: proc "contextless" (output_kind: object_cache.Cache_Object
 		}
 		return blake3.hash(payload), .None
 	case .Tree:
-		digest, tree_refusal := tree_hash.tree_hash(payload)
-		if tree_refusal != .None {
+		digest := tree_hash.tree_hash(payload) or {
 			return {}, .Malformed_Output
 		}
 		return digest, .None

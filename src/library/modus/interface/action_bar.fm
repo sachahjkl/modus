@@ -360,8 +360,7 @@ action_bar_flow :: proc "contextless" (widths: []int, in_row: []bool, x, y, room
 		if !in_row[index] {
 			continue
 		}
-		left, ok := place(&row, &used, width, room, rows_limit)
-		if !ok {
+		left := place(&row, &used, width, room, rows_limit) or {
 			return false, row + 1
 		}
 		placed_one = true
@@ -370,8 +369,7 @@ action_bar_flow :: proc "contextless" (widths: []int, in_row: []bool, x, y, room
 		}
 	}
 	if more_width > 0 {
-		left, ok := place(&row, &used, more_width, room, rows_limit)
-		if !ok {
+		left := place(&row, &used, more_width, room, rows_limit) or {
 			return false, row + 1
 		}
 		placed_one = true

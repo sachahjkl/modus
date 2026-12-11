@@ -152,7 +152,7 @@ signed_plan_signing_bytes :: proc "contextless" (
 	if envelope.generation == 0 {
 		return 0, .Zero_Generation
 	}
-	if scope_refusal := scope_check(envelope.scope_mask); scope_refusal != .None {
+	scope_check(envelope.scope_mask) or scope_refusal {
 		return 0, scope_refusal
 	}
 	plan_hash := envelope.plan_hash
@@ -226,13 +226,13 @@ signed_plan_verify :: proc "contextless" (
 	if envelope.generation == 0 {
 		return .Zero_Generation
 	}
-	if scope_refusal := scope_check(authority.allowed_scope); scope_refusal != .None {
+	scope_check(authority.allowed_scope) or scope_refusal {
 		return scope_refusal
 	}
-	if scope_refusal := scope_check(envelope.scope_mask); scope_refusal != .None {
+	scope_check(envelope.scope_mask) or scope_refusal {
 		return scope_refusal
 	}
-	if scope_refusal := scope_check(requested_scope); scope_refusal != .None {
+	scope_check(requested_scope) or scope_refusal {
 		return scope_refusal
 	}
 
@@ -253,8 +253,7 @@ signed_plan_verify :: proc "contextless" (
 	}
 
 	signing_buf: [SIGNED_PLAN_SIGNING_BYTES_SIZE]u8
-	written, build_refusal := signed_plan_signing_bytes(envelope, &signing_buf)
-	if build_refusal != .None {
+	written := signed_plan_signing_bytes(envelope, &signing_buf) or build_refusal {
 		return build_refusal
 	}
 	if !verify_sig(authority.public_key, signing_buf[:written], envelope.signature, user) {

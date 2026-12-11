@@ -28,8 +28,7 @@ act_queue_refuses_one_past_its_capacity_and_keeps_the_order :: proc() -> int {
 	for slot in act_queue[:act_queue_count] {
 		if slot.act != .Remove_Breakpoint do return 6
 	}
-	first, has_first := act_queue_take()
-	if !has_first do return 7
+	first := act_queue_take() or { return 7 }
 	if first.index != 0 do return 8
 	if string(first.text[:first.text_count]) != "place" do return 9
 	act_queue_add(.Hold)

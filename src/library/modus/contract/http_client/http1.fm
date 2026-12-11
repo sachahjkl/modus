@@ -264,8 +264,7 @@ append_u64_decimal :: proc "contextless" (out: []u8, pos: ^int, val: u64) -> boo
 
 // encode_request encodes an HTTP/1.1 request into out with strict CR/LF injection and smuggling guards.
 encode_request :: proc "contextless" (method: Http_Method, host: string, target: string, extra_headers: []Http_Header_Input, body: []u8, out: []u8) -> (written: int, refusal: Http_Parse_Refusal) {
-	m, m_ok := http_method_of_word(u8(method))
-	if !m_ok {
+	m := http_method_of_word(u8(method)) or {
 		return 0, .Invalid_Method
 	}
 	host_bytes := transmute([]u8)host
@@ -414,8 +413,7 @@ parse_response_head :: proc "contextless" (raw: []u8, head_out: ^Http_Response_H
 	}
 
 	scan_limit := min(len(raw), MAX_HEADER_BLOCK_SIZE)
-	line_end, line_ref := find_crlf(raw[:scan_limit], 0)
-	if line_ref != .None {
+	line_end := find_crlf(raw[:scan_limit], 0) or line_ref {
 		if line_ref == .Incomplete && len(raw) > MAX_HEADER_BLOCK_SIZE {
 			return .Header_Too_Large
 		}
@@ -462,8 +460,7 @@ parse_response_head :: proc "contextless" (raw: []u8, head_out: ^Http_Response_H
 		if pos >= len(raw) {
 			return .Incomplete
 		}
-		next_end, ref := find_crlf(raw[:scan_limit], pos)
-		if ref != .None {
+		next_end := find_crlf(raw[:scan_limit], pos) or ref {
 			if ref == .Incomplete && len(raw) > MAX_HEADER_BLOCK_SIZE {
 				return .Header_Too_Large
 			}
@@ -599,8 +596,7 @@ decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len
 		if pos >= len(raw) {
 			return 0, 0, .Chunk_Incomplete
 		}
-		line_end, line_ref := find_crlf(raw, pos)
-		if line_ref != .None {
+		line_end := find_crlf(raw, pos) or line_ref {
 			if line_ref == .Incomplete {
 				return 0, 0, .Chunk_Incomplete
 			}
@@ -621,14 +617,13 @@ decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len
 
 		chunk_size: u64 = 0
 		for b in hex_part {
-			digit: u64
-			switch {
+			digit: u64 = switch {
 			case b >= '0' && b <= '9':
-				digit = u64(b - '0')
+				u64(b - '0')
 			case b >= 'a' && b <= 'f':
-				digit = u64(b - 'a' + 10)
+				u64(b - 'a' + 10)
 			case b >= 'A' && b <= 'F':
-				digit = u64(b - 'A' + 10)
+				u64(b - 'A' + 10)
 			case:
 				return 0, 0, .Invalid_Chunk_Size
 			}
@@ -647,8 +642,7 @@ decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len
 				if pos >= len(raw) {
 					return 0, 0, .Chunk_Incomplete
 				}
-				tr_end, tr_ref := find_crlf(raw, pos)
-				if tr_ref != .None {
+				tr_end := find_crlf(raw, pos) or tr_ref {
 					if tr_ref == .Incomplete {
 						return 0, 0, .Chunk_Incomplete
 					}
@@ -687,7 +681,7 @@ decode_chunked_body :: proc "contextless" (raw: []u8, out: []u8) -> (decoded_len
 
 // parse_response parses an entire HTTP/1.1 response (head + Content-Length or chunked body).
 parse_response :: proc "contextless" (raw: []u8, head_out: ^Http_Response_Head, body_out: []u8) -> (body_len: int, total_consumed: int, refusal: Http_Parse_Refusal) {
-	if r := parse_response_head(raw, head_out); r != .None {
+	parse_response_head(raw, head_out) or r {
 		return 0, 0, r
 	}
 	if is_bodiless_status(head_out.status_code) {

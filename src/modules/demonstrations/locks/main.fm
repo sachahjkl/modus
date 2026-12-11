@@ -528,8 +528,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 
 draw_records :: proc "contextless" (table: ^interface.Draw_Table, width, height: int) {
 	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
-	places, layout_ok := locks_window_layout(&locks_layout_tree, width, height, tokens)
-	if !layout_ok {
+	places := locks_window_layout(&locks_layout_tree, width, height, tokens) or {
 		return
 	}
 	text_y :: proc "contextless" (a: interface.Area) -> int {

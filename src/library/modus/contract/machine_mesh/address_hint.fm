@@ -101,8 +101,7 @@ validate_address_hint_fields :: proc "contextless" (
 	address: [ADDRESS_HINT_ADDRESS_SIZE]u8,
 	nonce: [ADDRESS_HINT_NONCE_SIZE]u8,
 ) -> (checked_family: Address_Family, status: Address_Hint_Status) {
-	parsed_family, family_ok := address_family_of_word(u64(family))
-	if !family_ok {
+	parsed_family := address_family_of_word(u64(family)) or {
 		return {}, .Refused_Bad_Family
 	}
 	if port == 0 {
@@ -261,8 +260,7 @@ address_hint_decode :: proc "contextless" (input: []u8) -> (datagram: Address_Hi
 	if !format_header.accepted(format_header.header_read(input, .Address_Hint)) || input[13] != 0 {
 		return {}, .Refused_Malformed_Wire
 	}
-	checked_family, family_ok := address_family_of_word(u64(input[12]))
-	if !family_ok {
+	checked_family := address_family_of_word(u64(input[12])) or {
 		return {}, .Refused_Bad_Family
 	}
 	port := byte_order.read_u16_little_endian(input, 14)

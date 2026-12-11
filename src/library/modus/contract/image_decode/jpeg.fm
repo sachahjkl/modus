@@ -460,8 +460,7 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 			continue
 		}
 
-		marker, marker_ok := jpeg_marker_of_word(code)
-		if !marker_ok {
+		marker := jpeg_marker_of_word(code) or {
 			// Skip unknown length-prefixed non-SOF marker segments safely only for TEM/DNL? No: refuse unknown markers.
 			return {}, .Unsupported_Variant
 		}
@@ -608,8 +607,7 @@ jpeg_parse_headers :: proc "contextless" (bytes: []u8, ws: ^Jpeg_Workspace) -> (
 			}
 			height := u32(byte_order.read_u16_big_endian(bytes, pos + 1))
 			width := u32(byte_order.read_u16_big_endian(bytes, pos + 3))
-			out_bytes, dim_refusal := validate_dimensions(width, height)
-			if dim_refusal != .None {
+			out_bytes := validate_dimensions(width, height) or dim_refusal {
 				return {}, dim_refusal
 			}
 			nf := int(bytes[pos + 5])
@@ -879,15 +877,13 @@ jpeg_decode_block :: proc "contextless" (
 	if emit_coeffs {
 		coeffs^ = {}
 	}
-	dc_cat, dc_refusal := jpeg_decode_huffman(br, dc_table)
-	if dc_refusal != .None {
+	dc_cat := jpeg_decode_huffman(br, dc_table) or dc_refusal {
 		return dc_refusal
 	}
 	if dc_cat > 11 {
 		return .Corrupt_Stream
 	}
-	dc_bits, dc_bits_refusal := jpeg_read_bits(br, u32(dc_cat))
-	if dc_bits_refusal != .None {
+	dc_bits := jpeg_read_bits(br, u32(dc_cat)) or dc_bits_refusal {
 		return dc_bits_refusal
 	}
 	dc_pred^ += jpeg_extend(dc_bits, u32(dc_cat))
@@ -898,8 +894,7 @@ jpeg_decode_block :: proc "contextless" (
 	zigzag := JPEG_ZIGZAG
 	k := 1
 	for k < 64 {
-		rs, ac_refusal := jpeg_decode_huffman(br, ac_table)
-		if ac_refusal != .None {
+		rs := jpeg_decode_huffman(br, ac_table) or ac_refusal {
 			return ac_refusal
 		}
 		if rs == 0x00 {
@@ -923,8 +918,7 @@ jpeg_decode_block :: proc "contextless" (
 		if k >= 64 {
 			return .Corrupt_Stream
 		}
-		ac_bits, ac_bits_refusal := jpeg_read_bits(br, size)
-		if ac_bits_refusal != .None {
+		ac_bits := jpeg_read_bits(br, size) or ac_bits_refusal {
 			return ac_bits_refusal
 		}
 		if emit_coeffs {
@@ -1149,11 +1143,11 @@ jpeg_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch:
 	}
 
 	// Pass 1: validate the complete entropy stream and EOI before writing any pixel.
-	if verify_refusal := jpeg_run_scan(bytes, ws, nil, false); verify_refusal != .None {
+	jpeg_run_scan(bytes, ws, nil, false) or verify_refusal {
 		return {}, verify_refusal
 	}
 	// Pass 2: run IDCT and YCbCr -> RGBA into output_rgba.
-	if decode_refusal := jpeg_run_scan(bytes, ws, output_rgba, true); decode_refusal != .None {
+	jpeg_run_scan(bytes, ws, output_rgba, true) or decode_refusal {
 		return {}, decode_refusal
 	}
 	return header, .None

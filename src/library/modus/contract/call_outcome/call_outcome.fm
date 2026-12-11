@@ -327,8 +327,7 @@ completion_outcome :: proc "contextless" (kind: u32, values: [7]u64) -> (outcome
 	if outcome == .Succeeded {
 		return .Succeeded, {}
 	}
-	failure, readable := errors.refusal_record_of_values(values)
-	if !readable {
+	failure := errors.refusal_record_of_values(values) or {
 		return .Answer_Unreadable, errors.error_make(.Malformed, .None, 0, i64(values[0]), 0, i64(kind))
 	}
 	return outcome, failure

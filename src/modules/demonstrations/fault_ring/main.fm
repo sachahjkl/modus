@@ -448,8 +448,7 @@ repairs_handler :: proc "c" (_: rawptr) -> ! {
 	handler_become()
 	first := true
 	for {
-		record, ok := system.fault_record_next()
-		if !ok {
+		record := system.fault_record_next() or {
 			continue
 		}
 		page := record.address &~ (PAGE - 1)
@@ -791,8 +790,7 @@ kinds_handler :: proc "c" (_: rawptr) -> ! {
 	intrinsics.atomic_store(&handler_ready, 1)
 	seen: u64
 	for {
-		record, ok := system.fault_record_next()
-		if !ok {
+		record := system.fault_record_next() or {
 			continue
 		}
 		seen += 1
@@ -1183,8 +1181,7 @@ entries_handler :: proc "c" (_: rawptr) -> ! {
 	handler_record = system.thread_record()
 	intrinsics.atomic_store(&handler_ready, 1)
 	for {
-		record, ok := system.fault_record_next()
-		if !ok {
+		record := system.fault_record_next() or {
 			continue
 		}
 		count := intrinsics.atomic_load(&entry_record_count)

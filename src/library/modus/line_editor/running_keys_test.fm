@@ -180,8 +180,7 @@ model_completed_line_finish :: proc(model: ^Model) -> bool {
 	}
 	model.running = false
 	for !model.running {
-		key, ok := waiting_keys_take_first(&model.waiting)
-		if !ok {
+		key := waiting_keys_take_first(&model.waiting) or {
 			break
 		}
 		model_key(model, key)
@@ -200,8 +199,7 @@ model_first_thread_turn :: proc(model: ^Model) {
 			if !running_key_can_be_taken(line, model.waiting.count, MODEL_WAITING_CAPACITY) {
 				break
 			}
-			key, ok := model_queue_pop(model)
-			if !ok {
+			key := model_queue_pop(model) or {
 				break
 			}
 			// The other thread runs between the read and the action: the call

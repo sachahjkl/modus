@@ -371,23 +371,20 @@ bus_header_decode :: proc "contextless" (data: []u8) -> (hdr: Bus_Message_Header
 	if version != PROTOCOL_VERSION {
 		return {}, .Bad_Version
 	}
-	cmd, cmd_ok := bus_command_from_word(byte_order.read_u32_little_endian(data, 4))
-	if !cmd_ok {
+	cmd := bus_command_from_word(byte_order.read_u32_little_endian(data, 4)) or {
 		return {}, .Unknown_Command
 	}
 	topic_word := byte_order.read_u32_little_endian(data, 8)
 	topic: Topic_Id = .None
 	if topic_word != 0 {
-		t, t_ok := topic_id_from_word(topic_word)
-		if !t_ok {
+		t := topic_id_from_word(topic_word) or {
 			return {}, .Unknown_Topic
 		}
 		topic = t
 	} else if cmd == .Publish || cmd == .Subscribe || cmd == .Unsubscribe {
 		return {}, .Unknown_Topic
 	}
-	st, st_ok := bus_status_from_word(byte_order.read_u32_little_endian(data, 12))
-	if !st_ok {
+	st := bus_status_from_word(byte_order.read_u32_little_endian(data, 12)) or {
 		return {}, .Invalid_Field
 	}
 	request_id := byte_order.read_u64_little_endian(data, 16)
@@ -461,8 +458,7 @@ action_descriptor_decode :: proc "contextless" (data: []u8) -> (desc: Action_Des
 	if len(data) > ACTION_DESCRIPTOR_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	flags, flags_ok := action_flags_from_word(byte_order.read_u32_little_endian(data, 16))
-	if !flags_ok {
+	flags := action_flags_from_word(byte_order.read_u32_little_endian(data, 16)) or {
 		return {}, .Invalid_Field
 	}
 	desc = Action_Descriptor {
@@ -587,8 +583,7 @@ wm_state_snapshot_decode :: proc "contextless" (data: []u8) -> (snap: Wm_State_S
 	if len(data) > WM_STATE_SNAPSHOT_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	mode, mode_ok := wm_layout_mode_from_word(data[1])
-	if !mode_ok {
+	mode := wm_layout_mode_from_word(data[1]) or {
 		return {}, .Invalid_Field
 	}
 	if data[4] > 1 {
@@ -752,8 +747,7 @@ topic_router_subscribe :: proc "contextless" (router: ^Topic_Router, topic: Topi
 	if router == nil || client_id == 0 {
 		return .Invalid_Field
 	}
-	idx, ok := topic_slot_index(topic)
-	if !ok {
+	idx := topic_slot_index(topic) or {
 		return .Unknown_Topic
 	}
 	list := &router.topics[idx]
@@ -774,8 +768,7 @@ topic_router_unsubscribe :: proc "contextless" (router: ^Topic_Router, topic: To
 	if router == nil || client_id == 0 {
 		return .Invalid_Field
 	}
-	idx, ok := topic_slot_index(topic)
-	if !ok {
+	idx := topic_slot_index(topic) or {
 		return .Unknown_Topic
 	}
 	list := &router.topics[idx]
@@ -817,8 +810,7 @@ topic_router_subscribers :: proc "contextless" (router: ^Topic_Router, topic: To
 	if router == nil || len(out) == 0 {
 		return 0
 	}
-	idx, ok := topic_slot_index(topic)
-	if !ok {
+	idx := topic_slot_index(topic) or {
 		return 0
 	}
 	list := &router.topics[idx]
@@ -833,8 +825,7 @@ topic_router_is_subscribed :: proc "contextless" (router: ^Topic_Router, topic: 
 	if router == nil || client_id == 0 {
 		return false
 	}
-	idx, ok := topic_slot_index(topic)
-	if !ok {
+	idx := topic_slot_index(topic) or {
 		return false
 	}
 	list := &router.topics[idx]

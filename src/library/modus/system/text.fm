@@ -196,8 +196,7 @@ log_fact :: proc "contextless" (level: op.Log_Level, value: $T, texts: ..string)
 	fact.key = _fm_k ~ (_fm_k >> 31)
 	values := value
 	intrinsics.mem_copy_non_overlapping(&fact.values[0], &values, size_of(T))
-	area_count, written := log_fact_text_views_write(fact.values[:], size_of(T), texts)
-	if !written {
+	area_count := log_fact_text_views_write(fact.values[:], size_of(T), texts) or {
 		// More texts than the record has views: a fact with a text over a
 		// fixed field would say another thing. The build refuses the call;
 		// this is the defense of a call that it did not read.

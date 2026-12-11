@@ -369,8 +369,7 @@ site_glossary_pages_add :: proc(site: ^Site) -> Site_Reference_Entry {
 site_glossary_problems :: proc(site: ^Site, written: ^collections.Map(string, string)) -> []string {
 	problems := rt.arr_make(string)
 	for path in site_glossary_page_paths(site.glossary) {
-		html, found := rt.map_str_get(written, path)
-		if !found {
+		html := rt.map_str_get(written, path) or {
 			rt.arr_push(&problems, rt.fmt1("{}: a page of the glossary that the command does not write", path))
 			continue
 		}

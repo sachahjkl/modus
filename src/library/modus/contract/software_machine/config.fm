@@ -314,8 +314,7 @@ engine_processor_cap :: proc "contextless" (engine_kind: Browser_Engine_Kind) ->
 // network transport.
 validate_browser_machine_config :: proc "contextless" (config: Browser_Machine_Config) -> (resolved: Resolved_Browser_Machine_Config, status: Config_Validation_Status) {
 	config := config
-	engine, engine_ok := browser_engine_kind_from_word(u64(config.engine_kind))
-	if !engine_ok {
+	engine := browser_engine_kind_from_word(u64(config.engine_kind)) or {
 		return {}, .Invalid_Engine_Kind
 	}
 

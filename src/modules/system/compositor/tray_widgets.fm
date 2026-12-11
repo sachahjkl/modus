@@ -1039,8 +1039,7 @@ appearance_next_ask :: proc "contextless" () {
 // that names no member, or a handle that names no window (the window
 // closed since the answer), is refused.
 settings_raise :: proc "contextless" (word: u64, focus_word: u64) {
-	focus, focus_ok := display.settings_raise_focus_of_word(focus_word)
-	if !focus_ok {
+	focus := display.settings_raise_focus_of_word(focus_word) or {
 		system.log_fact(.Info, Settings_Raise_Focus_Refused{word = focus_word})
 		return
 	}
@@ -1048,8 +1047,7 @@ settings_raise :: proc "contextless" (word: u64, focus_word: u64) {
 	for position in 0 ..< order_count {
 		ring_memories[position] = u32(clients[order[position]].ring_memory)
 	}
-	position, found := bar.settings_raise_target(ring_memories[:order_count], word)
-	if !found {
+	position := bar.settings_raise_target(ring_memories[:order_count], word) or {
 		system.log_fact(.Info, Settings_Raise_Without_Window{})
 		return
 	}

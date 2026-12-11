@@ -153,8 +153,7 @@ wm_load_config :: proc "contextless" (w: ^Wm_State, source: []u8) -> wmp.Wm_Conf
 	if w == nil {
 		return .Invalid_Value
 	}
-	cfg, err := wmp.wm_config_from_lex(source, w.in_vm)
-	if err != .None {
+	cfg := wmp.wm_config_from_lex(source, w.in_vm) or err {
 		return err
 	}
 	w.config = cfg
@@ -206,8 +205,7 @@ wm_sync_settings :: proc "contextless" (w: ^Wm_State, page: ^settings.Page) -> b
 	if w == nil || page == nil {
 		return false
 	}
-	choice, ok := settings.read(page)
-	if !ok {
+	choice := settings.read(page) or {
 		return false
 	}
 	return wm_apply_settings(w, choice)
@@ -715,8 +713,7 @@ apply_app_rule :: proc "contextless" (w: ^Wm_State, surf: ^Managed_Surface) {
 	if len(name) == 0 {
 		return
 	}
-	rule, found := wmp.wm_config_find_rule(&w.config, name)
-	if !found {
+	rule := wmp.wm_config_find_rule(&w.config, name) or {
 		return
 	}
 	if rule.floating {
@@ -1170,8 +1167,7 @@ wm_ipc_publish_snapshot :: proc "contextless" (w: ^Wm_State) {
 @(private = "file")
 wm_ipc_drain_ring :: proc "contextless" (r: ^ring.Ring) {
 	for {
-		rec, ok := system.receive(&r.commands)
-		if !ok {
+		rec := system.receive(&r.commands) or {
 			break
 		}
 		raw: [wmp.SURFACE_EVENT_SIZE]u8

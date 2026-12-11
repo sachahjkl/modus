@@ -49,8 +49,7 @@ engine_memory :: proc "contextless" () -> bool {
 @(export, link_name = "http_request_build")
 http_request_build :: proc "c" (host: ^string, path: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	buf := result^
-	written, refusal := http_client.encode_request(.Get, host^, path^, nil, nil, buf)
-	if refusal != .None {
+	written := http_client.encode_request(.Get, host^, path^, nil, nil, buf) or refusal {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1, i64(refusal))
 	}
 	return .Succeeded, i64(written)
@@ -84,8 +83,7 @@ image_probe_pixels :: proc "c" (bytes: ^string, error: ^errors.Error_Record) -> 
 	if len(raw) < 8 {
 		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, 1)
 	}
-	hdr, refusal := image_decode.image_probe(raw)
-	if refusal != .None {
+	hdr := image_decode.image_probe(raw) or refusal {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1, i64(refusal))
 	}
 	return .Succeeded, i64(u64(hdr.width) * u64(hdr.height))

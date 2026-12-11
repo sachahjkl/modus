@@ -168,8 +168,7 @@ persistent_grant_record :: proc "contextless" (
 	if module_hash == (blake3.Hash{}) {
 		return .Zero_Module_Hash
 	}
-	persistence, persistence_ok := powerbox_choice_persistence_from_word(persistence_word)
-	if !persistence_ok {
+	persistence := powerbox_choice_persistence_from_word(persistence_word) or {
 		return .Bad_Persistence
 	}
 	switch persistence {
@@ -447,8 +446,7 @@ console_missing_handle_request :: proc "contextless" (
 	if !item_rights_valid(item_kind, rights_word) {
 		return {}, .Bad_Rights
 	}
-	persistence, persistence_ok := powerbox_choice_persistence_from_word(persistence_word)
-	if !persistence_ok {
+	persistence := powerbox_choice_persistence_from_word(persistence_word) or {
 		return {}, .Bad_Persistence
 	}
 	if persistence != .Once {

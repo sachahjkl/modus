@@ -137,8 +137,7 @@ plane_links_init :: proc "contextless" (ctx: ^system.Context) {
 plane_record_to_wm_snapshot :: proc "contextless" (rec: ring.Record) -> (payload: [bus.WM_STATE_SNAPSHOT_SIZE]u8, ok: bool) {
 	meta := rec.values[0]
 	active_ws := u8(meta & 0xFF)
-	mode, mode_ok := bus.wm_layout_mode_from_word(u8((meta >> 8) & 0xFF))
-	if !mode_ok {
+	mode := bus.wm_layout_mode_from_word(u8((meta >> 8) & 0xFF)) or {
 		return {}, false
 	}
 	occupied := u16((meta >> 16) & 0xFFFF)
@@ -238,12 +237,10 @@ plane_links_pump :: proc "contextless" () {
 			continue
 		}
 		for {
-			rec, ok := system.receive(&link.ring_io.commands)
-			if !ok {
+			rec := system.receive(&link.ring_io.commands) or {
 				break
 			}
-			cmd, cmd_ok := bus.bus_command_from_word(rec.kind)
-			if !cmd_ok {
+			cmd := bus.bus_command_from_word(rec.kind) or {
 				continue
 			}
 			#partial switch cmd {
@@ -261,8 +258,7 @@ plane_links_pump :: proc "contextless" () {
 					_ = broker_unsubscribe(&broker, link.client_id, topic)
 				}
 			case .Publish:
-				topic, t_ok := bus.topic_id_from_word(rec.tag)
-				if !t_ok {
+				topic := bus.topic_id_from_word(rec.tag) or {
 					continue
 				}
 				#partial switch topic {
@@ -298,8 +294,7 @@ plane_links_pump :: proc "contextless" () {
 			continue
 		}
 		for {
-			env, has := broker_client_pop(&broker, link.client_id)
-			if !has {
+			env := broker_client_pop(&broker, link.client_id) or {
 				break
 			}
 			if out_rec, enc_ok := plane_envelope_to_record(&env); enc_ok {
@@ -501,8 +496,7 @@ broker_publish :: proc "contextless" (
 	if b == nil {
 		return 0, .Invalid_Field
 	}
-	t_idx, t_ok := topic_index(topic)
-	if !t_ok {
+	t_idx := topic_index(topic) or {
 		return 0, .Unknown_Topic
 	}
 	if len(payload) > MAX_EVENT_PAYLOAD {

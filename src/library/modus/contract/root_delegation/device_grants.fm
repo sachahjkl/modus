@@ -324,7 +324,7 @@ firmware_bundle_verify :: proc "contextless" (
 			return {}, .Firmware_Hash_Mismatch
 		}
 		blob_slice := bundle[entry.byte_offset:entry.byte_offset + entry.byte_length]
-		if ref := firmware_blob_verify(blob_slice, expected_hashes[idx]); ref != .None {
+		firmware_blob_verify(blob_slice, expected_hashes[idx]) or ref {
 			return {}, ref
 		}
 	}
@@ -367,7 +367,7 @@ device_grant_table_add :: proc "contextless" (table: ^Device_Grant_Table, grant:
 		}
 		candidate.serial = next
 	}
-	if ref := device_grant_validate(&candidate, true); ref != .None {
+	device_grant_validate(&candidate, true) or ref {
 		return 0, ref
 	}
 	for idx in u32(0) ..< table.count {
@@ -536,7 +536,7 @@ device_grant_encode :: proc "contextless" (grant: ^Device_Grant, out: []u8) -> P
 	if len(out) < DEVICE_GRANT_ENCODED_SIZE {
 		return .Buffer_Too_Small
 	}
-	if ref := device_grant_validate(grant, true); ref != .None {
+	device_grant_validate(grant, true) or ref {
 		return ref
 	}
 	for idx in 0 ..< DEVICE_GRANT_ENCODED_SIZE {
@@ -580,8 +580,7 @@ device_grant_decode :: proc "contextless" (raw: []u8) -> (grant: Device_Grant, r
 		return {}, .Unknown_Flags
 	}
 	flags := transmute(Device_Grant_Flags)flags_byte
-	role, role_ok := device_class_role_from_word(u64(byte_order.read_u32_little_endian(raw, 20)))
-	if !role_ok {
+	role := device_class_role_from_word(u64(byte_order.read_u32_little_endian(raw, 20))) or {
 		return {}, .Unknown_Device_Class
 	}
 	grant = {
@@ -608,7 +607,7 @@ device_grant_decode :: proc "contextless" (raw: []u8) -> (grant: Device_Grant, r
 		base := 64 + idx * blake3.HASH_SIZE
 		copy(grant.firmware_hashes[idx][:], raw[base:base + blake3.HASH_SIZE])
 	}
-	if ref := device_grant_validate(&grant, true); ref != .None {
+	device_grant_validate(&grant, true) or ref {
 		return {}, ref
 	}
 	return grant, .None

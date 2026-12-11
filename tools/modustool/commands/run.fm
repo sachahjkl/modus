@@ -61,7 +61,6 @@ cmd_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		_ = collections.append(&qargs, "-drive")
 		_ = collections.append(&qargs, strings.to_string(&b))
 	}
-	code, ok := run_process_inherit(arena, tc.qemu_bin, collections.to_slice(&qargs))
-	if !ok do return EXIT_FAILURE
+	code := run_process_inherit(arena, tc.qemu_bin, collections.to_slice(&qargs)) or { return EXIT_FAILURE }
 	return code
 }

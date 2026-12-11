@@ -98,8 +98,7 @@ sim_build :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, output: []u8
 		count += copy(output[count:], digest[:])
 		return output[:count], true
 	case .Tree:
-		entry, refusal := tree_hash.tree_entry_make(.Object, "out", digest)
-		if refusal != .None {
+		entry := tree_hash.tree_entry_make(.Object, "out", digest) or {
 			return nil, false
 		}
 		entries := [1]tree_hash.Tree_Entry{entry}

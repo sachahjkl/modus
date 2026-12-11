@@ -352,8 +352,7 @@ stream_value_of_name :: proc "contextless" (name: string) -> (value: Value, name
 	if !split {
 		return {}, false
 	}
-	owner, found := stream_owner_find(owner_name, true)
-	if !found {
+	owner := stream_owner_find(owner_name, true) or {
 		return {}, false
 	}
 	is_input := false
@@ -490,13 +489,11 @@ stream_where :: proc "contextless" (value: Value, condition: ^Condition) -> Valu
 	// The conditions read the whole record: columns keeps the names and the
 	// types of the fields that it chose.
 	described, _ := module.record_type(stream.file, stream.detail)
-	item, found := console_condition.field_find(stream.file, described, condition.field)
-	if !found {
+	item := console_condition.field_find(stream.file, described, condition.field) or {
 		return fail("where: the records of the record stream have no field ", condition.field)
 	}
 	is_text := item.type == u8(module.Type.Text)
-	terms, terms_ok := output.condition_terms_of_field(stream.file, described, condition.field, console_stream.comparison_of(condition.comparison), condition.compared, condition.text, is_text)
-	if !terms_ok {
+	terms := output.condition_terms_of_field(stream.file, described, condition.field, console_stream.comparison_of(condition.comparison), condition.compared, condition.text, is_text) or {
 		return fail("where: the records of the record stream have no field ", condition.field)
 	}
 	bytes := transmute([size_of(output.Condition_Terms)]u8)terms
@@ -511,8 +508,7 @@ stream_where :: proc "contextless" (value: Value, condition: ^Condition) -> Valu
 		return condition_terms_fail(condition^, part)
 	}
 	resolved_bytes := transmute([size_of(output.Writer_Condition)]u8)resolved
-	checked, checked_ok := output.writer_condition_check(resolved_bytes[:], u32(stream.size))
-	if !checked_ok {
+	checked := output.writer_condition_check(resolved_bytes[:], u32(stream.size)) or {
 		return fail("where: the condition on ", condition.field, " does not fit the record")
 	}
 	stream.conditions[stream.condition_count] = condition^
@@ -545,8 +541,7 @@ stream_columns :: proc "contextless" (value: Value, names: string) -> Value {
 	}
 	whole, _ := module.record_type(stream.file, stream.detail)
 	// The names that a former columns kept, by the description of the value.
-	shown, shown_ok := module.record_type(value.file, value.detail)
-	if !shown_ok {
+	shown := module.record_type(value.file, value.detail) or {
 		return fail("columns: the record stream has no valid description")
 	}
 	shown_table := Table {
@@ -573,8 +568,7 @@ stream_columns :: proc "contextless" (value: Value, names: string) -> Value {
 		if count == COLUMN_CAPACITY {
 			return fail("columns: more than ", i64(COLUMN_CAPACITY), " fields")
 		}
-		column, column_ok := console_results.column_of_field(name, item)
-		if !column_ok {
+		column := console_results.column_of_field(name, item) or {
 			return fail("columns: the field ", name, " has a type or a kind that names nothing")
 		}
 		columns[count] = column
@@ -625,8 +619,7 @@ list_page_ready :: proc "contextless" () -> bool {
 	if list_page != nil {
 		return true
 	}
-	completion, answered := disk_request(.Wire, {0 = u64(root_ring.Wire_Step.List_Page)}, WIRE_ANSWER_LIMIT)
-	if !answered {
+	completion := disk_request(.Wire, {0 = u64(root_ring.Wire_Step.List_Page)}, WIRE_ANSWER_LIMIT) or {
 		fail_no_answer()
 		return false
 	}
@@ -765,8 +758,7 @@ stream_wire :: proc "contextless" (stream: ^Line_Stream) -> bool {
 		terms := transmute([size_of(output.Condition_Terms)]u8)stream.terms[0]
 		copy(list_page[row.condition_offset:], terms[:])
 	}
-	completion, answered := disk_request(.Wire, {0 = u64(root_ring.Wire_Step.Apply)}, WIRE_ANSWER_LIMIT)
-	if !answered {
+	completion := disk_request(.Wire, {0 = u64(root_ring.Wire_Step.Apply)}, WIRE_ANSWER_LIMIT) or {
 		fail_no_answer()
 		return false
 	}
@@ -978,8 +970,7 @@ stream_counts :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("stream_counts: the record stream ", stream.owner, ".", stream.stream_name, " ended before its first compartment")
 	}
 	columns := [5]Column{integer_column("written"), integer_column("discarded"), integer_column("refused"), integer_column("held"), integer_column("rings_past_gap")}
-	table, made := made_table("Writer_Counts", columns[:])
-	if !made {
+	table := made_table("Writer_Counts", columns[:]) or {
 		return fail("stream_counts: the line has no room for the description")
 	}
 	row := made_row(&table)
@@ -1031,8 +1022,7 @@ stream_draw :: proc "contextless" (value: Value) {
 		fail(stream.owner, ".", stream.stream_name, " is a record input: it has no record to draw, and wire(from, to) names it")
 		return
 	}
-	columns, columns_ok := console_results.stream_columns_of(value.file, value.detail)
-	if !columns_ok {
+	columns := console_results.stream_columns_of(value.file, value.detail) or {
 		fail("the record stream ", stream.owner, ".", stream.stream_name, " has no valid description")
 		return
 	}
@@ -1136,8 +1126,7 @@ record_outputs :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("record_outputs: no module of the boot image has the name ", name)
 	}
 	columns := [3]Column{text_column("output", 32), text_column("record", 32), text_column("about", 96)}
-	table, made := made_table("Record_Output", columns[:])
-	if !made {
+	table := made_table("Record_Output", columns[:]) or {
 		return fail("record_outputs: the line has no room for the description")
 	}
 	for index in 1 ..= console_stream.record_output_count(file) {
@@ -1228,8 +1217,7 @@ wire :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("wire: ", from.owner, ".", from.stream_name, " writes ", module.string_at(from.file, writer_record.name_offset, writer_record.name_count), " and ", to.owner, ".", to.stream_name, " reads ", module.string_at(to.file, reader_record.name_offset, reader_record.name_count), ": the two records differ in the part ", i64(part), ", and a wiring joins two equal records")
 	}
 	columns := wiring_columns()
-	table, made := made_table("Wiring", columns[:])
-	if !made {
+	table := made_table("Wiring", columns[:]) or {
 		return fail("wire: the line has no room for the description")
 	}
 	row := made_row(&table)
@@ -1274,8 +1262,7 @@ keep_stream :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("keep: collector is at both ends: a wiring joins two processes")
 	}
 	columns := wiring_columns()
-	table, made := made_table("Wiring", columns[:])
-	if !made {
+	table := made_table("Wiring", columns[:]) or {
 		return fail("keep: the line has no room for the description")
 	}
 	row := made_row(&table)
@@ -1311,8 +1298,7 @@ audit_service :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("audit: collector cannot audit itself")
 	}
 	columns := wiring_columns()
-	table, made := made_table("Wiring", columns[:])
-	if !made {
+	table := made_table("Wiring", columns[:]) or {
 		return fail("audit: the line has no room for the description")
 	}
 	row := made_row(&table)
@@ -1345,8 +1331,7 @@ merge_streams :: proc "contextless" (arguments: []Value) -> Value {
 		return fail("merge: the two streams have different record descriptions at part ", i64(part))
 	}
 	columns := wiring_columns()
-	table, made := made_table("Wiring", columns[:])
-	if !made {
+	table := made_table("Wiring", columns[:]) or {
 		return fail("merge: the line has no room for the description")
 	}
 	for idx in 0 ..< 2 {
@@ -1446,15 +1431,13 @@ start_row_type :: proc "contextless" (owner: Stream_Owner, index: u32, child_fil
 // before the first lent handle, so a refusal of the console lends nothing.
 start_with_list :: proc "contextless" (name: string, list: Value) -> Value {
 	reference_columns := wiring_columns()
-	reference, reference_made := made_table("Wiring", reference_columns[:])
-	if !reference_made {
+	reference := made_table("Wiring", reference_columns[:]) or {
 		return fail("start: the line has no room for the description")
 	}
 	if list.kind != .Table || !module.records_equal(list.file, list.detail, reference.file, 1) {
 		return fail("start: the list is a Table of Wiring, as wire(from, to) gives it; this one is ", type_text(list.file, list.kind, list.detail))
 	}
-	table, table_ok := table_of(list)
-	if !table_ok {
+	table := table_of(list) or {
 		return fail("start: the list has no valid description")
 	}
 	if table.rows == 0 || table.rows > output.WIRING_LIST_ROW_LIMIT {
@@ -1532,8 +1515,7 @@ start_with_list :: proc "contextless" (name: string, list: Value) -> Value {
 			condition_count += 1
 		}
 	}
-	conditions_start, fits := console_stream.start_list_fits(table.rows, handle_count, condition_count)
-	if !fits {
+	conditions_start := console_stream.start_list_fits(table.rows, handle_count, condition_count) or {
 		return fail("start: the list needs ", u64(handle_count), " lent handles, and a list takes at most ", u64(output.WIRING_LIST_HANDLE_LIMIT))
 	}
 	if !list_page_ready() {
@@ -1589,8 +1571,7 @@ start_with_list :: proc "contextless" (name: string, list: Value) -> Value {
 		}
 	}
 	packed := system.name_pack(name)
-	completion, answered := disk_request(.Start, {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(root_ring.Start_Wiring_List.In_The_List_Page), 5 = u64(root_ring.Start_Answer.Process_Handle)}, WIRE_ANSWER_LIMIT)
-	if !answered {
+	completion := disk_request(.Start, {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(root_ring.Start_Wiring_List.In_The_List_Page), 5 = u64(root_ring.Start_Answer.Process_Handle)}, WIRE_ANSWER_LIMIT) or {
 		return fail_no_answer()
 	}
 	if outcome, _ := call_outcome.completion_outcome(completion.kind, completion.values); outcome != .Succeeded {

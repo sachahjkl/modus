@@ -423,8 +423,7 @@ unlock_hints_decode :: proc "contextless" (raw: []u8) -> (hints: Unlock_Hints, o
 		return {}, false
 	}
 	layout_word := byte_order.read_u32_little_endian(raw[0:], 0)
-	layout, layout_ok := enum_word.member_of_word(settings.Keyboard_Layout, u64(layout_word))
-	if !layout_ok {
+	layout := enum_word.member_of_word(settings.Keyboard_Layout, u64(layout_word)) or {
 		return {}, false
 	}
 	assistive_word := byte_order.read_u32_little_endian(raw[4:], 0)
@@ -725,7 +724,7 @@ file_decode :: proc "contextless" (bytes: []u8) -> (file: Principal_File, kept: 
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if header_refusal := header_problem(kept[:], .Principal_File); header_refusal != .None {
+	header_problem(kept[:], .Principal_File) or header_refusal {
 		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[OFFSET_PASSES:], 0) != DERIVATION_PASSES {
@@ -743,8 +742,7 @@ file_decode :: proc "contextless" (bytes: []u8) -> (file: Principal_File, kept: 
 	if identifier_is_zero(kept[OFFSET_IDENTIFIER:][:PRINCIPAL_IDENTIFIER_SIZE]) {
 		return {}, {}, .Zero_Identifier
 	}
-	hints, hints_ok := unlock_hints_decode(kept[OFFSET_UNLOCK_HINTS:][:UNLOCK_HINTS_SIZE])
-	if !hints_ok {
+	hints := unlock_hints_decode(kept[OFFSET_UNLOCK_HINTS:][:UNLOCK_HINTS_SIZE]) or {
 		return {}, {}, .Bad_Hints
 	}
 	file.name_length = length
@@ -827,7 +825,7 @@ machine_file_decode :: proc "contextless" (bytes: []u8) -> (file: Machine_File, 
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if header_refusal := header_problem(kept[:], .Machine_Key_Record); header_refusal != .None {
+	header_problem(kept[:], .Machine_Key_Record) or header_refusal {
 		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_PASSES:], 0) != DERIVATION_PASSES {
@@ -1036,14 +1034,13 @@ machine_tpm_file_decode :: proc "contextless" (bytes: []u8) -> (file: Machine_Tp
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if header_refusal := header_problem(kept[:], .Machine_Tpm_Record); header_refusal != .None {
+	header_problem(kept[:], .Machine_Tpm_Record) or header_refusal {
 		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[MACHINE_TPM_OFFSET_PCRS:], 0) != tpm2.PCR_SET {
 		return {}, {}, .Other_Parameters
 	}
-	object, object_ok := sealed_object_decode(kept[MACHINE_TPM_OFFSET_SEALED_OBJECT:][:SEALED_OBJECT_SIZE])
-	if !object_ok {
+	object := sealed_object_decode(kept[MACHINE_TPM_OFFSET_SEALED_OBJECT:][:SEALED_OBJECT_SIZE]) or {
 		return {}, {}, .Bad_Area
 	}
 	file.pcrs = tpm2.PCR_SET
@@ -1159,14 +1156,13 @@ machine_tpm_passphrase_file_decode :: proc "contextless" (bytes: []u8) -> (file:
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if header_refusal := header_problem(kept[:], .Machine_Tpm_Passphrase_Record); header_refusal != .None {
+	header_problem(kept[:], .Machine_Tpm_Passphrase_Record) or header_refusal {
 		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_PASSES:], 0) != DERIVATION_PASSES || byte_order.read_u32_little_endian(kept[MACHINE_TPM_PASSPHRASE_OFFSET_PCRS:], 0) != tpm2.PCR_SET {
 		return {}, {}, .Other_Parameters
 	}
-	object, object_ok := sealed_object_decode(kept[MACHINE_TPM_PASSPHRASE_OFFSET_SEALED_OBJECT:][:SEALED_OBJECT_SIZE])
-	if !object_ok {
+	object := sealed_object_decode(kept[MACHINE_TPM_PASSPHRASE_OFFSET_SEALED_OBJECT:][:SEALED_OBJECT_SIZE]) or {
 		return {}, {}, .Bad_Area
 	}
 	copy(file.salt[:], kept[MACHINE_OFFSET_SALT:][:SALT_SIZE])
@@ -1317,14 +1313,13 @@ recovery_key_parse :: proc "contextless" (typed: []u8) -> (key: [RECOVERY_KEY_SI
 	bit_count: uint
 	symbols, written := 0, 0
 	for character in typed {
-		value: u64
-		switch character {
+		value: u64 = switch character {
 		case 'A' ..= 'Z':
-			value = u64(character - 'A')
+			u64(character - 'A')
 		case 'a' ..= 'z':
-			value = u64(character - 'a')
+			u64(character - 'a')
 		case '2' ..= '7':
-			value = u64(character - '2') + 26
+			u64(character - '2') + 26
 		case '-', ' ':
 			continue
 		case:
@@ -1459,7 +1454,7 @@ principal_tpm_file_decode :: proc "contextless" (bytes: []u8) -> (file: Principa
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if header_refusal := header_problem(kept[:], .Principal_Tpm_File); header_refusal != .None {
+	header_problem(kept[:], .Principal_Tpm_File) or header_refusal {
 		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[OFFSET_PASSES:], 0) != DERIVATION_PASSES || byte_order.read_u32_little_endian(kept[PRINCIPAL_TPM_OFFSET_PCRS:], 0) != tpm2.PCR_SET {
@@ -1475,12 +1470,10 @@ principal_tpm_file_decode :: proc "contextless" (bytes: []u8) -> (file: Principa
 	if identifier_is_zero(kept[OFFSET_IDENTIFIER:][:PRINCIPAL_IDENTIFIER_SIZE]) {
 		return {}, {}, .Zero_Identifier
 	}
-	hints, hints_ok := unlock_hints_decode(kept[OFFSET_UNLOCK_HINTS:][:UNLOCK_HINTS_SIZE])
-	if !hints_ok {
+	hints := unlock_hints_decode(kept[OFFSET_UNLOCK_HINTS:][:UNLOCK_HINTS_SIZE]) or {
 		return {}, {}, .Bad_Hints
 	}
-	object, object_ok := sealed_object_decode(kept[PRINCIPAL_TPM_OFFSET_SEALED_OBJECT:][:SEALED_OBJECT_SIZE])
-	if !object_ok {
+	object := sealed_object_decode(kept[PRINCIPAL_TPM_OFFSET_SEALED_OBJECT:][:SEALED_OBJECT_SIZE]) or {
 		return {}, {}, .Bad_Area
 	}
 	file.name_length = length

@@ -134,12 +134,10 @@ reply_frame_decode :: proc "contextless" (
 	if seqno == 0 {
 		return {}, .Zero_Sequence
 	}
-	cmd_type, cmd_ok := command_type_of_word(byte_order.read_u32_little_endian(src, 8))
-	if !cmd_ok {
+	cmd_type := command_type_of_word(byte_order.read_u32_little_endian(src, 8)) or {
 		return {}, .Unknown_Command_Type
 	}
-	vk_res, res_ok := vulkan_result_of_word(i32(byte_order.read_u32_little_endian(src, 12)))
-	if !res_ok {
+	vk_res := vulkan_result_of_word(i32(byte_order.read_u32_little_endian(src, 12))) or {
 		return {}, .Unknown_Vk_Result
 	}
 	payload_bytes := byte_order.read_u32_little_endian(src, 16)
@@ -272,8 +270,7 @@ reply_ring_consume_frame :: proc "contextless" (
 		tracker.refused_count += 1
 		return {}, .Sequence_Mismatch
 	}
-	wire_cmd, cmd_ok := command_type_of_word(byte_order.read_u32_little_endian(wire, 8))
-	if !cmd_ok {
+	wire_cmd := command_type_of_word(byte_order.read_u32_little_endian(wire, 8)) or {
 		tracker.refused_count += 1
 		return {}, .Unknown_Command_Type
 	}
@@ -287,8 +284,7 @@ reply_ring_consume_frame :: proc "contextless" (
 		return {}, .Payload_Too_Large
 	}
 
-	decoded, dec_r := reply_frame_decode(wire, payload_out)
-	if dec_r != .None {
+	decoded := reply_frame_decode(wire, payload_out) or dec_r {
 		tracker.refused_count += 1
 		return {}, dec_r
 	}

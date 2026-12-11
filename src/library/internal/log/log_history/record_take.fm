@@ -168,8 +168,7 @@ fact_whole_row :: proc "contextless" (take: ^Take_State) {
 // false, and the caller counts the record as one that the window did not
 // read.
 take_record :: proc "contextless" (take: ^Take_State, record: ^op.Log_Record) -> bool {
-	level, level_ok := enum_word.member_of_word(op.Log_Level, u64(transmute(u8)record.level))
-	if !level_ok {
+	level := enum_word.member_of_word(op.Log_Level, u64(transmute(u8)record.level)) or {
 		return false
 	}
 	take.records_taken += 1

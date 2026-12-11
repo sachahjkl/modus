@@ -353,8 +353,7 @@ site_code_link_place :: proc(links: ^Site_Code_Links, source: string, tokens: []
 // declaration index resolves is a link to its declaration. It writes
 // nothing and gives false when the tokenizer refuses the text.
 site_code_odin :: proc(site: ^Site, b: ^strings.Builder, source, package_name: string, links: ^Site_Code_Links = nil) -> bool {
-	tokens, ok := build.odin_tokens(source)
-	if !ok {
+	tokens := build.odin_tokens(source) or {
 		return false
 	}
 	classes, keys := site_code_odin_classes(site, source, tokens, package_name)

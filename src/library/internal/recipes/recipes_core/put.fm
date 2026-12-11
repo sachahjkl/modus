@@ -142,7 +142,7 @@ put_memory_preflight :: proc "contextless" (
 	if size > PUT_BYTES_PER_PRINCIPAL_MOST || holder.bytes > PUT_BYTES_PER_PRINCIPAL_MOST - size {
 		return {}, .Put_Quota_Reached
 	}
-	if room_refusal := retention_make_room(state, size); room_refusal != .None {
+	retention_make_room(state, size) or room_refusal {
 		return {}, room_refusal
 	}
 	return kind, .None
@@ -192,8 +192,7 @@ put_object :: proc "contextless" (state: ^Recipes_State, ledger: ^Put_Ledger, pr
 	if kind_word < 0 {
 		return {}, .Bad_Input_Kind
 	}
-	kind, kind_ok := object_cache.cache_object_kind_of_word(u64(kind_word))
-	if !kind_ok {
+	kind := object_cache.cache_object_kind_of_word(u64(kind_word)) or {
 		return {}, .Bad_Input_Kind
 	}
 	if len(bytes) == 0 {
@@ -223,7 +222,7 @@ put_object :: proc "contextless" (state: ^Recipes_State, ledger: ^Put_Ledger, pr
 			return {}, .Put_Quota_Reached
 		}
 	}
-	if room_refusal := retention_make_room(state, size); room_refusal != .None {
+	retention_make_room(state, size) or room_refusal {
 		return {}, room_refusal
 	}
 	name := pr.blob_object_name(hash)

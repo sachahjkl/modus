@@ -24,8 +24,7 @@ test_page_change :: proc "contextless" (arena: ^system.Arena, range: op.Page_Ran
 test_arena :: proc() -> system.Arena {
 	// The arenas are globals of the process that outlive each test: their
 	// memory is of the host OS virtual allocator, not of one test's stack.
-	bytes, ok := os.memory_allocate(TEST_RESERVE_PAGES * system.PAGE_SIZE)
-	if !ok {
+	bytes := os.memory_allocate(TEST_RESERVE_PAGES * system.PAGE_SIZE) or {
 		return {}
 	}
 	return system.arena_of_reservation(raw_data(bytes), TEST_RESERVE_PAGES, test_page_change)

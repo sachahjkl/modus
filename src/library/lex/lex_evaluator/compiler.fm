@@ -148,8 +148,7 @@ compile_tree :: proc "contextless" (eval: ^Evaluation, tree: ^lex_parser.Syntax_
 	c.failed = false
 	c.fail_pool = false
 
-	root_proto, alloc_ok := alloc_proto(&c, tree.root)
-	if !alloc_ok {
+	root_proto := alloc_proto(&c, tree.root) or {
 		return 0, false
 	}
 	chunk.root_proto = root_proto - chunk.proto_start
@@ -291,8 +290,7 @@ reserve_reg :: proc "contextless" (c: ^Compiler, reg: u8) {
 
 @(private)
 intern_str :: proc "contextless" (c: ^Compiler, text: string) -> lex_parser.Sym_Id {
-	sym, ok := lex_parser.intern(&c.eval.interner, text)
-	if !ok {
+	sym := lex_parser.intern(&c.eval.interner, text) or {
 		compiler_fail_pool(c)
 		return lex_parser.NO_SYM
 	}
@@ -727,8 +725,7 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 
 	case .Hash:
 		start, end := lex_parser.node_span(c.tree, node_idx)
-		decoded, valid := console_language.hash_value(c.tree.text, start, end)
-		if !valid {
+		decoded := console_language.hash_value(c.tree.text, start, end) or {
 			emit_abx_wide(c, .Refuse_Parse, dst, u32(node_idx), node_idx)
 			return
 		}
@@ -974,8 +971,7 @@ compile_pattern_destructure :: proc "contextless" (c: ^Compiler, pat_node: lex_p
 			has_def := def_node != lex_parser.NO_NODE
 			def_proto_rel := u32(0)
 			if has_def {
-				p_idx, p_ok := alloc_proto(c, def_node)
-				if !p_ok {
+				p_idx := alloc_proto(c, def_node) or {
 					return
 				}
 				def_proto_rel = p_idx - c.chunk.proto_start
@@ -1104,8 +1100,7 @@ compile_let :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Index
 				continue
 			}
 			rhs := lex_parser.node_child(c.tree, child)
-			p_idx, p_ok := alloc_proto(c, rhs)
-			if !p_ok {
+			p_idx := alloc_proto(c, rhs) or {
 				return
 			}
 			c.eval.let_protos[int(protos_start) + b_idx] = p_idx - c.chunk.proto_start
@@ -1175,8 +1170,7 @@ compile_function :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_
 				has_def := def_node != lex_parser.NO_NODE
 				def_proto_rel := u32(0)
 				if has_def {
-					dp_idx, dp_ok := alloc_proto(c, def_node)
-					if !dp_ok {
+					dp_idx := alloc_proto(c, def_node) or {
 						return
 					}
 					def_proto_rel = dp_idx - c.chunk.proto_start
@@ -1209,8 +1203,7 @@ compile_function :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_
 			body = child
 		}
 	}
-	p_idx, p_ok := alloc_proto(c, node_idx)
-	if !p_ok {
+	p_idx := alloc_proto(c, node_idx) or {
 		return
 	}
 	open_off, arrow_end := lex_parser.node_function_offsets(c.tree, node_idx)
@@ -1311,8 +1304,7 @@ build_record_desc :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node
 	for child, i in children {
 		sym := intern_str(c, lex_parser.node_text(c.tree, child))
 		val_node := lex_parser.node_child(c.tree, child)
-		p_idx, p_ok := alloc_proto(c, val_node)
-		if !p_ok {
+		p_idx := alloc_proto(c, val_node) or {
 			return 0, lex_parser.NO_NODE, false
 		}
 		enqueue_expr_proto(c, p_idx, val_node, parent_ls)
@@ -1639,8 +1631,7 @@ compile_call_arg_expr :: proc "contextless" (c: ^Compiler, sarg: ^Call_Site_Arg,
 		sarg.is_member = true
 		sarg.member_sym = intern_str(c, mname)
 	}
-	p_idx, p_ok := alloc_proto(c, val_idx)
-	if !p_ok {
+	p_idx := alloc_proto(c, val_idx) or {
 		return
 	}
 	sarg.kind = .Expr
@@ -1850,8 +1841,7 @@ compile_record_comp :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.No
 	enclosing_ls := cur_scope(c).current_let_scope
 	cond_proto_rel := u32(0)
 	if has_cond {
-		cp, cp_ok := alloc_proto(c, cond_node)
-		if !cp_ok {
+		cp := alloc_proto(c, cond_node) or {
 			return
 		}
 		cond_proto_rel = cp - c.chunk.proto_start
@@ -1867,8 +1857,7 @@ compile_record_comp :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.No
 			fn_node          = node_idx,
 		})
 	}
-	kp, kp_ok := alloc_proto(c, key_node)
-	if !kp_ok {
+	kp := alloc_proto(c, key_node) or {
 		return
 	}
 	enqueue_pending(c, {
@@ -1882,8 +1871,7 @@ compile_record_comp :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.No
 		param_patterns   = param_patterns,
 		fn_node          = node_idx,
 	})
-	vp, vp_ok := alloc_proto(c, val_node)
-	if !vp_ok {
+	vp := alloc_proto(c, val_node) or {
 		return
 	}
 	enqueue_pending(c, {

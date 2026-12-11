@@ -157,12 +157,10 @@ collect_outside_source_files :: proc(
 ) {
 	dir := root_dir
 	if len(rel_prefix) > 0 {
-		j, ok := join_path(arena, root_dir, rel_prefix)
-		if !ok do return
+		j := join_path(arena, root_dir, rel_prefix) or { return }
 		dir = j
 	}
-	entries, ok := list_dir(arena, dir)
-	if !ok do return
+	entries := list_dir(arena, dir) or { return }
 	names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for e in entries {
 		if strings.has_prefix(e.name, ".") || e.name == "build" do continue
@@ -218,8 +216,7 @@ encode_debug_object_v2 :: proc(
 	files: []Debug_File_Record,
 ) -> (bytes: []u8, ok: bool) {
 	// Deduplicate and drop overlapping/zero-size procedures after sorting by start.
-	sorted, s_ok := memory.arena_allocate_slice(arena, Debug_Proc_Record, len(procs_in))
-	if !s_ok do return nil, false
+	sorted := memory.arena_allocate_slice(arena, Debug_Proc_Record, len(procs_in)) or { return nil, false }
 	for i in 0 ..< len(procs_in) do sorted[i] = procs_in[i]
 	sort_debug_procs(sorted)
 
@@ -235,14 +232,12 @@ encode_debug_object_v2 :: proc(
 
 	// Build contiguous string pool and record offsets.
 	str_pool := strings.builder_make(0, memory.arena_allocator(arena))
-	proc_offs, po_ok := memory.arena_allocate_slice(arena, u32, len(procs))
-	if !po_ok do return nil, false
+	proc_offs := memory.arena_allocate_slice(arena, u32, len(procs)) or { return nil, false }
 	for i in 0 ..< len(procs) {
 		proc_offs[i] = u32(str_pool.length)
 		_ = sb_append_str(&str_pool, procs[i].name)
 	}
-	file_offs, fo_ok := memory.arena_allocate_slice(arena, u32, len(files))
-	if !fo_ok do return nil, false
+	file_offs := memory.arena_allocate_slice(arena, u32, len(files)) or { return nil, false }
 	for i in 0 ..< len(files) {
 		file_offs[i] = u32(str_pool.length)
 		_ = sb_append_str(&str_pool, files[i].rel_path)
@@ -254,8 +249,7 @@ encode_debug_object_v2 :: proc(
 		len(procs) * DEBUG_OBJECT_PROC_SIZE +
 		int(file_count) * DEBUG_OBJECT_FILE_SIZE +
 		len(str_bytes)
-	buf, aok := memory.arena_allocate_bytes(arena, total, 8)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 
 	// 88-byte Header
 	magic := transmute([]u8)string(DEBUG_OBJECT_MAGIC)
@@ -296,8 +290,7 @@ encode_debug_object_v2 :: proc(
 @(private = "file")
 copy_dir_non_test_recursive :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: string) -> bool {
 	if os.make_directory_all(dst_dir) != .None do return false
-	entries, ok := list_dir(arena, src_dir)
-	if !ok do return false
+	entries := list_dir(arena, src_dir) or { return false }
 	for e in entries {
 		if strings.has_prefix(e.name, ".") || e.name == "build" do continue
 		src_p, _ := join_path(arena, src_dir, e.name)
@@ -379,8 +372,7 @@ generate_outside_module_build_fm :: proc(
 @(private = "file")
 parse_procs_txt :: proc(arena: ^memory.Arena, text: string) -> []Debug_Proc_Record {
 	out := collections.array_make(Debug_Proc_Record, 0, memory.arena_allocator(arena))
-	lines, ok := split_by_byte(arena, text, '\n')
-	if !ok do return nil
+	lines := split_by_byte(arena, text, '\n') or { return nil }
 	for line in lines {
 		t := strings.trim_space(line)
 		if len(t) == 0 do continue
@@ -431,8 +423,7 @@ build_outside_module :: proc(
 		return res
 	}
 	lex_path, _ := join_path(arena, module_dir, "module.lex")
-	lex_src, lok := read_text_file(arena, lex_path)
-	if !lok {
+	lex_src := read_text_file(arena, lex_path) or {
 		res.error_text = "missing or unreadable `module.lex` in module folder"
 		return res
 	}
@@ -503,8 +494,7 @@ build_outside_module :: proc(
 			_ = sb_append_str(&imp_mod_b, imp)
 			_ = sb_append_str(&imp_mod_b, ".module")
 			imp_path := strings.to_string(&imp_mod_b)
-			imp_bytes, iok := read_file_bytes(arena, imp_path)
-			if !iok {
+			imp_bytes := read_file_bytes(arena, imp_path) or {
 				res.error_text = "cannot read built imported module"
 				return res
 			}
@@ -519,8 +509,7 @@ build_outside_module :: proc(
 				res.error_text = "imported module not found in system catalog"
 				return res
 			}
-			slot_bytes, aok := memory.arena_allocate_bytes(arena, size_of(Module_Compile_Result), align_of(Module_Compile_Result))
-			if !aok {
+			slot_bytes := memory.arena_allocate_bytes(arena, size_of(Module_Compile_Result), align_of(Module_Compile_Result)) or {
 				res.error_text = "arena allocation failed for import descriptor"
 				return res
 			}
@@ -595,8 +584,7 @@ build_outside_module :: proc(
 	_ = sb_append_str(&built_mod_b, desc.name); _ = sb_append_str(&built_mod_b, ".module")
 	built_mod_path := strings.to_string(&built_mod_b)
 
-	mod_bytes, mok := read_file_bytes(arena, built_mod_path)
-	if !mok {
+	mod_bytes := read_file_bytes(arena, built_mod_path) or {
 		res.error_text = "cannot read emitted .module file"
 		return res
 	}
@@ -615,8 +603,7 @@ build_outside_module :: proc(
 
 	src_files := collections.array_make(Debug_File_Record, 0, memory.arena_allocator(arena))
 	collect_outside_source_files(arena, module_dir, "", &src_files)
-	debug_bytes, dok := encode_debug_object_v2(arena, mod_hash, proc_recs, collections.to_slice(&src_files))
-	if !dok {
+	debug_bytes := encode_debug_object_v2(arena, mod_hash, proc_recs, collections.to_slice(&src_files)) or {
 		res.error_text = "failed encoding companion .debug object"
 		return res
 	}

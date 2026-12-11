@@ -300,8 +300,7 @@ command_from_record :: proc "contextless" (record: ring.Record) -> (cmd: Command
 		if principal >= REGISTER_PRINCIPAL_LIMIT {
 			return {}, false
 		}
-		flags, flags_ok := process_flags_from_word(v[6] & (u64(1) << REGISTER_PRINCIPAL_SHIFT - 1))
-		if !flags_ok {
+		flags := process_flags_from_word(v[6] & (u64(1) << REGISTER_PRINCIPAL_SHIFT - 1)) or {
 			return {}, false
 		}
 		cmd.principal = principal
@@ -669,8 +668,7 @@ Resolved_Wiring_Request :: struct {
 // non-boolean flag bytes, non-zero reserved bytes, or invalid identities on
 // present entries.
 resolved_request_check :: proc "contextless" (req: ^Resolved_Wiring_Request) -> (form: output.Wiring_List_Form, ok: bool) {
-	form_val, form_ok := enum_word.member_of_word(output.Wiring_List_Form, u64(req.form))
-	if !form_ok {
+	form_val := enum_word.member_of_word(output.Wiring_List_Form, u64(req.form)) or {
 		return {}, false
 	}
 	if req.list_bytes < size_of(output.Wiring_List_Head) || req.list_bytes > REGION_LIST_SIZE {
@@ -775,12 +773,10 @@ prepared_end_to_given :: proc "contextless" (wire: Prepared_Start_End) -> (end: 
 	if wire.index == 0 || wire.index > module.RECORD_STREAM_INDEX_MOST {
 		return {}, false
 	}
-	pace, pace_ok := enum_word.member_of_word(output.Wiring_Pace, u64(wire.pace))
-	if !pace_ok {
+	pace := enum_word.member_of_word(output.Wiring_Pace, u64(wire.pace)) or {
 		return {}, false
 	}
-	filter, filter_ok := enum_word.member_of_word(output.Reader_Filter, u64(wire.filter))
-	if !filter_ok {
+	filter := enum_word.member_of_word(output.Reader_Filter, u64(wire.filter)) or {
 		return {}, false
 	}
 	switch cmd {
@@ -825,8 +821,7 @@ prepared_start_ends_check :: proc "contextless" (payload: ^Prepared_Start_Ends, 
 		return 0, false
 	}
 	for index in 0 ..< payload.child_end_count {
-		given, end_ok := prepared_end_to_given(payload.child_ends[index])
-		if !end_ok {
+		given := prepared_end_to_given(payload.child_ends[index]) or {
 			return 0, false
 		}
 		out_ends[index] = given

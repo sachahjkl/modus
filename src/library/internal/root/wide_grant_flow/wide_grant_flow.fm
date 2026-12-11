@@ -186,8 +186,7 @@ flow_ask :: proc "contextless" (flow: ^Flow, principal: u64, client_key: [32]u8,
 			return 0, .Paused
 		}
 	}
-	authorities, authorities_ok := wide_grants.screen_authorities_of_word(authorities_word)
-	if !authorities_ok {
+	authorities := wide_grants.screen_authorities_of_word(authorities_word) or {
 		return 0, .Bad_Scopes
 	}
 	if duration_ms == 0 || duration_ms > wide_grants.MAX_WIDE_GRANT_DURATION_MS {
@@ -246,8 +245,7 @@ flow_screen_answer :: proc "contextless" (flow: ^Flow, values: [7]u64, now_ms: u
 	if flow.stage != .Screen_Shown {
 		return .None, .Not_Awaited
 	}
-	answer, answer_refusal := wide_grants.screen_answer_of_values(values)
-	if answer_refusal != .None {
+	answer := wide_grants.screen_answer_of_values(values) or {
 		flow_to_idle(flow)
 		return .None, .Bad_Answer
 	}

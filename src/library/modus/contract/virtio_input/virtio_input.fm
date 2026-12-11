@@ -172,20 +172,17 @@ abs_info_from_bytes :: proc "contextless" (bytes: []u8) -> (info: Abs_Info, ok: 
 // Unknown event types, unknown codes, and button values outside 0 or 1 are
 // refused with the zero Decoded_Event.
 event_decode :: proc "contextless" (raw: Raw_Event) -> (event: Decoded_Event, problem: Decode_Problem) {
-	event_type, type_known := enum_word.member_of_word(Event_Type, u64(raw.type_word))
-	if !type_known {
+	event_type := enum_word.member_of_word(Event_Type, u64(raw.type_word)) or {
 		return {}, .Unknown_Event_Type
 	}
 	switch event_type {
 	case .Syn:
-		code, known := enum_word.member_of_word(Syn_Code, u64(raw.code_word))
-		if !known {
+		code := enum_word.member_of_word(Syn_Code, u64(raw.code_word)) or {
 			return {}, .Unknown_Event_Code
 		}
 		return {event_type = .Syn, syn_code = code, value = raw.value}, .None
 	case .Key:
-		button, known := enum_word.member_of_word(Button_Code, u64(raw.code_word))
-		if !known {
+		button := enum_word.member_of_word(Button_Code, u64(raw.code_word)) or {
 			return {}, .Unknown_Event_Code
 		}
 		if raw.value != 0 && raw.value != 1 {
@@ -193,14 +190,12 @@ event_decode :: proc "contextless" (raw: Raw_Event) -> (event: Decoded_Event, pr
 		}
 		return {event_type = .Key, button_code = button, value = raw.value}, .None
 	case .Rel:
-		axis, known := enum_word.member_of_word(Rel_Axis, u64(raw.code_word))
-		if !known {
+		axis := enum_word.member_of_word(Rel_Axis, u64(raw.code_word)) or {
 			return {}, .Unknown_Event_Code
 		}
 		return {event_type = .Rel, rel_axis = axis, value = raw.value}, .None
 	case .Abs:
-		axis, known := enum_word.member_of_word(Abs_Axis, u64(raw.code_word))
-		if !known {
+		axis := enum_word.member_of_word(Abs_Axis, u64(raw.code_word)) or {
 			return {}, .Unknown_Event_Code
 		}
 		return {event_type = .Abs, abs_axis = axis, value = raw.value}, .None

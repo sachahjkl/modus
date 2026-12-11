@@ -1162,8 +1162,7 @@ trust_line :: proc "contextless" (area: Area, y: int, data: ^Data) {
 // fills the canvas outside the panel, and draws the panel. A canvas of no
 // pixels draws nothing.
 draw_screen :: proc "contextless" (screen_canvas: graphics.Canvas, data: ^Data) {
-	place, ok := display_place(screen_canvas.width, screen_canvas.height)
-	if !ok {
+	place := display_place(screen_canvas.width, screen_canvas.height) or {
 		return
 	}
 	red_first = data.red_first

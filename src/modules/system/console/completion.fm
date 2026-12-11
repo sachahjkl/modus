@@ -129,8 +129,7 @@ lexicon_completion_register :: proc "contextless" (owner: string, evaluation: []
 		return false
 	}
 	outputs_buf: [LEXICON_COMPLETION_OUTPUTS]lexicon_metadata.Output_Summary
-	count, refusal := pr.lexicon_outputs_metadata_read(evaluation, outputs_buf[:])
-	if refusal != .None {
+	count := pr.lexicon_outputs_metadata_read(evaluation, outputs_buf[:]) or {
 		return false
 	}
 	slot^ = {active = true, output_count = min(count, LEXICON_COMPLETION_OUTPUTS)}
@@ -401,8 +400,7 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 		if !known {
 			return false
 		}
-		described, described_ok := module.record_type(file, detail)
-		if !described_ok {
+		described := module.record_type(file, detail) or {
 			return false
 		}
 		for number in 0 ..< described.field_count {
@@ -422,8 +420,7 @@ names_of_a_call :: proc "contextless" (table: ^Candidate_Table, place: line_edit
 		if !known {
 			return false
 		}
-		described, described_ok := module.record_type(file, detail)
-		if !described_ok {
+		described := module.record_type(file, detail) or {
 			return false
 		}
 		// After the operator: the members of a status field.
@@ -533,8 +530,7 @@ names_of_a_record_literal :: proc "contextless" (table: ^Candidate_Table, place:
 	}
 	table.count, table.dropped = 0, 0
 	file, detail := item.file, item.function.parameter_details[parameter]
-	described, described_ok := module.record_type(file, detail)
-	if !described_ok {
+	described := module.record_type(file, detail) or {
 		return false
 	}
 	for number in 0 ..< described.field_count {
@@ -634,8 +630,7 @@ completion_pipe_left :: proc "contextless" (text: string, start_asked: int) -> (
 // "|>" before the call that starts at call_start, when the console knows
 // it before the run (pipe_left_record_node).
 pipe_left_record_at :: proc "contextless" (text: string, call_start: int) -> (file: []u8, detail: u32, known: bool) {
-	left_idx, found := completion_pipe_left(text, call_start)
-	if !found {
+	left_idx := completion_pipe_left(text, call_start) or {
 		return nil, 0, false
 	}
 	left, knowledge := pipe_left_value_node(&completion_tree, left_idx)
@@ -849,8 +844,7 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 		return {}, false
 	}
 	enum_index, _ := module.enum_detail_of(item.function.parameter_details[parameter])
-	described, problem := module.enum_type(item.file, enum_index)
-	if problem != .None {
+	described := module.enum_type(item.file, enum_index) or {
 		return {}, false
 	}
 	table.count, table.dropped = 0, 0
@@ -986,8 +980,7 @@ pipe_completion_filter :: proc "contextless" (table: ^Candidate_Table, text: str
 // pipe_left_at gives what the console knows of the value on the left of
 // the "|>" before the name at word_start.
 pipe_left_at :: proc "contextless" (text: string, word_start: int) -> (value: Value, knowledge: Left_Knowledge) {
-	left_idx, found := completion_pipe_left(text, word_start)
-	if !found {
+	left_idx := completion_pipe_left(text, word_start) or {
 		return {}, .None
 	}
 	return pipe_left_value_node(&completion_tree, left_idx)
@@ -1211,8 +1204,7 @@ candidate_about :: proc "contextless" (writer: ^system.Writer, candidate: line_e
 		// principal reads, while the list inserts the name; a member with
 		// no text, the name of its enum.
 		if completion.members_file != nil {
-			described, problem := module.enum_type(completion.members_file, completion.members_enum)
-			if problem != .None {
+			described := module.enum_type(completion.members_file, completion.members_enum) or {
 				return
 			}
 			if text, found := module.member_text(completion.members_file, completion.members_enum, u32(candidate.number), principal_language_tags_fallback[:]); found {

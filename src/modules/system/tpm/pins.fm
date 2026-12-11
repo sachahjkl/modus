@@ -26,8 +26,7 @@ pin_policy_now :: proc "contextless" () -> (policy: [tpm2.DIGEST_SIZE]u8, failed
 		return {}, session_failed, false
 	}
 	count := tpm2.policy_get_digest_command(command_bytes[:], session)
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		return {}, request_failed(.Callee_Unavailable, .Device, 0, i64(step)), false
 	}
 	code: u32
@@ -116,8 +115,7 @@ pin_write :: proc "contextless" (values: [7]u64) -> Outcome {
 	// The whole check of the change comes before any command that changes
 	// the TPM: an index of an older policy is removed only for a pin that
 	// the stored one allows.
-	step, refusal := tpm2.pin_write_plan(request, state, stored[:stored_count], proposed[:size])
-	if refusal != .None {
+	step := tpm2.pin_write_plan(request, state, stored[:stored_count], proposed[:size]) or refusal {
 		system.log_fact(.Warning, Pin_Write_Refused{index = value_kinds.Hexadecimal_Sixteen_Digits(index), pin_refusal = pin_refusal_field(refusal)})
 		return request_failed(.Argument_Refused, .Bad_Value, 0, i64(refusal))
 	}
@@ -168,8 +166,7 @@ pin_write :: proc "contextless" (values: [7]u64) -> Outcome {
 // changing_interface_failed and changing_answer_failed, with changed_before
 // when an earlier command of the request changed the index.
 pin_index_command :: proc "contextless" (count: int, command: u32, changed_before: bool) -> (failed: Outcome, ok: bool) {
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		return changing_interface_failed(step, changed_before), false
 	}
 	code, problem := tpm2.status_answer(answer)

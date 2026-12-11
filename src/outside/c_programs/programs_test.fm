@@ -82,8 +82,7 @@ codec_inputs :: proc(arena: ^memory.Arena, generator: ^Generator) -> [][]u8 {
 
 @(test)
 codec_round_trips_and_checks_its_frames :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -146,8 +145,7 @@ codec_round_trips_and_checks_its_frames :: proc(t: ^testing.T) {
 
 @(test)
 codec_refuses_damaged_frames :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -274,8 +272,7 @@ run_script :: proc(arena: ^memory.Arena, loaded: Loaded_Module, work_arena: []u8
 
 @(test)
 script_runs_programs_with_the_numbers_of_lua :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -322,8 +319,7 @@ script_runs_programs_with_the_numbers_of_lua :: proc(t: ^testing.T) {
 
 @(test)
 script_refuses_bad_programs_with_their_line :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -710,8 +706,7 @@ expect_codes :: proc(t: ^testing.T, result: Store_Result, indexes: []int, code: 
 
 @(test)
 store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -862,8 +857,7 @@ store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
 
 @(test)
 vfs_refuses_bad_opens_and_keeps_slots :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -960,8 +954,7 @@ vfs_refuses_bad_opens_and_keeps_slots :: proc(t: ^testing.T) {
 
 @(test)
 vfs_reads_writes_and_truncates_within_the_slot :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1051,8 +1044,7 @@ vfs_reads_writes_and_truncates_within_the_slot :: proc(t: ^testing.T) {
 
 @(test)
 vfs_locks_as_sqlite_describes_them :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1143,8 +1135,7 @@ vfs_locks_as_sqlite_describes_them :: proc(t: ^testing.T) {
 
 @(test)
 vfs_names_access_randomness_and_time :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1251,8 +1242,7 @@ reference_sum :: proc(reference: ^collections.Map(i64, i64), low: i64, high: i64
 
 @(test)
 kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1360,8 +1350,7 @@ kv_store_keeps_records_through_commits_and_rollbacks :: proc(t: ^testing.T) {
 
 @(test)
 kv_store_plays_back_the_journal_of_a_stopped_commit :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1426,8 +1415,7 @@ kv_store_plays_back_the_journal_of_a_stopped_commit :: proc(t: ^testing.T) {
 
 @(test)
 kv_store_refuses_a_second_writer_a_full_store_and_a_damaged_file :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1543,8 +1531,7 @@ kv_store_refuses_a_second_writer_a_full_store_and_a_damaged_file :: proc(t: ^tes
 
 @(test)
 store_run_takes_the_last_handles_and_appends_after_the_rows_in_use :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -1627,8 +1614,7 @@ store_run_survives_slots_that_change_during_the_run :: proc(t: ^testing.T) {
 	#if !C_PROGRAMS_MUTATION_TEST {
 		return
 	}
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)

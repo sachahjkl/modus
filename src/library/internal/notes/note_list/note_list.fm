@@ -323,8 +323,7 @@ note_name_take :: proc "contextless" (list: ^Note_List, index: int) -> List_Prob
 	if note.name_count > 0 {
 		return .None
 	}
-	count, ok := name_of_serial(list.next_serial, &note.name)
-	if !ok {
+	count := name_of_serial(list.next_serial, &note.name) or {
 		return .No_Serial
 	}
 	note.name_count = count

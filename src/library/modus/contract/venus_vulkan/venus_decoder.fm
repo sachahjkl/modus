@@ -489,13 +489,11 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 		decoder.cursor = start
 		return {}, decoder.problem
 	}
-	command_type, type_ok := command_type_of_word(type_word)
-	if !type_ok {
+	command_type := command_type_of_word(type_word) or {
 		decoder.cursor = start
 		return {}, .Unknown_Command_Type
 	}
-	flags, flags_ok := command_flags_of_word(flags_word)
-	if !flags_ok {
+	flags := command_flags_of_word(flags_word) or {
 		decoder.cursor = start
 		return {}, .Unknown_Command_Flags
 	}
@@ -695,8 +693,7 @@ command_decode_next :: proc "contextless" (decoder: ^Decoder) -> (command: Decod
 				if d.problem != .None {
 					break
 				}
-				tag, tag_ok := clear_value_tag_of_word(tag_word)
-				if !tag_ok {
+				tag := clear_value_tag_of_word(tag_word) or {
 					fail(d, .Unknown_Union_Tag)
 					break
 				}
@@ -1236,8 +1233,7 @@ stream_validate_client :: proc "contextless" (source: []u8) -> (command_count: i
 	}
 	decoder := decoder_init(source)
 	for decoder.cursor < len(source) {
-		command, command_problem := command_decode_next(&decoder)
-		if command_problem != .None {
+		command := command_decode_next(&decoder) or command_problem {
 			return command_count, command_problem
 		}
 		if !command_type_client_allowed(command.command_type) {

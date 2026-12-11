@@ -244,8 +244,7 @@ list_view_highlight_match_ci_and_draw :: proc(t: ^testing.T) {
 	highlight_rects := 0
 	highlight_texts := 0
 	for rec in memory.table.records[:memory.table.record_count] {
-		primitive, problem := draw_record.read(rec)
-		if problem != .None {
+		primitive := draw_record.read(rec) or {
 			continue
 		}
 		#partial switch p in primitive {

@@ -92,8 +92,7 @@ site_line_choose :: proc(content, pattern: string, choice: checks.Measure_Line_C
 
 // site_file_time gives the time of the last change of a file, in UTC.
 site_file_time :: proc(path: string) -> string {
-	mtime_ns, ok := rt.file_mtime_ns(path)
-	if !ok {
+	mtime_ns := rt.file_mtime_ns(path) or {
 		return ""
 	}
 	return checks.measure_time_text(mtime_ns)
@@ -110,8 +109,7 @@ site_measure_read :: proc(measure: checks.Measure_Entry) -> (measured: Site_Meas
 			rt.arr_push(&reasons, foundation.join(path, ": no file"))
 			continue
 		}
-		content, read_ok := rt.read_text(path)
-		if !read_ok {
+		content := rt.read_text(path) or {
 			rt.arr_push(&reasons, foundation.join(path, ": cannot read"))
 			continue
 		}
@@ -146,12 +144,10 @@ site_measure_read :: proc(measure: checks.Measure_Entry) -> (measured: Site_Meas
 // absent file is no problem: the site then has the logs of build/ only. A
 // file that does not have its form stops the site.
 site_measure_record_read :: proc(path: string) -> (found: Site_Measure_Record, problem: string) {
-	mtime_ns, stat_ok := rt.file_mtime_ns(path)
-	if !stat_ok {
+	mtime_ns := rt.file_mtime_ns(path) or {
 		return Site_Measure_Record{}, ""
 	}
-	data, read_ok := rt.read_text(path)
-	if !read_ok {
+	data := rt.read_text(path) or {
 		return Site_Measure_Record{}, foundation.join(path, ": cannot read")
 	}
 	record, parse_problem := checks.measure_record_parse(data)

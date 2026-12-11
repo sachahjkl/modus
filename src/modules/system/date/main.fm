@@ -172,8 +172,7 @@ zone_follow :: proc "contextless" () {
 // ```
 @(export, link_name = "now")
 now :: proc "c" (result: ^Date) {
-	milliseconds, known := date.milliseconds_now(page, system.time())
-	if !known {
+	milliseconds := date.milliseconds_now(page, system.time()) or {
 		result^ = {}
 		return
 	}

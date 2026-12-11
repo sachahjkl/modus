@@ -413,8 +413,7 @@ headless_wide_grant_proof_verify :: proc "contextless" (
 	}
 
 	signing_buf: [HEADLESS_PROOF_SIGNING_BYTES]u8
-	written, encode_refusal := headless_proof_signing_bytes(proof, signing_buf[:])
-	if encode_refusal != .None {
+	written := headless_proof_signing_bytes(proof, signing_buf[:]) or encode_refusal {
 		return {}, encode_refusal
 	}
 	if !verify_fn(expected_host_public_key, signing_buf[:written], proof.signature) {

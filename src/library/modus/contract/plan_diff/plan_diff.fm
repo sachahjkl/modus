@@ -247,7 +247,7 @@ plan_grant_set_add :: proc "contextless" (set: ^Plan_Grant_Set, entry: Plan_Gran
 		return .Null_Set
 	}
 	local_entry := entry
-	if err := plan_grant_entry_validate(&local_entry); err != .None {
+	plan_grant_entry_validate(&local_entry) or err {
 		return err
 	}
 	if int(set.count) > PLAN_GRANT_CAPACITY {
@@ -276,7 +276,7 @@ plan_grant_set_validate :: proc "contextless" (set: ^Plan_Grant_Set) -> Plan_Dif
 	}
 	n := int(set.count)
 	for i in 0 ..< n {
-		if err := plan_grant_entry_validate(&set.entries[i]); err != .None {
+		plan_grant_entry_validate(&set.entries[i]) or err {
 			return err
 		}
 	}
@@ -298,10 +298,10 @@ plan_diff_compute :: proc "contextless" (
 	target: ^Plan_Grant_Set,
 	out_changes: []Plan_Grant_Change,
 ) -> (count: int, refusal: Plan_Diff_Refusal) {
-	if err := plan_grant_set_validate(current); err != .None {
+	plan_grant_set_validate(current) or err {
 		return 0, err
 	}
-	if err := plan_grant_set_validate(target); err != .None {
+	plan_grant_set_validate(target) or err {
 		return 0, err
 	}
 

@@ -104,8 +104,7 @@ program_memory :: proc "contextless" (pages: u64, bytes: []u8) -> (memory: syste
 program_call_with_room :: proc "contextless" (name: string, arguments: []Value, memory_argument: int, first_pages: u64, most_bytes: u64) -> (result: Value, memory: system.Handle, ok: bool) {
 	pages := first_pages
 	for attempt in 0 ..< 2 {
-		created, created_ok := program_memory(pages, nil)
-		if !created_ok {
+		created := program_memory(pages, nil) or {
 			_ = fail(name, ": the budget of the console cannot pay for ", i64(pages * system.PAGE_SIZE), " bytes of memory for the output")
 			return {}, 0, false
 		}
@@ -147,8 +146,7 @@ program_source_read :: proc "contextless" (place: Value, file: string) -> (memor
 		_ = fail("build: the source ", file, " has ", size, " bytes; a build takes 1 to ", i64(pr.C_SOURCE_BYTES_LIMIT))
 		return 0, 0, false
 	}
-	created, created_ok := program_memory((u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE, nil)
-	if !created_ok {
+	created := program_memory((u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE, nil) or {
 		_ = fail("build: the budget of the console cannot pay for the memory of the source ", file)
 		return 0, 0, false
 	}

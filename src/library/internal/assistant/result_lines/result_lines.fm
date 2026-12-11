@@ -249,15 +249,13 @@ columns_in_width :: proc "contextless" (table: ^conversation.Act_Table, file: []
 	if table.shape == .Record || width_cells <= 0 {
 		return kept
 	}
-	described, ok := module.record_type(file, 1)
-	if !ok {
+	described := module.record_type(file, 1) or {
 		return kept
 	}
 	used := 0
 	row_count := size > 0 ? len(rows) / int(size) : 0
 	for column in 0 ..< kept {
-		item, found := module.field(file, described, u32(column))
-		if !found {
+		item := module.field(file, described, u32(column)) or {
 			return max(column, 1)
 		}
 		_, unit := console_results.integer_part(item)

@@ -105,8 +105,7 @@ Guest_Cancel :: enum u8 {
 // the queue is full, or when its principal holds its share already; the
 // queue does not change then.
 guest_queue_push :: proc "contextless" (queue: ^Guest_Queue, job: Guest_Queue_Job) -> pr.Recipe_Refusal {
-	place, refusal := guest_queue_place(queue, job.principal)
-	if refusal != .None {
+	place := guest_queue_place(queue, job.principal) or refusal {
 		return refusal
 	}
 	order := place.order

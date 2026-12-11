@@ -504,8 +504,7 @@ site_thumbnail_encode :: proc(data: []u8) -> (file: []u8, ok: bool) {
 	if !halved {
 		return nil, false
 	}
-	encoded, encode_ok := rt.png_encode(width, height, pixels)
-	if !encode_ok {
+	encoded := rt.png_encode(width, height, pixels) or {
 		return nil, false
 	}
 	return encoded, true
@@ -523,8 +522,7 @@ site_gallery_thumbnails_write :: proc(site: ^Site) -> bool {
 		}
 		source, _ := rt.map_str_get(&site.copies, picture.site_path)
 		prev_arena := rt.scratch_enter()
-		data, read_ok := foundation.read_file(source)
-		if !read_ok {
+		data := foundation.read_file(source) or {
 			rt.scratch_leave(prev_arena)
 			return false
 		}
@@ -547,8 +545,7 @@ site_gallery_thumbnails_write :: proc(site: ^Site) -> bool {
 // site_gallery_guide_link writes the link to the guide of a picture, with
 // the title of the guide.
 site_gallery_guide_link :: proc(site: ^Site, b: ^strings.Builder, from_page, guide: string) {
-	page, is_page := rt.map_str_get(&site.documents, guide)
-	if !is_page {
+	page := rt.map_str_get(&site.documents, guide) or {
 		return
 	}
 	title := rt.str_trim_suffix(build.file_name_of_path(guide), ".md")

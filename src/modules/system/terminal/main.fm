@@ -645,8 +645,7 @@ apply :: proc "contextless" (record: ring.Record) {
 	records_read += 1
 	// The process writes the word: a word that names no record, and None,
 	// are refused and counted, and the log says it once.
-	kind, kind_ok := terminal.kind_of_ring_word(record.kind)
-	if !kind_ok {
+	kind := terminal.kind_of_ring_word(record.kind) or {
 		// The drawer reads the count when the process stops.
 		intrinsics.atomic_add(&records_refused, 1)
 		if !records_refusal_logged {
@@ -715,8 +714,7 @@ apply :: proc "contextless" (record: ring.Record) {
 		terminal.edit_part_keep(&edit_staging, first, second)
 	case .Code_Runs:
 		first, second := take(record.tag)
-		target, target_ok := enum_word.member_of_word(terminal.Kind, record.values[0])
-		if !target_ok {
+		target := enum_word.member_of_word(terminal.Kind, record.values[0]) or {
 			edit_runs_refused += 1 // The target names no record.
 			break
 		}
@@ -762,8 +760,7 @@ style_color :: proc "contextless" (style: terminal.Style) -> graphics.Color {
 	if value_kind, value_kind_ok := value_kinds.value_kind_of(style.value_kind); value_kind_ok && value_kind != .None {
 		return graphics.value_kind_color(value_kind, graphics.appearance, plain)
 	}
-	code_kind, code_kind_ok := code_runs.code_kind_of(style.code)
-	if !code_kind_ok {
+	code_kind := code_runs.code_kind_of(style.code) or {
 		return plain
 	}
 	return terminal.code_kind_color(code_kind, plain)
@@ -1333,8 +1330,7 @@ read :: proc "c" (parameter: rawptr) -> ! {
 		}
 		count := 0
 		for count < BATCH {
-			record, ok := system.receive(queue)
-			if !ok {
+			record := system.receive(queue) or {
 				break
 			}
 			apply(record)
@@ -1792,8 +1788,7 @@ terminal_palette_open :: proc "contextless" () {
 }
 
 terminal_action_run :: proc "contextless" (window: ^display.Window, action_word: u32) -> bool {
-	action, ok := enum_word.member_of_word(Terminal_Action, u64(action_word))
-	if !ok {
+	action := enum_word.member_of_word(Terminal_Action, u64(action_word)) or {
 		return false
 	}
 	switch action {
@@ -2618,8 +2613,7 @@ paste_bytes_type :: proc "contextless" (text: []u8) {
 }
 
 paste_type :: proc "contextless" (window: ^display.Window, event: display.Event) {
-	count, problem := display.paste_read(window, event, paste_bytes[:])
-	if problem != .None {
+	count := display.paste_read(window, event, paste_bytes[:]) or {
 		return
 	}
 	term_clipboard_len = copy(term_clipboard_bytes[:], paste_bytes[:count])

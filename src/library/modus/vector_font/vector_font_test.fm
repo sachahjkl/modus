@@ -44,8 +44,7 @@ hostile_files :: proc(t: ^testing.T) {
 	pixels: [CELL_WIDTH_LIMIT * CELL_HEIGHT_LIMIT]u32
 	measures := Font_Measures{advance = 1233, x_height = 1120, cap_height = 1493, top = 1901, bottom = -483, monospace = true}
 	try :: proc(bytes: []u8, measures: Font_Measures, render_memory: ^Render_Memory, pixels: []u32) {
-		font, problem := font_open(bytes)
-		if problem != .None {
+		font := font_open(bytes) or {
 			return
 		}
 		_, _ = font_measures(&font, render_memory)

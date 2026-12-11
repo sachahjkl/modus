@@ -196,8 +196,7 @@ state_init :: proc "contextless" (state: ^Recipes_State, store: pr.Private_Store
 // when its output object has already been written and verified in state.store.
 @(private)
 realisation_head_persist :: proc "contextless" (state: ^Recipes_State, record: ^object_cache.Realisation_Record, origin: Provenance_Origin, output_length: u64) -> pr.Recipe_Refusal {
-	written, refusal := pr.encode_realisation_object(record, u64(origin), output_length, state.store_head[:])
-	if refusal != .None {
+	written := pr.encode_realisation_object(record, u64(origin), output_length, state.store_head[:]) or refusal {
 		return refusal
 	}
 	name := pr.realisation_object_name(record.recipe_hash)
@@ -216,7 +215,7 @@ realisation_persist :: proc "contextless" (state: ^Recipes_State, record: ^objec
 	if u64(len(payload)) > OUTPUT_BYTES_MOST {
 		return .Malformed_Output
 	}
-	if refusal := retention_make_room(state, u64(len(payload))); refusal != .None {
+	retention_make_room(state, u64(len(payload))) or refusal {
 		return refusal
 	}
 	output_name := pr.blob_object_name(record.output_hash)
@@ -326,14 +325,13 @@ realisation_recall :: proc "contextless" (state: ^Recipes_State, recipe_hash: bl
 	if decode_refusal != .None {
 		return false, decode_refusal
 	}
-	origin := Provenance_Origin.Local_Build
-	switch origin_word {
+	origin: Provenance_Origin = switch origin_word {
 	case u64(Provenance_Origin.Local_Build):
-		origin = .Local_Build
+		.Local_Build
 	case u64(Provenance_Origin.Remote_Cache):
-		origin = .Remote_Cache
+		.Remote_Cache
 	case u64(Provenance_Origin.Boot_Image):
-		origin = .Boot_Image
+		.Boot_Image
 	case:
 		return false, .Store_Damaged
 	}
@@ -652,25 +650,21 @@ boot_image_materialise :: proc "contextless" (state: ^Recipes_State, recipe_hash
 	if state.boot_image_realise == nil {
 		return nil, .None
 	}
-	module_hash, found := state.boot_image_realise(recipe_hash, state.boot_image_user)
-	if !found {
+	module_hash := state.boot_image_realise(recipe_hash, state.boot_image_user) or {
 		return nil, .None
 	}
-	entry, entry_ref := tree_hash.tree_entry_make(.Object, "module", module_hash)
-	if entry_ref != .None {
+	entry := tree_hash.tree_entry_make(.Object, "module", module_hash) or {
 		return nil, .Malformed_Output
 	}
 	node_buf: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
-	written, enc_ref := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, node_buf[:])
-	if enc_ref != .None {
+	written := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, node_buf[:]) or {
 		return nil, .Malformed_Output
 	}
-	output_hash, hash_ref := tree_hash.tree_hash(node_buf[:written])
-	if hash_ref != .None {
+	output_hash := tree_hash.tree_hash(node_buf[:written]) or {
 		return nil, .Malformed_Output
 	}
 	if state.store.write != nil {
-		if room_refusal := retention_make_room(state, u64(written)); room_refusal != .None {
+		retention_make_room(state, u64(written)) or room_refusal {
 			return nil, room_refusal
 		}
 		obj_name := pr.blob_object_name(output_hash)
@@ -702,13 +696,11 @@ build_recipe :: proc "contextless" (
 	sign_realisation: Sign_Realisation_Proc,
 	user_data: rawptr = nil,
 ) -> (result: pr.Recipe_Build_Result) {
-	checked_mode, mode_ok := pr.build_mode_of_word(u64(mode))
-	if !mode_ok {
+	checked_mode := pr.build_mode_of_word(u64(mode)) or {
 		state.counters.total_refusals += 1
 		return {outcome = .Refused, refusal = .Bad_Build_Mode}
 	}
-	sub_mode, sub_ok := pr.build_mode_to_substitution_mode(checked_mode)
-	if !sub_ok {
+	sub_mode := pr.build_mode_to_substitution_mode(checked_mode) or {
 		state.counters.total_refusals += 1
 		return {outcome = .Refused, refusal = .Bad_Build_Mode}
 	}
@@ -717,8 +709,7 @@ build_recipe :: proc "contextless" (
 	// retention rule of its realisation removes none of them.
 	state.building = spec
 	defer state.building = nil
-	rhash, hash_refusal := pr.recipe_hash(spec)
-	if hash_refusal != .None {
+	rhash := pr.recipe_hash(spec) or hash_refusal {
 		state.counters.total_refusals += 1
 		return {outcome = .Refused, refusal = hash_refusal}
 	}
@@ -741,8 +732,7 @@ build_recipe :: proc "contextless" (
 		// the store answers then, as for a realisation that it forgot.
 		known := find_local_realisation(state, rhash)
 		if known == nil || find_local_object(state, known.record.output_hash) == nil {
-			found, recall_refusal := realisation_recall(state, rhash, expected_kind)
-			if recall_refusal != .None {
+			found := realisation_recall(state, rhash, expected_kind) or recall_refusal {
 				state.counters.total_refusals += 1
 				return {outcome = .Refused, refusal = recall_refusal, recipe_hash = rhash, output_kind = expected_kind}
 			}
@@ -898,13 +888,13 @@ build_recipe :: proc "contextless" (
 		result.refusal = sb_refusal
 		return result
 	}
-	if entry_refusal := sandbox_entries_realise(state, spec, sandbox, effective_policy); entry_refusal != .None {
+	sandbox_entries_realise(state, spec, sandbox, effective_policy) or entry_refusal {
 		state.counters.total_refusals += 1
 		result.outcome = .Refused
 		result.refusal = entry_refusal
 		return result
 	}
-	if check_sb := pr.builder_sandbox_validate(sandbox); check_sb != .None {
+	pr.builder_sandbox_validate(sandbox) or check_sb {
 		state.counters.total_refusals += 1
 		result.outcome = .Refused
 		result.refusal = check_sb
@@ -916,8 +906,7 @@ build_recipe :: proc "contextless" (
 		result.refusal = .Builder_Failed
 		return result
 	}
-	built, built_ok := builder_invoke(sandbox, state.build_staging[:], user_data)
-	if !built_ok {
+	built := builder_invoke(sandbox, state.build_staging[:], user_data) or {
 		state.counters.total_refusals += 1
 		result.outcome = .Refused
 		result.refusal = .Builder_Failed
@@ -926,8 +915,7 @@ build_recipe :: proc "contextless" (
 
 	// Step 4: hash builder output with tree_hash (for Tree) or BLAKE3 (for
 	// Blob). A blob past one object of a cache is Malformed_Output.
-	local_hash, out_refusal := pr.recipe_hash_output(expected_kind, built)
-	if out_refusal != .None {
+	local_hash := pr.recipe_hash_output(expected_kind, built) or out_refusal {
 		state.counters.total_refusals += 1
 		result.outcome = .Refused
 		result.refusal = out_refusal
@@ -972,7 +960,7 @@ build_recipe :: proc "contextless" (
 		}
 	}
 
-	if persist_refusal := realisation_persist(state, &local_realisation, .Local_Build, built); persist_refusal != .None {
+	realisation_persist(state, &local_realisation, .Local_Build, built) or persist_refusal {
 		state.counters.total_refusals += 1
 		result.outcome = .Refused
 		result.refusal = persist_refusal

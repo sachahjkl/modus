@@ -44,13 +44,11 @@ hall_layout_refuses_bad_sizes :: proc() -> int {
 hall_layout_non_overlap_across_scroll_rows_and_scales :: proc() -> int {
 	heights := [ROW_COUNT]int{210, 210, 210, 210, 210, 140}
 	for appearance in graphics.Appearance {
-		tokens, tok_ok := layout.tokens_for(appearance, .Standard)
-		if !tok_ok do return 10
+		tokens := layout.tokens_for(appearance, .Standard) or { return 10 }
 		window := interface.Area{0, 0, WIDTH, HEIGHT}
 		for first in 0 ..< ROW_COUNT {
 			visible := min(3, ROW_COUNT - first)
-			places, ok := hall_window_layout(&hall_test_tree, WIDTH, HEIGHT, heights[:], first, visible, tokens)
-			if !ok do return 11
+			places := hall_window_layout(&hall_test_tree, WIDTH, HEIGHT, heights[:], first, visible, tokens) or { return 11 }
 			if !area_inside(places.header, window) do return 12
 			if !area_inside(places.cards_view, window) do return 13
 			if !area_inside(places.scroll_bar, window) do return 14

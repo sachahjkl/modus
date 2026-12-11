@@ -94,8 +94,7 @@ hkdf_expand_label :: proc "contextless" (secret: []u8, label: string, ctx: []u8,
 		return .Crypto_Failed
 	}
 	info_buf: [HKDF_INFO_BUFFER_SIZE]u8
-	info, ok := build_hkdf_label(&info_buf, label, ctx, len(out))
-	if !ok {
+	info := build_hkdf_label(&info_buf, label, ctx, len(out)) or {
 		return .Crypto_Failed
 	}
 	key_text := string(secret)
@@ -133,19 +132,19 @@ key_schedule_handshake :: proc "contextless" (schedule: ^Key_Schedule, shared_se
 	if !hkdf_extract(nil, zeros[:], &schedule.early_secret) {
 		return .Crypto_Failed
 	}
-	if r := derive_secret(schedule.early_secret[:], "derived", empty_hash[:], &derived); r != .None {
+	derive_secret(schedule.early_secret[:], "derived", empty_hash[:], &derived) or r {
 		return r
 	}
 	if !hkdf_extract(derived[:], shared_secret, &schedule.handshake_secret) {
 		return .Crypto_Failed
 	}
-	if r := derive_secret(schedule.handshake_secret[:], "c hs traffic", hello_transcript_hash, &schedule.client_handshake_traffic); r != .None {
+	derive_secret(schedule.handshake_secret[:], "c hs traffic", hello_transcript_hash, &schedule.client_handshake_traffic) or r {
 		return r
 	}
-	if r := derive_secret(schedule.handshake_secret[:], "s hs traffic", hello_transcript_hash, &schedule.server_handshake_traffic); r != .None {
+	derive_secret(schedule.handshake_secret[:], "s hs traffic", hello_transcript_hash, &schedule.server_handshake_traffic) or r {
 		return r
 	}
-	if r := derive_secret(schedule.handshake_secret[:], "derived", empty_hash[:], &derived); r != .None {
+	derive_secret(schedule.handshake_secret[:], "derived", empty_hash[:], &derived) or r {
 		return r
 	}
 	if !hkdf_extract(derived[:], zeros[:], &schedule.master_secret) {
@@ -159,10 +158,10 @@ key_schedule_application :: proc "contextless" (schedule: ^Key_Schedule, server_
 	if len(server_finished_hash) != HASH_SIZE {
 		return .Crypto_Failed
 	}
-	if r := derive_secret(schedule.master_secret[:], "c ap traffic", server_finished_hash, &schedule.client_application_traffic); r != .None {
+	derive_secret(schedule.master_secret[:], "c ap traffic", server_finished_hash, &schedule.client_application_traffic) or r {
 		return r
 	}
-	if r := derive_secret(schedule.master_secret[:], "s ap traffic", server_finished_hash, &schedule.server_application_traffic); r != .None {
+	derive_secret(schedule.master_secret[:], "s ap traffic", server_finished_hash, &schedule.server_application_traffic) or r {
 		return r
 	}
 	return .None
@@ -175,11 +174,11 @@ derive_traffic_keys :: proc "contextless" (suite: Tls_Cipher_Suite, traffic_secr
 		return .Invalid_Cipher_Suite
 	}
 	traffic_keys_erase(keys_out)
-	if r := hkdf_expand_label(traffic_secret, "key", nil, keys_out.key[:key_len]); r != .None {
+	hkdf_expand_label(traffic_secret, "key", nil, keys_out.key[:key_len]) or r {
 		traffic_keys_erase(keys_out)
 		return r
 	}
-	if r := hkdf_expand_label(traffic_secret, "iv", nil, keys_out.iv[:]); r != .None {
+	hkdf_expand_label(traffic_secret, "iv", nil, keys_out.iv[:]) or r {
 		traffic_keys_erase(keys_out)
 		return r
 	}
@@ -198,7 +197,7 @@ compute_finished_verify_data :: proc "contextless" (traffic_secret: []u8, transc
 	finished_key: [HASH_SIZE]u8
 	defer erase_bytes(finished_key[:])
 
-	if r := hkdf_expand_label(traffic_secret, "finished", nil, finished_key[:]); r != .None {
+	hkdf_expand_label(traffic_secret, "finished", nil, finished_key[:]) or r {
 		return r
 	}
 	key_text := string(finished_key[:])

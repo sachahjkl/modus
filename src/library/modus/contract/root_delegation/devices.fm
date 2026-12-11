@@ -358,8 +358,7 @@ devices_ring_status_from_word :: proc "contextless" (word: u32) -> (status: Devi
 // device_class_to_system_role maps a Device_Class_Role to the system role
 // enum member that represents its class.
 device_class_to_system_role :: proc "contextless" (class: Device_Class_Role) -> (role: role_contract.Role, ok: bool) {
-	validated, valid := device_class_role_from_word(u64(class))
-	if !valid {
+	validated := device_class_role_from_word(u64(class)) or {
 		return .None, false
 	}
 	switch validated {
@@ -522,8 +521,7 @@ validate_device_grant_spec :: proc "contextless" (spec: ^Device_Grant_Spec, tabl
 	if spec == nil || !pci_location_valid(spec.location) {
 		return .Invalid_Pci_Location
 	}
-	entry, lookup_refusal := device_identity_table_lookup(table, spec.pci_vendor_id, spec.pci_device_id)
-	if lookup_refusal != .None {
+	entry := device_identity_table_lookup(table, spec.pci_vendor_id, spec.pci_device_id) or {
 		return .Unknown_Device_Identity
 	}
 	role, role_ok := device_class_role_from_word(u64(spec.role))

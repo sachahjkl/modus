@@ -840,8 +840,7 @@ cells_pixel :: proc "contextless" (which: Mark, cells: ^Mark_Cells, cell_size, x
 	if !variant_is_drawn(variant, cell_size) || x < 0 || y < 0 || x >= mark_size(cell_size) || y >= mark_size(cell_size) {
 		return 0, false
 	}
-	index, found := part_of_letter(which, cells[y / cell_size][x / cell_size])
-	if !found {
+	index := part_of_letter(which, cells[y / cell_size][x / cell_size]) or {
 		return 0, false
 	}
 	return part_pixel(which, index, cell_size, x, y, variant, on_light), true

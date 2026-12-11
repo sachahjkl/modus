@@ -457,8 +457,7 @@ value_unit :: proc "contextless" (v: Value) -> value_kinds.Integer_Unit {
 	if v.kind != .Integer || v.flags == 0 {
 		return {}
 	}
-	kind, ok := value_kinds.value_kind_of(v.flags)
-	if !ok {
+	kind := value_kinds.value_kind_of(v.flags) or {
 		return {}
 	}
 	u := value_kinds.Integer_Unit{kind = kind, unit = u8(v.aux)}

@@ -180,7 +180,7 @@ machine_audit_append :: proc "contextless" (
 	space_number: u32,
 	record: ^Machine_Audit_Record,
 ) -> (serial: u64, refusal: Space_Refusal) {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return 0, ready
 	}
 	space := space_of(store, space_number)
@@ -194,8 +194,7 @@ machine_audit_append :: proc "contextless" (
 	if !machine_audit_record_encode(record, encoded[:]) {
 		return 0, .Bad_Kind
 	}
-	kind, kind_ok := machine_audit_act_kind_from_word(record.act_kind_word)
-	if !kind_ok {
+	kind := machine_audit_act_kind_from_word(record.act_kind_word) or {
 		return 0, .Bad_Kind
 	}
 	return record_append_with_end_exemption(store, space_number, encoded[:], record.timestamp_ms, machine_audit_act_ends_grant(kind))

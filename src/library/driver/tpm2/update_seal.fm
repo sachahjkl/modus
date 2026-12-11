@@ -114,8 +114,7 @@ owner_authorization_change_command :: proc "contextless" (
 	current_auth: []u8,
 	new_auth: []u8,
 ) -> int {
-	written, refusal := tpm_attestation.encode_hierarchy_change_auth(.Owner, current_auth, new_auth, buffer)
-	if refusal != .None {
+	written := tpm_attestation.encode_hierarchy_change_auth(.Owner, current_auth, new_auth, buffer) or {
 		return 0
 	}
 	return written
@@ -277,8 +276,7 @@ policy_authorize_command :: proc "contextless" (
 	key_sign_name: []u8,
 	ticket: tpm_attestation.Verified_Ticket,
 ) -> int {
-	written, refusal := tpm_attestation.encode_policy_authorize(session, approved_policy, policy_ref, key_sign_name, ticket, buffer)
-	if refusal != .None {
+	written := tpm_attestation.encode_policy_authorize(session, approved_policy, policy_ref, key_sign_name, ticket, buffer) or {
 		return 0
 	}
 	return written
@@ -360,8 +358,7 @@ update_seal_public_check :: proc "contextless" (
 	policy_ref: []u8,
 	authorized: bool,
 ) -> bool {
-	policy, policy_ok := authorized_sealed_object_policy(publisher_key_name, policy_ref, authorized)
-	if !policy_ok {
+	policy := authorized_sealed_object_policy(publisher_key_name, policy_ref, authorized) or {
 		return false
 	}
 	return sealed_public_check(public_area, &policy, sealed_object_attributes(authorized))

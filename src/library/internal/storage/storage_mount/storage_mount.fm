@@ -1165,8 +1165,7 @@ visit_entry_of_store :: proc "contextless" (one: ^tree.Walk, _: []u8, value: []u
 		one.failure = .Damaged
 		return
 	}
-	kind, kind_ok := format.entry_kind_of_word(entry.kind)
-	if !kind_ok {
+	kind := format.entry_kind_of_word(entry.kind) or {
 		walking.broken = true
 		one.failure = .Damaged
 		return

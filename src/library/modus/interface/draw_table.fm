@@ -630,8 +630,7 @@ grid_cells :: proc "contextless" (table: ^Draw_Table, fields: draw_record.Draw_T
 // border refuses, or a range outside the text table. A tool and a test find
 // a text of a frame with it.
 text_of_record :: proc "contextless" (table: ^Draw_Table, record: Draw_Record) -> (text: string, size: int, ok: bool) {
-	primitive, problem := draw_record.read(record)
-	if problem != .None {
+	primitive := draw_record.read(record) or {
 		return "", 0, false
 	}
 	first, count: u32

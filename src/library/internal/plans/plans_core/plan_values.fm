@@ -133,14 +133,12 @@ plan_values_set_of :: proc "contextless" (plan: ^pr.Plan_Spec, generation: u64, 
 				defaults_count += 1
 			}
 		}
-		defaults_written, defaults_problem := chosen_values.write_record({}, defaults[:defaults_count], bytes[at:])
-		if defaults_problem != .None {
+		defaults_written := chosen_values.write_record({}, defaults[:defaults_count], bytes[at:]) or {
 			return 0, false
 		}
 		defaults_bytes := bytes[at:][:defaults_written]
 		at += defaults_written
-		locks_written, locks_problem := chosen_values.write_record({}, locks[:locks_count], bytes[at:])
-		if locks_problem != .None {
+		locks_written := chosen_values.write_record({}, locks[:locks_count], bytes[at:]) or {
 			return 0, false
 		}
 		blocks[owner_count] = {owner = owner, defaults = defaults_bytes, locks = bytes[at:][:locks_written]}
@@ -179,8 +177,7 @@ values_give :: proc "contextless" (state: ^Plans_State, principal: u64, plan: ^p
 	if state.values.replace == nil {
 		return plan_has_values(plan) ? .Values_Refused : .None
 	}
-	written, ok := plan_values_set_of(plan, generation, state.values_set[:])
-	if !ok {
+	written := plan_values_set_of(plan, generation, state.values_set[:]) or {
 		state.values_cause, state.values_problem = .Set_Too_Large, .None
 		return .Values_Refused
 	}
@@ -248,10 +245,10 @@ values_resend :: proc "contextless" (state: ^Plans_State, principal: u64, plan: 
 // refusal of the roles gives the core the values of the generation in
 // force again (previous), so the two always name one generation.
 plan_give :: proc "contextless" (state: ^Plans_State, principal: u64, plan: ^pr.Plan_Spec, generation: u64, step: rd.Plan_Roles_Step, previous: ^pr.Plan_Spec, previous_generation: u64) -> pr.Plan_Refusal {
-	if refusal := values_give(state, principal, plan, generation, step); refusal != .None {
+	values_give(state, principal, plan, generation, step) or refusal {
 		return refusal
 	}
-	if refusal := roles_give(state, principal, plan, generation, step); refusal != .None {
+	roles_give(state, principal, plan, generation, step) or refusal {
 		_ = values_resend(state, principal, previous, previous_generation)
 		return refusal
 	}

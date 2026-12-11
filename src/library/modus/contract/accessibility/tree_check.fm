@@ -210,8 +210,7 @@ semantic_tree_audit_table :: proc "contextless" (table: []draw_record.Draw_Recor
 
 	for record_index in 0 ..< len(table) {
 		record := draw_record.copy_once(&table[record_index])
-		kind, known := draw_record.draw_kind_of_word(record.kind)
-		if !known {
+		kind := draw_record.draw_kind_of_word(record.kind) or {
 			continue
 		}
 
@@ -322,8 +321,7 @@ semantic_tree_audit_table :: proc "contextless" (table: []draw_record.Draw_Recor
 						for i in 0 ..< int(raw.detail_count) {
 							offset := int(raw.detail_first) + i * ELEMENT_DETAIL_RECORD_SIZE
 							raw_detail := detail_record_copy_from_bytes(text_bytes[offset:][:ELEMENT_DETAIL_RECORD_SIZE])
-							detail, refusal := element_detail_read(raw_detail, text_bytes)
-							if refusal != .None {
+							detail := element_detail_read(raw_detail, text_bytes) or {
 								continue
 							}
 							#partial switch detail.kind {
@@ -584,8 +582,7 @@ semantic_query_element :: proc "contextless" (
 
 	for record_index in 0 ..< len(table) {
 		record := draw_record.copy_once(&table[record_index])
-		kind, known := draw_record.draw_kind_of_word(record.kind)
-		if !known {
+		kind := draw_record.draw_kind_of_word(record.kind) or {
 			return {}, false
 		}
 
@@ -609,8 +606,7 @@ semantic_query_element :: proc "contextless" (
 		case .None, .Rectangle, .Text, .Picture, .Text_Grid, .Gradient, .Path:
 		}
 
-		primitive, problem := draw_record.read(record)
-		if problem != .None {
+		primitive := draw_record.read(record) or {
 			return {}, false
 		}
 		if kind != .Element_Push && element_depth > 0 && record.element != 0 && record.element != current_element {
@@ -702,8 +698,7 @@ semantic_query_element :: proc "contextless" (
 				for i in 0 ..< int(fields.detail_count) {
 					offset := int(fields.detail_first) + i * ELEMENT_DETAIL_RECORD_SIZE
 					raw_detail := detail_record_copy_from_bytes(text_bytes[offset:][:ELEMENT_DETAIL_RECORD_SIZE])
-					detail, refusal := element_detail_read(raw_detail, text_bytes)
-					if refusal != .None {
+					detail := element_detail_read(raw_detail, text_bytes) or {
 						return {}, false
 					}
 					#partial switch detail.kind {

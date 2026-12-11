@@ -143,8 +143,7 @@ test_stores_grow :: proc "contextless" (user: rawptr, state: ^Powerbox_State, ro
 	for index < 4 * len(state.stores) {
 		index *= 2
 	}
-	idx_slice, ok := memory.arena_allocate_slice(budget.arena, u32, index)
-	if !ok {
+	idx_slice := memory.arena_allocate_slice(budget.arena, u32, index) or {
 		return false
 	}
 	state.store_index = idx_slice
@@ -196,7 +195,7 @@ store_table_grows_and_refuses_repeats_by_its_index :: proc(t: ^testing.T) {
 	budget.rows_left = 0
 	added := 0
 	for index in 0 ..< 2000 {
-		if refusal := register_session_store(state, 3, format_store_4(name_buf[:], "more_", index), u64(index + 1)); refusal != .None {
+		register_session_store(state, 3, format_store_4(name_buf[:], "more_", index), u64(index + 1)) or refusal {
 			testing.expect_value(t, refusal, powerbox.Picker_Store_Refusal.Table_Full)
 			break
 		}

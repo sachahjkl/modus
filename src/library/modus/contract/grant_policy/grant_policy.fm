@@ -229,8 +229,7 @@ policy_grant_allowed :: proc "contextless" (policy: ^Machine_Grant_Policy, class
 	if policy == nil {
 		return {}, .Bad_Value
 	}
-	checked_class, ok := enum_word.member_of_argument(class)
-	if !ok {
+	checked_class := enum_word.member_of_argument(class) or {
 		return {}, .Bad_Value
 	}
 	if checked_class in policy.locked_classes {

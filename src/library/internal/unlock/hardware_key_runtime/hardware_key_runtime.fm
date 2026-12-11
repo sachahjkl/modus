@@ -164,8 +164,7 @@ verify_unlock_assertion :: proc "contextless" (
 	tok.has_challenge = false
 	tok.pending_nonce = {}
 
-	assertion, dec_ref := hardware_keys.hardware_key_assertion_decode(wire_assertion)
-	if dec_ref != .None {
+	assertion := hardware_keys.hardware_key_assertion_decode(wire_assertion) or dec_ref {
 		return .None, dec_ref
 	}
 	ver_ref := hardware_keys.hardware_key_assertion_verify(

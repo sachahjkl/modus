@@ -182,8 +182,7 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 	if arena == nil do return nil, false
 	layout := volume_layout_of(files)
 	total_bytes := layout.sectors * VOLUME_SECTOR
-	buf, alloc_ok := memory.arena_allocate_bytes(arena, total_bytes, 64)
-	if !alloc_ok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total_bytes, 64) or { return nil, false }
 
 	next := VOLUME_FIRST_CLUSTER
 	limit := u32(volume_clusters_of(layout)) + VOLUME_FIRST_CLUSTER
@@ -224,8 +223,7 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 	vol_table_set(buf, layout, 1, VOLUME_CHAIN_END)
 
 	folders := collections.array_make(Volume_Folder, 0, memory.arena_allocator(arena))
-	root_cluster, root_ok := vol_allocate(buf, layout, &next, limit, 1)
-	if !root_ok do return nil, false
+	root_cluster := vol_allocate(buf, layout, &next, limit, 1) or { return nil, false }
 	if collections.append(&folders, Volume_Folder{path = "", cluster = root_cluster, count = 0}) != .None do return nil, false
 
 	for file in files {
@@ -243,10 +241,8 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 				}
 			}
 			if found < 0 {
-				short, name_ok := volume_name(rest[:slash])
-				if !name_ok do return nil, false
-				cluster, cl_ok := vol_allocate(buf, layout, &next, limit, 1)
-				if !cl_ok do return nil, false
+				short := volume_name(rest[:slash]) or { return nil, false }
+				cluster := vol_allocate(buf, layout, &next, limit, 1) or { return nil, false }
 				fslice_mut := collections.to_slice(&folders)
 				if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FOLDER, cluster, 0) do return nil, false
 				folder := Volume_Folder{path = dir_path, cluster = cluster, count = 0}
@@ -263,11 +259,9 @@ volume_encode :: proc(arena: ^memory.Arena, files: []Volume_File) -> (image: []u
 			parent = found
 			rest = rest[slash + 1:]
 		}
-		short, name_ok := volume_name(rest)
-		if !name_ok do return nil, false
+		short := volume_name(rest) or { return nil, false }
 		file_clusters := u32((len(file.data) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
-		cluster, cl_ok := vol_allocate(buf, layout, &next, limit, file_clusters)
-		if !cl_ok do return nil, false
+		cluster := vol_allocate(buf, layout, &next, limit, file_clusters) or { return nil, false }
 		fslice_mut := collections.to_slice(&folders)
 		if !vol_entry_add(buf, layout, &fslice_mut[parent], short, VOLUME_ATTRIBUTE_FILE, cluster, len(file.data)) do return nil, false
 		if cluster != 0 && len(file.data) > 0 {
@@ -320,15 +314,13 @@ write_name_32 :: proc "contextless" (dst: []u8, offset: int, name: string) {
 boot_image_encode :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module_count: int) -> (image: []u8, ok: bool) {
 	if arena == nil || module_count < 0 || module_count > len(files) do return nil, false
 	cursor := BOOT_IMAGE_HEADER_SIZE + len(files) * BOOT_IMAGE_ENTRY_SIZE
-	offsets, off_ok := memory.arena_allocate_slice(arena, int, len(files))
-	if !off_ok do return nil, false
+	offsets := memory.arena_allocate_slice(arena, int, len(files)) or { return nil, false }
 	for i in 0 ..< len(files) {
 		cursor = align_up_page(cursor)
 		offsets[i] = cursor
 		cursor += len(files[i].data)
 	}
-	buf, alloc_ok := memory.arena_allocate_bytes(arena, cursor, 16)
-	if !alloc_ok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, cursor, 16) or { return nil, false }
 
 	// Image_Header (24 bytes): "BOTIMAGE", version 2, module_count, resource_count, reserved=0.
 	vol_copy_str(buf, 0, "BOTIMAGE")
@@ -365,8 +357,7 @@ system_description_encode :: proc(
 	if arena == nil || module_count < 0 || module_count > len(files) do return nil, false
 	entry_count := 1 + len(files)
 	total := SYS_DESC_HEADER_SIZE + entry_count * SYS_DESC_ENTRY_SIZE
-	buf, alloc_ok := memory.arena_allocate_bytes(arena, total, 8)
-	if !alloc_ok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 
 	// Header (24 bytes): "SYSDESCR", version 2, entry_count, security_version=1, reserved=0.
 	vol_copy_str(buf, 0, "SYSDESCR")
@@ -419,8 +410,7 @@ signed_boot_image_encode :: proc(
 	for r in extra_resources {
 		if collections.append(&base_files, r) != .None do return nil, false
 	}
-	desc, desc_ok := system_description_encode(arena, kernel_bytes, collections.to_slice(&base_files), len(modules))
-	if !desc_ok do return nil, false
+	desc := system_description_encode(arena, kernel_bytes, collections.to_slice(&base_files), len(modules)) or { return nil, false }
 
 	// 64-byte signed message: 32-byte zero-padded label + 32-byte BLAKE3(description).
 	signed_msg: [64]u8
@@ -439,8 +429,7 @@ signed_boot_image_encode :: proc(
 		return nil, false
 	}
 
-	sig_slice, sig_alloc := memory.arena_allocate_bytes(arena, 64, 1)
-	if !sig_alloc do return nil, false
+	sig_slice := memory.arena_allocate_bytes(arena, 64, 1) or { return nil, false }
 	for i in 0 ..< 64 {
 		sig_slice[i] = sig[i]
 	}
@@ -452,13 +441,11 @@ signed_boot_image_encode :: proc(
 
 // Reads a 32-byte hex-encoded Ed25519 seed from `key_path`.
 read_ed25519_seed_hex :: proc(arena: ^memory.Arena, key_path: string) -> (seed: ed25519.Seed, ok: bool) {
-	text, rok := read_text_file(arena, key_path)
-	if !rok do return seed, false
+	text := read_text_file(arena, key_path) or { return seed, false }
 	trimmed := strings.trim_space(text)
 	if len(trimmed) != 64 do return seed, false
 	for i in 0 ..< 32 {
-		b, bok := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1])
-		if !bok do return seed, false
+		b := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1]) or { return seed, false }
 		seed[i] = b
 	}
 	return seed, true
@@ -495,8 +482,7 @@ BOOT_FAILURE_MARKERS :: [3]string{
 
 @(private = "file")
 cstr_alloc :: proc(arena: ^memory.Arena, text: string) -> (ptr: [^]u8, ok: bool) {
-	buf, alloc_ok := memory.arena_allocate_bytes(arena, len(text) + 1, 1)
-	if !alloc_ok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, len(text) + 1, 1) or { return nil, false }
 	if len(text) > 0 {
 		_ = memory.bytes_copy(buf[:len(text)], transmute([]u8)text)
 	}
@@ -548,20 +534,17 @@ run_qemu_boot_verify :: proc(
 	}
 
 	arg_slice := collections.to_slice(&qargs)
-	exec_cstr, exec_ok := cstr_alloc(arena, tc.qemu_bin)
-	if !exec_ok {
+	exec_cstr := cstr_alloc(arena, tc.qemu_bin) or {
 		res.failure_reason = "cannot allocate qemu path"
 		return res
 	}
-	argv, argv_ok := memory.arena_allocate_slice(arena, [^]u8, len(arg_slice) + 2)
-	if !argv_ok {
+	argv := memory.arena_allocate_slice(arena, [^]u8, len(arg_slice) + 2) or {
 		res.failure_reason = "cannot allocate qemu argv"
 		return res
 	}
 	argv[0] = exec_cstr
 	for i in 0 ..< len(arg_slice) {
-		p, pok := cstr_alloc(arena, arg_slice[i])
-		if !pok {
+		p := cstr_alloc(arena, arg_slice[i]) or {
 			res.failure_reason = "cannot allocate qemu arg"
 			return res
 		}
@@ -729,8 +712,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	// 4. Sign the minimal pure-Formula Modus boot image with Ed25519 + BLAKE3.
-	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
-	if !seed_ok {
+	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or {
 		err_str("modustool: boot-run: cannot read Ed25519 seed from resources/keys/test_signing_key\n")
 		return EXIT_FAILURE
 	}
@@ -738,8 +720,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		{name = "root", data = root_bytes},
 		{name = "math", data = math_bytes},
 	}
-	signed_img, sign_ok := signed_boot_image_encode(arena, kernel_bytes, boot_mods[:], nil, seed)
-	if !sign_ok {
+	signed_img := signed_boot_image_encode(arena, kernel_bytes, boot_mods[:], nil, seed) or {
 		err_str("modustool: boot-run: cannot assemble/sign pure-Formula boot image\n")
 		return EXIT_FAILURE
 	}
@@ -753,8 +734,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	// 5. Compile Formula `BOOTX64.EFI` embedding `kernel.module` + `boot_signed.image`.
 	bres := build_boot_formula(arena, tc, opts.release, kres.module_path, signed_img_path, WORK_BOOT_RUN_DIR)
 	if !bres.ok do return EXIT_FAILURE
-	efi_bytes, efi_ok := read_file_bytes(arena, bres.efi_path)
-	if !efi_ok {
+	efi_bytes := read_file_bytes(arena, bres.efi_path) or {
 		err_str("modustool: boot-run: cannot read compiled BOOTX64.EFI\n")
 		return EXIT_FAILURE
 	}
@@ -763,8 +743,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	vol_files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vol_files[:])
 	vol_slab_bytes := vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024
-	vol_slab, vol_alloc := os.memory_allocate(vol_slab_bytes)
-	if !vol_alloc {
+	vol_slab := os.memory_allocate(vol_slab_bytes) or {
 		err_str("modustool: boot-run: cannot allocate FAT32 volume buffer\n")
 		return EXIT_FAILURE
 	}
@@ -772,8 +751,7 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	vol_arena := memory.arena_make(vol_slab)
 
 	t_vol := os.monotonic_nanoseconds()
-	vol_bytes, vol_ok := volume_encode(&vol_arena, vol_files[:])
-	if !vol_ok {
+	vol_bytes := volume_encode(&vol_arena, vol_files[:]) or {
 		err_str("modustool: boot-run: FAT32 volume_encode failed\n")
 		return EXIT_FAILURE
 	}

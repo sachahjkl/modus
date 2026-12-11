@@ -55,12 +55,10 @@ clock_layouts_do_not_overlap :: proc() -> int {
 		{LARGEST_WIDTH, LARGEST_HEIGHT},
 	}
 	for appearance in graphics.Appearance {
-		tokens, tok_ok := layout.tokens_for(appearance, .Standard)
-		if !tok_ok do return 10
+		tokens := layout.tokens_for(appearance, .Standard) or { return 10 }
 		for size in sizes {
 			window := interface.Area{0, 0, size[0], size[1]}
-			places, ok := clock_window_layout(&clock_test_tree, size[0], size[1], tokens)
-			if !ok do return 11
+			places := clock_window_layout(&clock_test_tree, size[0], size[1], tokens) or { return 11 }
 			for a in Section {
 				if !area_inside(places.tabs[a], window) do return 12
 				if !areas_apart(places.tabs[a], places.divider) do return 13
@@ -74,8 +72,7 @@ clock_layouts_do_not_overlap :: proc() -> int {
 			if !areas_apart(places.divider, places.content) do return 18
 
 			c_font := digits_font(places.content.width, places.content.height / 4, 8)
-			cp, cok := clock_section_layout(&clock_test_tree, places.content, interface.line_height(c_font), 3 * 88 + 2 * GAP, tokens)
-			if !cok do return 19
+			cp := clock_section_layout(&clock_test_tree, places.content, interface.line_height(c_font), 3 * 88 + 2 * GAP, tokens) or { return 19 }
 			c_areas := [5]interface.Area{cp.digits, cp.date, cp.cal_header, cp.cal_weekdays, cp.cal_grid}
 			for a, i in c_areas {
 				if !area_inside(a, places.content) do return 20
@@ -86,8 +83,7 @@ clock_layouts_do_not_overlap :: proc() -> int {
 			if !area_inside(cp.cal_buttons, cp.cal_header) do return 22
 
 			s_font := digits_font(places.content.width, places.content.height / 4, 9)
-			sp, sok := stopwatch_section_layout(&clock_test_tree, places.content, interface.line_height(s_font), 2 * 104 + GAP, tokens)
-			if !sok do return 23
+			sp := stopwatch_section_layout(&clock_test_tree, places.content, interface.line_height(s_font), 2 * 104 + GAP, tokens) or { return 23 }
 			s_areas := [4]interface.Area{sp.digits, sp.buttons, sp.table_header, sp.table_rows}
 			for a, i in s_areas {
 				if !area_inside(a, places.content) do return 24
@@ -99,8 +95,7 @@ clock_layouts_do_not_overlap :: proc() -> int {
 			if sp.columns[1].x + sp.columns[1].width > sp.columns[2].x do return 27
 
 			for ended in ([2]bool{false, true}) {
-				tp, tok := timer_section_layout(&clock_test_tree, places.content, interface.line_height(c_font), 2 * 104 + GAP, 4 * 80 + 3 * GAP, ended, tokens)
-				if !tok do return 28
+				tp := timer_section_layout(&clock_test_tree, places.content, interface.line_height(c_font), 2 * 104 + GAP, 4 * 80 + 3 * GAP, ended, tokens) or { return 28 }
 				t_areas := [5]interface.Area{tp.digits, tp.bar, tp.actions, tp.steps, tp.presets}
 				for a, i in t_areas {
 					if !area_inside(a, places.content) do return 29

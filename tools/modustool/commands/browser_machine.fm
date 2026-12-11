@@ -521,13 +521,11 @@ browser_machine_trust_hash_hex :: proc(arena: ^memory.Arena, image: []u8) -> (he
 @(private = "file")
 browser_machine_trust_write :: proc(arena: ^memory.Arena, image_path: string) -> bool {
 	trust_path, _ := fmt_arena(arena, "{}{}", image_path, BROWSER_MACHINE_TRUST_SUFFIX)
-	image, read_ok := read_file_bytes(arena, image_path)
-	if !read_ok {
+	image := read_file_bytes(arena, image_path) or {
 		err_fmt(arena, "modustool: cannot read {}\n", image_path)
 		return false
 	}
-	hex, found := browser_machine_trust_hash_hex(arena, image)
-	if !found {
+	hex := browser_machine_trust_hash_hex(arena, image) or {
 		if is_regular_file(trust_path) {
 			_ = os.remove(trust_path)
 		}
@@ -608,8 +606,7 @@ browser_machine_assemble_image :: proc(
 	}
 
 	// Gather sorted wanted module names, excluding alternate renderers on desktop.
-	entries, lok := list_dir(arena, modules_dir)
-	if !lok {
+	entries := list_dir(arena, modules_dir) or {
 		err_fmt(arena, "modustool: browser-machine: cannot list modules directory `{}` (run `modustool build --release` first)\n", modules_dir)
 		return 0, 0, false
 	}
@@ -632,8 +629,7 @@ browser_machine_assemble_image :: proc(
 		for name in dnslice {
 			if (pass == 0 && name != "root") || (pass == 1 && name == "root") do continue
 			mp, _ := fmt_arena(arena, "{}/{}/{}.module", modules_dir, name, name)
-			data, rok := read_file_bytes(arena, mp)
-			if !rok {
+			data := read_file_bytes(arena, mp) or {
 				err_fmt(arena, "modustool: browser-machine: cannot read `{}`\n", mp)
 				return 0, 0, false
 			}
@@ -706,27 +702,23 @@ browser_machine_assemble_image :: proc(
 			return 0, 0, false
 		}
 	}
-	tree_bytes, tok := encode_image_tree_v2(arena, collections.to_slice(&extra_res))
-	if !tok {
+	tree_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or {
 		err_str("modustool: browser-machine: cannot encode image_tree resource\n")
 		return 0, 0, false
 	}
 	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = tree_bytes})
 
-	kbytes, kok := read_file_bytes(arena, kernel_path)
-	if !kok {
+	kbytes := read_file_bytes(arena, kernel_path) or {
 		err_fmt(arena, "modustool: browser-machine: cannot read kernel module `{}`\n", kernel_path)
 		return 0, 0, false
 	}
-	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
-	if !seed_ok {
+	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or {
 		err_str("modustool: browser-machine: cannot read Ed25519 seed from resources/keys/test_signing_key\n")
 		return 0, 0, false
 	}
 
 	mod_slice := collections.to_slice(&bmods)
-	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), seed)
-	if !sign_ok {
+	signed_img := signed_boot_image_encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), seed) or {
 		err_str("modustool: browser-machine: cannot encode/sign boot image\n")
 		return 0, 0, false
 	}
@@ -814,8 +806,7 @@ browser_machine_build :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		return false
 	}
 
-	wasm_bytes, read_ok := read_file_bytes(arena, BROWSER_MACHINE_KERNEL_PATH)
-	if !read_ok {
+	wasm_bytes := read_file_bytes(arena, BROWSER_MACHINE_KERNEL_PATH) or {
 		err_fmt(arena, "modustool: cannot read {}\n", BROWSER_MACHINE_KERNEL_PATH)
 		return false
 	}
@@ -964,8 +955,7 @@ browser_machine_console_boot_output_check :: proc(
 	answer_seen := false
 	machine_line := ""
 	typed_prefix, _ := fmt_arena(arena, "typed: {} ", expected_command)
-	lines, lok := split_by_byte(arena, output, '\n')
-	if !lok do return "cannot split console-boot output"
+	lines := split_by_byte(arena, output, '\n') or { return "cannot split console-boot output" }
 	for raw in lines {
 		line := trim_right_bytes(raw, "\r")
 		if strings.has_prefix(line, "serial: ") {
@@ -1055,8 +1045,7 @@ browser_machine_host_tests_run :: proc(arena: ^memory.Arena, node_bin: string) -
 
 @(private = "file")
 browser_machine_boot_image_copy :: proc(arena: ^memory.Arena, source: string) -> bool {
-	bytes, read_ok := read_file_bytes(arena, source)
-	if !read_ok {
+	bytes := read_file_bytes(arena, source) or {
 		err_fmt(arena, "modustool: cannot read {}\n", source)
 		return false
 	}
@@ -1077,8 +1066,7 @@ browser_machine_boot :: proc(arena: ^memory.Arena, boot_image: string, timeout_s
 
 	trust_hash_hex := ""
 	if len(boot_image) > 0 {
-		image_bytes, read_ok := read_file_bytes(arena, boot_image)
-		if !read_ok {
+		image_bytes := read_file_bytes(arena, boot_image) or {
 			err_fmt(arena, "modustool: cannot read {}\n", boot_image)
 			return false
 		}
@@ -1185,8 +1173,7 @@ browser_machine_console_boot :: proc(arena: ^memory.Arena, console_image: string
 	}
 	if !browser_machine_host_tests_run(arena, node_bin) do return false
 
-	image_bytes, read_ok := read_file_bytes(arena, console_image)
-	if !read_ok {
+	image_bytes := read_file_bytes(arena, console_image) or {
 		err_fmt(arena, "modustool: cannot read {}\n", console_image)
 		return false
 	}

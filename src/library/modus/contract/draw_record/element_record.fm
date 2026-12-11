@@ -284,8 +284,7 @@ table_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Ta
 		header := intrinsics.volatile_load((^u64)(&records[place]))
 		kind_word := u8(header & 0xFF)
 		element_word := u32(header >> 32)
-		kind, known := draw_kind_of_word(kind_word)
-		if !known {
+		kind := draw_kind_of_word(kind_word) or {
 			if element_depth > 0 && element_word != 0 && element_word != current_element {
 				return .Element_Word_Mismatch, place
 			}

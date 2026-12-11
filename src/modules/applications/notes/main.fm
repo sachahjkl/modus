@@ -184,8 +184,7 @@ notes_palette_open :: proc "contextless" (h: int) {
 }
 
 notes_menu_action_run :: proc "contextless" (window: ^display.Window, action_word: u32, h: int) {
-	action, ok := enum_word.member_of_word(Notes_Menu_Action, u64(action_word))
-	if !ok {
+	action := enum_word.member_of_word(Notes_Menu_Action, u64(action_word)) or {
 		return
 	}
 	switch action {
@@ -461,8 +460,7 @@ commit :: proc "contextless" () {
 		return
 	}
 	bytes := text_model.text_bytes(&text)
-	snapshot, room_ok := write_memory(len(bytes))
-	if !room_ok {
+	snapshot := write_memory(len(bytes)) or {
 		store_work.write_gate_done(&write_gate)
 		problem_shown, change_wait.waiting = .Not_Kept, false
 		return
@@ -576,8 +574,7 @@ note_new :: proc "contextless" () {
 		// The note shown is new and empty already.
 		return
 	}
-	index, problem := note_list.list_add_new(&notes)
-	if problem != .None {
+	index := note_list.list_add_new(&notes) or {
 		problem_shown = .List_Full
 		return
 	}
@@ -654,8 +651,7 @@ version_choose :: proc "contextless" (index: int) {
 	if index < 0 || index >= version_count || note == nil || !note_session.versions_keys_act(&session) {
 		return
 	}
-	serial, put := request_of_note(.Version, note, version_rows[index].generation, int(max(version_rows[index].bytes, 0)))
-	if !put {
+	serial := request_of_note(.Version, note, version_rows[index].generation, int(max(version_rows[index].bytes, 0))) or {
 		problem_shown = .Busy
 		return
 	}
@@ -699,8 +695,7 @@ version_restore :: proc "contextless" () {
 	if !note_session.restore_allowed(&session, row.current == 1) || !room_for(2) {
 		return
 	}
-	serial, put := request_of_note(.Restore, note, row.generation)
-	if !put {
+	serial := request_of_note(.Restore, note, row.generation) or {
 		problem_shown = .Busy
 		return
 	}

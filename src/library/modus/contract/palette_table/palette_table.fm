@@ -488,8 +488,7 @@ entry_problem :: proc "contextless" (entry: ^Entry) -> Problem {
 		return .Bad_Length
 	}
 	for _, index in entry.parameters {
-		kind, kind_ok := parameter_kind_of(entry, index)
-		if !kind_ok {
+		kind := parameter_kind_of(entry, index) or {
 			return .Bad_Kind
 		}
 		// A unit only on an Integer that the entry has: the panel shows
@@ -629,7 +628,7 @@ snapshot_take :: proc "contextless" (memory: []u8, entries: Entries_Source, snap
 		return .Never_Stable, 0
 	}
 	for &entry, number in snapshot.entries[:count] {
-		if found := entry_problem(&entry); found != .None {
+		entry_problem(&entry) or found {
 			// A refused table gives no generation either: a caller that
 			// keeps the generation of its last snapshot would take this one
 			// for read, and never read the table again.
@@ -853,8 +852,7 @@ argument_unpack_chunk :: proc "contextless" (values: [7]u64) -> (chunk: Argument
 	if values[0] >> 48 != 0 || parameter >= PARAMETER_CAPACITY {
 		return {}, false
 	}
-	value_kind, value_kind_ok := value_kind_of_word(kind_word)
-	if !value_kind_ok {
+	value_kind := value_kind_of_word(kind_word) or {
 		return {}, false
 	}
 	switch value_kind {
@@ -899,8 +897,7 @@ argument_unpack_chunk :: proc "contextless" (values: [7]u64) -> (chunk: Argument
 // chunk). ok is false for chunked records (use Argument_Assembly), invalid
 // UTF-8, or a quote.
 argument_unpack :: proc "contextless" (values: [7]u64) -> (parameter: int, argument: Argument_Value, ok: bool) {
-	chunk, chunk_ok := argument_unpack_chunk(values)
-	if !chunk_ok {
+	chunk := argument_unpack_chunk(values) or {
 		return 0, {}, false
 	}
 	if chunk.kind == .Integer {
@@ -950,8 +947,7 @@ argument_assembly_reset :: proc "contextless" (assembly: ^Argument_Assembly) {
 // Refuses out-of-order chunks, mismatched totals, duplicate completed
 // parameters, invalid UTF-8, or quotes on completion.
 argument_assembly_take :: proc "contextless" (assembly: ^Argument_Assembly, values: [7]u64) -> bool {
-	chunk, ok := argument_unpack_chunk(values)
-	if !ok {
+	chunk := argument_unpack_chunk(values) or {
 		return false
 	}
 	p := chunk.parameter

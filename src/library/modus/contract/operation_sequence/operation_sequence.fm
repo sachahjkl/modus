@@ -329,8 +329,7 @@ argument_read :: proc "contextless" (bytes: []u8, offset: int, sequence: ^Sequen
 	index_word := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, index)))
 	place_word := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, place)))
 	value_word := byte_order.read_u64_little_endian(bytes, offset + int(offset_of(Argument_Record, value)))
-	source, known := enum_word.member_of_word(Argument_Source, source_word)
-	if !known {
+	source := enum_word.member_of_word(Argument_Source, source_word) or {
 		return .Argument_Source
 	}
 	argument^ = {source = source}
@@ -372,8 +371,7 @@ argument_read :: proc "contextless" (bytes: []u8, offset: int, sequence: ^Sequen
 		if place_word != 0 || value_word != 0 {
 			return .Unused_Field
 		}
-		entry, entry_known := enum_word.member_of_word(Thread_Entry, index_word)
-		if !entry_known {
+		entry := enum_word.member_of_word(Thread_Entry, index_word) or {
 			return .Thread_Entry
 		}
 		argument.entry = entry

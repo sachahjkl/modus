@@ -332,8 +332,7 @@ form_cells_pixel :: proc "contextless" (drawn: ^Form_Cells, cell_size, x, y: int
 	if from_left < 0 || from_top < 0 || from_left >= drawn.columns * cell_size || from_top >= drawn.rows * cell_size {
 		return 0, false
 	}
-	index, found := part_of_letter(.Modus_Heron, drawn.cells[from_top / cell_size][from_left / cell_size])
-	if !found {
+	index := part_of_letter(.Modus_Heron, drawn.cells[from_top / cell_size][from_left / cell_size]) or {
 		return 0, false
 	}
 	return part_pixel(.Modus_Heron, index, cell_size, x, y, variant, on_light), true

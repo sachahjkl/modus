@@ -283,8 +283,7 @@ remote_build_arguments_read :: proc "contextless" (bytes: []u8, spec: ^pr.Recipe
 	copy(spec.builder_hash[:], bytes[0:32])
 	spec.source_date_unix = byte_order.read_u64_little_endian(bytes, 32)
 	spec.output_block_limit = byte_order.read_u64_little_endian(bytes, 40)
-	output_kind, output_kind_ok := object_cache.cache_object_kind_of_word(u64(byte_order.read_u32_little_endian(bytes, 48)))
-	if !output_kind_ok {
+	output_kind := object_cache.cache_object_kind_of_word(u64(byte_order.read_u32_little_endian(bytes, 48))) or {
 		spec^ = {}
 		return .Bad_Output_Kind
 	}
@@ -312,8 +311,7 @@ remote_build_arguments_read :: proc "contextless" (bytes: []u8, spec: ^pr.Recipe
 		if name_length == 0 || name_length > pr.MAX_ENTRY_NAME_BYTES {
 			return .Invalid_Input_Name
 		}
-		input_kind, input_kind_ok := object_cache.cache_object_kind_of_word(u64(bytes[offset + 1]))
-		if !input_kind_ok {
+		input_kind := object_cache.cache_object_kind_of_word(u64(bytes[offset + 1])) or {
 			spec^ = {}
 			return .Bad_Input_Kind
 		}
@@ -385,8 +383,7 @@ remote_recipes_serve :: proc "contextless" (host: ^Remote_Recipes_Host, export_w
 		}
 		recipe_hash: blake3.Hash
 		copy(recipe_hash[:], arguments)
-		count, found := host.lookup(recipe_hash, &record, host.staging[:], host.user_data)
-		if !found {
+		count := host.lookup(recipe_hash, &record, host.staging[:], host.user_data) or {
 			return 0, 0, .Nothing_Has_That_Name
 		}
 		if count < 0 || count > len(host.staging) || record.recipe_hash != recipe_hash {
@@ -412,8 +409,7 @@ remote_recipes_serve :: proc "contextless" (host: ^Remote_Recipes_Host, export_w
 		if !built || !kept {
 			return 0, 0, .Callee_Unavailable
 		}
-		output_hash, hash_refusal := pr.recipe_hash_output(sandbox.output_kind, host.staging[:count])
-		if hash_refusal != .None {
+		output_hash := pr.recipe_hash_output(sandbox.output_kind, host.staging[:count]) or {
 			return 0, 0, .Callee_Unavailable
 		}
 		record = object_cache.Realisation_Record{recipe_hash = sandbox.recipe_hash, output_hash = output_hash, output_kind = sandbox.output_kind}
@@ -431,8 +427,7 @@ remote_recipes_serve :: proc "contextless" (host: ^Remote_Recipes_Host, export_w
 			return 0, 0, .Callee_Unavailable
 		}
 	}
-	written, wire_refusal := object_cache.encode_realisation_record(&record, result)
-	if wire_refusal != .None {
+	written := object_cache.encode_realisation_record(&record, result) or {
 		return 0, 0, .Callee_Unavailable
 	}
 	return 1, written, .Succeeded
@@ -554,8 +549,7 @@ distributed_build :: proc "contextless" (builder: ^Distributed_Builder, peer: ^m
 	if builder == nil || peer == nil || policy == nil {
 		return .Bad_Mode
 	}
-	mode, mode_ok := pr.build_mode_of_word(u64(policy.mode))
-	if !mode_ok {
+	mode := pr.build_mode_of_word(u64(policy.mode)) or {
 		return .Bad_Mode
 	}
 	first_refusal := Distributed_Refusal.None
@@ -646,12 +640,11 @@ recipe_fill :: proc "contextless" (builder: ^Distributed_Builder, index: int) ->
 
 @(private = "file")
 recipe_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^machine_wire.Peer, policy: ^Distributed_Policy, mode: pr.Build_Mode, index: int, now_ms: u64) -> Distributed_Refusal {
-	if fill_refusal := recipe_fill(builder, index); fill_refusal != .None {
+	recipe_fill(builder, index) or fill_refusal {
 		return fill_refusal
 	}
 	spec := &builder.recipes[index].spec
-	recipe_hash, hash_refusal := pr.recipe_hash(spec)
-	if hash_refusal != .None {
+	recipe_hash := pr.recipe_hash(spec) or {
 		return .Bad_Recipe
 	}
 	// recipe_hash refused a spec whose kinds name no member.
@@ -690,8 +683,7 @@ recipe_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^mach
 		if builder.peers[peer_index].purpose != .Cache || builder.peer_out[peer_index] {
 			continue
 		}
-		hit, refusal := cache_fetch(builder, peer, policy, mode, peer_index, index, recipe_hash, kind, now_ms)
-		if refusal != .None {
+		hit := cache_fetch(builder, peer, policy, mode, peer_index, index, recipe_hash, kind, now_ms) or refusal {
 			builder.counters.cache_faults += 1
 			builder.peer_out[peer_index] = true
 			last_fault = refusal
@@ -753,13 +745,11 @@ verify_realise :: proc "contextless" (builder: ^Distributed_Builder, peer: ^mach
 		if policy.local_builder == nil {
 			return .Verify_Needs_Two_Machines
 		}
-		count, local_refusal := local_build_into(builder, policy, spec, builder.staging[:])
-		if local_refusal != .None {
+		count := local_build_into(builder, policy, spec, builder.staging[:]) or local_refusal {
 			return local_refusal
 		}
 		builder.counters.local_builds += 1
-		hash, output_refusal := pr.recipe_hash_output(kind, builder.staging[:count])
-		if output_refusal != .None {
+		hash := pr.recipe_hash_output(kind, builder.staging[:count]) or {
 			return .Local_Build_Failed
 		}
 		second = builder.own_identity
@@ -808,8 +798,7 @@ builders_try :: proc "contextless" (
 	if policy.transport == nil {
 		return {}, .None, false, 0
 	}
-	arguments, argument_refusal := remote_build_arguments_write(spec, builder.arguments[:])
-	if argument_refusal != .None {
+	arguments := remote_build_arguments_write(spec, builder.arguments[:]) or {
 		// A recipe too large for one call is built on this machine.
 		return {}, .None, false, 0
 	}
@@ -840,8 +829,7 @@ builders_try :: proc "contextless" (
 			builder_leaves(builder, index)
 			continue
 		}
-		record, record_refusal := realisation_check(policy, call.reply.result, recipe_hash, kind)
-		if record_refusal != .None {
+		record := realisation_check(policy, call.reply.result, recipe_hash, kind) or record_refusal {
 			return item.identity, record_refusal, false, 0
 		}
 		target := second ? builder.staging[:] : builder.outputs[index][:]
@@ -942,8 +930,7 @@ cache_fetch :: proc "contextless" (
 // its recipe, its output kind, its signer and its signature.
 @(private = "file")
 realisation_check :: proc "contextless" (policy: ^Distributed_Policy, wire: []u8, recipe_hash: blake3.Hash, kind: object_cache.Cache_Object_Kind) -> (record: object_cache.Realisation_Record, refusal: Distributed_Refusal) {
-	decoded, wire_refusal := object_cache.decode_realisation_record(wire)
-	if wire_refusal != .None {
+	decoded := object_cache.decode_realisation_record(wire) or {
 		return {}, .Malformed_Realisation
 	}
 	if decoded.recipe_hash != recipe_hash {
@@ -1046,12 +1033,10 @@ local_build_into :: proc "contextless" (builder: ^Distributed_Builder, policy: ^
 
 @(private = "file")
 local_realise :: proc "contextless" (builder: ^Distributed_Builder, policy: ^Distributed_Policy, index: int, spec: ^pr.Recipe_Spec) -> Distributed_Refusal {
-	count, refusal := local_build_into(builder, policy, spec, builder.outputs[index][:])
-	if refusal != .None {
+	count := local_build_into(builder, policy, spec, builder.outputs[index][:]) or refusal {
 		return refusal
 	}
-	hash, output_refusal := pr.recipe_hash_output(builder.results[index].output_kind, builder.outputs[index][:count])
-	if output_refusal != .None {
+	hash := pr.recipe_hash_output(builder.results[index].output_kind, builder.outputs[index][:count]) or {
 		return .Local_Build_Failed
 	}
 	builder.counters.local_builds += 1

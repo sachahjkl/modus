@@ -264,8 +264,7 @@ venus_ctx_destroy :: proc "contextless" (
 	if ctx_id == 0 {
 		return .Invalid_Context_Id
 	}
-	ctx, found := venus_ctx_find(table, ctx_id)
-	if !found {
+	ctx := venus_ctx_find(table, ctx_id) or {
 		return .Context_Not_Found
 	}
 	if ctx.owner_pid != owner_pid {
@@ -315,16 +314,14 @@ venus_ctx_attach_resource :: proc "contextless" (
 	if res_id == 0 {
 		return .Invalid_Resource_Id
 	}
-	ctx, found := venus_ctx_find(table, ctx_id)
-	if !found {
+	ctx := venus_ctx_find(table, ctx_id) or {
 		return .Context_Not_Found
 	}
 	if ctx.owner_pid != owner_pid {
 		return .Permission_Denied
 	}
 	if blobs != nil {
-		blob, blob_found := venus_blob_find(blobs, res_id)
-		if !blob_found {
+		blob := venus_blob_find(blobs, res_id) or {
 			return .Resource_Not_Found
 		}
 		if blob.owner_pid != owner_pid {
@@ -361,8 +358,7 @@ venus_ctx_detach_resource :: proc "contextless" (
 	if res_id == 0 {
 		return .Invalid_Resource_Id
 	}
-	ctx, found := venus_ctx_find(table, ctx_id)
-	if !found {
+	ctx := venus_ctx_find(table, ctx_id) or {
 		return .Context_Not_Found
 	}
 	if ctx.owner_pid != owner_pid {
@@ -404,8 +400,7 @@ venus_ctx_submit_3d :: proc "contextless" (
 	if len(cmd_bytes) == 0 || len(cmd_bytes) > vgpu.MAX_SUBMIT_3D_BYTES {
 		return .Invalid_Command_Stream
 	}
-	ctx, found := venus_ctx_find(table, ctx_id)
-	if !found {
+	ctx := venus_ctx_find(table, ctx_id) or {
 		return .Context_Not_Found
 	}
 	if ctx.owner_pid != owner_pid {
@@ -462,8 +457,7 @@ venus_blob_alloc_offset :: proc "contextless" (
 	if table == nil {
 		return 0, .Nil_Input
 	}
-	aligned_size, size_ok := venus_page_align_up(size)
-	if !size_ok {
+	aligned_size := venus_page_align_up(size) or {
 		return 0, .Invalid_Size
 	}
 
@@ -586,8 +580,7 @@ venus_blob_map :: proc "contextless" (
 	if res_id == 0 {
 		return 0, .Invalid_Resource_Id
 	}
-	blob, found := venus_blob_find(table, res_id)
-	if !found {
+	blob := venus_blob_find(table, res_id) or {
 		return 0, .Resource_Not_Found
 	}
 	if blob.owner_pid != owner_pid {
@@ -602,8 +595,7 @@ venus_blob_map :: proc "contextless" (
 	if (offset % u64(vgpu.MAP_BLOB_OFFSET_ALIGNMENT)) != 0 {
 		return 0, .Invalid_Offset
 	}
-	aligned_size, size_ok := venus_page_align_up(blob.size)
-	if !size_ok {
+	aligned_size := venus_page_align_up(blob.size) or {
 		return 0, .Invalid_Size
 	}
 	window := venus_effective_host_visible_bytes(table)
@@ -638,19 +630,16 @@ venus_blob_map_auto :: proc "contextless" (
 	if res_id == 0 {
 		return 0, 0, .Invalid_Resource_Id
 	}
-	blob, found := venus_blob_find(table, res_id)
-	if !found {
+	blob := venus_blob_find(table, res_id) or {
 		return 0, 0, .Resource_Not_Found
 	}
 	if blob.owner_pid != owner_pid {
 		return 0, 0, .Permission_Denied
 	}
-	alloc_off, alloc_err := venus_blob_alloc_offset(table, blob.size)
-	if alloc_err != .None {
+	alloc_off := venus_blob_alloc_offset(table, blob.size) or alloc_err {
 		return 0, 0, alloc_err
 	}
-	info, map_err := venus_blob_map(table, owner_pid, res_id, alloc_off)
-	if map_err != .None {
+	info := venus_blob_map(table, owner_pid, res_id, alloc_off) or map_err {
 		return 0, 0, map_err
 	}
 	return alloc_off, info, .None
@@ -671,8 +660,7 @@ venus_blob_unmap :: proc "contextless" (
 	if res_id == 0 {
 		return .Invalid_Resource_Id
 	}
-	blob, found := venus_blob_find(table, res_id)
-	if !found {
+	blob := venus_blob_find(table, res_id) or {
 		return .Resource_Not_Found
 	}
 	if blob.owner_pid != owner_pid {
@@ -705,8 +693,7 @@ venus_blob_destroy :: proc "contextless" (
 	if res_id == 0 {
 		return .Invalid_Resource_Id
 	}
-	blob, found := venus_blob_find(table, res_id)
-	if !found {
+	blob := venus_blob_find(table, res_id) or {
 		return .Resource_Not_Found
 	}
 	if blob.owner_pid != owner_pid {

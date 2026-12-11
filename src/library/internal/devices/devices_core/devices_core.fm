@@ -249,8 +249,7 @@ scan_and_bind :: proc "contextless" (
 		return {}, .Shared_Group_Split_Refused, .None
 	}
 
-	identity, id_refusal := rd.device_identity_table_lookup(&state.identities, discovered.pci_vendor_id, discovered.pci_device_id)
-	if id_refusal != .None {
+	identity := rd.device_identity_table_lookup(&state.identities, discovered.pci_vendor_id, discovered.pci_device_id) or {
 		state.counters.total_refusals += 1
 		return {}, .Unknown_Device_Identity, .None
 	}

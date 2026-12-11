@@ -134,8 +134,7 @@ relay_envelope_write :: proc "contextless" (output: []u8, message: Message, toke
 	case len(sealed) > RELAY_SEALED_LIMIT || (message != .Relay_Deposit && message != .Relay_Delivery):
 		return nil, .Refused_Too_Large
 	}
-	body, ok := frame_begin(output, message, RELAY_ENVELOPE_HEADER_SIZE + len(sealed))
-	if !ok {
+	body := frame_begin(output, message, RELAY_ENVELOPE_HEADER_SIZE + len(sealed)) or {
 		return nil, .Refused_Too_Large
 	}
 	write_token := token
@@ -285,8 +284,7 @@ relay_collect :: proc "contextless" (table: ^Relay_Table, receiver: [32]u8, toke
 		return nil, .Refused_Empty
 	}
 	held := &route.held[route.first]
-	body, ok := frame_begin(output, .Relay_Delivery, held.count)
-	if !ok {
+	body := frame_begin(output, .Relay_Delivery, held.count) or {
 		return nil, .Refused_Too_Large
 	}
 	copy(body, held.bytes[:held.count])
@@ -299,8 +297,7 @@ relay_collect :: proc "contextless" (table: ^Relay_Table, receiver: [32]u8, toke
 RELAY_COLLECT_BODY_SIZE :: ROUTING_TOKEN_SIZE
 
 relay_collect_write :: proc "contextless" (output: []u8, token: Routing_Token) -> []u8 {
-	body, ok := frame_begin(output, .Relay_Collect, RELAY_COLLECT_BODY_SIZE)
-	if !ok {
+	body := frame_begin(output, .Relay_Collect, RELAY_COLLECT_BODY_SIZE) or {
 		return nil
 	}
 	write_token := token

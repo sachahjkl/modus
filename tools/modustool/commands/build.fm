@@ -713,8 +713,7 @@ link_source_view_walk :: proc(
 	total_links: ^int,
 	created_links: ^int,
 ) -> bool {
-	entries, ok := list_dir(arena, src_dir)
-	if !ok do return true
+	entries := list_dir(arena, src_dir) or { return true }
 	has_fm := false
 	has_assets := false
 	for entry in entries {
@@ -778,8 +777,7 @@ prepare_source_view :: proc(arena: ^memory.Arena, clean: bool) -> bool {
 		err_str("modustool: cannot create work root\n")
 		return false
 	}
-	cwd, cwd_err := os.working_directory(memory.arena_allocator(arena))
-	if cwd_err != .None {
+	cwd := os.working_directory(memory.arena_allocator(arena)) or {
 		err_str("modustool: cannot read current working directory\n")
 		return false
 	}
@@ -956,8 +954,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 
 	// 5. Convert linked.elf -> v9 `kernel.module` in pure Formula & validate.
 	t_conv := os.monotonic_nanoseconds()
-	elf_bytes, elf_ok := read_file_bytes(arena, linked_elf)
-	if !elf_ok {
+	elf_bytes := read_file_bytes(arena, linked_elf) or {
 		err_str("modustool: cannot read linked.elf\n")
 		return stats
 	}
@@ -966,8 +963,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 		err_fmt(arena, "modustool: ELF -> v9 kernel.module conversion failed: {}\n", cerr)
 		return stats
 	}
-	hdr_info, verr := validate_v9_module(mod_bytes)
-	if verr != .None {
+	hdr_info := validate_v9_module(mod_bytes) or {
 		err_str("modustool: kernel.module failed v9 header validation\n")
 		return stats
 	}
@@ -1007,14 +1003,12 @@ parse_hex_byte :: proc "contextless" (hi: u8, lo: u8) -> (val: u8, ok: bool) {
 
 @(private)
 ensure_boot_system_key :: proc(arena: ^memory.Arena, key_path: string) -> bool {
-	pub_hex, ok := read_text_file(arena, "resources/keys/test_signing_key.public")
-	if !ok do return false
+	pub_hex := read_text_file(arena, "resources/keys/test_signing_key.public") or { return false }
 	trimmed := strings.trim_space(pub_hex)
 	if len(trimmed) != 64 do return false
 	buf: [40]u8
 	for i in 0 ..< 32 {
-		b, bok := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1])
-		if !bok do return false
+		b := parse_hex_byte(trimmed[i * 2], trimmed[i * 2 + 1]) or { return false }
 		buf[i] = b
 	}
 	// Key number 1 (little-endian u64) matching `resources/keys/key_numbers`.
@@ -1256,16 +1250,13 @@ parse_record_field_type :: proc(raw_type: string) -> (type_lit: string, size: u3
 @(private)
 scan_module_records :: proc(arena: ^memory.Arena, folder: string) -> []Discovered_Record {
 	recs := collections.array_make(Discovered_Record, 0, memory.arena_allocator(arena))
-	entries, ok := list_dir(arena, folder)
-	if !ok do return nil
+	entries := list_dir(arena, folder) or { return nil }
 
 	for entry in entries {
 		if entry.is_dir || !is_non_test_fm(entry.name) do continue
 		fpath, _ := join_path(arena, folder, entry.name)
-		text, tok := read_text_file(arena, fpath)
-		if !tok do continue
-		lines, lok := split_by_byte(arena, text, '\n')
-		if !lok do continue
+		text := read_text_file(arena, fpath) or { continue }
+		lines := split_by_byte(arena, text, '\n') or { continue }
 
 		i := 0
 		for i < len(lines) {
@@ -1520,8 +1511,7 @@ Module_Compile_Result :: struct {
 
 @(private)
 module_has_asm_files :: proc(arena: ^memory.Arena, folder: string) -> bool {
-	entries, ok := list_dir(arena, folder)
-	if !ok do return false
+	entries := list_dir(arena, folder) or { return false }
 	for e in entries {
 		if !e.is_dir && strings.has_suffix(e.name, ".asm") do return true
 	}
@@ -1545,8 +1535,7 @@ scan_module_exports :: proc(arena: ^memory.Arena, folder: string) -> []Discovere
 scan_module_exports_and_records :: proc(arena: ^memory.Arena, folder: string) -> ([]Discovered_Export, []Discovered_Record) {
 	records := scan_module_records(arena, folder)
 	arr := collections.array_make(Discovered_Export, 0, memory.arena_allocator(arena))
-	entries, ok := list_dir(arena, folder)
-	if !ok do return nil, records
+	entries := list_dir(arena, folder) or { return nil, records }
 
 	has_export :: proc(arr: ^collections.Array(Discovered_Export), link: string) -> bool {
 		for item in collections.to_slice(arr) {
@@ -1558,11 +1547,9 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, folder: string) ->
 	for entry in entries {
 		if entry.is_dir || !is_non_test_fm(entry.name) do continue
 		fpath, _ := join_path(arena, folder, entry.name)
-		text, tok := read_text_file(arena, fpath)
-		if !tok do continue
+		text := read_text_file(arena, fpath) or { continue }
 
-		lines, lok := split_by_byte(arena, text, '\n')
-		if !lok do continue
+		lines := split_by_byte(arena, text, '\n') or { continue }
 
 		pending_export := false
 		pending_link := ""
@@ -1806,10 +1793,8 @@ resolve_budget_atom :: proc(consts: ^collections.Map(string, u64), raw: string) 
 
 @(private)
 module_has_root_ring_grant :: proc(arena: ^memory.Arena, mod_name: string) -> bool {
-	text, ok := read_text_file(arena, "src/modules/system/root/start_grant_sets.fm")
-	if !ok do return false
-	lines, lok := split_by_byte(arena, text, '\n')
-	if !lok do return false
+	text := read_text_file(arena, "src/modules/system/root/start_grant_sets.fm") or { return false }
+	lines := split_by_byte(arena, text, '\n') or { return false }
 	needle_b := strings.builder_make(0, memory.arena_allocator(arena))
 	_ = sb_append_str(&needle_b, "name = \"")
 	_ = sb_append_str(&needle_b, mod_name)
@@ -1829,8 +1814,7 @@ module_has_root_ring_grant :: proc(arena: ^memory.Arena, mod_name: string) -> bo
 // MODULE_START_OBJECTS, MODULE_START_BUDGETS, and derived wiring usage.
 scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: string) -> Module_Floor_Spec {
 	spec: Module_Floor_Spec
-	entries, ok := list_dir(arena, folder)
-	if !ok do return spec
+	entries := list_dir(arena, folder) or { return spec }
 
 	consts := collections.map_make(string, u64, 0, memory.arena_allocator(arena))
 	sources := collections.array_make(string, 0, memory.arena_allocator(arena))
@@ -1839,12 +1823,10 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: s
 	for entry in entries {
 		if entry.is_dir || !is_non_test_fm(entry.name) do continue
 		fpath, _ := join_path(arena, folder, entry.name)
-		text, tok := read_text_file(arena, fpath)
-		if !tok do continue
+		text := read_text_file(arena, fpath) or { continue }
 		_ = collections.append(&sources, text)
 
-		lines, lok := split_by_byte(arena, text, '\n')
-		if !lok do continue
+		lines := split_by_byte(arena, text, '\n') or { continue }
 		for line in lines {
 			if len(line) == 0 || line[0] == ' ' || line[0] == '\t' do continue
 			code := strings.trim_space(strip_line_comment(line))
@@ -1956,8 +1938,7 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: s
 
 @(private)
 read_module_cost_info :: proc(arena: ^memory.Arena, file: []u8) -> (cost: Module_Cost_Info, ok: bool) {
-	info, err := validate_v9_module(file)
-	if err != .None do return {}, false
+	info := validate_v9_module(file) or { return {}, false }
 	cost.pages = info.memory_size / MODULE_PAGE_SIZE
 	if info.table_count <= TABLE_SEGMENTS do return cost, true
 	entry_pos := int(u64(info.header_size) + u64(TABLE_SEGMENTS) * u64(MODULE_TABLE_ENTRY_SZ))
@@ -2445,8 +2426,7 @@ stamp_append_field :: proc(b: ^strings.Builder, label: string, value: string) {
 
 @(private)
 hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.Builder, dir_path: string, prefix: string, recursive: bool) {
-	entries, ok := list_dir(arena, dir_path)
-	if !ok do return
+	entries := list_dir(arena, dir_path) or { return }
 	names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
@@ -2518,8 +2498,7 @@ compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> st
 		lib_hex, hok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&lib_b)))
 		if hok do stamp_append_field(&b, "formula_lib_blake3", lib_hex)
 	}
-	fp_hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
-	if !ok do return ""
+	fp_hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
 	return fp_hex
 }
 
@@ -2528,8 +2507,7 @@ compute_library_tree_hash :: proc(arena: ^memory.Arena) -> string {
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/library", "library", true)
 	hash_dir_files_into(arena, &b, WORK_SRC_VIEW + "/modulus", "modulus", true)
-	hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
-	if !ok do return ""
+	hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
 	return hex
 }
 
@@ -2606,8 +2584,7 @@ compute_module_stamp_key :: proc(
 	if src_dir != desc.source {
 		hash_dir_files_into(arena, &b, src_dir, "work", false)
 	}
-	key_hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
-	if !ok do return ""
+	key_hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
 	return key_hex
 }
 
@@ -2761,8 +2738,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		return
 	}
 
-	mod_bytes, read_ok := read_file_bytes(worker_arena, mod_file_path)
-	if !read_ok {
+	mod_bytes := read_file_bytes(worker_arena, mod_file_path) or {
 		res.ok = false
 		res.error_text = "cannot read emitted .module file"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
@@ -2899,8 +2875,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	for i in 0 ..< len(final_slice) {
 		_ = collections.set(&name_to_idx, final_slice[i].name, i)
 	}
-	levels, lv_ok := memory.arena_allocate_slice(arena, int, len(final_slice))
-	if !lv_ok do return stats
+	levels := memory.arena_allocate_slice(arena, int, len(final_slice)) or { return stats }
 	max_level := 0
 	for _ in 0 ..< len(final_slice) {
 		changed := false
@@ -2921,8 +2896,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	}
 
 	// Pre-allocate results and pre-scan exports directly from native `src/modules/`.
-	results, res_ok := memory.arena_allocate_slice(arena, Module_Compile_Result, len(final_slice))
-	if !res_ok do return stats
+	results := memory.arena_allocate_slice(arena, Module_Compile_Result, len(final_slice)) or { return stats }
 	native_direct_count := len(final_slice)
 	for i in 0 ..< len(final_slice) {
 		results[i].desc = final_slice[i]

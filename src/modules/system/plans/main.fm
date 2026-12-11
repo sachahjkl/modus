@@ -100,8 +100,7 @@ rollback_generation :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_
 	if !allowed {
 		return failure, 0
 	}
-	selected, refusal := plans_core.rollback_target(&service_state, principal)
-	if refusal != .None {
+	selected := plans_core.rollback_target(&service_state, principal) or refusal {
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Versions, 0, 0, 0, i64(refusal))
 	}
 	return .Succeeded, i64(min(selected.generation, u64(max(i64))))

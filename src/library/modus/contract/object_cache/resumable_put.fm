@@ -78,8 +78,7 @@ resumable_put_init_with :: proc "contextless" (
 		return .Bad_Session
 	}
 	session^ = {}
-	checked_kind, kind_ok := cache_object_kind_of_word(u64(object_kind))
-	if !kind_ok {
+	checked_kind := cache_object_kind_of_word(u64(object_kind)) or {
 		return .Bad_Object_Kind
 	}
 	if hash_is_zero(object_hash) {

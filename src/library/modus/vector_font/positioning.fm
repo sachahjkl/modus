@@ -33,12 +33,10 @@ mark_anchor_offset :: proc "contextless" (font: ^Font_File, script: Feature_Tag,
 		return 0, 0, false, lookup_problem == .No_Feature ? .None : lookup_problem
 	}
 	for index in indices {
-		lookup, lookup_found := layout_lookup_of(font, font.gpos, int(index))
-		if !lookup_found {
+		lookup := layout_lookup_of(font, font.gpos, int(index)) or {
 			return 0, 0, false, .Too_Short
 		}
-		subtable_count, count_read := read_u16(lookup, 4)
-		if !count_read {
+		subtable_count := read_u16(lookup, 4) or {
 			return 0, 0, false, .Too_Short
 		}
 		// A lookup and each of its subtables take from the work of the call.
@@ -108,8 +106,7 @@ mark_subtable_offset :: proc "contextless" (subtable: []u8, attach_to, mark: int
 	if class >= class_count {
 		return 0, 0, false, .Unknown_Format
 	}
-	base_anchor_offset, base_anchor_read := read_u16(base_array, 2 + 2 * (base_index * class_count + class))
-	if !base_anchor_read {
+	base_anchor_offset := read_u16(base_array, 2 + 2 * (base_index * class_count + class)) or {
 		return 0, 0, false, .Too_Short
 	}
 	// An offset of 0: the glyph has no anchor of this class.

@@ -41,8 +41,7 @@ handle_mmap :: proc "contextless" (
 		if (offset & linux_elf.ELF_PAGE_MASK) != 0 {
 			return i64(linux_elf.Linux_Errno.EINVAL)
 		}
-		slot, f_ok := fd_get(&rt.fd_table, fd)
-		if !f_ok {
+		slot := fd_get(&rt.fd_table, fd) or {
 			return i64(linux_elf.Linux_Errno.EBADF)
 		}
 		switch &s in slot^ {
@@ -272,8 +271,7 @@ handle_pread64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr
 	if offset < 0 {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	switch &s in slot^ {
@@ -295,8 +293,7 @@ handle_pwrite64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_pt
 	if offset < 0 {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	switch &s in slot^ {
@@ -413,8 +410,7 @@ handle_statx :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_p
 	}
 	wst: Workspace_Stat
 	if raw_len == 0 && (flags & linux_elf.AT_EMPTY_PATH) != 0 {
-		slot, f_ok := fd_get(&rt.fd_table, dirfd)
-		if !f_ok {
+		slot := fd_get(&rt.fd_table, dirfd) or {
 			return i64(linux_elf.Linux_Errno.EBADF)
 		}
 		switch &s in slot^ {
@@ -467,8 +463,7 @@ handle_statx :: proc "contextless" (rt: ^Linuxulator_Runtime, dirfd: i64, path_p
 }
 
 handle_getdents64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, dirp: u64, count: u64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	dir: ^Fd_Workspace_Dir
@@ -551,8 +546,7 @@ handle_getdents64 :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, dirp
 }
 
 handle_fcntl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, cmd: u64, arg: u64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	switch cmd {
@@ -611,8 +605,7 @@ handle_fcntl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, cmd: u64,
 }
 
 handle_ioctl :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, req: u64, arg: u64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	// FIONBIO (0x5421): toggle non-blocking mode.
@@ -671,8 +664,7 @@ handle_chdir :: proc "contextless" (rt: ^Linuxulator_Runtime, path_ptr: u64) -> 
 }
 
 handle_fchdir :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	switch &s in slot^ {
@@ -860,8 +852,7 @@ handle_truncate :: proc "contextless" (rt: ^Linuxulator_Runtime, path_ptr: u64, 
 }
 
 handle_ftruncate :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, new_size: u64) -> i64 {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	switch &s in slot^ {
@@ -925,8 +916,7 @@ handle_fstatfs :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64, buf_ptr
 
 @(private = "file")
 fd_ready_mask :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> (events: u32, valid: bool) {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return 0, false
 	}
 	switch &s in slot^ {
@@ -1029,13 +1019,11 @@ handle_epoll_create1 :: proc "contextless" (rt: ^Linuxulator_Runtime, flags: u64
 	if (flags & ~linux_elf.EPOLL_CLOEXEC) != 0 {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
-	ep_idx, ok := epoll_alloc(&rt.epolls)
-	if !ok {
+	ep_idx := epoll_alloc(&rt.epolls) or {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
 	cloexec := (flags & linux_elf.EPOLL_CLOEXEC) != 0
-	fd, f_ok := fd_alloc(&rt.fd_table, Fd_Epoll{epoll_index = ep_idx}, cloexec, false)
-	if !f_ok {
+	fd := fd_alloc(&rt.fd_table, Fd_Epoll{epoll_index = ep_idx}, cloexec, false) or {
 		rt.epolls.instances[int(ep_idx)] = {}
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
@@ -1046,8 +1034,7 @@ handle_epoll_ctl :: proc "contextless" (rt: ^Linuxulator_Runtime, epfd: i64, op:
 	if epfd == target_fd {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
-	ep_slot, ep_ok := fd_get(&rt.fd_table, epfd)
-	if !ep_ok {
+	ep_slot := fd_get(&rt.fd_table, epfd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	ep_idx := u16(0)
@@ -1117,8 +1104,7 @@ handle_epoll_wait :: proc "contextless" (rt: ^Linuxulator_Runtime, epfd: i64, ev
 	if maxevents <= 0 {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
-	ep_slot, ep_ok := fd_get(&rt.fd_table, epfd)
-	if !ep_ok {
+	ep_slot := fd_get(&rt.fd_table, epfd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	ep_idx := u16(0)
@@ -1139,8 +1125,7 @@ handle_epoll_wait :: proc "contextless" (rt: ^Linuxulator_Runtime, epfd: i64, ev
 		if !it.in_use {
 			continue
 		}
-		mask, valid := fd_ready_mask(rt, i64(it.fd))
-		if !valid {
+		mask := fd_ready_mask(rt, i64(it.fd)) or {
 			it^ = {}
 			continue
 		}
@@ -1170,12 +1155,10 @@ handle_socket :: proc "contextless" (rt: ^Linuxulator_Runtime, domain: u64, sock
 	cloexec := (sock_type & linux_elf.O_CLOEXEC) != 0
 	nonblock := (sock_type & linux_elf.O_NONBLOCK) != 0
 	base_type := u32(sock_type & 0xFF)
-	sk_idx, ok := socket_alloc(&rt.sockets, u32(domain), base_type, u32(protocol))
-	if !ok {
+	sk_idx := socket_alloc(&rt.sockets, u32(domain), base_type, u32(protocol)) or {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
-	fd, f_ok := fd_alloc(&rt.fd_table, Fd_Socket{socket_index = sk_idx}, cloexec, nonblock)
-	if !f_ok {
+	fd := fd_alloc(&rt.fd_table, Fd_Socket{socket_index = sk_idx}, cloexec, nonblock) or {
 		rt.sockets.sockets[int(sk_idx)] = {}
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
@@ -1184,8 +1167,7 @@ handle_socket :: proc "contextless" (rt: ^Linuxulator_Runtime, domain: u64, sock
 
 @(private = "file")
 get_socket_slot :: proc "contextless" (rt: ^Linuxulator_Runtime, fd: i64) -> (sk: ^Socket_Slot, idx: u16, err: linux_elf.Linux_Errno) {
-	slot, ok := fd_get(&rt.fd_table, fd)
-	if !ok {
+	slot := fd_get(&rt.fd_table, fd) or {
 		return nil, 0, .EBADF
 	}
 	switch &s in slot^ {
@@ -1348,8 +1330,7 @@ handle_clone :: proc "contextless" (
 	child_tid_ptr: u64,
 	tls: u64,
 ) -> i64 {
-	child_pid, ok := process_alloc_child(&rt.procs, rt.pid)
-	if !ok {
+	child_pid := process_alloc_child(&rt.procs, rt.pid) or {
 		return i64(linux_elf.Linux_Errno.EAGAIN)
 	}
 	if (flags & linux_elf.CLONE_PARENT_SETTID) != 0 && parent_tid_ptr != 0 {
@@ -1678,8 +1659,7 @@ handle_sysinfo :: proc "contextless" (rt: ^Linuxulator_Runtime, info_ptr: u64) -
 }
 
 handle_arch_prctl :: proc "contextless" (rt: ^Linuxulator_Runtime, code_word: u64, addr: u64) -> i64 {
-	code, c_ok := linux_elf.arch_prctl_code_of_word(code_word)
-	if !c_ok {
+	code := linux_elf.arch_prctl_code_of_word(code_word) or {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
 	switch code {
@@ -1739,8 +1719,7 @@ handle_gettimeofday :: proc "contextless" (rt: ^Linuxulator_Runtime, tv_ptr: u64
 }
 
 handle_clock_gettime :: proc "contextless" (rt: ^Linuxulator_Runtime, clk_word: u64, tp_ptr: u64) -> i64 {
-	clk_id, clk_ok := linux_elf.clock_id_of_word(clk_word)
-	if !clk_ok {
+	clk_id := linux_elf.clock_id_of_word(clk_word) or {
 		return i64(linux_elf.Linux_Errno.EINVAL)
 	}
 	ns: u64

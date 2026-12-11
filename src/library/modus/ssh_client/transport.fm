@@ -306,8 +306,7 @@ kexinit_build :: proc "contextless" (cookie: [COOKIE_SIZE]u8, out: []u8) -> (wri
 // kexinit_parse_and_negotiate verifies that the peer's KEXINIT supports our strict suite.
 kexinit_parse_and_negotiate :: proc "contextless" (payload: []u8) -> (first_kex_packet_follows: bool, status: Status) {
 	dec := decoder_init(payload)
-	msg_byte, msg_ok := decode_byte(&dec)
-	if !msg_ok {
+	msg_byte := decode_byte(&dec) or {
 		return false, .Truncated
 	}
 	msg_type, type_ok := message_type_of_byte(msg_byte)

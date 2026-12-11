@@ -98,8 +98,7 @@ session_budget_open :: proc "contextless" (principal: u64) {
 		storage_blocks = session_budgets.DEFAULT_MACHINE_STORAGE_BLOCKS,
 	}
 	reserve := session_budgets.machine_reserve_for(avail)
-	per_session, ok := session_budgets.compute_session_budget(avail, reserve, OPEN_SESSION_CAPACITY)
-	if !ok {
+	per_session := session_budgets.compute_session_budget(avail, reserve, OPEN_SESSION_CAPACITY) or {
 		system.log_fact(.Warning, Session_Budget_Open_Failed{principal = principal, status = .Budget_Or_Capacity_Exhausted})
 		return
 	}
@@ -495,8 +494,7 @@ start_list_reserve :: proc "contextless" (bytes: []u8) {
 		if find_running(module_name) != nil {
 			continue
 		}
-		floor, ok := start_floor_of(image_file_checked(module_name), module_name, principals.MACHINE, true)
-		if !ok {
+		floor := start_floor_of(image_file_checked(module_name), module_name, principals.MACHINE, true) or {
 			continue
 		}
 		names[count] = module_name
@@ -578,8 +576,7 @@ paying_budget_of :: proc "contextless" (name: string, principal: u64, strict: bo
 // budget_of computes the two-bound `(reserved, limit)` budget of a boot-image
 // process according to its profile (`Strict_System`, `Elastic_System`, or `App`).
 budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = principals.MACHINE) -> (budget: Start_Budget, ok: bool) {
-	floor, floor_ok := start_floor_of(file, name, principal, true)
-	if !floor_ok {
+	floor := start_floor_of(file, name, principal, true) or {
 		system.log_fact(.Warning, Start_Refused_No_Floor{refused_process = module_name_field(name)})
 		return {}, false
 	}
@@ -698,8 +695,7 @@ disk_floor_pages :: proc "contextless" (file: []u8, name: string) -> u64 {
 // shared disk_processes container: reserved = floor, limit = min(LARGEST_BUDGET,
 // container limit). Disk processes are Tier 2 (check_floor = false).
 disk_budget_of :: proc "contextless" (file: []u8, name: string, disk_processes: system.Handle) -> (budget: Start_Budget, ok: bool) {
-	floor, floor_ok := start_floor_of(file, name, principals.MACHINE, false)
-	if !floor_ok {
+	floor := start_floor_of(file, name, principals.MACHINE, false) or {
 		system.log_fact(.Warning, Start_Refused_No_Floor{refused_process = module_name_field(name)})
 		return {}, false
 	}

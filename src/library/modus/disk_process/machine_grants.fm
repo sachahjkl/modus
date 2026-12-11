@@ -135,8 +135,7 @@ table_machine_grant_set :: proc "contextless" (table: ^Grant_Table, identifier: 
 	if table == nil || machine_identifier_is_zero(identifier) {
 		return .Zero_Identifier
 	}
-	valid_scopes, scopes_ok := machine_scopes_from_word(machine_scopes_to_word(scopes))
-	if !scopes_ok {
+	valid_scopes := machine_scopes_from_word(machine_scopes_to_word(scopes)) or {
 		return .Bad_Machine_Scopes
 	}
 	if place := table_machine_grant_find(table, identifier); place >= 0 {
@@ -162,8 +161,7 @@ table_machine_grant_revoke :: proc "contextless" (table: ^Grant_Table, identifie
 	if table == nil || machine_identifier_is_zero(identifier) {
 		return .Zero_Identifier
 	}
-	valid_scopes, scopes_ok := machine_scopes_from_word(machine_scopes_to_word(scopes))
-	if !scopes_ok {
+	valid_scopes := machine_scopes_from_word(machine_scopes_to_word(scopes)) or {
 		return .Bad_Machine_Scopes
 	}
 	place := table_machine_grant_find(table, identifier)

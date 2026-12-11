@@ -305,7 +305,7 @@ plan_of_rows :: proc "contextless" (principal: u64, rows: []Plan_Entry_Row, out:
 	}
 	out.principal = principal
 	for index in 0 ..< len(rows) {
-		if row_refusal := plan_row_add(out, &rows[index]); row_refusal != .None {
+		plan_row_add(out, &rows[index]) or row_refusal {
 			plan_clear(out)
 			return row_refusal, u32(index)
 		}
@@ -494,8 +494,7 @@ recipe_spec_of_parts :: proc "contextless" (head: ^Recipe_Head, rows: []Recipe_I
 		return .Arguments_Too_Large, 0
 	}
 	out.builder_hash = blake3.Hash(head.builder_hash)
-	output_kind, output_kind_ok := object_cache.cache_object_kind_of_word(u64(head.output_kind))
-	if !output_kind_ok {
+	output_kind := object_cache.cache_object_kind_of_word(u64(head.output_kind)) or {
 		out^ = {}
 		return .Bad_Output_Kind, 0
 	}
@@ -509,8 +508,7 @@ recipe_spec_of_parts :: proc "contextless" (head: ^Recipe_Head, rows: []Recipe_I
 			out^ = {}
 			return .Invalid_Input_Name, u32(index)
 		}
-		input_kind, input_kind_ok := object_cache.cache_object_kind_of_word(u64(row.kind))
-		if !input_kind_ok {
+		input_kind := object_cache.cache_object_kind_of_word(u64(row.kind)) or {
 			out^ = {}
 			return .Bad_Input_Kind, u32(index)
 		}
@@ -598,14 +596,12 @@ inputs_tree_build :: proc "contextless" (sandbox: ^Builder_Sandbox_Spec, output:
 		case .Tree:
 			entry_kind = .Tree
 		}
-		entry, entry_refusal := tree_hash.tree_entry_make(entry_kind, string(input.name_bytes[:input.name_length]), input.hash)
-		if entry_refusal != .None {
+		entry := tree_hash.tree_entry_make(entry_kind, string(input.name_bytes[:input.name_length]), input.hash) or {
 			return 0, .Invalid_Input_Name
 		}
 		entries[index] = entry
 	}
-	encoded, encode_refusal := tree_hash.tree_encode(entries[:sandbox.input_count], output)
-	if encode_refusal != .None {
+	encoded := tree_hash.tree_encode(entries[:sandbox.input_count], output) or {
 		return 0, .Malformed_Output
 	}
 	return encoded, .None
@@ -685,8 +681,7 @@ lexicon_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation:
 	if !lex_field_name_valid(name) {
 		return .Unknown_Lexicon
 	}
-	header, validate_refusal := declaration_eval.output_validate(evaluation)
-	if validate_refusal != .None {
+	header := declaration_eval.output_validate(evaluation) or {
 		return .Bad_Evaluation
 	}
 	if header.status != .Ok {
@@ -714,16 +709,14 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 	if tag, tag_refusal := declaration_eval.output_read_tag(&reader); tag_refusal != .None || tag != .Record {
 		return .Not_A_Lexicon
 	}
-	field_count, count_refusal := declaration_eval.output_read_u32(&reader)
-	if count_refusal != .None {
+	field_count := declaration_eval.output_read_u32(&reader) or {
 		return .Bad_Evaluation
 	}
 	has_source := false
 	has_about := false
 	has_license := false
 	for _ in 0 ..< field_count {
-		field_name, name_refusal := declaration_eval.output_read_string(&reader)
-		if name_refusal != .None {
+		field_name := declaration_eval.output_read_string(&reader) or {
 			return .Bad_Evaluation
 		}
 		switch field_name {
@@ -735,8 +728,7 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 				detail_set(detail, .Field_Type, "source")
 				return .Missing_Field
 			}
-			source_hash, hash_refusal := declaration_eval.output_read_hash(&reader)
-			if hash_refusal != .None {
+			source_hash := declaration_eval.output_read_hash(&reader) or {
 				return .Bad_Evaluation
 			}
 			if hash_is_zero(source_hash) {
@@ -745,7 +737,7 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 			out.lexicon_tree_hash = source_hash
 			has_source = true
 		case "development":
-			if refusal := lexicon_development_read(&reader, out); refusal != .None {
+			lexicon_development_read(&reader, out) or refusal {
 				return refusal
 			}
 		case "inputs":
@@ -753,7 +745,7 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 				return .Bad_Evaluation
 			}
 		case "outputs":
-			if refusal := lexicon_outputs_validate(&reader, detail); refusal != .None {
+			lexicon_outputs_validate(&reader, detail) or refusal {
 				return refusal
 			}
 		case:
@@ -795,23 +787,21 @@ lexicon_development_read :: proc "contextless" (reader: ^declaration_eval.Output
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .Record {
 		return .Empty_Development
 	}
-	field_count, count_refusal := declaration_eval.output_read_u32(reader)
-	if count_refusal != .None {
+	field_count := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
 	out.has_development_field = true
 	for _ in 0 ..< field_count {
-		field_name, name_refusal := declaration_eval.output_read_string(reader)
-		if name_refusal != .None {
+		field_name := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
 		switch field_name {
 		case "modules":
-			if refusal := development_modules_read(reader, out); refusal != .None {
+			development_modules_read(reader, out) or refusal {
 				return refusal
 			}
 		case "stores":
-			if refusal := development_stores_read(reader, out); refusal != .None {
+			development_stores_read(reader, out) or refusal {
 				return refusal
 			}
 		case:
@@ -829,8 +819,7 @@ development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .List {
 		return .Invalid_Module_Name
 	}
-	count, count_refusal := declaration_eval.output_read_u32(reader)
-	if count_refusal != .None {
+	count := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
 	if count > MAX_DEVELOPMENT_MODULES {
@@ -843,13 +832,11 @@ development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output
 		if tag_refusal != .None || tag != .Module_Ref {
 			return .Invalid_Module_Name
 		}
-		module_hash, hash_refusal := declaration_eval.output_read_hash(reader)
-		if hash_refusal != .None {
+		module_hash := declaration_eval.output_read_hash(reader) or {
 			return .Bad_Evaluation
 		}
 		name := development_module_name(module_hash)
-		module, module_refusal := lexicon_development_module_make(string(name[:]), module_hash)
-		if module_refusal != .None {
+		module := lexicon_development_module_make(string(name[:]), module_hash) or module_refusal {
 			return module_refusal
 		}
 		for earlier in out.development_modules[:index] {
@@ -883,8 +870,7 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .List {
 		return .Invalid_Store_Name
 	}
-	count, count_refusal := declaration_eval.output_read_u32(reader)
-	if count_refusal != .None {
+	count := declaration_eval.output_read_u32(reader) or {
 		return .Bad_Evaluation
 	}
 	if count > MAX_DEVELOPMENT_STORES {
@@ -895,18 +881,15 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 		if tag_refusal != .None || tag != .Store_Ref {
 			return .Invalid_Store_Name
 		}
-		store_name, name_refusal := declaration_eval.output_read_string(reader)
-		if name_refusal != .None {
+		store_name := declaration_eval.output_read_string(reader) or {
 			return .Bad_Evaluation
 		}
-		right_count, right_refusal := declaration_eval.output_read_u32(reader)
-		if right_refusal != .None {
+		right_count := declaration_eval.output_read_u32(reader) or {
 			return .Bad_Evaluation
 		}
 		reads, writes := false, false
 		for _ in 0 ..< right_count {
-			right, text_refusal := declaration_eval.output_read_string(reader)
-			if text_refusal != .None {
+			right := declaration_eval.output_read_string(reader) or {
 				return .Bad_Evaluation
 			}
 			switch right {
@@ -933,8 +916,7 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 		} else {
 			return .Bad_Store_Rights
 		}
-		store, store_refusal := lexicon_development_store_make(store_name, rights)
-		if store_refusal != .None {
+		store := lexicon_development_store_make(store_name, rights) or store_refusal {
 			return store_refusal
 		}
 		for &earlier in out.development_stores[:index] {

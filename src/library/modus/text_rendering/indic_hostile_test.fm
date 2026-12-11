@@ -20,8 +20,7 @@
 syllables_cover :: proc(t: ^testing.T, text: []u8) -> (count: int) {
 	place := 0
 	for place < len(text) {
-		syllable, read := indic_syllable_read(text, place)
-		if !read {
+		syllable := indic_syllable_read(text, place) or {
 			// A character that no syllable takes: one cluster of its own.
 			_, length, _ := text_encoding.character_decode(text, place)
 			place += max(length, 1)

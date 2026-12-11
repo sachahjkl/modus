@@ -38,8 +38,7 @@ site_diagram_fence_write :: proc(renderer: ^Site_Renderer, body: string, fence_l
 
 // site_diagram_html reads, lays out and writes one diagram.
 site_diagram_html :: proc(renderer: ^Site_Renderer, body: string) -> (html: string, problem: Site_Diagram_Problem) {
-	bytes, read_ok := rt.read_file(SITE_DIAGRAM_FONT_SOURCE)
-	if !read_ok {
+	bytes := rt.read_file(SITE_DIAGRAM_FONT_SOURCE) or {
 		return "", Site_Diagram_Problem{line = 0, text = rt.fmt1("cannot read the font of the diagrams {}", SITE_DIAGRAM_FONT_SOURCE)}
 	}
 	font, font_problem := site_diagram_font_open(bytes)

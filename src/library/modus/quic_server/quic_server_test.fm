@@ -27,8 +27,7 @@ test_endpoint_make :: proc(
 	record_capacity: int = 4,
 ) -> (ep: Endpoint, ok: bool) {
 	backing^ = {}
-	r, r_ok := ring.open(&backing.ring_pages[0], ring.PAGE_COUNT)
-	if !r_ok {
+	r := ring.open(&backing.ring_pages[0], ring.PAGE_COUNT) or {
 		return {}, false
 	}
 	ok = endpoint_init(&ep, r, backing.region[:], 0x0A00_020F, 7100, receive_places, record_capacity)
@@ -157,8 +156,7 @@ held_command_queue_preserves_fifo_and_refuses_overflow :: proc(t: ^testing.T) {
 	expected_tag := u32(5)
 	for {
 		held_commands_push(&ep)
-		rec, has := ring.pop(&ep.datagrams.commands)
-		if !has {
+		rec := ring.pop(&ep.datagrams.commands) or {
 			break
 		}
 		testing.expect_value(t, rec.tag, expected_tag)
@@ -559,8 +557,7 @@ exchange_refuses_oversized_and_out_of_range_receive_fields :: proc(t: ^testing.T
 	// Slots 0..3 were valid receive slots and are reposted; slot 64 (a send slot) must NOT be posted as Receive.
 	reposted_count := 0
 	for {
-		rec, has := ring.pop(&ep.datagrams.commands)
-		if !has {
+		rec := ring.pop(&ep.datagrams.commands) or {
 			break
 		}
 		testing.expect(t, rec.tag < 64)

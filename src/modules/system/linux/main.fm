@@ -636,8 +636,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	for {
 		input_forward()
-		vcpu_idx, has_ready := guest_smp_select_next(&smp_runtime)
-		if !has_ready {
+		vcpu_idx := guest_smp_select_next(&smp_runtime) or {
 			if !guest_smp_has_live_vcpu(&smp_runtime) {
 				vt_render_flush()
 				system.log_fact(.Info, Guest_Halted{exits = exits, own_page_writes = machine.own_page_writes})

@@ -420,7 +420,7 @@ server_audit_terms_valid :: proc "contextless" (terms: Space_Terms) -> bool {
 // spaces"). A new space takes a window from the budget, and leaves the
 // windows of the act spaces that are not open.
 space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, terms: Space_Terms) -> (space_number: u32, refusal: Space_Refusal) {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return 0, ready
 	}
 	if !name_valid(source) || !name_valid(output) {
@@ -429,15 +429,13 @@ space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, ter
 	if terms.kind_word < 0 {
 		return 0, .Bad_Kind
 	}
-	kind, kind_ok := collector_space_kind_from_word(u64(terms.kind_word))
-	if !kind_ok {
+	kind := collector_space_kind_from_word(u64(terms.kind_word)) or {
 		return 0, .Bad_Kind
 	}
 	if terms.forwarding_word < 0 {
 		return 0, .Bad_Forwarding
 	}
-	forwarding, forwarding_ok := space_forwarding_of_word(u64(terms.forwarding_word))
-	if !forwarding_ok {
+	forwarding := space_forwarding_of_word(u64(terms.forwarding_word)) or {
 		return 0, .Bad_Forwarding
 	}
 	if terms.bound_records < 1 || terms.bound_records > i64(space_bound_most(kind)) {
@@ -515,7 +513,7 @@ space_open :: proc "contextless" (store: ^Space_Store, source, output: []u8, ter
 		// The index names the space before its first record, so a stop after
 		// a record never leaves a segment that no index names; it names the
 		// closed space with its last link.
-		if persisted := space_index_persist(store); persisted != .None {
+		space_index_persist(store) or persisted {
 			if old != nil {
 				old^ = old_before
 			}
@@ -684,7 +682,7 @@ record_append :: proc "contextless" (store: ^Space_Store, space_number: u32, rec
 // to land even when kept records reached space.bound (rotating one oldest
 // segment first if all SPACE_AUDIT_BOUND_MOST slots are already occupied).
 record_append_with_end_exemption :: proc "contextless" (store: ^Space_Store, space_number: u32, record: []u8, time_ms: u64, exempt_full_end: bool) -> (serial: u64, refusal: Space_Refusal) {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return 0, ready
 	}
 	space := space_of(store, space_number)
@@ -727,7 +725,7 @@ record_append_with_end_exemption :: proc "contextless" (store: ^Space_Store, spa
 		return 0, .Forward_Full
 	}
 	if needs_end_rotation {
-		if rot_refusal := space_rotate_before(store, space_number, space.kept_first_serial + SPACE_SEGMENT_RECORDS); rot_refusal != .None {
+		space_rotate_before(store, space_number, space.kept_first_serial + SPACE_SEGMENT_RECORDS) or rot_refusal {
 			return 0, rot_refusal
 		}
 	}
@@ -893,7 +891,7 @@ records_read :: proc "contextless" (
 	heads: []Kept_Record_Head,
 	bytes: []u8,
 ) -> (count: int, refusal: Space_Refusal) {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return 0, ready
 	}
 	space := space_of(store, space_number)
@@ -903,7 +901,7 @@ records_read :: proc "contextless" (
 		}
 		return 0, space_missing(store, space_number)
 	}
-	if allowed := space_read_allowed(store, space, reader); allowed != .None {
+	space_read_allowed(store, space, reader) or allowed {
 		return 0, allowed
 	}
 	if limit < 1 || limit > SPACE_RECORDS_MOST {
@@ -943,7 +941,7 @@ records_read :: proc "contextless" (
 // first record whose link breaks, or the first serial of the first segment
 // that does not match.
 space_verify :: proc "contextless" (store: ^Space_Store, space_number: u32) -> (refusal: Space_Refusal, failing_serial: u64) {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return ready, 0
 	}
 	space := space_of(store, space_number)
@@ -981,7 +979,7 @@ space_rows :: proc "contextless" (store: ^Space_Store, reader: ^Space_Reader, ro
 	if reader.principal != store.principal && store.principal != 0 {
 		return 0, .Not_Principal
 	}
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return 0, ready
 	}
 	for &space, index in store.spaces {
@@ -998,7 +996,7 @@ space_rows :: proc "contextless" (store: ^Space_Store, reader: ^Space_Reader, ro
 
 // space_stats gives the row of one space, under the rule of records_read.
 space_stats :: proc "contextless" (store: ^Space_Store, space_number: u32, reader: ^Space_Reader) -> (row: Space_Row, refusal: Space_Refusal) {
-	if ready := space_store_ready(store); ready != .None {
+	space_store_ready(store) or ready {
 		return {}, ready
 	}
 	space := space_of(store, space_number)
@@ -1008,7 +1006,7 @@ space_stats :: proc "contextless" (store: ^Space_Store, space_number: u32, reade
 		}
 		return {}, space_missing(store, space_number)
 	}
-	if allowed := space_read_allowed(store, space, reader); allowed != .None {
+	space_read_allowed(store, space, reader) or allowed {
 		return {}, allowed
 	}
 	return space_row_of(space, space_number), .None

@@ -42,8 +42,7 @@ a_full_history_forgets_its_oldest_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, place.index, i32(HISTORY_CAPACITY + 2))
 	last: Page_Place
 	for {
-		next, more := history_back(&history)
-		if !more {
+		next := history_back(&history) or {
 			break
 		}
 		last = next

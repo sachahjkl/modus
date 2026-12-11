@@ -142,12 +142,11 @@ request_method_name :: proc "contextless" (method: Request_Method) -> string {
 // authority.
 @(private)
 path_of_absolute_target :: proc "contextless" (target: []u8) -> (path: []u8, absolute: bool) {
-	rest: []u8
-	switch {
+	rest: []u8 = switch {
 	case len(target) > 7 && same_text_without_case(target[:7], "http://"):
-		rest = target[7:]
+		target[7:]
 	case len(target) > 8 && same_text_without_case(target[:8], "https://"):
-		rest = target[8:]
+		target[8:]
 	case:
 		return nil, false
 	}
@@ -288,8 +287,7 @@ request_read :: proc "contextless" (bytes: []u8) -> (request: Request, complete:
 		// The absolute form (RFC 9112 3.2.2: a server MUST accept it): the
 		// scheme http or https and the authority go; the path stays, "/"
 		// when it is empty. Host stays required, and is not used.
-		path, absolute := path_of_absolute_target(target)
-		if !absolute {
+		path := path_of_absolute_target(target) or {
 			return fail(&request, .Target_Not_Origin, target_start)
 		}
 		if len(path) == 0 || path[0] == '?' {

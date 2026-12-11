@@ -121,7 +121,7 @@ measure_role_holders_checked :: proc "contextless" (holders: []Measured_Role_Hol
 		if _, role_ok := role_contract.role_from_word(holder.role_word); !role_ok {
 			return {}, .Unknown_Role
 		}
-		if name_refusal := module_name_check(holder.module_name); name_refusal != .None {
+		module_name_check(holder.module_name) or name_refusal {
 			return {}, name_refusal
 		}
 		hash_copy := holder.module_hash
@@ -171,8 +171,7 @@ measure_role_holders_checked :: proc "contextless" (holders: []Measured_Role_Hol
 // sorted ascending by role_word. Returns ok = false on duplicate roles,
 // unknown roles, empty or malformed module names, or zero hashes.
 measure_role_holders :: proc "contextless" (holders: []Measured_Role_Holder) -> (digest: blake3.Hash, ok: bool) {
-	measured, refusal := measure_role_holders_checked(holders)
-	if refusal != .None {
+	measured := measure_role_holders_checked(holders) or {
 		return {}, false
 	}
 	return measured, true

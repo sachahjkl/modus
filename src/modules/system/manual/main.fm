@@ -118,8 +118,7 @@ layout_refresh :: proc "contextless" (width, height: int) -> (tokens: box_layout
 	if !ok {
 		return {}, false
 	}
-	boxes, solved := manual_layout(&box_tree, width, height, heading_rows, tokens)
-	if !solved {
+	boxes := manual_layout(&box_tree, width, height, heading_rows, tokens) or {
 		return tokens, false
 	}
 	last_boxes = boxes
@@ -169,8 +168,7 @@ navigation_leave :: proc "contextless" () {
 // page_back shows the last page of the history, at its first row, and
 // writes it on the log.
 page_back :: proc "contextless" () {
-	place, ok := manual_navigation.history_back(&history)
-	if !ok {
+	place := manual_navigation.history_back(&history) or {
 		system.log_fact(.Info, No_Page_Before{})
 		return
 	}
@@ -436,8 +434,7 @@ page_build :: proc "contextless" () {
 	}
 	put_built(0, graphics.colors.dim, "RECORDS (", u64(records - 1), ")")
 	for index in 1 ..< records {
-		described, ok := module.record_type(file, index)
-		if !ok {
+		described := module.record_type(file, index) or {
 			continue
 		}
 		if wanted_record != "" && module.string_at(file, described.name_offset, described.name_count) == wanted_record {
@@ -466,8 +463,7 @@ page_build :: proc "contextless" () {
 // draw builds a frame of the window with the interface package and modus:layout.
 draw :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
-	tokens, layout_ok := layout_refresh(window.width, window.height)
-	if !layout_ok {
+	tokens := layout_refresh(window.width, window.height) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return
 	}

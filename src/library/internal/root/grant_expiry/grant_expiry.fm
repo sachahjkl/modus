@@ -45,8 +45,7 @@ grant_expiry_register :: proc "contextless" (
 	if table == nil || grant_id == 0 {
 		return .Bad_Value
 	}
-	checked_class, ok := enum_word.member_of_argument(class)
-	if !ok {
+	checked_class := enum_word.member_of_argument(class) or {
 		return .Bad_Value
 	}
 	if term.expires_at_ms != 0 && term.expires_at_ms <= term.granted_at_ms {

@@ -272,8 +272,7 @@ rewrite_leftmost_path :: proc "contextless" (
 			branch_child_at(&work.parent_buf, 0)^ = cur
 			(^format.Tree_Header)(&work.parent_buf).mac = {}
 		}
-		written, ok := ops.write_block(ops, &work.parent_buf)
-		if !ok {
+		written := ops.write_block(ops, &work.parent_buf) or {
 			return {}, .Full
 		}
 		cur = written
@@ -594,8 +593,7 @@ step_removals :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format.Store_B
 				empty_entry = true
 			} else {
 				list.mac = {}
-				new_list_ptr, ok := ops.write_block(ops, (^Block)(list))
-				if !ok {
+				new_list_ptr := ops.write_block(ops, (^Block)(list)) or {
 					return .Full
 				}
 				leaf_entry_at(&work.node_buf, 0).pointer = new_list_ptr
@@ -915,8 +913,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 		head^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 		copy(work.node_buf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], key[:])
 		leaf_entry_at(&work.node_buf, 0)^ = entry
-		ptr, ok := ops.write_block(ops, &work.node_buf)
-		if !ok {
+		ptr := ops.write_block(ops, &work.node_buf) or {
 			return .Full
 		}
 		sb.removals = ptr
@@ -948,8 +945,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 			head.mac = {}
 			leaf_idx := path.depth - 1
 			ops.drop(ops, path.ptrs[leaf_idx].block)
-			new_leaf, ok := ops.write_block(ops, &work.node_buf)
-			if !ok {
+			new_leaf := ops.write_block(ops, &work.node_buf) or {
 				return .Full
 			}
 			new_root, res := rewrite_leftmost_path(ops, work, path, leaf_idx, false, new_leaf, sb)
@@ -1002,8 +998,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 	(^format.Tree_Header)(&work.node_buf)^ = {level = u32(old_level + 1), count = 2, kind = u32(format.Block_Kind.Tree_Node)}
 	branch_child_at(&work.node_buf, 0)^ = left_ptr
 	branch_child_at(&work.node_buf, 1)^ = sb.removals
-	new_root, ok2 := ops.write_block(ops, &work.node_buf)
-	if !ok2 {
+	new_root := ops.write_block(ops, &work.node_buf) or {
 		return .Full
 	}
 	sb.node_blocks += 1

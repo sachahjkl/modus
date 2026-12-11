@@ -169,8 +169,7 @@ paired_builder_table_add :: proc "contextless" (
 	if table == nil || !table.initialized {
 		return .Refused_Bad_Input
 	}
-	checked_role, role_ok := paired_peer_role_of_word(u64(role))
-	if !role_ok {
+	checked_role := paired_peer_role_of_word(u64(role)) or {
 		return .Refused_Bad_Peer
 	}
 	if machine_mesh.key_is_zero(identity) || machine_mesh.keys_equal_constant_time(identity, table.own_identity) {
@@ -207,8 +206,7 @@ paired_builder_table_mark_health :: proc "contextless" (
 	if table == nil || !table.initialized || peer_index >= table.count {
 		return false
 	}
-	checked, ok := paired_peer_health_of_word(u64(health))
-	if !ok {
+	checked := paired_peer_health_of_word(u64(health)) or {
 		return false
 	}
 	table.entries[peer_index].health = checked
@@ -278,8 +276,7 @@ verify_remote_realisation_and_output :: proc "contextless" (
 	if hooks.verify_signature == nil {
 		return .Tampered_Or_Bad
 	}
-	signing_bytes, sign_ok := object_cache.realisation_signing_bytes(record)
-	if !sign_ok {
+	signing_bytes := object_cache.realisation_signing_bytes(record) or {
 		return .Tampered_Or_Bad
 	}
 	if !hooks.verify_signature(record.signer_public_key, signing_bytes[:], record.signature, hooks.user_data) {
@@ -318,8 +315,7 @@ invoke_local_sandbox :: proc "contextless" (
 	if len(payload) > 0 && raw_data(payload) != raw_data(output_buffer) {
 		copy(output_buffer, payload)
 	}
-	computed_hash, hash_ref := pr.recipe_hash_output(spec.output_kind, output_buffer[:len(payload)])
-	if hash_ref != .None {
+	computed_hash := pr.recipe_hash_output(spec.output_kind, output_buffer[:len(payload)]) or {
 		return {}, 0, false
 	}
 	return computed_hash, len(payload), true
@@ -351,13 +347,11 @@ recipe_graph_dispatch_step :: proc "contextless" (
 		result.outcome = .Refused_Bad_Input
 		return result
 	}
-	mode, mode_ok := pr.build_mode_of_word(u64(hooks.mode))
-	if !mode_ok {
+	mode := pr.build_mode_of_word(u64(hooks.mode)) or {
 		result.outcome = .Refused_Bad_Input
 		return result
 	}
-	recipe_hash, hash_ref := pr.recipe_hash(spec)
-	if hash_ref != .None {
+	recipe_hash := pr.recipe_hash(spec) or {
 		result.outcome = .Refused_Bad_Input
 		return result
 	}

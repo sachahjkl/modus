@@ -178,8 +178,7 @@ cache_note_completion :: proc "contextless" (record: ring.Record) {
 @(private = "file")
 cache_drain_completions :: proc "contextless" () {
 	for _ in 0 ..< ring.CAPACITY {
-		record, got := system.receive(&cache_fetch.datagrams.completions)
-		if !got {
+		record := system.receive(&cache_fetch.datagrams.completions) or {
 			break
 		}
 		cache_note_completion(record)
@@ -233,8 +232,7 @@ cache_transport_send :: proc "contextless" (bytes: []u8, _: rawptr) -> bool {
 	if !cache_fetch.net_open || len(bytes) == 0 || len(bytes) > datagram.DATA_LIMIT {
 		return false
 	}
-	slot_idx, slot_ok := cache_acquire_send_slot()
-	if !slot_ok {
+	slot_idx := cache_acquire_send_slot() or {
 		return false
 	}
 	place := CACHE_SEND_FIRST + slot_idx

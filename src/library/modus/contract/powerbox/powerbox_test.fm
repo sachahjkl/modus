@@ -687,8 +687,7 @@ collect_stores_names :: proc(text: string, out: []string) -> int {
 	count := 0
 	place := 0
 	for {
-		name, more := stores_text_next_name(transmute([]u8)text, &place)
-		if !more {
+		name := stores_text_next_name(transmute([]u8)text, &place) or {
 			break
 		}
 		if count < len(out) {

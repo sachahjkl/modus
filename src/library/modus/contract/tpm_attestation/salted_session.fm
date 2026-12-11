@@ -173,8 +173,7 @@ salted_session_init :: proc "contextless" (
 	nonce_caller: [NONCE_SIZE]u8,
 	nonce_tpm: [NONCE_SIZE]u8,
 ) -> Session_Refusal {
-	checked_cipher, cipher_ok := session_cipher_of_word(u64(cipher))
-	if !cipher_ok {
+	checked_cipher := session_cipher_of_word(u64(cipher)) or {
 		return .Bad_Cipher
 	}
 	if len(salt_secret) == 0 || is_all_zero(salt_secret) {
@@ -206,7 +205,7 @@ salted_session_init :: proc "contextless" (
 	}
 
 	// TPM 2.0 Part 1 sessionKey = KDFa(salt, "ATH", nonceTPM, nonceCaller, 256).
-	if refusal := kdfa_sha256(salt_secret, "ATH", nt[:], nc[:], 256, next.session_key[:]); refusal != .None {
+	kdfa_sha256(salt_secret, "ATH", nt[:], nc[:], 256, next.session_key[:]) or refusal {
 		salted_session_wipe(&next)
 		return refusal
 	}
@@ -237,8 +236,7 @@ salted_session_derive_sym_keys :: proc "contextless" (
 	if !session.initialized {
 		return {}, {}, .Not_Initialized
 	}
-	checked_dir, dir_ok := session_direction_of_word(u64(direction))
-	if !dir_ok {
+	checked_dir := session_direction_of_word(u64(direction)) or {
 		return {}, {}, .Bad_Direction
 	}
 
@@ -258,7 +256,7 @@ salted_session_derive_sym_keys :: proc "contextless" (
 
 	material: [AES128_KEY_SIZE + AES128_BLOCK_SIZE]u8
 	defer zero_bytes(material[:])
-	if kdf_refusal := kdfa_sha256(composite[:key_len], "CFB", nonce_newer[:], nonce_older[:], 256, material[:]); kdf_refusal != .None {
+	kdfa_sha256(composite[:key_len], "CFB", nonce_newer[:], nonce_older[:], 256, material[:]) or kdf_refusal {
 		return {}, {}, kdf_refusal
 	}
 	copy(encrypt_key[:], material[:AES128_KEY_SIZE])
@@ -290,7 +288,7 @@ salted_session_xor_stream :: proc "contextless" (
 	mask_buf: [MAX_PARAMETER_BYTES]u8
 	defer zero_bytes(mask_buf[:len(input)])
 	bits := u32(len(input)) * 8
-	if kdf_refusal := kdfa_sha256(composite[:key_len], "XOR", nonce_newer[:], nonce_older[:], bits, mask_buf[:len(input)]); kdf_refusal != .None {
+	kdfa_sha256(composite[:key_len], "XOR", nonce_newer[:], nonce_older[:], bits, mask_buf[:len(input)]) or kdf_refusal {
 		return kdf_refusal
 	}
 	for i in 0 ..< len(input) {
@@ -310,8 +308,7 @@ salted_session_encrypt_parameter :: proc "contextless" (
 	if !session.initialized {
 		return .Not_Initialized
 	}
-	checked_dir, dir_ok := session_direction_of_word(u64(direction))
-	if !dir_ok {
+	checked_dir := session_direction_of_word(u64(direction)) or {
 		return .Bad_Direction
 	}
 	if len(plaintext) == 0 {
@@ -351,8 +348,7 @@ salted_session_decrypt_parameter :: proc "contextless" (
 	if !session.initialized {
 		return .Not_Initialized
 	}
-	checked_dir, dir_ok := session_direction_of_word(u64(direction))
-	if !dir_ok {
+	checked_dir := session_direction_of_word(u64(direction)) or {
 		return .Bad_Direction
 	}
 	if len(ciphertext) == 0 {
@@ -439,8 +435,7 @@ salted_session_verify_command_hmac :: proc "contextless" (
 	attributes: Session_Attributes,
 	candidate_mac: Digest,
 ) -> Session_Refusal {
-	expected, refusal := salted_session_command_hmac(session, cp_hash, attributes)
-	if refusal != .None {
+	expected := salted_session_command_hmac(session, cp_hash, attributes) or refusal {
 		return refusal
 	}
 	defer zero_bytes(expected[:])
@@ -485,8 +480,7 @@ salted_session_verify_response_hmac :: proc "contextless" (
 	attributes: Session_Attributes,
 	candidate_mac: Digest,
 ) -> Session_Refusal {
-	expected, refusal := salted_session_response_hmac(session, rp_hash, attributes)
-	if refusal != .None {
+	expected := salted_session_response_hmac(session, rp_hash, attributes) or refusal {
 		return refusal
 	}
 	defer zero_bytes(expected[:])

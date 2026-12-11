@@ -41,8 +41,7 @@ views_write :: proc(arena: ^memory.Arena, texts: []string) -> (values: []u8, rec
 view_text :: proc(values: []u8, record_size, area_count, index: int) -> (text: string, ok: bool) {
 	views_start := record_size - (record_size - 8)
 	view := values[views_start + index * value_kinds.TEXT_VIEW_BYTES:][:value_kinds.TEXT_VIEW_BYTES]
-	read, read_ok := value_kinds.text_view_read(view, values[record_size:][:area_count])
-	if !read_ok do return "", false
+	read := value_kinds.text_view_read(view, values[record_size:][:area_count]) or { return "", false }
 	return string(read), true
 }
 

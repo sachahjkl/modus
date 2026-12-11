@@ -95,8 +95,7 @@ the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
 	for each in cases {
 		bytes := script_font_bytes(t, each.name)
 		defer if bytes != nil do _rt.heap_free(raw_data(bytes))
-		font, ok := script_font_open(t, bytes)
-		if !ok {
+		font := script_font_open(t, bytes) or {
 			continue
 		}
 		testing.expect_value(t, font.cff.version, each.version)
@@ -127,8 +126,7 @@ the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
 	// or opens and reads each glyph with a problem or an outline.
 	bytes := script_font_bytes(t, "noto_sans_symbols_2")
 	defer if bytes != nil do _rt.heap_free(raw_data(bytes))
-	font, ok := script_font_open(t, bytes)
-	if !ok {
+	font := script_font_open(t, bytes) or {
 		return
 	}
 	cut := ([^]u8)(_rt.heap_alloc(len(bytes)))[:len(bytes)]
@@ -136,8 +134,7 @@ the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
 	for length := font.cff.table.offset; length < len(bytes); length += 4099 {
 		copy(cut, bytes)
 		damaged := cut[:length]
-		opened, problem := font_open(damaged)
-		if problem != .None {
+		opened := font_open(damaged) or {
 			continue
 		}
 		for index in 0 ..< min(opened.glyph_count, 64) {
@@ -149,8 +146,7 @@ the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
 		copy(cut, bytes)
 		at := font.cff.table.offset + (place * 7919) % font.cff.table.length
 		cut[at] ~= 0x5A
-		opened, problem := font_open(cut)
-		if problem != .None {
+		opened := font_open(cut) or {
 			continue
 		}
 		for index in 0 ..< min(opened.glyph_count, 256) {
@@ -166,8 +162,7 @@ the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
 the_character_map_of_format_12 :: proc(t: ^testing.T) {
 	bytes := script_font_bytes(t, "noto_emoji")
 	defer if bytes != nil do _rt.heap_free(raw_data(bytes))
-	font, ok := script_font_open(t, bytes)
-	if !ok {
+	font := script_font_open(t, bytes) or {
 		return
 	}
 	testing.expect(t, font.long_map.length > 0 && font.map_groups > 0)
@@ -211,8 +206,7 @@ the_time_of_the_outlines_of_cff2 :: proc(t: ^testing.T) {
 	outline := Outline{points = render_memory.points[:], contour_ends = render_memory.contours[:]}
 	bytes := script_font_bytes(t, "noto_sans_cjk")
 	defer if bytes != nil do _rt.heap_free(raw_data(bytes))
-	font, ok := script_font_open(t, bytes)
-	if !ok {
+	font := script_font_open(t, bytes) or {
 		return
 	}
 	GLYPHS :: 16384
@@ -251,8 +245,7 @@ the_private_cache_gives_the_same_outlines :: proc(t: ^testing.T) {
 	for name in ([2]string{"noto_sans_symbols_2", "noto_sans_cjk"}) {
 		bytes := script_font_bytes(t, name)
 		defer if bytes != nil do _rt.heap_free(raw_data(bytes))
-		plain, ok := script_font_open(t, bytes)
-		if !ok {
+		plain := script_font_open(t, bytes) or {
 			continue
 		}
 		cached := plain

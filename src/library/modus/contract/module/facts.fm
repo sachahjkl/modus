@@ -69,8 +69,7 @@ own_hash_place :: proc "contextless" (file: []u8) -> (memory_offset: u64, presen
 // true and writes nothing. false: the place is not in writable data, or is
 // outside memory; the module must not run. Call validate first.
 own_hash_write :: proc "contextless" (file: []u8, memory: []u8, hash: [HASH_SIZE]u8, first: u64 = 0, end: u64 = max(u64)) -> bool {
-	place, present := own_hash_place(file)
-	if !present {
+	place := own_hash_place(file) or {
 		return true
 	}
 	if !writable_range(file, place, HASH_SIZE) {
@@ -129,8 +128,7 @@ fact_find :: proc "contextless" (file: []u8, key: u64) -> (index: u32, value: Fa
 	low, high := u32(1), count(file, .Facts)
 	for low < high {
 		middle := low + (high - low) / 2
-		row, row_read := record(file, .Facts, middle, Fact)
-		if !row_read {
+		row := record(file, .Facts, middle, Fact) or {
 			return 0, {}, {}, false
 		}
 		switch {
@@ -283,8 +281,7 @@ fact_template_valid :: proc "contextless" (file: []u8, value: Fact, description:
 	}
 	names: [FACT_FIELD_CAPACITY]string
 	for number in 0 ..< description.field_count {
-		item, item_ok := field(file, description, number)
-		if !item_ok {
+		item := field(file, description, number) or {
 			return .Unknown_Field
 		}
 		names[number] = string_at(file, item.name_offset, item.name_count)

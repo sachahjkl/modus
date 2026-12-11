@@ -227,8 +227,7 @@ mmio_vq_pop_chain :: proc "contextless" (
 		return 0, 0, false, false
 	}
 	avail_bytes := u64(4) + u64(q.size) * 2
-	avail, avail_ok := guest_os.guest_memory_range(memory, q.driver_ring, avail_bytes)
-	if !avail_ok {
+	avail := guest_os.guest_memory_range(memory, q.driver_ring, avail_bytes) or {
 		return 0, 0, false, true
 	}
 	avail_idx := byte_order.read_u16_little_endian(avail, 2)
@@ -239,8 +238,7 @@ mmio_vq_pop_chain :: proc "contextless" (
 	head = byte_order.read_u16_little_endian(avail, int(4 + ring_slot * 2))
 	q.last_available += 1
 
-	desc_table, desc_ok := guest_os.guest_memory_range(memory, q.descriptors, u64(q.size) * 16)
-	if !desc_ok {
+	desc_table := guest_os.guest_memory_range(memory, q.descriptors, u64(q.size) * 16) or {
 		return 0, 0, false, true
 	}
 
@@ -290,8 +288,7 @@ mmio_vq_push_used :: proc "contextless" (
 		return false
 	}
 	used_bytes := u64(4) + u64(q.size) * 8
-	used, ok := guest_os.guest_memory_range(memory, q.device_ring, used_bytes)
-	if !ok {
+	used := guest_os.guest_memory_range(memory, q.device_ring, used_bytes) or {
 		mmio_transport_fail(t)
 		return false
 	}
@@ -327,8 +324,7 @@ mmio_chain_transfer :: proc "contextless" (
 		need := u64(len(buf) - transferred)
 		take := min(avail, need)
 		if take > 0 {
-			guest_slice, ok := guest_os.guest_memory_range(memory, entry.address + start_in_entry, take)
-			if !ok {
+			guest_slice := guest_os.guest_memory_range(memory, entry.address + start_in_entry, take) or {
 				return transferred
 			}
 			if write_to_guest {

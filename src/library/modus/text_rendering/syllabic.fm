@@ -482,8 +482,7 @@ syllabic_shaped :: #force_no_inline proc "contextless" (shaper: ^Shaper, shaped:
 	if length == 0 || !valid {
 		return false
 	}
-	script, of_rows := syllabic_script_of(first)
-	if !of_rows {
+	script := syllabic_script_of(first) or {
 		return false
 	}
 	row := &syllabic_script_rows[script]
@@ -495,8 +494,7 @@ syllabic_shaped :: #force_no_inline proc "contextless" (shaper: ^Shaper, shaped:
 	if !vector_font.layout_has_script(file, file.gsub, row.tag) {
 		return false
 	}
-	window, read := syllabic_window_read(shaper.text, shaper.place, file)
-	if !read {
+	window := syllabic_window_read(shaper.text, shaper.place, file) or {
 		return false
 	}
 	buffer: vector_font.Engine_Buffer

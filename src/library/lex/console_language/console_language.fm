@@ -222,8 +222,7 @@ text_end_depth :: proc "contextless" (text: string, start: int, depth: int) -> (
 			for place < len(text) && brace_depth > 0 {
 				ic := text[place]
 				if ic == '"' {
-					nested_end, nested_ok := text_end_depth(text, place, depth + 1)
-					if !nested_ok {
+					nested_end := text_end_depth(text, place, depth + 1) or {
 						return len(text), false
 					}
 					place = nested_end

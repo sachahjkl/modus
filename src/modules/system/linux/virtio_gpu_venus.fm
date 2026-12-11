@@ -318,8 +318,7 @@ gpu_handle_venus_cmd :: proc "contextless" (
 			capset_max_version = 0,
 			capset_max_size    = size_of(vgpu.Venus_Capset_Config),
 		}
-		written, enc_problem := vgpu.capset_info_response_encode(resp, resp_out)
-		if enc_problem != .None {
+		written := vgpu.capset_info_response_encode(resp, resp_out) or {
 			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
 		}
 		return u32(written), true
@@ -330,13 +329,11 @@ gpu_handle_venus_cmd :: proc "contextless" (
 			return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
 		}
 		capset_bytes: [vgpu.VENUS_CAPSET_CONFIG_SIZE]u8
-		cap_len, cap_problem := vgpu.venus_capset_encode(dev.venus_ops.capset, capset_bytes[:])
-		if cap_problem != .None {
+		cap_len := vgpu.venus_capset_encode(dev.venus_ops.capset, capset_bytes[:]) or {
 			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
 		}
 		hdr := gpu_venus_resp_header(.Response_Ok_Capset, req_flags, fence_id)
-		written, enc_problem := vgpu.capset_response_encode(hdr, capset_bytes[:cap_len], resp_out)
-		if enc_problem != .None {
+		written := vgpu.capset_response_encode(hdr, capset_bytes[:cap_len], resp_out) or {
 			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
 		}
 		return u32(written), true
@@ -558,8 +555,7 @@ gpu_handle_venus_cmd :: proc "contextless" (
 		}
 		map_cache := vgpu.Map_Cache.Cached
 		if dev.venus_ops.blob_map != nil {
-			cache, ok := dev.venus_ops.blob_map(dev.venus_ops.user_data, parsed.resource_id, parsed.offset)
-			if !ok {
+			cache := dev.venus_ops.blob_map(dev.venus_ops.user_data, parsed.resource_id, parsed.offset) or {
 				return gpu_reply(dev, resp_out, .Response_Err_Invalid_Parameter, req_flags, fence_id), true
 			}
 			map_cache = cache
@@ -571,8 +567,7 @@ gpu_handle_venus_cmd :: proc "contextless" (
 			header = gpu_venus_resp_header(.Response_Ok_Map_Info, req_flags, fence_id),
 			cache  = map_cache,
 		}
-		written, enc_problem := vgpu.map_info_response_encode(resp, resp_out)
-		if enc_problem != .None {
+		written := vgpu.map_info_response_encode(resp, resp_out) or {
 			return gpu_reply(dev, resp_out, .Response_Err_Unspec, req_flags, fence_id), true
 		}
 		return u32(written), true

@@ -117,8 +117,7 @@ face_glyph_draw :: #force_no_inline proc "contextless" (face: text_rendering.Fac
 		glyph_words_draw(entry, words, square_root, tables, order, canvas, x, y, color, alpha)
 		return true
 	case .Banded:
-		job, started := text_rendering.glyph_bands(face, character, size, position)
-		if !started {
+		job := text_rendering.glyph_bands(face, character, size, position) or {
 			return false
 		}
 		glyph_bands_draw(&job, square_root, tables, order, canvas, x, y, color, alpha)
@@ -140,8 +139,7 @@ face_index_glyph_draw :: #force_no_inline proc "contextless" (face: text_renderi
 		glyph_words_draw(entry, words, square_root, tables, order, canvas, x, y, color, alpha)
 		return true
 	case .Banded:
-		job, started := text_rendering.glyph_index_bands(face, font, index, size, position)
-		if !started {
+		job := text_rendering.glyph_index_bands(face, font, index, size, position) or {
 			return false
 		}
 		glyph_bands_draw(&job, square_root, tables, order, canvas, x, y, color, alpha)
@@ -175,8 +173,7 @@ character_of_set :: proc "contextless" (set: ^text_rendering.Font_Set, face: tex
 	if text_state.square_root[4095] == 0 {
 		square_root_table_fill(&text_state.square_root)
 	}
-	job, started := text_rendering.glyph_bands_in(set, face, character, size, 0)
-	if !started {
+	job := text_rendering.glyph_bands_in(set, face, character, size, 0) or {
 		return false
 	}
 	glyph_bands_draw(&job, &text_state.square_root, &text_state.blend_tables, text_state.order, canvas, x, y, color, OPAQUE)
@@ -440,8 +437,7 @@ text_cells_of_face :: proc "contextless" (canvas: Canvas, x, y: int, bytes: []u8
 	at, place := x, 0
 	sara_am_taken := -1
 	for {
-		cluster, read := text_rendering.cluster_read(&text_rendering.state.font_set, face, bytes, place, sara_am_taken)
-		if !read {
+		cluster := text_rendering.cluster_read(&text_rendering.state.font_set, face, bytes, place, sara_am_taken) or {
 			break
 		}
 		place = cluster.end
@@ -528,8 +524,7 @@ glyph_words_draw :: proc "contextless" (entry: text_rendering.Glyph_Entry, words
 // character_spleen draws one character of Spleen 8x16 at its native size.
 // With an alpha below 255, each pixel of the glyph blends once.
 character_spleen :: proc "contextless" (canvas: Canvas, x, y: int, value: rune, color: Color, alpha: u32 = OPAQUE, square_root: ^[4096]u8 = nil) {
-	index, found := font_characters.character_index(value)
-	if !found {
+	index := font_characters.character_index(value) or {
 		return
 	}
 	glyph := font[index]
@@ -567,8 +562,7 @@ character_spleen :: proc "contextless" (canvas: Canvas, x, y: int, value: rune, 
 // character_spleen_enlarged draws one character of Spleen with each pixel
 // as a square of scale pixels: the large sizes when the setting is Spleen.
 character_spleen_enlarged :: proc "contextless" (canvas: Canvas, x, y: int, value: rune, color: Color, scale: int, alpha: u32 = OPAQUE, square_root: ^[4096]u8 = nil) {
-	index, found := font_characters.character_index(value)
-	if !found {
+	index := font_characters.character_index(value) or {
 		return
 	}
 	for bits, row in font[index] {
@@ -660,8 +654,7 @@ text_proportional_with :: proc "contextless" (face: text_rendering.Face, square_
 		case glyph.glyph >= text_rendering.FALLBACK_GLYPH_FIRST:
 			character = rune(glyph.glyph - text_rendering.FALLBACK_GLYPH_FIRST)
 		case:
-			indexed, found := font_characters.character_of_index(int(glyph.glyph))
-			if !found {
+			indexed := font_characters.character_of_index(int(glyph.glyph)) or {
 				continue
 			}
 			character = indexed

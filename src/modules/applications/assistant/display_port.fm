@@ -161,8 +161,7 @@ display_act_poll :: proc "contextless" (serial: u64) -> (decision: conversation.
 		}
 		return .Pending, false
 	}
-	word, word_ok := pr.plan_display_decision_of_word(result)
-	if !word_ok {
+	word := pr.plan_display_decision_of_word(result) or {
 		return .Pending, false
 	}
 	switch word {

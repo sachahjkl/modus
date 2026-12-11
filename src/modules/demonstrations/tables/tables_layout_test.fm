@@ -45,8 +45,7 @@ tables_layout_refuses_bad_inputs :: proc() -> int {
 
 @(private = "file")
 tables_layout_nominal_and_edge_sizes :: proc() -> int {
-	nominal, ok := tables_layout(&tables_test_tree, WIDTH, HEIGHT, 248, 228)
-	if !ok do return 10
+	nominal := tables_layout(&tables_test_tree, WIDTH, HEIGHT, 248, 228) or { return 10 }
 	if nominal.cases_card != (interface.Area{16, 16, WIDTH - 32, 248}) do return 11
 	if nominal.hostile_card != (interface.Area{16, 280, WIDTH - 32, 228}) do return 12
 	if nominal.measures_card != (interface.Area{16, HEIGHT - 16 - MEASURES_HEIGHT, WIDTH - 32, MEASURES_HEIGHT}) do return 13
@@ -54,8 +53,7 @@ tables_layout_nominal_and_edge_sizes :: proc() -> int {
 	for size in ([3][2]int{{WIDTH, HEIGHT}, {1280, 800}, {layout.LENGTH_LIMIT, layout.LENGTH_LIMIT}}) {
 		window := interface.Area{0, 0, size[0], size[1]}
 		for heights in ([4][2]int{{0, 0}, {CARD_HEAD + LINE, CARD_HEAD}, {248, 228}, {248, 400}}) {
-			places, size_ok := tables_layout(&tables_test_tree, size[0], size[1], heights[0], heights[1])
-			if !size_ok do return 14
+			places := tables_layout(&tables_test_tree, size[0], size[1], heights[0], heights[1]) or { return 14 }
 			cards := [3]interface.Area{places.cases_card, places.hostile_card, places.measures_card}
 			for card, i in cards {
 				if !area_inside(card, window) do return 15
@@ -88,8 +86,7 @@ tables_layout_nominal_and_edge_sizes :: proc() -> int {
 	}
 
 	for size in ([3][2]int{{1, 1}, {16, 16}, {320, 240}}) {
-		places, edge_ok := tables_layout(&tables_test_tree, size[0], size[1], 100, 100)
-		if !edge_ok do return 23
+		places := tables_layout(&tables_test_tree, size[0], size[1], 100, 100) or { return 23 }
 		cards := [3]interface.Area{places.cases_card, places.hostile_card, places.measures_card}
 		for card, i in cards {
 			for other in cards[i + 1:] {

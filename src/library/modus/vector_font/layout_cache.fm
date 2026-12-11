@@ -103,8 +103,7 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 		if reads^ > LAYOUT_FILL_READ_LIMIT {
 			return .Refused
 		}
-		script_tag, tag_ok := tag_at(script_list, 2 + 6 * script_number)
-		if !tag_ok {
+		script_tag := tag_at(script_list, 2 + 6 * script_number) or {
 			return .Refused
 		}
 		if script_count <= LAYOUT_CACHE_SCRIPT_LIMIT {
@@ -121,8 +120,7 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 				if reads^ > LAYOUT_FILL_READ_LIMIT {
 					return .Refused
 				}
-				earlier_tag, earlier_ok := tag_at(script_list, 2 + 6 * earlier_number)
-				if !earlier_ok {
+				earlier_tag := tag_at(script_list, 2 + 6 * earlier_number) or {
 					return .Refused
 				}
 				if earlier_tag == script_tag {
@@ -130,31 +128,26 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 				}
 			}
 		}
-		script_offset, soff_ok := read_u16(script_list, 6 + 6 * script_number)
-		if !soff_ok {
+		script_offset := read_u16(script_list, 6 + 6 * script_number) or {
 			return .Refused
 		}
-		script, script_ok := part_at(script_list, script_offset)
-		if !script_ok {
+		script := part_at(script_list, script_offset) or {
 			return .Refused
 		}
-		default_offset, doff_ok := read_u16(script, 0)
-		if !doff_ok {
+		default_offset := read_u16(script, 0) or {
 			return .Refused
 		}
 		if default_offset == 0 {
 			continue
 		}
-		system, sys_ok := part_at(script, default_offset)
-		if !sys_ok {
+		system := part_at(script, default_offset) or {
 			return .Refused
 		}
 		if !pool_full {
 			cache.scripts[kind][cache.script_counts[kind]] = script_tag
 			cache.script_counts[kind] += 1
 		}
-		index_count, ic_ok := read_u16(system, 4)
-		if !ic_ok {
+		index_count := read_u16(system, 4) or {
 			return .Refused
 		}
 		for index_number in 0 ..< index_count {
@@ -166,8 +159,7 @@ layout_cache_fill_table :: proc "contextless" (font: ^Font_File, cache: ^Layout_
 			if !fi_ok || feature_index >= feature_count {
 				return .Refused
 			}
-			tag, ftag_ok := tag_at(feature_list, 2 + 6 * feature_index)
-			if !ftag_ok {
+			tag := tag_at(feature_list, 2 + 6 * feature_index) or {
 				return .Refused
 			}
 			if !pool_full && layout_cache_find(cache, kind, script_tag, tag) != nil {

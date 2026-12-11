@@ -295,8 +295,7 @@ mesh_request_begin :: proc "contextless" (link: ^Mesh_Link, request: []u8, now_m
 	if frame_status != .Ok {
 		return 0, .Refused_Bad_Request
 	}
-	kind, is_request := mesh_request_kind_of_message(frame.message)
-	if !is_request {
+	kind := mesh_request_kind_of_message(frame.message) or {
 		return 0, .Refused_Bad_Request
 	}
 	pairing_kind := kind == .Pairing_Element || kind == .Pairing_Confirm
@@ -476,8 +475,7 @@ mesh_connect :: proc "contextless" (
 	if status != .Ok {
 		return status
 	}
-	proved, connected := transport.connect(pinned_identity, bound_ms, transport.user_data)
-	if !connected {
+	proved := transport.connect(pinned_identity, bound_ms, transport.user_data) or {
 		mesh_link_broken(link)
 		return .Unreachable
 	}

@@ -289,8 +289,7 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 	cursor_on_row := include_cursor && bridge.emu.cursor_visible && bridge.emu.cursor.row == row && bridge.emu.cursor.col < max_cols
 	last_col := -1
 	for c in 0 ..< int(max_cols) {
-		cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c))
-		if !ok {
+		cell := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c)) or {
 			break
 		}
 		is_cursor := cursor_on_row && u16(c) == bridge.emu.cursor.col
@@ -303,8 +302,7 @@ vt_bridge_extract_row :: proc "contextless" (bridge: ^Linux_Vt_Bridge, row: u16,
 	}
 
 	for c in 0 ..= last_col {
-		cell, ok := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c))
-		if !ok {
+		cell := ghostty_vt.vt_cell_at(&bridge.emu, row, u16(c)) or {
 			break
 		}
 		is_cursor := cursor_on_row && u16(c) == bridge.emu.cursor.col
@@ -575,8 +573,7 @@ vt_bridge_push_paste :: proc "contextless" (bridge: ^Linux_Vt_Bridge, pending: ^
 		return false
 	}
 	staging: [LINUX_VT_PASTE_STAGING_BYTES]u8
-	written, ok := ghostty_vt.vt_bracketed_paste_encode(&bridge.emu, payload, staging[:])
-	if !ok {
+	written := ghostty_vt.vt_bracketed_paste_encode(&bridge.emu, payload, staging[:]) or {
 		return false
 	}
 	return pending_push(pending, staging[:written])

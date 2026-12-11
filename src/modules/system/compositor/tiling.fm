@@ -846,8 +846,7 @@ tiling_focus_direction :: proc "contextless" (
 	dir: Tiling_Direction,
 	work_area: Tiling_Rect,
 ) -> (target: int, ok: bool) {
-	neighbor, found := tiling_find_neighbor(m, ws, dir, work_area)
-	if !found {
+	neighbor := tiling_find_neighbor(m, ws, dir, work_area) or {
 		return TILING_NO_WINDOW, false
 	}
 	m.workspaces[ws].focused_window = neighbor

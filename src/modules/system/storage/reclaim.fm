@@ -81,8 +81,7 @@ reclaim_cache_evict_store :: proc "contextless" (store_index: int) {
 // durably marks every owned store cell belonging to that identifier as
 // RECLAIMING_CELL_MARK with scrubbed metadata, and sends the completion.
 storage_principal_reclaim :: proc "contextless" (svc: ^system.Service, tag: u32, values: ^[7]u64) {
-	id, ok := principal_keys.reclaim_identifier_check(&principal_storage, values^)
-	if !ok {
+	id := principal_keys.reclaim_identifier_check(&principal_storage, values^) or {
 		system.log_fact(.Warning, Principal_Reclaim_Refused{slot = values[4]})
 		_ = system.send(&svc.names.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Argument_Refused), tag = tag})
 		return

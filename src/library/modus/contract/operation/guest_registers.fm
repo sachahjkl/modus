@@ -282,8 +282,7 @@ guest_registers_check :: proc "contextless" (registers: Guest_Registers) -> (req
 	if !guest_address_canonical(registers.fs_base, five_level) || !guest_address_canonical(registers.gs_base, five_level) || !guest_address_canonical(registers.kernel_gs_base, five_level) {
 		return {}, .Segment_Base
 	}
-	mode_load, mode_known := enum_word.member_of_word(Guest_Mode_Load, u64(registers.mode_load))
-	if !mode_known {
+	mode_load := enum_word.member_of_word(Guest_Mode_Load, u64(registers.mode_load)) or {
 		return {}, .Mode_Load
 	}
 	switch mode_load {
@@ -306,7 +305,7 @@ guest_registers_check :: proc "contextless" (registers: Guest_Registers) -> (req
 	if !kind_known || registers.inject_error_code_valid > 1 {
 		return {}, .Inject_Kind
 	}
-	if event_refusal := guest_event_refusal(inject_kind, registers.inject_vector, registers.inject_error_code_valid == 1, registers.inject_error_code); event_refusal != .None {
+	guest_event_refusal(inject_kind, registers.inject_vector, registers.inject_error_code_valid == 1, registers.inject_error_code) or event_refusal {
 		return {}, event_refusal
 	}
 	if registers.interrupt_shadow > 1 {

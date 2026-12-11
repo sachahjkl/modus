@@ -310,8 +310,7 @@ storage_fs_list_dir :: proc "contextless" (
 ) -> (name_len: int, kind: Workspace_Entry_Kind, ino: u64, ok: bool) {
 	fs := (^Storage_Workspace_Fs)(user_data)
 	chain: Storage_Walk_Chain
-	dir_place, d_ok := storage_walk_dir(fs, rel_path, &chain)
-	if !d_ok {
+	dir_place := storage_walk_dir(fs, rel_path, &chain) or {
 		return 0, .Missing, 0, false
 	}
 	defer storage_walk_close(fs.client, &chain)

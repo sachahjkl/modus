@@ -32,8 +32,7 @@ Intent_Link :: struct {
 
 // intent_files_under adds each Markdown file of a folder and of its folders.
 intent_files_under :: proc(folder, inside: string, files: ^collections.Array(Intent_File)) -> bool {
-	entries, listed := rt.list_dir(folder)
-	if !listed {
+	entries := rt.list_dir(folder) or {
 		return false
 	}
 	for entry in entries {
@@ -47,8 +46,7 @@ intent_files_under :: proc(folder, inside: string, files: ^collections.Array(Int
 				return false
 			}
 		} else if rt.str_has_suffix(entry.name, ".md") {
-			content, read_ok := foundation.read_text_file_quiet(p)
-			if !read_ok {
+			content := foundation.read_text_file_quiet(p) or {
 				return false
 			}
 			rt.arr_push(files, Intent_File{path = relative, content = content})

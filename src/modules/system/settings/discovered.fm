@@ -299,8 +299,7 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 	set_function: module.Function
 	state_export: u32 = 0
 	for export_index in u32(1) ..< export_count {
-		function, ok := module.function(file, export_index)
-		if !ok {
+		function := module.function(file, export_index) or {
 			continue
 		}
 		function_name := module.string_at(file, function.name_offset, function.name_count)
@@ -344,8 +343,7 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 	out.settings_state_export = state_export
 
 	for parameter_position in 0 ..< parameter_limit {
-		parameter_type, parameter_type_ok := module.function_parameter_type(set_function, parameter_position)
-		if !parameter_type_ok {
+		parameter_type := module.function_parameter_type(set_function, parameter_position) or {
 			continue
 		}
 		parameter_name := module.string_at(file, set_function.parameter_names[parameter_position], u32(set_function.parameter_name_counts[parameter_position]))
@@ -369,8 +367,7 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 				parameter.kind = .Enum
 				limit := min(int(described.member_count), DISCOVERED_VALUE_CAPACITY)
 				for member_index in 0 ..< limit {
-					member, member_ok := module.enum_member(file, described, u32(member_index))
-					if !member_ok {
+					member := module.enum_member(file, described, u32(member_index)) or {
 						continue
 					}
 					member_name := module.string_at(file, member.name_offset, member.name_count)
@@ -459,8 +456,7 @@ discovered_table_choices_decode :: proc "contextless" (file: []u8, table_export:
 	label_field: module.Field
 	has_label := false
 	for field_index in 0 ..< record.field_count {
-		field, field_ok := module.field(file, record, field_index)
-		if !field_ok {
+		field := module.field(file, record, field_index) or {
 			continue
 		}
 		if !has_identity && field.type == u8(module.Type.Integer) {
@@ -549,8 +545,7 @@ discovered_state_apply :: proc "contextless" (discovered_module: ^Discovered_Mod
 		if layer_raw < 0 {
 			return false
 		}
-		layer, layer_ok := enum_word.member_of_word(chosen_values.Layer, u64(layer_raw))
-		if !layer_ok {
+		layer := enum_word.member_of_word(chosen_values.Layer, u64(layer_raw)) or {
 			return false
 		}
 		value := module.field_integer(row, value_field)
@@ -571,8 +566,7 @@ discovered_state_apply :: proc "contextless" (discovered_module: ^Discovered_Mod
 // (and the selected instance id when discovered_module has an instances
 // parameter).
 discovered_set_arguments_build :: proc "contextless" (discovered_module: ^Discovered_Module, target_parameter_index: int, value: i64, out: []isolated.Argument) -> (count: int, ok: bool) {
-	function, function_ok := module.function(discovered_module.file, discovered_module.set_export)
-	if !function_ok {
+	function := module.function(discovered_module.file, discovered_module.set_export) or {
 		return 0, false
 	}
 	parameter_count := int(function.parameter_count)

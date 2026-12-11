@@ -56,8 +56,7 @@ item :: proc "contextless" (catalog: Catalog, index: int) -> (found: Item, ok: b
 find :: proc "contextless" (catalog: Catalog, name: string) -> (found: Item, problem: Problem) {
 	hash, is_hash := hash_parse(name)
 	for index := 0; ; index += 1 {
-		candidate, ok := item(catalog, index)
-		if !ok {
+		candidate := item(catalog, index) or {
 			return {}, {kind = .No_Module}
 		}
 		if is_hash ? candidate.hash == hash : candidate.name == name {
@@ -84,12 +83,11 @@ hash_parse :: proc "contextless" (text: string) -> (hash: [32]u8, ok: bool) {
 	}
 	for i in 0 ..< 64 {
 		c := text[i]
-		digit: u8
-		switch c {
+		digit: u8 = switch c {
 		case '0' ..= '9':
-			digit = c - '0'
+			c - '0'
 		case 'a' ..= 'f':
-			digit = c - 'a' + 10
+			c - 'a' + 10
 		case:
 			return {}, false
 		}
@@ -348,8 +346,7 @@ signature_write :: proc "contextless" (writer: ^system.Writer, file: []u8, funct
 // export_text gives the documentation text of an export: bytes of the file,
 // with no copy. It is empty when the export has no description.
 export_text :: proc "contextless" (file: []u8, index: u32) -> string {
-	function, ok := described_export(file, index)
-	if !ok {
+	function := described_export(file, index) or {
 		return ""
 	}
 	return module.string_at(file, function.text_offset, function.text_count)

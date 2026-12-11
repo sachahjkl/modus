@@ -417,8 +417,7 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 	writer_u32(&writer, u32(len(contract.faces)))
 
 	for face, face_index in contract.faces {
-		kind, kind_ok := face_kind_from_word(u64(face.kind))
-		if !kind_ok {
+		kind := face_kind_from_word(u64(face.kind)) or {
 			return 0, .Unknown_Face_Kind
 		}
 		if len(face.name) == 0 {
@@ -448,8 +447,7 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 						return 0, .Malformed_Contract
 					}
 				}
-				result_type, result_ok := module.type_of_word(u8(required_export.result))
-				if !result_ok {
+				result_type := module.type_of_word(u8(required_export.result)) or {
 					return 0, .Malformed_Contract
 				}
 				words := len(required_export.parameters)
@@ -518,8 +516,7 @@ canonical_encode :: proc "contextless" (contract: Role_Contract, buffer: []u8) -
 // canonical description bytes.
 contract_hash :: proc "contextless" (contract: Role_Contract) -> (hash: Contract_Hash, ok: bool) {
 	buffer: [CANONICAL_BUFFER_CAPACITY]u8
-	written, refusal := canonical_encode(contract, buffer[:])
-	if refusal != .None {
+	written := canonical_encode(contract, buffer[:]) or {
 		return {}, false
 	}
 	return blake3.hash(buffer[:written]), true
@@ -531,8 +528,7 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 	if export_index == 0 {
 		return .Missing_Export, .Missing_Export, 0
 	}
-	described, function_ok := module.function(module_bytes, export_index)
-	if !function_ok {
+	described := module.function(module_bytes, export_index) or {
 		return .Malformed_Module, .None, 0
 	}
 	if int(described.parameter_count) != len(required.parameters) {
@@ -540,15 +536,13 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 	}
 	for index in 0 ..< len(required.parameters) {
 		expected := required.parameters[index]
-		found_type, type_ok := module.function_parameter_type(described, index)
-		if !type_ok {
+		found_type := module.function_parameter_type(described, index) or {
 			return .Malformed_Module, .None, u32(index + 1)
 		}
 		if found_type != expected.type {
 			return .Wrong_Signature, .Parameter_Type, u32(index + 1)
 		}
-		found_direction, direction_ok := enum_word.member_of_word(module.Direction, u64(described.parameter_directions[index]))
-		if !direction_ok {
+		found_direction := enum_word.member_of_word(module.Direction, u64(described.parameter_directions[index])) or {
 			return .Malformed_Module, .None, u32(index + 1)
 		}
 		if found_direction != expected.direction {
@@ -563,8 +557,7 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 			return .Wrong_Signature, .Parameter_Range, u32(index + 1)
 		}
 		if found_type == .Record || found_type == .Table {
-			record_description, record_ok := module.record_type(module_bytes, described.parameter_details[index])
-			if !record_ok {
+			record_description := module.record_type(module_bytes, described.parameter_details[index]) or {
 				return .Malformed_Module, .None, u32(index + 1)
 			}
 			if len(expected.record_name) > 0 && module.string_at(module_bytes, record_description.name_offset, record_description.name_count) != expected.record_name {
@@ -575,8 +568,7 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 			// itself (its enum and its getter): two holders of one role
 			// number them as they like. The contract names the enum.
 			enum_index, _ := module.enum_detail_of(described.parameter_details[index])
-			enum_description, enum_problem := module.enum_type(module_bytes, enum_index)
-			if enum_problem != .None {
+			enum_description := module.enum_type(module_bytes, enum_index) or {
 				return .Malformed_Module, .None, u32(index + 1)
 			}
 			if len(expected.record_name) > 0 && module.string_at(module_bytes, enum_description.name_offset, enum_description.name_count) != expected.record_name {
@@ -586,16 +578,14 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 			return .Wrong_Signature, .Parameter_Detail, u32(index + 1)
 		}
 	}
-	found_result, result_ok := module.function_result_type(described)
-	if !result_ok {
+	found_result := module.function_result_type(described) or {
 		return .Malformed_Module, .None, 0
 	}
 	if found_result != required.result {
 		return .Wrong_Signature, .Result_Type, 0
 	}
 	if found_result == .Record || found_result == .Table {
-		record_description, record_ok := module.record_type(module_bytes, described.result_detail)
-		if !record_ok {
+		record_description := module.record_type(module_bytes, described.result_detail) or {
 			return .Malformed_Module, .None, 0
 		}
 		if len(required.result_record_name) > 0 && module.string_at(module_bytes, record_description.name_offset, record_description.name_count) != required.result_record_name {
@@ -607,8 +597,7 @@ check_export_signature :: proc "contextless" (module_bytes: []u8, required: Requ
 		return .Wrong_Signature, .Error_Record, 0
 	}
 	if has_error {
-		error_description, error_ok := module.record_type(module_bytes, described.error_record)
-		if !error_ok {
+		error_description := module.record_type(module_bytes, described.error_record) or {
 			return .Malformed_Module, .None, 0
 		}
 		if len(required.error_record_name) > 0 && module.string_at(module_bytes, error_description.name_offset, error_description.name_count) != required.error_record_name {
@@ -690,8 +679,7 @@ check_record_stream_face :: proc "contextless" (module_bytes: []u8, required: Re
 // Extra exports or extra declared contracts on the module are permitted.
 module_fills_contract :: proc "contextless" (module_bytes: []u8, declaration: Module_Role_Declaration, contract: Role_Contract) -> Contract_Check_Result {
 	canonical_buffer: [CANONICAL_BUFFER_CAPACITY]u8
-	written, encode_refusal := canonical_encode(contract, canonical_buffer[:])
-	if encode_refusal != .None {
+	written := canonical_encode(contract, canonical_buffer[:]) or encode_refusal {
 		return {refusal = encode_refusal}
 	}
 	expected_hash := blake3.hash(canonical_buffer[:written])
@@ -718,8 +706,7 @@ module_fills_contract :: proc "contextless" (module_bytes: []u8, declaration: Mo
 	}
 
 	for face, face_index in contract.faces {
-		kind, kind_ok := face_kind_from_word(u64(face.kind))
-		if !kind_ok {
+		kind := face_kind_from_word(u64(face.kind)) or {
 			return {refusal = .Unknown_Face_Kind, face_index = u32(face_index), expected_hash = expected_hash}
 		}
 		switch kind {
@@ -740,11 +727,11 @@ module_fills_contract :: proc "contextless" (module_bytes: []u8, declaration: Mo
 				}
 			}
 		case .Ring:
-			if refusal := check_ring_face(declaration.ring_faces, face.ring_face); refusal != .None {
+			check_ring_face(declaration.ring_faces, face.ring_face) or refusal {
 				return {refusal = refusal, face_index = u32(face_index), expected_hash = expected_hash}
 			}
 		case .Record_Stream:
-			if refusal := check_record_stream_face(module_bytes, face.record_stream); refusal != .None {
+			check_record_stream_face(module_bytes, face.record_stream) or refusal {
 				return {refusal = refusal, face_index = u32(face_index), expected_hash = expected_hash}
 			}
 		}

@@ -182,8 +182,7 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 		if variant.reserved != 0 {
 			return 0, .Section_Out_Of_Bounds
 		}
-		mk, mk_ok := variant_match_kind_of_word(u64(variant.match_kind_word))
-		if !mk_ok {
+		mk := variant_match_kind_of_word(u64(variant.match_kind_word)) or {
 			return 0, .Unknown_Enum_Word
 		}
 		if mk == .Plural_Category {
@@ -196,8 +195,7 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 		}
 	}
 	for part in input.parts {
-		pk, pk_ok := message_part_kind_of_word(u64(part.part_kind_word))
-		if !pk_ok {
+		pk := message_part_kind_of_word(u64(part.part_kind_word)) or {
 			return 0, .Unknown_Enum_Word
 		}
 		switch pk {
@@ -361,8 +359,7 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 		if variant.reserved != 0 {
 			return {}, .Section_Out_Of_Bounds
 		}
-		mk, mk_ok := variant_match_kind_of_word(u64(variant.match_kind_word))
-		if !mk_ok {
+		mk := variant_match_kind_of_word(u64(variant.match_kind_word)) or {
 			return {}, .Unknown_Enum_Word
 		}
 		if mk == .Plural_Category {
@@ -376,8 +373,7 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 	}
 	for idx in u32(0) ..< header.parts_count {
 		part := read_part(bytes, header, idx)
-		pk, pk_ok := message_part_kind_of_word(u64(part.part_kind_word))
-		if !pk_ok {
+		pk := message_part_kind_of_word(u64(part.part_kind_word)) or {
 			return {}, .Unknown_Enum_Word
 		}
 		switch pk {
@@ -438,8 +434,7 @@ write_i64_decimal :: proc "contextless" (dst: []u8, pos: ^int, value: i64) -> bo
 // message_table_format selects the matching variant and formats message_id
 // directly into out with zero runtime template parsing or heap allocation.
 message_table_format :: proc "contextless" (table_bytes: []u8, message_id: u32, args: []Message_Arg, out: []u8) -> (written: int, refusal: Message_Resource_Refusal) {
-	header, val_ref := message_table_validate(table_bytes)
-	if val_ref != .None {
+	header := message_table_validate(table_bytes) or val_ref {
 		return 0, val_ref
 	}
 	// Binary search sorted message entries.

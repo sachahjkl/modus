@@ -46,8 +46,7 @@ server_layout_refuses_bad_inputs :: proc() -> int {
 
 @(private = "file")
 server_layout_nominal_and_edge_sizes :: proc() -> int {
-	nominal, ok := server_layout(&server_test_tree, WIDTH, HEIGHT)
-	if !ok do return 10
+	nominal := server_layout(&server_test_tree, WIDTH, HEIGHT) or { return 10 }
 	if nominal.listen != (interface.Area{8, 8, LISTEN_CARD_WIDTH, TOP_HEIGHT}) do return 11
 	if nominal.answers != (interface.Area{272, 8, ANSWERS_CARD_WIDTH, TOP_HEIGHT}) do return 12
 	if nominal.measures != (interface.Area{512, 8, 456, TOP_HEIGHT}) do return 13
@@ -56,8 +55,7 @@ server_layout_nominal_and_edge_sizes :: proc() -> int {
 
 	main_sizes := [3][2]int{{WIDTH, HEIGHT}, {1280, 720}, {layout.LENGTH_LIMIT, layout.LENGTH_LIMIT}}
 	for size in main_sizes {
-		places, size_ok := server_layout(&server_test_tree, size[0], size[1])
-		if !size_ok do return 16
+		places := server_layout(&server_test_tree, size[0], size[1]) or { return 16 }
 		window := interface.Area{0, 0, size[0], size[1]}
 		cards := [5]interface.Area{places.listen, places.answers, places.measures, places.connections, places.requests}
 		for card, i in cards {
@@ -89,8 +87,7 @@ server_layout_nominal_and_edge_sizes :: proc() -> int {
 
 	edge_sizes := [3][2]int{{1, 1}, {16, 16}, {320, 200}}
 	for size in edge_sizes {
-		places, edge_ok := server_layout(&server_test_tree, size[0], size[1])
-		if !edge_ok do return 26
+		places := server_layout(&server_test_tree, size[0], size[1]) or { return 26 }
 		cards := [5]interface.Area{places.listen, places.answers, places.measures, places.connections, places.requests}
 		for card, i in cards {
 			for other in cards[i + 1:] {

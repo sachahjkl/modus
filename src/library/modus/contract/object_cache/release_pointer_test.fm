@@ -124,8 +124,7 @@ release_pointer_signature_binds_each_field :: proc(t: ^testing.T) {
 	_, public_bytes := pointer_key()
 	pointer := pointer_signed("release", 97000)
 	verify :: proc(pointer: ^Release_Pointer, public_bytes: [PUBLIC_KEY_SIZE]u8) -> bool {
-		signing_bytes, ok := release_pointer_signing_bytes(pointer)
-		if !ok {
+		signing_bytes := release_pointer_signing_bytes(pointer) or {
 			return false
 		}
 		return ed25519.verify(public_bytes, signing_bytes[:], pointer.signature)

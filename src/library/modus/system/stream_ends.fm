@@ -722,8 +722,7 @@ stream_ends_take :: proc "contextless" () {
 	// command then never takes their place.
 	closed_words_send()
 	for !ring.full(&wiring_ring.completions) {
-		record, ok := receive(&wiring_ring.commands)
-		if !ok {
+		record := receive(&wiring_ring.commands) or {
 			break
 		}
 		given, refusal, taken := output.given_end_of_record(record)
@@ -776,8 +775,7 @@ stream_end_open :: proc "contextless" (end: ^Stream_End, record_size: u32) -> bo
 	// A condition that the record of this writer cannot hold comes from no
 	// root service that read the description: the end is closed.
 	if end.condition_given {
-		checked, checked_ok := output.writer_condition_check(end.condition_bytes[:], record_size)
-		if !checked_ok {
+		checked := output.writer_condition_check(end.condition_bytes[:], record_size) or {
 			stream_end_finish(end)
 			return false
 		}
@@ -842,8 +840,7 @@ output_ends_of :: proc "contextless" (state: ^Output_State, record_size: u32, se
 		}
 		refused := false
 		for _ in 0 ..< ring.count(&end.queue.completions) {
-			completion, ok := ring.pop(&end.queue.completions)
-			if !ok {
+			completion := ring.pop(&end.queue.completions) or {
 				break
 			}
 			kind, _, _, known := output.completion_of_record(completion)

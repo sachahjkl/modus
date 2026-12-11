@@ -88,8 +88,7 @@ principals_settle :: proc "contextless" () -> (deadline: u64) {
 		scope_rules.root_fact_reset(&root_fact)
 	}
 	for ; next < written; next += 1 {
-		record, whole := record_copy(next)
-		if !whole {
+		record := record_copy(next) or {
 			settle_lost += 1
 			scope_rules.root_fact_reset(&root_fact)
 			continue

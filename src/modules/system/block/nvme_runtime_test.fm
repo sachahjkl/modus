@@ -164,8 +164,7 @@ sim_write_32 :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 		for sim.admin_sq_head != target_tail {
 			sqe := asq[sim.admin_sq_head]
 			sim.admin_sq_head = (sim.admin_sq_head + 1) & (NVME_ADMIN_QUEUE_SIZE - 1)
-			op, ok := nvme.admin_opcode_of_word(u64(sqe.opcode))
-			if !ok {
+			op := nvme.admin_opcode_of_word(u64(sqe.opcode)) or {
 				sim_post_admin_cqe(sim, sqe.command_id, 1)
 				continue
 			}
@@ -550,8 +549,7 @@ gpt_partition_window_slices_nvme_capacity_and_translates_lba :: proc() -> int {
 			name        = "MODUS_STORE",
 		},
 	}
-	layout, plan_err := gpt_disk.gpt_plan_layout(8192, disk_guid, specs[:])
-	if plan_err != .None do return 90
+	layout := gpt_disk.gpt_plan_layout(8192, disk_guid, specs[:]) or { return 90 }
 	if gpt_disk.gpt_write_tables(test_gpt_disk_buf[:], layout) != .None do return 91
 
 	test_nvme_queue_mem = {}

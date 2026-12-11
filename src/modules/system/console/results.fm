@@ -479,13 +479,11 @@ module_name_of :: proc "contextless" (hash: [32]u8) -> string {
 // record_fields_text writes the fields of a Record value in one line:
 // "x = 1, y = 2".
 record_fields_text :: proc "contextless" (writer: ^system.Writer, value: Value) {
-	described, ok := module.record_type(value.file, value.detail)
-	if !ok {
+	described := module.record_type(value.file, value.detail) or {
 		return
 	}
 	for number in 0 ..< described.field_count {
-		item, found := module.field(value.file, described, number)
-		if !found {
+		item := module.field(value.file, described, number) or {
 			continue
 		}
 		buffer: [console_results.CELL_TEXT_CAPACITY]u8

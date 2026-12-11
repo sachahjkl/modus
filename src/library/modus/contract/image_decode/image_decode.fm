@@ -112,8 +112,7 @@ image_detect_format :: proc "contextless" (bytes: []u8) -> (format: Image_Format
 // image_probe detects the format and validates image headers and dimensions
 // without decoding pixels.
 image_probe :: proc "contextless" (bytes: []u8) -> (header: Image_Header, refusal: Image_Decode_Refusal) {
-	format, detect_refusal := image_detect_format(bytes)
-	if detect_refusal != .None {
+	format := image_detect_format(bytes) or detect_refusal {
 		return {}, detect_refusal
 	}
 	switch format {
@@ -130,8 +129,7 @@ image_probe :: proc "contextless" (bytes: []u8) -> (header: Image_Header, refusa
 // using caller-provided scratch memory. On any refusal, output_rgba is never
 // written.
 image_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: []u8) -> (header: Image_Header, refusal: Image_Decode_Refusal) {
-	format, detect_refusal := image_detect_format(bytes)
-	if detect_refusal != .None {
+	format := image_detect_format(bytes) or detect_refusal {
 		return {}, detect_refusal
 	}
 	switch format {

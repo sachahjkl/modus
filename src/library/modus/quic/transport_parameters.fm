@@ -349,8 +349,7 @@ transport_parameters_read :: proc "contextless" (bytes: []u8, sender: Tls_Role, 
 		}
 		switch identifier {
 		case PARAMETER_ORIGINAL_DESTINATION_CONNECTION_ID, PARAMETER_INITIAL_SOURCE_CONNECTION_ID, PARAMETER_RETRY_SOURCE_CONNECTION_ID:
-			named, named_ok := connection_identifier_make(value)
-			if !named_ok {
+			named := connection_identifier_make(value) or {
 				return .Transport_Parameter_Error
 			}
 			switch identifier {

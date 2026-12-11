@@ -112,8 +112,7 @@ read :: proc "contextless" (evaluation: ^lex_evaluator.Evaluation, plan_host: le
 	}
 	reader := Reader{evaluation = evaluation, image = image, rows = rows}
 	names: [lex_evaluator.DECLARATION_RECORD_FIELDS_LIMIT]string
-	name_count, names_ok := lex_evaluator.record_field_names(evaluation, plan, names[:])
-	if !names_ok {
+	name_count := lex_evaluator.record_field_names(evaluation, plan, names[:]) or {
 		return 0, {problem = .Not_A_Plan}
 	}
 	for name in names[:name_count] {
@@ -160,13 +159,11 @@ stable_owner_name :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Va
 		if !has_field(plan_fields, layer_field) {
 			continue
 		}
-		owners, ok := field_of(reader, plan, layer_field)
-		if !ok {
+		owners := field_of(reader, plan, layer_field) or {
 			continue
 		}
 		owner_names: [lex_evaluator.DECLARATION_RECORD_FIELDS_LIMIT]string
-		owner_count, owners_ok := record_names(reader, owners, &owner_names)
-		if !owners_ok {
+		owner_count := record_names(reader, owners, &owner_names) or {
 			continue
 		}
 		for candidate in owner_names[:owner_count] {
@@ -267,33 +264,27 @@ row_add :: proc "contextless" (reader: ^Reader, entry: ^pr.Plan_Entry) -> (refus
 
 @(private = "file")
 roles_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) -> (refusal: Refusal) {
-	roles, ok := field_of(reader, plan, ROLES_FIELD)
-	if !ok {
+	roles := field_of(reader, plan, ROLES_FIELD) or {
 		return {problem = .Not_Read, name = ROLES_FIELD}
 	}
 	names: [lex_evaluator.DECLARATION_RECORD_FIELDS_LIMIT]string
-	count, names_ok := record_names(reader, roles, &names)
-	if !names_ok {
+	count := record_names(reader, roles, &names) or {
 		return {problem = .Not_A_Record, name = ROLES_FIELD}
 	}
 	for name in names[:count] {
-		role, known := role_contract.role_of_name(name)
-		if !known {
+		role := role_contract.role_of_name(name) or {
 			return {problem = .Role_Unknown, name = name}
 		}
-		holder, holder_ok := field_of(reader, roles, name)
-		if !holder_ok {
+		holder := field_of(reader, roles, name) or {
 			return {problem = .Not_Read, name = name}
 		}
 		if holder.kind != .Module_Ref {
 			return {problem = .Role_Not_A_Module, name = name}
 		}
-		hash, hash_ok := lex_evaluator.hash_of(reader.evaluation, holder)
-		if !hash_ok {
+		hash := lex_evaluator.hash_of(reader.evaluation, holder) or {
 			return {problem = .Role_Not_A_Module, name = name}
 		}
-		entry, made := pr.plan_entry_make_role(name, role, hash)
-		if !made {
+		entry := pr.plan_entry_make_role(name, role, hash) or {
 			return {problem = .Name_Not_Valid, name = name}
 		}
 		reader.holders.hashes[role], reader.holders.given[role] = hash, true
@@ -306,8 +297,7 @@ roles_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) ->
 
 @(private = "file")
 stores_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) -> (refusal: Refusal) {
-	stores, ok := field_of(reader, plan, STORES_FIELD)
-	if !ok {
+	stores := field_of(reader, plan, STORES_FIELD) or {
 		return {problem = .Not_Read, name = STORES_FIELD}
 	}
 	if stores.kind != .List {
@@ -335,8 +325,7 @@ stores_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) -
 		if !read {
 			return {problem = .Store_Right_Missing, name = store_name}
 		}
-		entry, made := pr.plan_entry_make_store(store_name, write ? .Read_Write : .Read_Only)
-		if !made {
+		entry := pr.plan_entry_make_store(store_name, write ? .Read_Write : .Read_Only) or {
 			return {problem = .Name_Not_Valid, name = store_name}
 		}
 		if refusal = row_add(reader, &entry); refusal.problem != .None {
@@ -348,28 +337,23 @@ stores_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value) -
 
 @(private = "file")
 values_read :: proc "contextless" (reader: ^Reader, plan: lex_evaluator.Value, field: string, layer: chosen_values.Layer) -> (refusal: Refusal) {
-	owners, ok := field_of(reader, plan, field)
-	if !ok {
+	owners := field_of(reader, plan, field) or {
 		return {problem = .Not_Read, name = field}
 	}
 	owner_names: [lex_evaluator.DECLARATION_RECORD_FIELDS_LIMIT]string
-	owner_count, owners_ok := record_names(reader, owners, &owner_names)
-	if !owners_ok {
+	owner_count := record_names(reader, owners, &owner_names) or {
 		return {problem = .Not_A_Record, name = field}
 	}
 	for owner in owner_names[:owner_count] {
-		values, values_ok := field_of(reader, owners, owner)
-		if !values_ok {
+		values := field_of(reader, owners, owner) or {
 			return {problem = .Not_Read, name = owner}
 		}
 		names: [lex_evaluator.DECLARATION_RECORD_FIELDS_LIMIT]string
-		count, names_ok := record_names(reader, values, &names)
-		if !names_ok {
+		count := record_names(reader, values, &names) or {
 			return {problem = .Not_A_Record, name = owner}
 		}
 		for name in names[:count] {
-			value, value_ok := field_of(reader, values, name)
-			if !value_ok {
+			value := field_of(reader, values, name) or {
 				return {problem = .Not_Read, name = owner, field = name}
 			}
 			entry: pr.Plan_Entry
@@ -436,8 +420,7 @@ value_entry :: proc "contextless" (reader: ^Reader, owner, field: string, value:
 			return {}, at
 		}
 		name := lex_evaluator.member_name_of(reader.evaluation, value)
-		word, found := description.member_word_of_name(described, name)
-		if !found {
+		word := description.member_word_of_name(described, name) or {
 			at.problem, at.member, at.enum_type, at.file = .Member_Unknown, name, described.enum_type, described.file
 			return {}, at
 		}
@@ -579,8 +562,7 @@ refusal_write :: proc "contextless" (writer: ^sentence.Writer, refusal: Refusal)
 		part(writer, refusal.member)
 		part(writer, ": its members are")
 		for number in 0 ..< refusal.enum_type.member_count {
-			member, ok := module.enum_member(refusal.file, refusal.enum_type, number)
-			if !ok {
+			member := module.enum_member(refusal.file, refusal.enum_type, number) or {
 				continue
 			}
 			part(writer, number == 0 ? " ." : ", .")

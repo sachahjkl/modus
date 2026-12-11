@@ -30,8 +30,7 @@ Moment :: struct {
 // the time zone of the page. A page that gives no date (none, or one that
 // changes at each read) gives a moment that is not known.
 moment_of :: proc "contextless" (page: ^date.Page, system_milliseconds: u64) -> Moment {
-	milliseconds, known := date.milliseconds_now(page, system_milliseconds)
-	if !known {
+	milliseconds := date.milliseconds_now(page, system_milliseconds) or {
 		return {}
 	}
 	return {known = true, milliseconds = milliseconds, zone_offset_seconds = date.zone_offset_seconds_read(page)}
@@ -77,14 +76,13 @@ in_force_of :: proc "contextless" (setting: settings.Appearance, moment: Moment)
 // one is 12 hours later.
 next_edge :: proc "contextless" (moment: Moment) -> i64 {
 	second := local_second_of_day(moment)
-	wait: i64
-	switch {
+	wait: i64 = switch {
 	case second < LIGHT_FROM_SECOND:
-		wait = LIGHT_FROM_SECOND - second
+		LIGHT_FROM_SECOND - second
 	case second < DARK_FROM_SECOND:
-		wait = DARK_FROM_SECOND - second
+		DARK_FROM_SECOND - second
 	case:
-		wait = SECONDS_OF_A_DAY - second + LIGHT_FROM_SECOND
+		SECONDS_OF_A_DAY - second + LIGHT_FROM_SECOND
 	}
 	return moment.milliseconds - floor_modulo(moment.milliseconds, 1000) + wait * 1000
 }

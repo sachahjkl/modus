@@ -70,8 +70,7 @@ home_problem_of :: proc "contextless" (text: string, out: []u8) -> (canonical: s
 	case !text_encoding.text_valid(transmute([]u8)text):
 		return "", .Not_Utf8, .None
 	}
-	address, parsed := address_parse(text)
-	if parsed != .None {
+	address := address_parse(text) or parsed {
 		return "", .Address_Refused, parsed
 	}
 	writer := Source_Writer{bytes = out}

@@ -260,8 +260,7 @@ igc_device_entry :: proc "contextless" (ctx: ^system.Context, variant: igc.Contr
 			}
 			result := call_outcome.Call_Outcome.Succeeded
 			values: [7]u64
-			kind, kind_ok := frame.command_of_ring_word(command.kind)
-			if !kind_ok {
+			kind := frame.command_of_ring_word(command.kind) or {
 				complete(command.tag, .Operation_Unsupported, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)))
 				changed += 1
 				continue

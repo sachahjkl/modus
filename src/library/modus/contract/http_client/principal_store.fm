@@ -66,8 +66,7 @@ Origin_Key :: struct {
 
 // origin_key_make constructs and validates a normalized Origin_Key.
 origin_key_make :: proc "contextless" (principal_id: u64, scheme: Origin_Scheme, host: string, port: u16) -> (key: Origin_Key, refusal: Store_Refusal) {
-	s, s_ok := origin_scheme_of_word(u8(scheme))
-	if !s_ok {
+	s := origin_scheme_of_word(u8(scheme)) or {
 		return {}, .Invalid_Scheme
 	}
 	hbytes := transmute([]u8)host
@@ -536,8 +535,7 @@ cookie_jar_set_from_header :: proc "contextless" (jar: ^Cookie_Jar, origin: ^Ori
 					return .Invalid_Cookie
 				}
 			} else if ascii_equal_ci(aname, "max-age") {
-				ma, ma_ok := parse_signed_i64(aval)
-				if !ma_ok {
+				ma := parse_signed_i64(aval) or {
 					return .Invalid_Cookie
 				}
 				has_max_age = true

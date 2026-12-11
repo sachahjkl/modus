@@ -209,7 +209,7 @@ script_fonts_manifest_resolve :: proc "contextless" (
 		return {}, 0, 0, .None, .Manifest_Chain_Forbidden
 	}
 	manifest: ilp.Script_Font_Pack_Manifest
-	if dec := ilp.script_font_manifest_decode(bytes, &manifest); dec != .None {
+	ilp.script_font_manifest_decode(bytes, &manifest) or dec {
 		return {}, 0, 0, dec, .Decode_Failed
 	}
 	if manifest.entry_count == 0 {

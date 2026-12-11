@@ -63,8 +63,7 @@ long_facts_check :: proc "contextless" (connection: ^system.Call_Connection, fil
 	long_fact.value_count, long_fact.part, long_fact.part_count = max(u16), FACT_BODY_RESERVED_BYTE, FACT_BODY_RESERVED_BYTE
 	// The own number of the first record: the own log ring held each record
 	// of this process from the own number 0.
-	first, counted := own_record_count(connection, file, records_export)
-	if !counted {
+	first := own_record_count(connection, file, records_export) or {
 		return "log.records did not give the count of the own records"
 	}
 	log := u64(system.context_record().handles[op.CONTEXT_LOG])

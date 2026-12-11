@@ -64,8 +64,7 @@ system_decision :: proc "contextless" (list: []u8, from, to: [replacement_list.H
 	if problem != .None {
 		return .List_Not_Valid, problem
 	}
-	row, found := replacement_list.row_find(list_rows, from, to, .System, 0)
-	if !found {
+	row := replacement_list.row_find(list_rows, from, to, .System, 0) or {
 		return .No_Row, .None
 	}
 	if !row_verifies(&row, system_key) {

@@ -93,8 +93,7 @@ test_run_linux_command_registered :: proc(t: ^testing.T, arena: ^memory.Arena) {
 // at 0x400000 containing `code`.
 build_minimal_elf64 :: proc(arena: ^memory.Arena, code: []u8) -> []u8 {
 	elf_size := 0x1000 + len(code)
-	buf, ok := memory.arena_allocate_bytes(arena, elf_size, 8)
-	if !ok do return nil
+	buf := memory.arena_allocate_bytes(arena, elf_size, 8) or { return nil }
 	for i in 0 ..< len(buf) do buf[i] = 0
 
 	// ELF64 header (64 bytes).
@@ -188,8 +187,7 @@ run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, are
 }
 
 run_linux_tests_all :: proc() -> int {
-	slab, ok := os.memory_allocate(32 * 1024 * 1024)
-	if !ok do return -1
+	slab := os.memory_allocate(32 * 1024 * 1024) or { return -1 }
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 

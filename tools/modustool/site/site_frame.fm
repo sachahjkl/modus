@@ -694,8 +694,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	// generator makes it. favicon.ico is at the root, where a browser asks
 	// for it by default, and the others are in the picture folder. The
 	// check of the icons reads these files.
-	icon_files, icons_ok := resources.mark_site_files()
-	if !icons_ok {
+	icon_files := resources.mark_site_files() or {
 		rt.err_str("modustool: site: cannot draw the pictures and the icons of the mark\n")
 		return false
 	}
@@ -714,8 +713,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		site_write_file(&site, entry.key, entry.value) or_return
 	}
 	// The mark of the maker, for the foot of each page.
-	maker_picture, maker_ok := rt.read_file(SITE_MAKER_PICTURE_SOURCE)
-	if !maker_ok {
+	maker_picture := rt.read_file(SITE_MAKER_PICTURE_SOURCE) or {
 		rt.err_str(foundation.join("modustool: site: cannot read ", SITE_MAKER_PICTURE_SOURCE, "\n"))
 		return false
 	}
@@ -727,8 +725,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	site_write_file(&site, SITE_MARK_FONT, mark_font) or_return
 	// The font of the text of the diagrams of the guides: the file whose
 	// advances the layout of each diagram measured (site_diagram.fm).
-	diagram_font, diagram_font_ok := rt.read_file(SITE_DIAGRAM_FONT_SOURCE)
-	if !diagram_font_ok {
+	diagram_font := rt.read_file(SITE_DIAGRAM_FONT_SOURCE) or {
 		rt.err_str(foundation.join("modustool: site: cannot read ", SITE_DIAGRAM_FONT_SOURCE, "\n"))
 		return false
 	}
@@ -861,14 +858,12 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 		target := entry.key
 		source := entry.value
 		prev_arena := rt.scratch_enter()
-		data, read_ok := foundation.read_file(source)
-		if !read_ok {
+		data := foundation.read_file(source) or {
 			rt.scratch_leave(prev_arena)
 			return false
 		}
 		if rt.str_has_suffix(target, ".png") {
-			compressed, compressed_ok := site_png_compress(data)
-			if !compressed_ok {
+			compressed := site_png_compress(data) or {
 				rt.scratch_leave(prev_arena)
 				rt.err_str(foundation.join("modustool: site: ", source, " is not a PNG file of 8 bits a channel that the encoder can write again\n"))
 				return false

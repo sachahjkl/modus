@@ -125,8 +125,7 @@ candidates_picture_write :: proc() -> bool {
 		rgb[3 * index + 1] = u8(c >> 8)
 		rgb[3 * index + 2] = u8(c)
 	}
-	file, encode_error := png_encode(PICTURE_WIDTH, height, 3, rgb)
-	if encode_error != .None {
+	file := png_encode(PICTURE_WIDTH, height, 3, rgb) or {
 		rt.err_str(foundation.join("modustool: cannot encode ", CANDIDATES_PICTURE, "\n"))
 		return false
 	}
@@ -149,7 +148,7 @@ picture_font_use :: proc(font: Picture_Font) -> bool {
 		return true
 	}
 	outline := text_rendering.outline_of(&picture_outline)
-	if problem := text_rendering.font_file_open(&picture_set, .Paper_Mono, font.bytes, &outline); problem != .None {
+	text_rendering.font_file_open(&picture_set, .Paper_Mono, font.bytes, &outline) or {
 		rt.err_str(rt.fmt1("modustool: the font {} of the picture is refused\n", font.label))
 		return false
 	}

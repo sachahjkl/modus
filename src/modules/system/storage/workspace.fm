@@ -264,8 +264,7 @@ ws_open_path :: proc "contextless" (
 	if !ws.workspace_name_valid(workspace_name) {
 		return nil, 0, .Invalid_Name
 	}
-	seg_count, problem := ws.workspace_path_split(path, segments, allow_empty_root)
-	if problem != .None {
+	seg_count := ws.workspace_path_split(path, segments, allow_empty_root) or {
 		return nil, 0, .Invalid_Path
 	}
 	slot := ws_find_workspace(engine, owner, workspace_name)
@@ -656,13 +655,11 @@ workspace_engine_rename :: proc "contextless" (engine: ^Workspace_Engine, owner:
 		return 0, .Invalid_Name
 	}
 	from_segs: [ws.PATH_DEPTH_LIMIT]string
-	from_count, from_problem := ws.workspace_path_split(from_path, &from_segs, false)
-	if from_problem != .None {
+	from_count := ws.workspace_path_split(from_path, &from_segs, false) or {
 		return 0, .Invalid_Path
 	}
 	to_segs: [ws.PATH_DEPTH_LIMIT]string
-	to_count, to_problem := ws.workspace_path_split(to_path, &to_segs, false)
-	if to_problem != .None {
+	to_count := ws.workspace_path_split(to_path, &to_segs, false) or {
 		return 0, .Invalid_Path
 	}
 	slot := ws_find_workspace(engine, owner, workspace_name)
@@ -794,8 +791,7 @@ ws_backend_put_object :: proc "contextless" (
 	written: ^i64,
 	reused: ^i64,
 ) -> ws.Workspace_Status {
-	exists, has_ok := backend.has_object(backend, hash)
-	if !has_ok {
+	exists := backend.has_object(backend, hash) or {
 		return .Backend_Error
 	}
 	if exists {
@@ -854,8 +850,7 @@ workspace_engine_snapshot :: proc "contextless" (
 				if put_status := ws_backend_put_object(backend, file_hash, work.io_buf[:file_size], &result.blobs_written, &result.blobs_reused); put_status != .Ok {
 					return {}, put_status
 				}
-				tree_entry, refusal := tree_hash.tree_entry_make(.Object, ws_node_name(child), file_hash)
-				if refusal != .None {
+				tree_entry := tree_hash.tree_entry_make(.Object, ws_node_name(child), file_hash) or {
 					return {}, .Invalid_Path
 				}
 				work.entries[entry_top] = tree_entry
@@ -878,12 +873,10 @@ workspace_engine_snapshot :: proc "contextless" (
 
 		// All children of frame.node_idx have been hashed; encode this directory node.
 		entries_slice := work.entries[frame.entry_base:frame.entry_base + frame.entry_count]
-		encoded_len, encode_refusal := tree_hash.tree_encode(entries_slice, work.io_buf[:])
-		if encode_refusal != .None {
+		encoded_len := tree_hash.tree_encode(entries_slice, work.io_buf[:]) or {
 			return {}, .Capacity_Exceeded
 		}
-		dir_hash, hash_refusal := tree_hash.tree_hash(work.io_buf[:encoded_len])
-		if hash_refusal != .None {
+		dir_hash := tree_hash.tree_hash(work.io_buf[:encoded_len]) or {
 			return {}, .Corrupt_Snapshot
 		}
 		if put_status := ws_backend_put_object(backend, dir_hash, work.io_buf[:encoded_len], &result.trees_written, &result.trees_reused); put_status != .Ok {
@@ -901,8 +894,7 @@ workspace_engine_snapshot :: proc "contextless" (
 			return {}, .Capacity_Exceeded
 		}
 		parent_frame := &work.snap_frames[sp - 1]
-		dir_entry, entry_refusal := tree_hash.tree_entry_make(.Tree, ws_node_name(&engine.nodes[finished_node]), dir_hash)
-		if entry_refusal != .None {
+		dir_entry := tree_hash.tree_entry_make(.Tree, ws_node_name(&engine.nodes[finished_node]), dir_hash) or {
 			return {}, .Invalid_Path
 		}
 		work.entries[entry_top] = dir_entry
@@ -1667,8 +1659,7 @@ workspace_restore :: proc "c" (workspace: ^string, source_place: i64, hash_hex: 
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3, i64(len(hash_hex^)), immutable_tree.HASH_HEX_LENGTH)
 	}
 	copy(hex_buf[:], transmute([]u8)hash_hex^)
-	root_hash, hash_ok := immutable_tree.hex_to_hash(hex_buf[:])
-	if !hash_ok {
+	root_hash := immutable_tree.hex_to_hash(hex_buf[:]) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Byte, .Bytes, 3)
 	}
 	ctx := Workspace_Store_Context {

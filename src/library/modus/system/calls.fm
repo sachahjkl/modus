@@ -77,8 +77,7 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 		argument := &arguments[index]
 		// record_size refused each byte that names no type, and the type
 		// None; the border reads the byte again.
-		type, type_ok := module.type_of_word(word)
-		if !type_ok {
+		type := module.type_of_word(word) or {
 			return not_done(error, index + 1, u64(word))
 		}
 		// The word of the value in the call form; an optional parameter has
@@ -299,8 +298,7 @@ Call_Wait :: enum u8 {
 // It is pure, so a host test gives it a process that never answers.
 call_answer_step :: proc "contextless" (calls: ^ring.Ring, tag: u32, now, deadline: u64, state: op.Process_State) -> (completion: ring.Record, waited: Call_Wait) {
 	for _ in 0 ..< ring.CAPACITY {
-		record, has := receive(&calls.completions)
-		if !has {
+		record := receive(&calls.completions) or {
 			break
 		}
 		if record.tag == tag {
@@ -593,8 +591,7 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 	}
 	// The root service can start the service first: only the hang bound
 	// ends this wait.
-	record, answered := root_answer_wait(requests, tag)
-	if !answered {
+	record := root_answer_wait(requests, tag) or {
 		connect_give_up(requests, tag, tag, packed)
 		return {}, .Deadline_Passed_During_The_Call
 	}

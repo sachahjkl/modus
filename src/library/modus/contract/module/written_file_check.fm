@@ -18,7 +18,7 @@ writer :: #import "std:binary/modus"
 // A refusal here is a part that only the format of the file shows wrong, or
 // a fault of the writer.
 written_file_check :: proc "contextless" (parts: writer.Module_Parts, file: []u8) -> writer.Refusal_Record {
-	if error := validate(file); error != .None {
+	validate(file) or error {
 		return {refusal = .Written_File_Not_Valid, value = u64(error)}
 	}
 	for index in 0 ..< len(parts.exports) {

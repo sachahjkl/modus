@@ -199,8 +199,7 @@ elementary_inputs :: proc(arena: ^memory.Arena, operation: Math_Operation, gener
 
 @(test)
 thin_libc_elementary_functions_match_the_host_within_their_bound :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -272,8 +271,7 @@ thin_libc_elementary_functions_match_the_host_within_their_bound :: proc(t: ^tes
 
 @(test)
 thin_libc_log10_rounds_correctly_where_the_host_does_not :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)
@@ -298,8 +296,7 @@ thin_libc_log10_rounds_correctly_where_the_host_does_not :: proc(t: ^testing.T) 
 
 @(test)
 thin_libc_pow_follows_annex_f_and_gives_exact_powers :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)

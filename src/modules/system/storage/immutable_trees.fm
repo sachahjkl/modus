@@ -315,8 +315,7 @@ parse_hex_hash_argument :: proc "contextless" (given: string, error: ^errors.Err
 		call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Value, .Bytes, argument, i64(len(given)), immutable_tree.HASH_HEX_LENGTH)
 		return {}, false
 	}
-	parsed, valid := immutable_tree.hex_to_hash(copied[:count])
-	if !valid {
+	parsed := immutable_tree.hex_to_hash(copied[:count]) or {
 		call_outcome.fail_with_value_first(error, .Argument_Refused, .Bad_Byte, .Bytes, argument)
 		return {}, false
 	}
@@ -434,8 +433,7 @@ tree_read :: proc "c" (place: i64, hash_hex: ^string, result: ^[]u8, error: ^err
 	if target_path.own && target_path.store.limit == 0 {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
 	}
-	hash, hash_ok := parse_hex_hash_argument(hash_hex^, error, 2)
-	if !hash_ok {
+	hash := parse_hex_hash_argument(hash_hex^, error, 2) or {
 		return .Argument_Refused, 0
 	}
 	ctx := Immutable_Context {
@@ -483,12 +481,10 @@ tree_entry :: proc "c" (place: i64, hash_hex: ^string, name: ^string, result: ^[
 	if target_path.own && target_path.store.limit == 0 {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
 	}
-	hash, hash_ok := parse_hex_hash_argument(hash_hex^, error, 2)
-	if !hash_ok {
+	hash := parse_hex_hash_argument(hash_hex^, error, 2) or {
 		return .Argument_Refused, 0
 	}
-	kept_name, name_ok := name_keep(name^, error, 3)
-	if !name_ok {
+	kept_name := name_keep(name^, error, 3) or {
 		return .Argument_Refused, 0
 	}
 	ctx := Immutable_Context {
@@ -605,8 +601,7 @@ collect_garbage :: proc "c" (place: i64, roots: ^system.Table_To_Read(Garbage_Ro
 	root_count := len(records)
 	for index in 0 ..< root_count {
 		row := records[index]
-		checked_kind, kind_ok := module_gc.root_kind_of_word(u64(row.kind))
-		if !kind_ok {
+		checked_kind := module_gc.root_kind_of_word(u64(row.kind)) or {
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Records, 2, row.kind, i64(module_gc.Root_Kind.Pinned_Tree), i64(index + 1))
 		}
 		gc_roots_copy[index] = {
@@ -656,8 +651,7 @@ collect_garbage :: proc "c" (place: i64, roots: ^system.Table_To_Read(Garbage_Ro
 				continue
 			}
 			name_text := format.name_of(&key)
-			parsed_hash, is_hex := immutable_tree.hex_to_hash(transmute([]u8)name_text)
-			if !is_hex {
+			parsed_hash := immutable_tree.hex_to_hash(transmute([]u8)name_text) or {
 				continue
 			}
 			// Durably pinned objects in this store are protected from collection.

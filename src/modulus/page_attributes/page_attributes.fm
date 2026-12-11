@@ -69,8 +69,7 @@ table_word :: proc "contextless" (table: [8]Memory_Type) -> u64 {
 // holds a reserved value or a bit above its three bits.
 table_of_word :: proc "contextless" (word: u64) -> (table: [8]Memory_Type, ok: bool) {
 	for index in 0 ..< 8 {
-		type, known := enum_word.member_of_word(Memory_Type, word >> (u64(index) * 8) & 0xFF)
-		if !known {
+		type := enum_word.member_of_word(Memory_Type, word >> (u64(index) * 8) & 0xFF) or {
 			return {}, false
 		}
 		table[index] = type

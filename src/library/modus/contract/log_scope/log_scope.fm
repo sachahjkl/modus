@@ -177,8 +177,7 @@ session_entry_put :: proc "contextless" (table: ^SESSION_TABLE, process: u64, pr
 	if process == 0 || process >= SESSION_TABLE_ENTRIES {
 		return false
 	}
-	word, ok := session_word(process_serial, principal)
-	if !ok {
+	word := session_word(process_serial, principal) or {
 		return false
 	}
 	entry := &table[process]

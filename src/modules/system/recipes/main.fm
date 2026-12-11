@@ -109,8 +109,7 @@ cache_hits :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.C
 
 @(private = "file")
 handle_command :: proc "contextless" (command: ring.Record) {
-	parsed, ok := pr.recipes_ring_command_of_word(command.kind)
-	if !ok {
+	parsed := pr.recipes_ring_command_of_word(command.kind) or {
 		ring.push(
 			&service_ring.completions,
 			ring.Record{
@@ -147,8 +146,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			)
 			return
 		}
-		mode, mode_ok := pr.build_mode_of_word(mode_word)
-		if !mode_ok {
+		mode := pr.build_mode_of_word(mode_word) or {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -163,7 +161,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		// can change the region while the service reads it.
 		export_spec_ready()
 		available_bytes := min(service_region_bytes - spec_offset, u64(pr.RING_RECIPE_BYTES_MOST))
-		if refusal := pr.ring_recipe_read(service_region_base[spec_offset:][:available_bytes], &copied_spec, &service_entry_names, &service_ring_names); refusal != .None {
+		pr.ring_recipe_read(service_region_base[spec_offset:][:available_bytes], &copied_spec, &service_entry_names, &service_ring_names) or refusal {
 			ring.push(&service_ring.completions, ring.Record{kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {u64(refusal), 0, 0, 0, 0, 0, 0}})
 			return
 		}
@@ -208,8 +206,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		}
 		rhash: blake3.Hash
 		intrinsics.mem_copy_non_overlapping(&rhash, rawptr(&service_region_base[hash_offset]), size_of(blake3.Hash))
-		slot, found := recipes_core.query_provenance(&service_state, rhash)
-		if !found {
+		slot := recipes_core.query_provenance(&service_state, rhash) or {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{

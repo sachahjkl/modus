@@ -86,8 +86,7 @@ display_resize_plan :: proc "contextless" (
 	if requested_width == current_width && requested_height == current_height {
 		return {action = .Acknowledge_Unchanged, width = requested_width, height = requested_height, new_canvas_pages = new_pages}
 	}
-	old_pages, old_ok := canvas_pages_of(current_width, current_height)
-	if !old_ok {
+	old_pages := canvas_pages_of(current_width, current_height) or {
 		return {action = .Refuse_Invalid}
 	}
 	// Steady-state check: total pages after swap must fit in free_pages + 2 * old_pages.

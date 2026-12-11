@@ -114,8 +114,7 @@ test_glyph_memory: ^Glyph_Memory
 @(private)
 memory_reset_for_test :: proc() {
 	if test_glyph_memory == nil {
-		slab, ok := os.memory_allocate(size_of(Glyph_Memory))
-		if !ok {
+		slab := os.memory_allocate(size_of(Glyph_Memory)) or {
 			panic("text_rendering test: glyph memory allocation failed")
 		}
 		test_glyph_memory_slab = slab

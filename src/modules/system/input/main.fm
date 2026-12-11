@@ -487,8 +487,7 @@ key_record_send :: proc "contextless" (code: u32, character: rune, pressed: bool
 // fourth byte, the overflow), and sends a record `Pointer` when a packet
 // is whole.
 mouse_byte :: proc "contextless" (value: u8) {
-	moved, whole := key_path.mouse_decoder_byte(&mouse_decoder, value)
-	if !whole {
+	moved := key_path.mouse_decoder_byte(&mouse_decoder, value) or {
 		return
 	}
 	// The decoder counts the notches toward the principal.
@@ -550,8 +549,7 @@ tablet_device_open :: proc "contextless" (ctx: ^system.Context) {
 	if config_status != .Succeeded {
 		return
 	}
-	device, found := virtio.find(ctx, ([^]u8)(config_address)[:pci.CONFIGURATION_SIZE])
-	if !found {
+	device := virtio.find(ctx, ([^]u8)(config_address)[:pci.CONFIGURATION_SIZE]) or {
 		return
 	}
 	if _, start_error := virtio.start(&device, 0); start_error != .None {
@@ -566,16 +564,14 @@ tablet_device_open :: proc "contextless" (ctx: ^system.Context) {
 	if map_status != .Succeeded || phys_status != .Succeeded {
 		return
 	}
-	queue, queue_error := virtio.queue_start(&device, virtio_input.EVENT_QUEUE_INDEX, uintptr(queue_address), queue_physical, 1, 0)
-	if queue_error != .None {
+	queue := virtio.queue_start(&device, virtio_input.EVENT_QUEUE_INDEX, uintptr(queue_address), queue_physical, 1, 0) or {
 		return
 	}
 	tablet_device = device
 	tablet_queue = queue
 	x_range := tablet_axis_range_read(.X)
 	y_range := tablet_axis_range_read(.Y)
-	state, init_problem := tablet.tablet_state_init(x_range, y_range, TABLET_COORDINATE_EXTENT, TABLET_COORDINATE_EXTENT)
-	if init_problem != .None {
+	state := tablet.tablet_state_init(x_range, y_range, TABLET_COORDINATE_EXTENT, TABLET_COORDINATE_EXTENT) or {
 		return
 	}
 	tablet_state = state

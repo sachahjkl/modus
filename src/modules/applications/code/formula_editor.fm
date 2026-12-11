@@ -1340,8 +1340,7 @@ nav_push_entry :: proc "contextless" (ed: ^Formula_Editor, entry: Nav_Entry) {
 
 editor_goto_definition :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module, tok_idx: int = -1) -> bool {
 	idx := tok_idx >= 0 ? tok_idx : ed.cursor_token
-	target_decl, ok := editor_resolve_target_decl(ed, mod, idx)
-	if !ok {
+	target_decl := editor_resolve_target_decl(ed, mod, idx) or {
 		return false
 	}
 	tok := &ed.tokens[idx]
@@ -2034,8 +2033,7 @@ editor_add_decl :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Module
 	if len(name) == 0 {
 		return false
 	}
-	idx, ok := module_add_decl(mod, kind, name)
-	if !ok {
+	idx := module_add_decl(mod, kind, name) or {
 		return false
 	}
 	ed.decl_collapsed[idx] = false
@@ -2117,8 +2115,7 @@ editor_insert_stmt_relative :: proc "contextless" (ed: ^Formula_Editor, mod: ^Fo
 			after_idx = insert_above ? int(tok.slot_index) - 1 : int(tok.slot_index)
 		}
 	}
-	s_idx, ok := decl_insert_stmt(mod, ed.active_decl, after_idx, kind)
-	if !ok {
+	s_idx := decl_insert_stmt(mod, ed.active_decl, after_idx, kind) or {
 		return false
 	}
 	ed.decl_collapsed[ed.active_decl] = false
@@ -2197,8 +2194,7 @@ editor_move_focused :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Mo
 	tok := editor_focused_token(ed)
 	if tok == nil || tok.slot == .Decl_Name || tok.slot == .Return_Type || tok.slot == .Enum_Backing_Type || tok.slot == .Const_Type || tok.slot == .Const_Value {
 		old_idx := ed.active_decl
-		new_idx, ok := module_move_decl(mod, old_idx, delta)
-		if !ok {
+		new_idx := module_move_decl(mod, old_idx, delta) or {
 			return false
 		}
 		tmp_col := ed.decl_collapsed[old_idx]
@@ -2214,32 +2210,28 @@ editor_move_focused :: proc "contextless" (ed: ^Formula_Editor, mod: ^Formula_Mo
 	slot := tok.slot
 	switch slot {
 	case .Param_Name, .Param_Type:
-		new_idx, ok := decl_move_param(mod, ed.active_decl, idx, delta)
-		if !ok {
+		new_idx := decl_move_param(mod, ed.active_decl, idx, delta) or {
 			return false
 		}
 		editor_project(ed, mod)
 		_ = editor_focus_decl_slot(ed, ed.active_decl, slot, u16(new_idx))
 		return true
 	case .Field_Name, .Field_Type:
-		new_idx, ok := decl_move_field(mod, ed.active_decl, idx, delta)
-		if !ok {
+		new_idx := decl_move_field(mod, ed.active_decl, idx, delta) or {
 			return false
 		}
 		editor_project(ed, mod)
 		_ = editor_focus_decl_slot(ed, ed.active_decl, slot, u16(new_idx))
 		return true
 	case .Variant_Name, .Variant_Value:
-		new_idx, ok := decl_move_variant(mod, ed.active_decl, idx, delta)
-		if !ok {
+		new_idx := decl_move_variant(mod, ed.active_decl, idx, delta) or {
 			return false
 		}
 		editor_project(ed, mod)
 		_ = editor_focus_decl_slot(ed, ed.active_decl, slot, u16(new_idx))
 		return true
 	case .Stmt_Kind_Kw, .Stmt_Target, .Stmt_Type, .Stmt_Expr, .Stmt_Body:
-		new_idx, ok := decl_move_stmt(mod, ed.active_decl, idx, delta)
-		if !ok {
+		new_idx := decl_move_stmt(mod, ed.active_decl, idx, delta) or {
 			return false
 		}
 		editor_project(ed, mod)

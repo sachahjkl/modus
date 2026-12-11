@@ -160,8 +160,7 @@ format_duration_ms :: proc(arena: ^memory.Arena, elapsed_ns: i64) -> string {
 // Formats a 32-byte BLAKE3 digest into 64 lowercase hexadecimal ASCII characters.
 blake3_hex :: proc(arena: ^memory.Arena, digest: blake3.Digest) -> (hex: string, ok: bool) {
 	alphabet := "0123456789abcdef"
-	buf, alloc_ok := memory.arena_allocate_bytes(arena, 64, 1)
-	if !alloc_ok do return "", false
+	buf := memory.arena_allocate_bytes(arena, 64, 1) or { return "", false }
 	for i in 0 ..< 32 {
 		b := digest[i]
 		buf[i * 2 + 0] = alphabet[b >> 4]
@@ -213,8 +212,7 @@ remove_all :: proc(target: string) -> bool {
 
 // Reads a file into arena as a UTF-8 string.
 read_text_file :: proc(arena: ^memory.Arena, file_path: string) -> (text: string, ok: bool) {
-	bytes, err := os.read_entire_file(file_path, memory.arena_allocator(arena))
-	if err != .None do return "", false
+	bytes := os.read_entire_file(file_path, memory.arena_allocator(arena)) or { return "", false }
 	return transmute(string)bytes, true
 }
 
@@ -267,8 +265,7 @@ run_capture :: proc(
 	working_dir: string = "",
 	env: []string = nil,
 ) -> (result: os.Process_Output, ok: bool) {
-	cmd, cmd_ok := memory.arena_allocate_slice(arena, string, 1 + len(args))
-	if !cmd_ok do return os.Process_Output{}, false
+	cmd := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return os.Process_Output{}, false }
 	cmd[0] = executable
 	for i in 0 ..< len(args) {
 		cmd[i + 1] = args[i]
@@ -289,14 +286,12 @@ run_process_inherit :: proc(
 ) -> (exit_code: int, ok: bool) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
-	cmd, cmd_ok := memory.arena_allocate_slice(arena, string, 1 + len(args))
-	if !cmd_ok do return -1, false
+	cmd := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return -1, false }
 	cmd[0] = executable
 	for i in 0 ..< len(args) {
 		cmd[i + 1] = args[i]
 	}
-	handle, start_err := os.process_start(os.Process_Desc{working_dir = working_dir, command = cmd, env = env})
-	if start_err != .None do return -1, false
+	handle := os.process_start(os.Process_Desc{working_dir = working_dir, command = cmd, env = env}) or { return -1, false }
 	state, wait_err := os.process_wait(&handle)
 	_ = os.process_close(&handle)
 	if wait_err != .None do return -1, false
@@ -438,12 +433,10 @@ text_slug :: proc(arena: ^memory.Arena, text: string) -> string {
 
 find_on_path :: proc(arena: ^memory.Arena, path_env: string, name: string) -> string {
 	if len(path_env) == 0 || len(name) == 0 do return ""
-	dirs, ok := split_by_byte(arena, path_env, ':')
-	if !ok do return ""
+	dirs := split_by_byte(arena, path_env, ':') or { return "" }
 	for dir in dirs {
 		if len(dir) == 0 do continue
-		candidate, join_ok := join_path(arena, dir, name)
-		if !join_ok do continue
+		candidate := join_path(arena, dir, name) or { continue }
 		if is_regular_file(candidate) {
 			return candidate
 		}
@@ -906,8 +899,7 @@ parallel_worker_entry :: proc "contextless" (raw_state: rawptr) {
 
 		arena_cap := state.worker_arena_cap
 		if arena_cap <= 0 do arena_cap = 8 * 1024 * 1024
-		slab, alloc_ok := os.memory_allocate(arena_cap)
-		if !alloc_ok do return
+		slab := os.memory_allocate(arena_cap) or { return }
 		defer _ = os.memory_free(slab)
 		arena := memory.arena_make(slab)
 

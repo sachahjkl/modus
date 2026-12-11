@@ -600,8 +600,7 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 		byte_value = FACT_BODY_RESERVED_BYTE
 	}
 	fact_body.part, fact_body.part_count = FACT_BODY_RESERVED_BYTE, FACT_BODY_RESERVED_BYTE
-	counted_before, counted_read := own_record_count(connection, file, records_export)
-	if !counted_read {
+	counted_before := own_record_count(connection, file, records_export) or {
 		return "log.records did not give the count of the own records"
 	}
 	edges := [2]u64{head, whole}
@@ -880,8 +879,7 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 // Give cannot be lent, so it reads no record of the service. It gives the
 // reason of a wrong answer, or "".
 lent_service_handle_refused :: proc "contextless" (connection: ^system.Call_Connection, file: []u8, records_export: u32) -> string {
-	function, described := module.function(file, records_export)
-	if !described {
+	function := module.function(file, records_export) or {
 		return "log.process_records has no description"
 	}
 	arguments := [2]isolated.Argument{{integer = u64(connection.process)}, {integer = 0}}

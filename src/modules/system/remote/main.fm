@@ -1100,8 +1100,7 @@ connections_progress :: proc "contextless" (now: u64) -> (changed: bool) {
 			}
 		case .Readying:
 			state, _, _ := system.process_state(connection.process)
-			reading, done := system.connection_ready_step(&connection.calls, now, connection.deadline, state)
-			if !done {
+			reading := system.connection_ready_step(&connection.calls, now, connection.deadline, state) or {
 				continue
 			}
 			if reading == .Ready {
@@ -1313,8 +1312,7 @@ isolated_call_make :: proc "contextless" (connection: ^Service_Connection, reque
 		// The stop of the service is an event of this thread.
 		wait := system.wait_begin()
 		for _ in 0 ..< ring.CAPACITY {
-			record, has := system.receive(&connection.calls.completions)
-			if !has {
+			record := system.receive(&connection.calls.completions) or {
 				break
 			}
 			if record.tag == connection.tag {

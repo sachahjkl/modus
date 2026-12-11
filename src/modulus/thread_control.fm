@@ -531,8 +531,7 @@ process_schedule_control :: proc "contextless" (caller_process: ^Process, comman
 		user_copy_to_process(v[3], &schedule, size)
 	} else {
 		user_copy_from_process(&schedule, v[3], size)
-		after, refusal := op.process_schedule_after_write(schedule)
-		if refusal != .None {
+		after := op.process_schedule_after_write(schedule) or refusal {
 			operation := &processor_self().operation
 			operation.thread_write_refusal, operation.thread_write_refused_value, operation.thread_write_refused_limit = refusal, u64(schedule.new_thread_weight_limit), op.WEIGHT_FULL
 			return .Argument_Refused

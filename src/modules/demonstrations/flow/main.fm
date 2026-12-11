@@ -124,8 +124,7 @@ read_records :: proc "c" (parameter: rawptr) -> ! {
 	side := &queue.commands
 	count, wrong: u64
 	for {
-		record, ok := system.receive(side)
-		if !ok {
+		record := system.receive(side) or {
 			wait(side, false)
 			continue
 		}

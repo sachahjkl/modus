@@ -313,8 +313,7 @@ neighbor_answer :: proc "contextless" (address: u32, found: network.Hardware, no
 
 // arp_request sends a request for the hardware address of address.
 arp_request :: proc "contextless" (address: u32) {
-	place, ok := send_place_take()
-	if !ok {
+	place := send_place_take() or {
 		return // The request that waits ends without an answer.
 	}
 	length := network.arp_frame(place_bytes(place), network.ARP_REQUEST, hardware, local_address, {}, address)
@@ -499,8 +498,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 	kind := record.kind
 	// The process of the endpoint writes the word: a word that names no
 	// command, and None, are refused with their record.
-	command_kind, command_kind_ok := datagram.command_of_ring_word(record.kind)
-	if !command_kind_ok {
+	command_kind := datagram.command_of_ring_word(record.kind) or {
 		complete(endpoint, tag, .Operation_Unsupported, errors.ring_fail(kind, .Unsupported, .None, 0, i64(kind)))
 		return true
 	}
@@ -537,8 +535,7 @@ command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Rec
 			complete(endpoint, tag, .Callee_Unavailable, errors.ring_fail(kind, .Link_Down))
 			return true
 		}
-		send_place, ok := send_place_take()
-		if !ok {
+		send_place := send_place_take() or {
 			return false
 		}
 		// The one pass of this service over the bytes: the copy of the
@@ -696,8 +693,7 @@ arrived :: proc "contextless" (place: int, length: int, now: u64) {
 		}
 		if packet.icmp_kind == network.ICMP_ECHO_REQUEST {
 			// The answer goes to the hardware address that sent the request.
-			send_place, ok := send_place_take()
-			if !ok {
+			send_place := send_place_take() or {
 				return
 			}
 			reply := place_bytes(send_place)
@@ -967,8 +963,7 @@ controlled :: proc "contextless" (record: ring.Record) {
 	handle := system.Handle(record.values[0])
 	// The root service writes the word: a word that names no control, and
 	// None, are refused with their record.
-	control_kind, control_kind_ok := datagram.control_of_ring_word(record.kind)
-	if !control_kind_ok {
+	control_kind := datagram.control_of_ring_word(record.kind) or {
 		system.send(&control.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Operation_Unsupported), tag = record.tag, values = errors.ring_fail(record.kind, .Unsupported, .None, 0, i64(record.kind))})
 		return
 	}

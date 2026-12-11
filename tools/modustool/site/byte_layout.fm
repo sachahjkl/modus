@@ -282,8 +282,7 @@ byte_layout_comment :: proc(before, line: string) -> string {
 // each other constant.
 byte_layout_declarations_read :: proc(path: string) -> (declarations: collections.Map(string, Byte_Layout_Declaration), problem: string) {
 	declarations = rt.map_str_make(Byte_Layout_Declaration)
-	source, read_ok := foundation.read_text_file(path)
-	if !read_ok {
+	source := foundation.read_text_file(path) or {
 		return declarations, foundation.join("cannot read ", path)
 	}
 	parsed := rt.fm_parse_file(source)
@@ -322,8 +321,7 @@ byte_layout_make :: proc(source: Byte_Layout_Source, declarations: ^collections.
 	if source.size <= 0 {
 		return Byte_Layout{}, foundation.join("the byte layout ", source.key, " has no type information")
 	}
-	declaration, found := rt.map_str_get(declarations, source.declaration)
-	if !found {
+	declaration := rt.map_str_get(declarations, source.declaration) or {
 		return Byte_Layout{}, foundation.join(source.file, ": no declaration ", source.declaration, " for the byte layout ", source.key)
 	}
 	layout = Byte_Layout{key = source.key, what = source.what, size = byte_layout_source_size(source)}
@@ -603,8 +601,7 @@ byte_layouts_of_keys :: proc(keys: []string, layouts: ^collections.Map(string, B
 	}
 	list := rt.arr_make(Byte_Layout)
 	for key in keys {
-		layout, is_layout := rt.map_str_get(layouts, key)
-		if !is_layout {
+		layout := rt.map_str_get(layouts, key) or {
 			return nil, foundation.join("a fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " names ", key, ", which is not a layout; the layouts are ", byte_layout_key_list())
 		}
 		rt.arr_push(&list, layout)
@@ -633,8 +630,7 @@ byte_layout_document_rewrite :: proc(content, path: string, layouts: ^collection
 	for index < len(lines) {
 		line := lines[index]
 		trimmed := rt.str_trim_left(line, " ")
-		keys, is_layout := byte_layout_fence_keys(rt.str_has_prefix(trimmed, "```") ? trimmed[3:] : "")
-		if !is_layout {
+		keys := byte_layout_fence_keys(rt.str_has_prefix(trimmed, "```") ? trimmed[3:] : "") or {
 			rt.arr_push(&list, line)
 			index += 1
 			continue
@@ -673,21 +669,18 @@ byte_layout_document_rewrite :: proc(content, path: string, layouts: ^collection
 // of the guides. With write, it writes each file whose text changes; else
 // each such file is a fault.
 byte_layout_documents_rewrite :: proc(write: bool) -> bool {
-	layouts, layouts_ok := byte_layouts_read()
-	if !layouts_ok {
+	layouts := byte_layouts_read() or {
 		return false
 	}
 	layout_count := len(byte_layout_sources())
-	paths, paths_ok := foundation.files_with_suffix(BYTE_LAYOUT_DOCUMENT_FOLDER, ".md")
-	if !paths_ok {
+	paths := foundation.files_with_suffix(BYTE_LAYOUT_DOCUMENT_FOLDER, ".md") or {
 		rt.err_str(foundation.join("modustool: byte layouts: cannot list ", BYTE_LAYOUT_DOCUMENT_FOLDER, "\n"))
 		return false
 	}
 	problems := rt.arr_make(string)
 	fences, written := 0, 0
 	for path in paths {
-		content, read_ok := foundation.read_text_file(path)
-		if !read_ok {
+		content := foundation.read_text_file(path) or {
 			rt.arr_push(&problems, foundation.join("cannot read ", path))
 			continue
 		}

@@ -94,13 +94,11 @@ fake_xhci_init :: proc(dev: ^Fake_Xhci_Device, dma: driver_harness.Dma_Memory, c
 
 @(private = "file")
 fake_push_event :: proc "contextless" (dev: ^Fake_Xhci_Device, trb: Trb) {
-	erst_virt, ok := driver_harness.dma_phys_to_virt(dev.dma, dev.erstba, size_of(Erst_Entry))
-	if !ok {
+	erst_virt := driver_harness.dma_phys_to_virt(dev.dma, dev.erstba, size_of(Erst_Entry)) or {
 		return
 	}
 	erst := (^Erst_Entry)(erst_virt)
-	ev_virt, ev_ok := driver_harness.dma_phys_to_virt(dev.dma, erst.ring_segment_base, u64(erst.ring_segment_size) * size_of(Trb))
-	if !ev_ok {
+	ev_virt := driver_harness.dma_phys_to_virt(dev.dma, erst.ring_segment_base, u64(erst.ring_segment_size) * size_of(Trb)) or {
 		return
 	}
 	ring := ([^]Trb)(ev_virt)
@@ -121,8 +119,7 @@ fake_push_event :: proc "contextless" (dev: ^Fake_Xhci_Device, trb: Trb) {
 @(private = "file")
 fake_process_command_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device) {
 	ring_base := dev.crcr &~ u64(0x3F)
-	cmd_virt, ok := driver_harness.dma_phys_to_virt(dev.dma, ring_base, u64(CMD_RING_TRBS) * size_of(Trb))
-	if !ok {
+	cmd_virt := driver_harness.dma_phys_to_virt(dev.dma, ring_base, u64(CMD_RING_TRBS) * size_of(Trb)) or {
 		return
 	}
 	ring := ([^]Trb)(cmd_virt)
@@ -172,8 +169,7 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		return
 	}
 	ep0_phys := dev.dma.phys + DMA_OFF_DEVICE_SLOTS + u64(managed_idx) * DMA_STRIDE_DEVICE_SLOT + DMA_SLOT_OFF_EP0_RING
-	ep0_virt, ok := driver_harness.dma_phys_to_virt(dev.dma, ep0_phys, u64(EP0_RING_TRBS) * size_of(Trb))
-	if !ok {
+	ep0_virt := driver_harness.dma_phys_to_virt(dev.dma, ep0_phys, u64(EP0_RING_TRBS) * size_of(Trb)) or {
 		return
 	}
 	ring := ([^]Trb)(ep0_virt)
@@ -187,8 +183,7 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		if t.control == 0 {
 			break
 		}
-		kind, kind_ok := trb_type_of(t)
-		if !kind_ok {
+		kind := trb_type_of(t) or {
 			continue
 		}
 		if kind == .Setup_Stage {
@@ -238,8 +233,7 @@ fake_process_intr_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_i
 		return
 	}
 	intr_phys := dev.dma.phys + DMA_OFF_DEVICE_SLOTS + u64(managed_idx) * DMA_STRIDE_DEVICE_SLOT + DMA_SLOT_OFF_INTR_RING
-	intr_virt, ok := driver_harness.dma_phys_to_virt(dev.dma, intr_phys, u64(INTR_RING_TRBS) * size_of(Trb))
-	if !ok {
+	intr_virt := driver_harness.dma_phys_to_virt(dev.dma, intr_phys, u64(INTR_RING_TRBS) * size_of(Trb)) or {
 		return
 	}
 	ring := ([^]Trb)(intr_virt)

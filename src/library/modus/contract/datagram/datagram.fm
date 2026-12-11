@@ -465,8 +465,7 @@ control_name :: proc "contextless" (command: i64) -> string {
 // control_argument_name gives the name of a value of a command of the
 // control ring, from 1.
 control_argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
-	member, known := enum_word.member_of_word(Control, u64(command))
-	if !known {
+	member := enum_word.member_of_word(Control, u64(command)) or {
 		return ""
 	}
 	switch member {

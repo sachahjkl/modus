@@ -1040,12 +1040,10 @@ viewers_bound :: proc "contextless" () -> int {
 capture_events :: proc "contextless" () {
 	@(static) words_refused: u64
 	for {
-		record, has := system.receive(&window.completions)
-		if !has {
+		record := system.receive(&window.completions) or {
 			break
 		}
-		kind, known := enum_word.member_of_word(display.Event_Kind, u64(record.kind))
-		if !known {
+		kind := enum_word.member_of_word(display.Event_Kind, u64(record.kind)) or {
 			if words_refused == 0 {
 				system.log_fact(.Info, Compositor_Word_Refused{word = u64(record.kind)})
 			}
@@ -1178,7 +1176,7 @@ screen_asks_work :: proc "contextless" () {
 		needed := copies_pages_of(u64(ask.width), u64(ask.height))
 		larger := !screen_paid_at_start(ask)
 		now := system.time()
-		if refusal := memory_screen.resize_interval_decide(now, viewer.size_asked_at, screen_changed_at); refusal != .None {
+		memory_screen.resize_interval_decide(now, viewer.size_asked_at, screen_changed_at) or refusal {
 			viewer_size_refuse(&viewer, ask, refusal)
 			continue
 		}

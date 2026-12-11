@@ -423,12 +423,10 @@ manager_create_grant :: proc "contextless" (
 		return 0, .Act_Log_Full
 	}
 
-	authorities, auth_ok := wide_grants.wide_authorities_from_word(terms.authorities_word)
-	if !auth_ok {
+	authorities := wide_grants.wide_authorities_from_word(terms.authorities_word) or {
 		return 0, .Invalid_Authority
 	}
-	proof_kind, proof_kind_ok := wide_grants.proof_kind_from_word(proof.proof_kind_word)
-	if !proof_kind_ok {
+	proof_kind := wide_grants.proof_kind_from_word(proof.proof_kind_word) or {
 		return 0, .Invalid_Proof
 	}
 
@@ -505,8 +503,7 @@ manager_revoke_grant :: proc "contextless" (
 	if !manager.initialized {
 		return .Grant_Revoked
 	}
-	slot_index, found := find_grant_slot_by_serial(manager, grant_serial)
-	if !found {
+	slot_index := find_grant_slot_by_serial(manager, grant_serial) or {
 		return .Grant_Revoked
 	}
 	grant := &manager.grants[slot_index]
@@ -542,8 +539,7 @@ manager_suspend_for_duplicate_connection :: proc "contextless" (
 	if !manager.initialized {
 		return .Grant_Revoked
 	}
-	slot_index, found := find_grant_slot_by_serial(manager, grant_serial)
-	if !found {
+	slot_index := find_grant_slot_by_serial(manager, grant_serial) or {
 		return .Grant_Revoked
 	}
 	grant := &manager.grants[slot_index]
@@ -604,8 +600,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 		return {}, .Chain_Tampered
 	}
 
-	slot_index, found := find_grant_slot_by_serial(manager, grant_serial)
-	if !found {
+	slot_index := find_grant_slot_by_serial(manager, grant_serial) or {
 		return {}, .Grant_Revoked
 	}
 	grant := &manager.grants[slot_index]
@@ -641,7 +636,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 	// Sensitive operations still require fresh principal proof even while a
 	// wide grant is active. Record the blocked attempt into the hash chain.
 	if wide_grants.act_requires_principal_proof(sensitive_action) {
-		blocked_rec, append_refusal := collector_append(
+		blocked_rec := collector_append(
 			&manager.collector,
 			grant.grant_serial,
 			now_ms,
@@ -649,8 +644,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 			target_window_id,
 			u64(wide_grants.Wide_Grant_Refusal.Act_Still_Requires_Principal),
 			u64(sensitive_action),
-		)
-		if append_refusal != .None {
+		) or append_refusal {
 			return {}, append_refusal
 		}
 		grant.blocked_act_count += 1
@@ -661,7 +655,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 
 	// Only agent-invocable act kinds may be executed under a grant.
 	if !wide_grants.act_kind_is_agent_invocable(act_kind) {
-		blocked_rec, append_refusal := collector_append(
+		blocked_rec := collector_append(
 			&manager.collector,
 			grant.grant_serial,
 			now_ms,
@@ -669,8 +663,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 			target_window_id,
 			u64(wide_grants.Wide_Grant_Refusal.Invalid_Authority),
 			u64(act_kind),
-		)
-		if append_refusal != .None {
+		) or append_refusal {
 			return {}, append_refusal
 		}
 		grant.blocked_act_count += 1
@@ -682,7 +675,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 	// Check required Wide_Authority bit.
 	required_auth, auth_valid := required_authority_for_act(act_kind)
 	if !auth_valid || required_auth not_in grant.authorities {
-		blocked_rec, append_refusal := collector_append(
+		blocked_rec := collector_append(
 			&manager.collector,
 			grant.grant_serial,
 			now_ms,
@@ -690,8 +683,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 			target_window_id,
 			u64(wide_grants.Wide_Grant_Refusal.Invalid_Authority),
 			u64(act_kind),
-		)
-		if append_refusal != .None {
+		) or append_refusal {
 			return {}, append_refusal
 		}
 		grant.blocked_act_count += 1
@@ -709,7 +701,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 		window_allowed = target_window_id == 0 || wide_grants.wide_grant_terms_contains_window(&grant.terms, target_window_id)
 	}
 	if !window_allowed {
-		blocked_rec, append_refusal := collector_append(
+		blocked_rec := collector_append(
 			&manager.collector,
 			grant.grant_serial,
 			now_ms,
@@ -717,8 +709,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 			target_window_id,
 			u64(wide_grants.Wide_Grant_Refusal.Window_Not_In_Scope),
 			u64(act_kind),
-		)
-		if append_refusal != .None {
+		) or append_refusal {
 			return {}, append_refusal
 		}
 		grant.blocked_act_count += 1
@@ -728,7 +719,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 	}
 
 	// Record the permitted act before returning authorization.
-	permitted_rec, append_refusal := collector_append(
+	permitted_rec := collector_append(
 		&manager.collector,
 		grant.grant_serial,
 		now_ms,
@@ -736,8 +727,7 @@ manager_authorize_and_record_act :: proc "contextless" (
 		target_window_id,
 		detail_word_0,
 		detail_word_1,
-	)
-	if append_refusal != .None {
+	) or append_refusal {
 		return {}, append_refusal
 	}
 	grant.act_count += 1
@@ -751,8 +741,7 @@ manager_get_grant :: proc "contextless" (manager: ^Wide_Grant_Manager, grant_ser
 	if !manager.initialized {
 		return {}, false
 	}
-	slot_index, found := find_grant_slot_by_serial(manager, grant_serial)
-	if !found {
+	slot_index := find_grant_slot_by_serial(manager, grant_serial) or {
 		return {}, false
 	}
 	return manager.grants[slot_index], true
@@ -764,8 +753,7 @@ manager_grant_state :: proc "contextless" (manager: ^Wide_Grant_Manager, grant_s
 	if !manager.initialized {
 		return .None, 0, false
 	}
-	slot_index, ok := find_grant_slot_by_serial(manager, grant_serial)
-	if !ok {
+	slot_index := find_grant_slot_by_serial(manager, grant_serial) or {
 		return .None, 0, false
 	}
 	slot := &manager.grants[slot_index]

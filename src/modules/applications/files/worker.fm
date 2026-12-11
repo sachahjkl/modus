@@ -377,8 +377,7 @@ worker_open_in_editor :: proc "contextless" (snap: ^core.Explorer_Snapshot) -> c
 		return .Edit_Open_Refused
 	}
 	path_buf: [root_ring.EDIT_TARGET_PATH_LIMIT]u8
-	object_path, path_ok := core.build_edit_object_path(snap, path_buf[:])
-	if !path_ok {
+	object_path := core.build_edit_object_path(snap, path_buf[:]) or {
 		system.log_fact(.Info, Edit_Open_Refused{})
 		return .Edit_Open_Refused
 	}
@@ -402,11 +401,10 @@ worker_open_in_editor :: proc "contextless" (snap: ^core.Explorer_Snapshot) -> c
 		return .Edit_Open_Refused
 	}
 	packed := system.name_pack(store_name)
-	completion, answered := worker_root_call(
+	completion := worker_root_call(
 		.Start_Edit,
 		{0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(given_path), 5 = u64(len(object_path)), 6 = 0},
-	)
-	if !answered {
+	) or {
 		system.log_fact(.Info, Edit_Open_Refused{})
 		return .Edit_Open_Refused
 	}

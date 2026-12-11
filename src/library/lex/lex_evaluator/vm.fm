@@ -661,8 +661,7 @@ list_items_add_host :: proc "contextless" (eval: ^Evaluation, values: []Host_Val
 	}
 	first = eval.list_item_count
 	for hv, i in values {
-		v, vok := host_to_value(eval, hv)
-		if !vok {
+		v := host_to_value(eval, hv) or {
 			return 0, false
 		}
 		eval.list_items[first + i] = v
@@ -853,8 +852,7 @@ build_shape_hash_index :: proc "contextless" (eval: ^Evaluation, shape_id: u32) 
 	start := eval.shape_idx_used
 	ctrls := eval.shape_idx_controls[start:start + slots]
 	refs := eval.shape_idx_refs[start:start + slots]
-	idx, ok := hash_table.slice_index_init(u32, ctrls, refs, eval.interner.index.prepared_seed)
-	if !ok {
+	idx := hash_table.slice_index_init(u32, ctrls, refs, eval.interner.index.prepared_seed) or {
 		if eval.profile != nil {
 			eval.profile.shape_index_fallbacks += 1
 		}
@@ -1036,8 +1034,7 @@ lazy_record_lookup_thunk :: proc "contextless" (eval: ^Evaluation, v: Value, sym
 				return NO_THUNK, false
 			}
 			rec := eval.records[idx]
-			fi, ok := shape_lookup_sym(eval, rec.shape_id, sym)
-			if !ok {
+			fi := shape_lookup_sym(eval, rec.shape_id, sym) or {
 				return NO_THUNK, false
 			}
 			if rec.flags != 0 && eval.on_record_field != nil {
@@ -1096,8 +1093,7 @@ lazy_record_compact :: proc "contextless" (eval: ^Evaluation, v: Value, chunk_id
 	if cur.kind != .Record_With {
 		return 0, false
 	}
-	shape_id, shape_ok := lazy_record_base_shape(eval, cur)
-	if !shape_ok {
+	shape_id := lazy_record_base_shape(eval, cur) or {
 		return 0, false
 	}
 	shape := &eval.shapes[shape_id]
@@ -1166,8 +1162,7 @@ lazy_record_compact :: proc "contextless" (eval: ^Evaluation, v: Value, chunk_id
 // record_field_names writes the canonical sorted field names of any lazy record
 // into `names`, returning their count.
 record_field_names :: proc "contextless" (eval: ^Evaluation, value: Value, names: []string) -> (count: int, ok: bool) {
-	shape_id, shape_ok := lazy_record_base_shape(eval, value)
-	if !shape_ok {
+	shape_id := lazy_record_base_shape(eval, value) or {
 		return 0, false
 	}
 	shape := &eval.shapes[shape_id]
@@ -1211,8 +1206,7 @@ line_force_value :: proc "contextless" (eval: ^Evaluation) -> (value: Value, ok:
 	case .None, .Line_Ends_Too_Soon, .Unexpected, .Number_Too_Large, .Text_Without_End_Quote, .Close_Parenthesis_Missing, .Comma_Or_Close_Missing, .Too_Many_Arguments, .Fact_Name_Missing, .Condition_Head_Refused, .Field_Name_Missing, .Literal_Close_Missing, .Literal_Name_Missing, .Literal_Equal_Missing, .Literal_Field_Twice, .Named_Argument_Twice, .Positional_After_Named, .Let_Name_Missing, .Let_Equal_Missing, .Let_In_Missing, .Let_Name_Twice, .Word_As_Name, .Parameter_Name_Missing, .Parameter_Twice, .Too_Many_Parameters, .List_Close_Missing, .Hash_Not_Valid, .If_Then_Missing, .If_Else_Missing, .Escape_Not_Valid, .Interpolation_Close_Missing, .Pattern_Field_Missing, .Pattern_Close_Missing, .Pattern_Field_Twice, .Pattern_Rest_Not_Last, .Pattern_At_Missing_Brace, .Literal_Path_Conflict, .Comp_Bind_Missing, .Comp_In_Missing, .Comp_Colon_Missing, .Comp_Equal_Missing, .Match_Open_Missing, .Match_Empty, .Match_Arrow_Missing, .Match_Close_Missing, .Match_Pattern_Expected, .Match_Duplicate_Bind, .Param_Kind_Unknown, .Param_Unit_Not_Valid:
 	}
 
-	cid, comp_ok := compile_tree(eval, tree)
-	if !comp_ok {
+	cid := compile_tree(eval, tree) or {
 		return refuse(eval, {refusal = .Calls_Full, node = tree.root})
 	}
 	eval.root_chunk_id = cid
@@ -1601,8 +1595,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 		for {
 			inst := eval.code[ip]
 			ip += 1
-			op, op_ok := inst_op(inst)
-			if !op_ok {
+			op := inst_op(inst) or {
 				frame.ip = ip
 				eval.steps = steps
 				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
@@ -1666,8 +1659,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				case .Sym:
 					eval.reg_stack[reg_base + a] = value_text_sym(lex_parser.Sym_Id(ce.offset))
 				case .Hash:
-					hidx, hok := hash_intern(eval, ce.hash)
-					if !hok {
+					hidx := hash_intern(eval, ce.hash) or {
 						frame.ip = ip
 						eval.steps = steps
 						refuse(eval, {refusal = .Imports_Full, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1]})
@@ -1782,8 +1774,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					return false
 				}
 				iv := value_integer(v)
-				opp, fits := console_language.integer_negate(iv)
-				if !fits {
+				opp := console_language.integer_negate(iv) or {
 					frame.ip = ip
 					eval.steps = steps
 					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Subtract, left = 0, right = iv})
@@ -1806,8 +1797,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				eval.steps = steps
 				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
 				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-				res, lok := vm_list_concat(eval, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1])
-				if !lok {
+				res := vm_list_concat(eval, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1]) or {
 					return false
 				}
 				steps = eval.steps
@@ -1818,8 +1808,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				eval.steps = steps
 				lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
 				rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
-				res, sok := vm_flag_set(eval, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1])
-				if !sok {
+				res := vm_flag_set(eval, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1]) or {
 					return false
 				}
 				steps = eval.steps
@@ -1858,8 +1847,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 						refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left = value_integer(lv), right = value_integer(rv)})
 						return false
 					}
-					res, fits := console_language.integer_add(li, ri)
-					if !fits {
+					res := console_language.integer_add(li, ri) or {
 						frame.ip = ip
 						eval.steps = steps
 						refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Add, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
@@ -1878,13 +1866,11 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					}
 					steps = eval.steps
 					if eval.mode == .Console && eval.host.values_add != nil {
-						sum, sok := eval.host.values_add(eval.host.data, value_to_host(eval, lv), value_to_host(eval, rv))
-						if !sok {
+						sum := eval.host.values_add(eval.host.data, value_to_host(eval, lv), value_to_host(eval, rv)) or {
 							refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
 							return false
 						}
-						sv, cvok := host_to_value(eval, sum)
-						if !cvok {
+						sv := host_to_value(eval, sum) or {
 							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
 							return false
 						}
@@ -1907,13 +1893,11 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					frame.ip = ip
 					eval.steps = steps
 					node_idx := eval.code_nodes[ip - 1]
-					sum, sok := eval.host.values_add(eval.host.data, value_to_host(eval, lv), value_to_host(eval, rv))
-					if !sok {
+					sum := eval.host.values_add(eval.host.data, value_to_host(eval, lv), value_to_host(eval, rv)) or {
 						refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
 						return false
 					}
-					sv, cvok := host_to_value(eval, sum)
-					if !cvok {
+					sv := host_to_value(eval, sum) or {
 						refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
 						return false
 					}
@@ -1963,8 +1947,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left = value_integer(lv), right = value_integer(rv)})
 					return false
 				}
-				res, fits := console_language.integer_subtract(li, ri)
-				if !fits {
+				res := console_language.integer_subtract(li, ri) or {
 					frame.ip = ip
 					eval.steps = steps
 					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
@@ -1990,8 +1973,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				}
 				out_u := lu.kind != .None ? lu : ru
 				li, ri := value_integer(lv), value_integer(rv)
-				res, fits := console_language.integer_multiply(li, ri)
-				if !fits {
+				res := console_language.integer_multiply(li, ri) or {
 					frame.ip = ip
 					eval.steps = steps
 					refuse(eval, {refusal = .Overflow, chunk_id = frame.chunk_id, node = eval.code_nodes[ip - 1], operator = .Multiply, left_kind = .Integer, right_kind = .Integer, left = li, right = ri})
@@ -2079,8 +2061,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				} else {
 					frame.ip = ip
 					eval.steps = steps
-					res, cmp_ok := vm_compare(eval, op, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1])
-					if !cmp_ok {
+					res := vm_compare(eval, op, lv, rv, frame.chunk_id, eval.code_nodes[ip - 1]) or {
 						return false
 					}
 					steps = eval.steps
@@ -2313,8 +2294,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				frame.ip = ip
 				eval.steps = steps
 				node_idx := eval.code_nodes[ip - 1]
-				bid, bid_ok := builtin_of_byte(inst_b(inst))
-				if !bid_ok {
+				bid := builtin_of_byte(inst_b(inst)) or {
 					refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
 					return false
 				}
@@ -2346,8 +2326,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				eval.steps = steps
 				node_idx := eval.code_nodes[ip - 1]
 				desc_rel := has_extra ? extra : u32(inst_bx(inst))
-				rec_val, rok := vm_instantiate_record(eval, frame, desc_rel, node_idx)
-				if !rok {
+				rec_val := vm_instantiate_record(eval, frame, desc_rel, node_idx) or {
 					return false
 				}
 				steps = eval.steps
@@ -2410,8 +2389,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					hv := value_to_host(eval, base)
 					fname := lex_parser.sym_text(&eval.interner, sym)
 					if res, found := record_field_value(hv, fname); found {
-						vv, vok := host_to_value(eval, res)
-						if !vok {
+						vv := host_to_value(eval, res) or {
 							frame.ip = ip
 							eval.steps = steps
 							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
@@ -2483,8 +2461,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					hv := value_to_host(eval, base)
 					fname := lex_parser.sym_text(&eval.interner, sym)
 					if res, found := record_field_value(hv, fname); found {
-						vv, vok := host_to_value(eval, res)
-						if !vok {
+						vv := host_to_value(eval, res) or {
 							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
 							return false
 						}
@@ -2506,8 +2483,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				node_idx := eval.code_nodes[ip - 1]
 				lv := eval.reg_stack[reg_base + int(inst_b(inst))]
 				rv := eval.reg_stack[reg_base + int(inst_c(inst))]
-				res, wok := vm_with(eval, lv, rv, frame.chunk_id, node_idx)
-				if !wok {
+				res := vm_with(eval, lv, rv, frame.chunk_id, node_idx) or {
 					return false
 				}
 				steps = eval.steps
@@ -2538,8 +2514,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			case .Set_Let_Val:
 				node_idx := eval.code_nodes[ip - 1]
 				slot := int(inst_bx(inst))
-				tref, tok := alloc_forced_thunk(eval, eval.reg_stack[reg_base + a], frame.chunk_id, node_idx)
-				if !tok {
+				tref := alloc_forced_thunk(eval, eval.reg_stack[reg_base + a], frame.chunk_id, node_idx) or {
 					frame.ip = ip
 					eval.steps = steps
 					return false
@@ -2552,8 +2527,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				node_idx := eval.code_nodes[ip - 1]
 				lv := eval.reg_stack[reg_base + int(inst_b(inst))]
 				rv := eval.reg_stack[reg_base + int(inst_c(inst))]
-				eq, ok := vm_match_eq(eval, lv, rv, frame.chunk_id, node_idx)
-				if !ok {
+				eq := vm_match_eq(eval, lv, rv, frame.chunk_id, node_idx) or {
 					return false
 				}
 				steps = eval.steps
@@ -2565,8 +2539,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				node_idx := eval.code_nodes[ip - 1]
 				pat_rel := has_extra ? extra : u32(inst_bx(inst))
 				src_val := eval.reg_stack[reg_base + a]
-				matched, ok := vm_check_rec_shape(eval, frame, src_val, pat_rel, node_idx)
-				if !ok {
+				matched := vm_check_rec_shape(eval, frame, src_val, pat_rel, node_idx) or {
 					return false
 				}
 				steps = eval.steps
@@ -2589,15 +2562,13 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					hv := value_to_host(eval, src_val)
 					fname := lex_parser.sym_text(&eval.interner, pf.sym)
 					if fhv, found := record_field_value(hv, fname); found {
-						fv, vok := host_to_value(eval, fhv)
-						if !vok {
+						fv := host_to_value(eval, fhv) or {
 							frame.ip = ip
 							eval.steps = steps
 							refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = pf.node_idx})
 							return false
 						}
-						tref, tok := alloc_forced_thunk(eval, fv, frame.chunk_id, pf.node_idx)
-						if !tok {
+						tref := alloc_forced_thunk(eval, fv, frame.chunk_id, pf.node_idx) or {
 							frame.ip = ip
 							eval.steps = steps
 							return false
@@ -2681,8 +2652,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			case .Str_End:
 				frame.ip = ip
 				eval.steps = steps
-				res, sok := vm_str_interp_end(eval, frame.chunk_id, eval.code_nodes[ip - 1])
-				if !sok {
+				res := vm_str_interp_end(eval, frame.chunk_id, eval.code_nodes[ip - 1]) or {
 					return false
 				}
 				steps = eval.steps
@@ -2744,8 +2714,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 					refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
 					return false
 				}
-				vv, vok := host_to_value(eval, hv)
-				if !vok {
+				vv := host_to_value(eval, hv) or {
 					refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = node_idx})
 					return false
 				}
@@ -3163,8 +3132,7 @@ vm_step_continuation :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame,
 					return push_bytecode_frame(eval, vcl.chunk_id, vcl.proto_id, vcl.upval_off, vcl.upval_len, one_arg[:], 0, NO_THUNK, frame.cont_node)
 				}
 				// Declaration mode: build lazy 1-arg thunk carrying [vcl.upvals..., forced(item)].
-				item_tref, it_ok := alloc_forced_thunk(eval, item, frame.chunk_id, frame.cont_node)
-				if !it_ok {
+				item_tref := alloc_forced_thunk(eval, item, frame.chunk_id, frame.cont_node) or {
 					return false
 				}
 				need_env := int(vcl.upval_len) + 1
@@ -3204,8 +3172,7 @@ vm_step_continuation :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame,
 			case 3:
 				// Console mode: value returned in reg_base + 0.
 				val_v := eval.reg_stack[frame.reg_base]
-				vtref, tok := alloc_forced_thunk(eval, val_v, frame.chunk_id, frame.cont_node)
-				if !tok {
+				vtref := alloc_forced_thunk(eval, val_v, frame.chunk_id, frame.cont_node) or {
 					return false
 				}
 				eval.list_scratch[eval.list_scratch_top] = Value{kind = .None, data = u64(vtref)}
@@ -3220,8 +3187,7 @@ vm_step_continuation :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame,
 					mark := frame.cont_out_off
 					pairs := eval.list_scratch[mark:eval.list_scratch_top]
 					eval.list_scratch_top = mark
-					rec_val, rok := build_dynamic_record_from_pairs(eval, pairs, frame.chunk_id, frame.cont_node)
-					if !rok {
+					rec_val := build_dynamic_record_from_pairs(eval, pairs, frame.chunk_id, frame.cont_node) or {
 						return false
 					}
 					vm_return_to_caller(eval, target_depth, rec_val)
@@ -3742,8 +3708,7 @@ vm_prepare_fn_args :: proc "contextless" (
 					eval.env_slot_count += 1
 				}
 			}
-			dv, dok := vm_exec_proto(eval, cl.chunk_id, pm.default_proto, deoff, delen, nil, NO_THUNK, pm.node_idx)
-			if !dok {
+			dv := vm_exec_proto(eval, cl.chunk_id, pm.default_proto, deoff, delen, nil, NO_THUNK, pm.node_idx) or {
 				return false
 			}
 			val = dv
@@ -3755,8 +3720,7 @@ vm_prepare_fn_args :: proc "contextless" (
 		}
 		if pm.kind_annot != .None {
 			pname := pm.name_sym != lex_parser.NO_SYM ? lex_parser.sym_text(&eval.interner, pm.name_sym) : ""
-			checked, cok := vm_check_param_annot(eval, val, pm.kind_annot, pm.unit, err_chunk, err_node, command, i + 1, pname)
-			if !cok {
+			checked := vm_check_param_annot(eval, val, pm.kind_annot, pm.unit, err_chunk, err_node, command, i + 1, pname) or {
 				return false
 			}
 			val = checked
@@ -3808,8 +3772,7 @@ vm_with_nested_group :: proc "contextless" (
 	if !charge_steps(eval, u32(1 + len(patch_syms)), chunk_id, node_idx) {
 		return {}, false
 	}
-	base_shape_id, bs_ok := lazy_record_base_shape(eval, base)
-	if !bs_ok {
+	base_shape_id := lazy_record_base_shape(eval, base) or {
 		return refuse(eval, {refusal = .With_Kinds, chunk_id = chunk_id, node = node_idx, left_kind = base.kind, right_kind = .Record_Literal})
 	}
 	record_shape_dep(eval, base, base_shape_id)
@@ -3860,8 +3823,7 @@ vm_with_nested_group :: proc "contextless" (
 		if dot < 0 {
 			sym := patch_syms[i]
 			if prefix_len > 0 {
-				s, sok := lex_parser.intern(&eval.interner, rem)
-				if !sok {
+				s := lex_parser.intern(&eval.interner, rem) or {
 					return refuse(eval, {refusal = .With_Pairs_Full, chunk_id = chunk_id, node = patch_nodes[i]})
 				}
 				sym = s
@@ -3884,19 +3846,16 @@ vm_with_nested_group :: proc "contextless" (
 					break
 				}
 			}
-			seg_sym, sok := lex_parser.intern(&eval.interner, seg)
-			if !sok {
+			seg_sym := lex_parser.intern(&eval.interner, seg) or {
 				return refuse(eval, {refusal = .With_Pairs_Full, chunk_id = chunk_id, node = patch_nodes[i]})
 			}
-			sub_tref, found := lazy_record_lookup_thunk(eval, base, seg_sym)
-			if !found {
+			sub_tref := lazy_record_lookup_thunk(eval, base, seg_sym) or {
 				return refuse_field_unknown_with_suggestions(eval, base_shape_id, chunk_id, patch_nodes[i], seg, base.kind)
 			}
-			sub_val, fok := vm_force_thunk(eval, sub_tref, chunk_id, patch_nodes[i])
-			if !fok {
+			sub_val := vm_force_thunk(eval, sub_tref, chunk_id, patch_nodes[i]) or {
 				return {}, false
 			}
-			updated_sub, uok := vm_with_nested_group(
+			updated_sub := vm_with_nested_group(
 				eval,
 				sub_val,
 				patch_syms[i:j],
@@ -3906,12 +3865,10 @@ vm_with_nested_group :: proc "contextless" (
 				depth + 1,
 				chunk_id,
 				node_idx,
-			)
-			if !uok {
+			) or {
 				return {}, false
 			}
-			new_tref, tok := alloc_forced_thunk(eval, updated_sub, chunk_id, patch_nodes[i])
-			if !tok {
+			new_tref := alloc_forced_thunk(eval, updated_sub, chunk_id, patch_nodes[i]) or {
 				return {}, false
 			}
 			eval.shape_fields[foff + li] = seg_sym
@@ -3998,8 +3955,7 @@ vm_check_rec_shape :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame, s
 		return false, false
 	}
 	if is_lazy_record(src_val.kind) {
-		shape_id, sok := lazy_record_base_shape(eval, src_val)
-		if !sok {
+		shape_id := lazy_record_base_shape(eval, src_val) or {
 			return false, true
 		}
 		record_shape_dep(eval, src_val, shape_id)
@@ -4016,8 +3972,7 @@ vm_check_rec_shape :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame, s
 	}
 	if src_val.kind == .Record {
 		hv := value_to_host(eval, src_val)
-		described, dok := module.record_type(hv.file, hv.detail)
-		if !dok {
+		described := module.record_type(hv.file, hv.detail) or {
 			return false, true
 		}
 		if !desc.has_rest && int(described.field_count) != len(pfields) {
@@ -4042,8 +3997,7 @@ vm_start_rec_comp :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame, ds
 	}
 	cnt := iter_val.meta
 	if cnt == 0 {
-		rec_val, rok := build_dynamic_record_from_pairs(eval, nil, frame.chunk_id, node_idx)
-		if !rok {
+		rec_val := build_dynamic_record_from_pairs(eval, nil, frame.chunk_id, node_idx) or {
 			return false
 		}
 		eval.reg_stack[int(frame.reg_base) + int(dst_reg)] = rec_val
@@ -4323,12 +4277,10 @@ call_site_border_check :: #force_no_inline proc "contextless" (
 			refuse(eval, {refusal = .Literal_No_Type, chunk_id = chunk_id, node = sarg.val_node, command = name, parameter = slot + 1, right_kind = rk})
 			return {}, false
 		}
-		typed_hv, tok := literal_type_to_record(eval, val_vm, sig.files[slot], sig.details[slot], nil, sig.empty_record_zeroed[slot])
-		if !tok {
+		typed_hv := literal_type_to_record(eval, val_vm, sig.files[slot], sig.details[slot], nil, sig.empty_record_zeroed[slot]) or {
 			return {}, false
 		}
-		converted, cok := host_to_value(eval, typed_hv)
-		if !cok {
+		converted := host_to_value(eval, typed_hv) or {
 			refuse(eval, {refusal = .Calls_Full, chunk_id = chunk_id, node = sarg.val_node})
 			return {}, false
 		}
@@ -4363,14 +4315,12 @@ call_site_border_check :: #force_no_inline proc "contextless" (
 			return {}, false
 		}
 		mname := member_name_of(eval, val_vm)
-		mval, mok := enum_member_value(sig.files[slot], sig.details[slot], mname)
-		if !mok {
+		mval := enum_member_value(sig.files[slot], sig.details[slot], mname) or {
 			refuse(eval, {refusal = .Member_Unknown, chunk_id = chunk_id, node = sarg.val_node, command = name, parameter = slot + 1, field = mname, file = sig.files[slot], detail = sig.details[slot]})
 			return {}, false
 		}
 		typed_hv := Host_Value{kind = .Enum, integer = mval, file = sig.files[slot], detail = sig.details[slot]}
-		converted, cok := host_to_value(eval, typed_hv)
-		if !cok {
+		converted := host_to_value(eval, typed_hv) or {
 			refuse(eval, {refusal = .Calls_Full, chunk_id = chunk_id, node = sarg.val_node})
 			return {}, false
 		}
@@ -4575,8 +4525,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 	site := eval.call_sites[int(chunk.site_start) + int(frame.proto_id)]
 	name := lex_parser.sym_text(&eval.interner, site.name_sym)
 	args := eval.site_args[int(site.args_start):int(site.args_start) + int(site.arg_count)]
-	callee, callee_ok := call_site_callee_of_byte(frame.cont_flags & 0x03)
-	if !callee_ok {
+	callee := call_site_callee_of_byte(frame.cont_flags & 0x03) or {
 		refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = site.node_idx})
 		return false
 	}
@@ -4592,8 +4541,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 		slot := int(i32(u32(frame.boxed_params[i])))
 		val_vm := eval.reg_stack[int(frame.reg_base) + lex_parser.ARGUMENT_CAPACITY]
 		if !untyped {
-			checked_vm, cok := call_site_border_check(eval, frame.chunk_id, site, name, frame.cont_fn, param_count, sarg, slot, val_vm)
-			if !cok {
+			checked_vm := call_site_border_check(eval, frame.chunk_id, site, name, frame.cont_fn, param_count, sarg, slot, val_vm) or {
 				return false
 			}
 			val_vm = checked_vm
@@ -4649,8 +4597,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = sarg.node_idx})
 				return false
 			}
-			v, vok := host_to_value(eval, chv)
-			if !vok {
+			v := host_to_value(eval, chv) or {
 				refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = sarg.node_idx})
 				return false
 			}
@@ -4668,8 +4615,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = sarg.node_idx})
 				return false
 			}
-			v, vok := host_to_value(eval, fhv)
-			if !vok {
+			v := host_to_value(eval, fhv) or {
 				refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = sarg.node_idx})
 				return false
 			}
@@ -4680,16 +4626,14 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 				return false
 			}
 			ft := node_text_in_chunk(eval, frame.chunk_id, sarg.node_idx)
-			v, vok := host_to_value(eval, {kind = .Text, text = ft})
-			if !vok {
+			v := host_to_value(eval, {kind = .Text, text = ft}) or {
 				refuse(eval, {refusal = .Calls_Full, chunk_id = frame.chunk_id, node = sarg.node_idx})
 				return false
 			}
 			val_vm = v
 		}
 		if !untyped {
-			checked_vm, cok := call_site_border_check(eval, frame.chunk_id, site, name, frame.cont_fn, param_count, sarg, slot, val_vm)
-			if !cok {
+			checked_vm := call_site_border_check(eval, frame.chunk_id, site, name, frame.cont_fn, param_count, sarg, slot, val_vm) or {
 				return false
 			}
 			val_vm = checked_vm
@@ -4772,8 +4716,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 			refuse(eval, {refusal = .Host_Refused, chunk_id = chunk_id, node = site.node_idx})
 			return false
 		}
-		res_vm, vok := host_to_value(eval, res_hv)
-		if !vok {
+		res_vm := host_to_value(eval, res_hv) or {
 			refuse(eval, {refusal = .Calls_Full, chunk_id = chunk_id, node = site.node_idx})
 			return false
 		}
@@ -4787,8 +4730,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 
 @(private)
 enum_member_value :: proc "contextless" (file: []u8, enum_index: u32, name: string) -> (i64, bool) {
-	described, problem := module.enum_type(file, enum_index)
-	if problem != .None {
+	described := module.enum_type(file, enum_index) or {
 		return 0, false
 	}
 	for i in u32(0) ..< described.member_count {
@@ -4813,8 +4755,7 @@ record_field_find :: proc "contextless" (file: []u8, described: module.Record, n
 
 @(private)
 literal_desc_check_names :: proc "contextless" (eval: ^Evaluation, chunk_id: u16, desc_rel: u32, file: []u8, detail: u32, allow_empty := false) -> bool {
-	described, ok := module.record_type(file, detail)
-	if !ok {
+	described := module.record_type(file, detail) or {
 		return false
 	}
 	chunk := &eval.chunks[chunk_id]
@@ -4837,8 +4778,7 @@ literal_desc_check_names :: proc "contextless" (eval: ^Evaluation, chunk_id: u16
 	for i in u32(0) ..< described.field_count {
 		item := module.field(file, described, i) or_continue
 		fname := module.string_at(file, item.name_offset, item.name_count)
-		sym, has_sym := lex_parser.intern_lookup(&eval.interner, fname)
-		if !has_sym {
+		sym := lex_parser.intern_lookup(&eval.interner, fname) or {
 			refuse(eval, {refusal = .Literal_Field_Missing, chunk_id = chunk_id, node = desc.literal_node, field = fname, file = file, detail = detail})
 			return false
 		}
@@ -4852,8 +4792,7 @@ literal_desc_check_names :: proc "contextless" (eval: ^Evaluation, chunk_id: u16
 
 @(private)
 literal_type_to_record :: proc "contextless" (eval: ^Evaluation, lit_val: Value, file: []u8, detail: u32, base_bytes: []u8, allow_empty := false) -> (Host_Value, bool) {
-	described, ok := module.record_type(file, detail)
-	if !ok {
+	described := module.record_type(file, detail) or {
 		return {}, false
 	}
 	rec := eval.records[int(lit_val.data)]
@@ -4875,8 +4814,7 @@ literal_type_to_record :: proc "contextless" (eval: ^Evaluation, lit_val: Value,
 		for i in u32(0) ..< described.field_count {
 			item := module.field(file, described, i) or_continue
 			fname := module.string_at(file, item.name_offset, item.name_count)
-			sym, has_sym := lex_parser.intern_lookup(&eval.interner, fname)
-			if !has_sym {
+			sym := lex_parser.intern_lookup(&eval.interner, fname) or {
 				refuse(eval, {refusal = .Literal_Field_Missing, chunk_id = rec.chunk_id, node = rec.node_idx, field = fname, file = file, detail = detail})
 				return {}, false
 			}
@@ -4891,8 +4829,7 @@ literal_type_to_record :: proc "contextless" (eval: ^Evaluation, lit_val: Value,
 		refuse(eval, {refusal = .Host_Refused, chunk_id = rec.chunk_id, node = rec.node_idx})
 		return {}, false
 	}
-	bytes, mem_ok := eval.host.record_memory(eval.host.data, int(described.size))
-	if !mem_ok {
+	bytes := eval.host.record_memory(eval.host.data, int(described.size)) or {
 		refuse(eval, {refusal = .Host_Refused, chunk_id = rec.chunk_id, node = rec.node_idx})
 		return {}, false
 	}
@@ -4911,12 +4848,10 @@ literal_type_to_record :: proc "contextless" (eval: ^Evaluation, lit_val: Value,
 		fnode := eval.rec_field_nodes[int(desc.nodes_start) + ci]
 		item, _, _ := record_field_find(file, described, fname)
 		tref := eval.record_thunk_refs[int(rec.refs_off) + ci]
-		fval, fok := vm_force_thunk(eval, tref, rec.chunk_id, fnode)
-		if !fok {
+		fval := vm_force_thunk(eval, tref, rec.chunk_id, fnode) or {
 			return {}, false
 		}
-		ftype, ft_ok := module.field_type(item)
-		if !ft_ok {
+		ftype := module.field_type(item) or {
 			refuse(eval, {refusal = .Literal_Field_Kind, chunk_id = rec.chunk_id, node = fnode, field = fname, field_item = item, left_kind = fval.kind, file = file, detail = detail})
 			return {}, false
 		}
@@ -4965,8 +4900,7 @@ literal_type_to_record :: proc "contextless" (eval: ^Evaluation, lit_val: Value,
 				refuse(eval, {refusal = .Literal_Field_Kind, chunk_id = rec.chunk_id, node = fnode, field = fname, field_item = item, left_kind = fval.kind, file = file, detail = detail})
 				return {}, false
 			}
-			hash_bytes, hok := hash_of(eval, fval)
-			if !hok {
+			hash_bytes := hash_of(eval, fval) or {
 				refuse(eval, {refusal = .Literal_Field_Kind, chunk_id = rec.chunk_id, node = fnode, field = fname, field_item = item, left_kind = fval.kind, file = file, detail = detail})
 				return {}, false
 			}

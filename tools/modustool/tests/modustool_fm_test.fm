@@ -233,8 +233,7 @@ run_site_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T
 }
 
 run_site_tests :: proc() -> int {
-	slab, ok := os.memory_allocate(64 * 1024 * 1024)
-	if !ok do return -1
+	slab := os.memory_allocate(64 * 1024 * 1024) or { return -1 }
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 

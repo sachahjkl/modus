@@ -289,8 +289,7 @@ region_range_valid :: proc "contextless" (offset: u64, length: u64) -> bool {
 // handle_command parses and executes one command record from service_ring.
 @(private = "file")
 handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) {
-	parsed, ok := wide_grants.collector_ring_command_from_word(command.kind)
-	if !ok {
+	parsed := wide_grants.collector_ring_command_from_word(command.kind) or {
 		ring.push(
 			&service_ring.completions,
 			ring.Record{
@@ -330,8 +329,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) {
 		intrinsics.mem_copy_non_overlapping(&copied_create_request, rawptr(&service_region_base[request_offset]), size_of(wide_grants.Create_Grant_Request))
 		// values[1]: the one end time of the grant, which the root service
 		// fixed when the proof was given.
-		grant_serial, refusal := collector_core.manager_create_grant(&manager_state, &copied_create_request.terms, &copied_create_request.proof, now_ms, command.values[1])
-		if refusal != .None {
+		grant_serial := collector_core.manager_create_grant(&manager_state, &copied_create_request.terms, &copied_create_request.proof, now_ms, command.values[1]) or refusal {
 			system.log_fact(.Warning, Wide_Grant_Action_Refused{refusal_code = u64(refusal), grant_serial = 0})
 			status_code := refusal == .Act_Log_Full ? u32(wide_grants.Collector_Ring_Status.Busy) : u32(wide_grants.Collector_Ring_Status.Refused)
 			ring.push(
@@ -386,8 +384,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) {
 		)
 	case .Revoke_Grant:
 		grant_serial := command.values[0]
-		reason, reason_ok := wide_grants.revocation_reason_from_word(command.values[1])
-		if !reason_ok {
+		reason := wide_grants.revocation_reason_from_word(command.values[1]) or {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -427,8 +424,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) {
 		}
 		intrinsics.mem_copy_non_overlapping(&copied_act_request, rawptr(&service_region_base[request_offset]), size_of(wide_grants.Authorize_Act_Request))
 		// An unknown word is refused here: it never becomes a known member.
-		act_kind, act_kind_ok := wide_grants.act_kind_from_word(copied_act_request.act_kind_word)
-		if !act_kind_ok {
+		act_kind := wide_grants.act_kind_from_word(copied_act_request.act_kind_word) or {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -439,8 +435,7 @@ handle_command :: proc "contextless" (command: ring.Record, now_ms: u64) {
 			)
 			return
 		}
-		sensitive_action, action_ok := wide_grants.sensitive_action_from_word(copied_act_request.sensitive_action_word)
-		if !action_ok {
+		sensitive_action := wide_grants.sensitive_action_from_word(copied_act_request.sensitive_action_word) or {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{

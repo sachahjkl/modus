@@ -1000,8 +1000,7 @@ standing_domains_make :: proc "contextless" () -> bool {
 			continue
 		}
 		req := item.requester_first
-		unit_index, covered := unit_of(req)
-		if !covered {
+		unit_index := unit_of(req) or {
 			continue // Its accesses pass every unit: the firmware keeps its range with no table.
 		}
 		item_bus := iommu.requester_bus(req)
@@ -1448,7 +1447,7 @@ iommu_start :: proc "contextless" (boot: ^info.Boot_Info) {
 remapping_unit_check :: proc "contextless" (unit: ^Iommu_Unit) -> bool {
 	// A mode that the firmware left on: the kernel would take over a unit
 	// that it does not know.
-	if status_problem := iommu.global_status_problem(register_read_32(unit, iommu.REGISTER_GLOBAL_STATUS)); status_problem != .None {
+	iommu.global_status_problem(register_read_32(unit, iommu.REGISTER_GLOBAL_STATUS)) or status_problem {
 		log("kernel: no IOMMU in use: ", iommu.GLOBAL_STATUS_PROBLEM_TEXTS[status_problem], "; each device reaches all memory")
 		return false
 	}
@@ -2903,8 +2902,7 @@ fault_records_take :: proc "contextless" () -> (left: bool) {
 				// those of the fault that set it.
 				last := register_read_32(unit, place + 12)
 				high := u64(register_read_32(unit, place + 8)) | u64(last) << 32
-				fault, recorded := iommu.fault_read(register_read_64(unit, place), high)
-				if !recorded {
+				fault := iommu.fault_read(register_read_64(unit, place), high) or {
 					continue
 				}
 				register_write_32(unit, place + 12, iommu.FAULT_CLEAR)

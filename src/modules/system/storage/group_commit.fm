@@ -64,8 +64,7 @@ group_exports_init :: proc "contextless" (file: []u8) {
 	groupable_export_count = 0
 	total := module.count(file, .Functions)
 	for idx in 0 ..< total {
-		fn, ok := module.function(file, u32(idx))
-		if !ok {
+		fn := module.function(file, u32(idx)) or {
 			continue
 		}
 		name := module.string_at(file, fn.name_offset, fn.name_count)
@@ -214,7 +213,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 		store_name       = store_name,
 		hidden_hash      = writable_tree_share_open(store_name),
 	}
-	slot, ok := gc_batch.batch_stage_store(
+	slot := gc_batch.batch_stage_store(
 		&group_batch,
 		&input,
 		stage_writes_scratch[:plan.write_count],
@@ -224,8 +223,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 		stage_hash_before[:hash_count],
 		stage_hash_entry[:hash_count],
 		stage_hash_gone[:hash_count],
-	)
-	if !ok {
+	) or {
 		if group_batch.store_count == 0 {
 			return false, false, .Succeeded
 		}
@@ -556,8 +554,7 @@ storage_serve_pass :: proc "contextless" () -> (calls: int) {
 			if connection.calls.head == nil {
 				continue
 			}
-			command, has_command := system.receive(&connection.calls.commands)
-			if !has_command {
+			command := system.receive(&connection.calls.commands) or {
 				continue
 			}
 			if command.kind == isolated.CALL_CLOSE {
@@ -574,8 +571,7 @@ storage_serve_pass :: proc "contextless" () -> (calls: int) {
 			if item.connection.calls.head == nil {
 				continue
 			}
-			command, has_command := system.receive(&item.connection.calls.commands)
-			if !has_command {
+			command := system.receive(&item.connection.calls.commands) or {
 				continue
 			}
 			storage_serve_one(&item.connection, command, allow_group)

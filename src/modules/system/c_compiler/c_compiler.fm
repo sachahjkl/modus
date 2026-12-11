@@ -457,8 +457,7 @@ compile_to_output :: proc "contextless" (source: ^system.Bytes_To_Read, unit: ^U
 	memory_refused = false
 
 	word := chibicc_compile(&call)
-	result, known := compile_result_of_word(word)
-	if !known {
+	result := compile_result_of_word(word) or {
 		system.log_fact(.Error, Entry_Word_Refused{word = i64(word)})
 		system.arena_end(&arena)
 		return call_outcome.fail(error, .Answer_Unreadable, .Refused, .None, 0, 0, 0, i64(word))

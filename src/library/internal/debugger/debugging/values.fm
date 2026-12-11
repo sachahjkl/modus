@@ -64,8 +64,7 @@ located_integer :: proc "contextless" (ctx: ^Value_Context, located: Located, si
 // type_name_write writes the name of a type: its own name, or its form
 // from the type that it names ("^fault::Pair", "[4]u64", "[]u8").
 type_name_write :: proc "contextless" (writer: ^sentence.Writer, object: []u8, type_index: u32, depth := 0) {
-	type, found := debug_object.type_by_index(object, type_index)
-	if !found {
+	type := debug_object.type_by_index(object, type_index) or {
 		sentence.write_part(writer, "no type")
 		return
 	}
@@ -140,8 +139,7 @@ slice_words :: proc "contextless" (ctx: ^Value_Context, located: Located) -> (ad
 	// pointer type, the count the other one.
 	address_offset, count_offset := u64(0), u64(8)
 	for number in 0 ..< u32(2) {
-		field, found := debug_object.field_of_type(ctx.object, located.type, number)
-		if !found {
+		field := debug_object.field_of_type(ctx.object, located.type, number) or {
 			break
 		}
 		field_type, _ := debug_object.type_by_index(ctx.object, field.type)
@@ -177,37 +175,32 @@ slice_words :: proc "contextless" (ctx: ^Value_Context, located: Located) -> (ad
 //
 // A value whose bytes the process does not map is "not readable".
 value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context, located: Located, depth := 0) {
-	type, found := debug_object.type_by_index(ctx.object, located.type)
-	if !found {
+	type := debug_object.type_by_index(ctx.object, located.type) or {
 		sentence.write_part(writer, "no type")
 		return
 	}
 	switch type.kind {
 	case .Signed_Integer:
-		value, ok := located_integer(ctx, located, type.size, true)
-		if !ok {
+		value := located_integer(ctx, located, type.size, true) or {
 			unreadable_write(writer, type.size)
 			return
 		}
 		sentence.write_part(writer, i64(value))
 	case .Unsigned_Integer:
-		value, ok := located_integer(ctx, located, type.size, false)
-		if !ok {
+		value := located_integer(ctx, located, type.size, false) or {
 			unreadable_write(writer, type.size)
 			return
 		}
 		sentence.write_part(writer, value)
 	case .Boolean:
-		value, ok := located_integer(ctx, located, type.size, false)
-		if !ok {
+		value := located_integer(ctx, located, type.size, false) or {
 			unreadable_write(writer, type.size)
 			return
 		}
 		text: string = value != 0 ? "true" : "false"
 		sentence.write_part(writer, text)
 	case .Float:
-		value, ok := located_integer(ctx, located, type.size, false)
-		if !ok {
+		value := located_integer(ctx, located, type.size, false) or {
 			unreadable_write(writer, type.size)
 			return
 		}
@@ -226,8 +219,7 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 		address_write(writer, ctx, value)
 	case .Enumeration:
 		backing, _ := debug_object.type_by_index(ctx.object, type.element)
-		value, ok := located_integer(ctx, located, type.size, backing.kind == .Signed_Integer)
-		if !ok {
+		value := located_integer(ctx, located, type.size, backing.kind == .Signed_Integer) or {
 			unreadable_write(writer, type.size)
 			return
 		}
@@ -285,8 +277,7 @@ value_write :: proc "contextless" (writer: ^sentence.Writer, ctx: ^Value_Context
 				sentence.write_part(writer, " elements")
 				break
 			}
-			part, has := array_element(ctx, located, type, u64(number))
-			if !has {
+			part := array_element(ctx, located, type, u64(number)) or {
 				break
 			}
 			if number > 0 {
@@ -400,8 +391,7 @@ pointer_target :: proc "contextless" (ctx: ^Value_Context, located: Located, typ
 	if type.kind != .Pointer || type.element == 0 {
 		return {}, .Not_A_Pointer
 	}
-	address, read := located_integer(ctx, located, 8, false)
-	if !read {
+	address := located_integer(ctx, located, 8, false) or {
 		return {}, .Not_Readable
 	}
 	if address == 0 {
@@ -460,8 +450,7 @@ path_resolve :: proc "contextless" (ctx: ^Value_Context, start: Located, path: ^
 			}
 			switch type.kind {
 			case .Array:
-				part, has := array_element(ctx, located, type, item.index)
-				if !has {
+				part := array_element(ctx, located, type, item.index) or {
 					return {}, located.in_memory ? .Index_Past_End : .Not_Indexable, number
 				}
 				located = part
@@ -500,8 +489,7 @@ value_part :: proc "contextless" (ctx: ^Value_Context, located: Located, number:
 	if number >= VALUE_PART_LIMIT {
 		return {}, "", false
 	}
-	type, has_type := debug_object.type_by_index(ctx.object, located.type)
-	if !has_type {
+	type := debug_object.type_by_index(ctx.object, located.type) or {
 		return located, "", number == 0
 	}
 	element_name :: proc "contextless" (buffer: []u8, number: u32) -> string {

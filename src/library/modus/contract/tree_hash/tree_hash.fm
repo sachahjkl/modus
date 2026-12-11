@@ -160,12 +160,11 @@ tree_name_validate :: proc "contextless" (name: []u8) -> Tree_Refusal {
 
 // tree_entry_make constructs a validated Tree_Entry with zero-padded name bytes.
 tree_entry_make :: proc "contextless" (kind: Tree_Entry_Kind, name: string, hash: blake3.Hash) -> (entry: Tree_Entry, refusal: Tree_Refusal) {
-	checked_kind, kind_ok := tree_entry_kind_of_word(u64(kind))
-	if !kind_ok {
+	checked_kind := tree_entry_kind_of_word(u64(kind)) or {
 		return {}, .Bad_Entry_Kind
 	}
 	name_bytes := transmute([]u8)name
-	if name_refusal := tree_name_validate(name_bytes); name_refusal != .None {
+	tree_name_validate(name_bytes) or name_refusal {
 		return {}, name_refusal
 	}
 	entry.kind = checked_kind
@@ -226,7 +225,7 @@ tree_encode :: proc "contextless" (entries: []Tree_Entry, output: []u8) -> (writ
 			return 0, .Empty_Name
 		}
 		name_slice := entry.name[:name_length]
-		if name_refusal := tree_name_validate(name_slice); name_refusal != .None {
+		tree_name_validate(name_slice) or name_refusal {
 			return 0, name_refusal
 		}
 		for pad in entry.name[name_length:] {
@@ -275,8 +274,7 @@ tree_entry_read :: proc "contextless" (canonical_bytes: []u8, offset: int) -> (e
 	if offset + 2 > len(canonical_bytes) {
 		return {}, offset, .Truncated
 	}
-	kind, kind_ok := tree_entry_kind_of_word(u64(canonical_bytes[offset]))
-	if !kind_ok {
+	kind := tree_entry_kind_of_word(u64(canonical_bytes[offset])) or {
 		return {}, offset, .Bad_Entry_Kind
 	}
 	name_length := int(canonical_bytes[offset + 1])
@@ -288,7 +286,7 @@ tree_entry_read :: proc "contextless" (canonical_bytes: []u8, offset: int) -> (e
 		return {}, offset, .Truncated
 	}
 	name_slice := canonical_bytes[offset + 2:][:name_length]
-	if name_refusal := tree_name_validate(name_slice); name_refusal != .None {
+	tree_name_validate(name_slice) or name_refusal {
 		return {}, offset, name_refusal
 	}
 	entry.kind = kind
@@ -431,8 +429,7 @@ tree_iterate :: proc "contextless" (
 	visit: proc "contextless" (index: int, entry: Tree_Entry, user_data: rawptr) -> bool,
 	user_data: rawptr = nil,
 ) -> Tree_Refusal {
-	count, refusal := tree_validate(canonical_bytes)
-	if refusal != .None {
+	count := tree_validate(canonical_bytes) or refusal {
 		return refusal
 	}
 	if visit == nil {
@@ -456,12 +453,11 @@ tree_iterate :: proc "contextless" (
 // no fixed place, so the lookup walks them in their order and stops at the
 // first name past it: no more work than the check of the tree.
 tree_lookup :: proc "contextless" (canonical_bytes: []u8, name: string) -> (entry: Tree_Entry, found: bool, refusal: Tree_Refusal) {
-	count, validation_refusal := tree_validate(canonical_bytes)
-	if validation_refusal != .None {
+	count := tree_validate(canonical_bytes) or validation_refusal {
 		return {}, false, validation_refusal
 	}
 	target := transmute([]u8)name
-	if name_refusal := tree_name_validate(target); name_refusal != .None {
+	tree_name_validate(target) or name_refusal {
 		return {}, false, name_refusal
 	}
 	offset := HEADER_SIZE

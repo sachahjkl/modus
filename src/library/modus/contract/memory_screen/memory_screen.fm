@@ -236,8 +236,7 @@ damage_add :: proc "contextless" (
 	if damage == nil {
 		return false
 	}
-	clipped, ok := rectangle_clip(rect, screen_width, screen_height)
-	if !ok {
+	clipped := rectangle_clip(rect, screen_width, screen_height) or {
 		return false
 	}
 	for index in 0 ..< damage.count {
@@ -303,8 +302,7 @@ screen_init :: proc "contextless" (
 	if source == .None {
 		return .Invalid_Source
 	}
-	geo, err := geometry_validate(width, height, stride_bytes, byte_budget)
-	if err != .None {
+	geo := geometry_validate(width, height, stride_bytes, byte_budget) or err {
 		return err
 	}
 	screen^ = {
@@ -343,8 +341,7 @@ screen_damage_take :: proc "contextless" (
 		damage_reset(&screen.damage)
 		return count, false
 	}
-	box, has := damage_bounding_box(&screen.damage)
-	if !has {
+	box := damage_bounding_box(&screen.damage) or {
 		return 0, false
 	}
 	out[0] = box
@@ -371,8 +368,7 @@ screen_request_viewer_resize :: proc "contextless" (
 		screen.resize_refusals += 1
 		return .Input_Not_Allowed
 	}
-	geo, err := geometry_validate(width, height, stride_bytes, screen.byte_budget)
-	if err != .None {
+	geo := geometry_validate(width, height, stride_bytes, screen.byte_budget) or err {
 		screen.resize_refusals += 1
 		return err
 	}

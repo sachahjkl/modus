@@ -112,8 +112,7 @@ plan_values_command :: proc "contextless" (item: ^Started, values: [7]u64, answe
 		return root_ring.refuse(answer, .Wrong_State, kind, .State, .Requests)
 	}
 	intrinsics.mem_copy_non_overlapping(&plan_values_copy, plan_values_pages, plan_values.SET_SIZE)
-	head, problem := plan_values.set_check(plan_values_copy[:])
-	if problem != .None {
+	head := plan_values.set_check(plan_values_copy[:]) or problem {
 		system.log_fact(.Warning, Plan_Values_Refused{set_problem = text_field(plan_values.SET_PROBLEM_NAMES[problem], 24)})
 		return root_ring.refuse(answer, .Argument_Refused, kind, .Refused, .Records, 0, 0, 0, i64(problem))
 	}

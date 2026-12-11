@@ -226,8 +226,7 @@ build :: proc "c" (
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, ARGUMENT_SPEC)
 	}
 	intrinsics.mem_copy_non_overlapping(&spec_wire_copy[0], spec_bytes.bytes, int(spec_count))
-	spec, spec_refusal := contract.decode_build_spec(spec_wire_copy[:spec_count])
-	if spec_refusal != .None {
+	spec := contract.decode_build_spec(spec_wire_copy[:spec_count]) or spec_refusal {
 		return refuse(report, error, &resources, spec_refusal, ARGUMENT_SPEC)
 	}
 	memory_bytes := spec.memory_pages * system.PAGE_SIZE
@@ -273,10 +272,10 @@ build :: proc "c" (
 	output_bytes := resources.output_disk.bytes[:spec.output_size_bound]
 
 	// The kernel is no disk of the guest: the runner gets no root disk.
-	if prepare_refusal := contract.runner_prepare(&sandbox_runner, &spec, nil, input_bytes, output_bytes); prepare_refusal != .None {
+	contract.runner_prepare(&sandbox_runner, &spec, nil, input_bytes, output_bytes) or prepare_refusal {
 		return refuse(report, error, &resources, prepare_refusal, ARGUMENT_INPUT_DISK)
 	}
-	if start_refusal := contract.runner_start(&sandbox_runner); start_refusal != .None {
+	contract.runner_start(&sandbox_runner) or start_refusal {
 		build_end(&resources)
 		write_report(report, sandbox_runner.state, start_refusal)
 		return call_outcome.fail(error, .Wrong_State, .State, .None, 0, 0, 0, i64(start_refusal))

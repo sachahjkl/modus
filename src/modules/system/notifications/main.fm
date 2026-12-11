@@ -177,8 +177,7 @@ state_post :: proc "contextless" (
 		return -i64(notif.Notification_Refusal.Nil_Queue)
 	}
 	effective_timeout := timeout_ms == 0 ? notif.SHOW_MILLISECONDS_DEFAULT : timeout_ms
-	id, refusal := notif.queue_post(&s.queue, source_id, urgency, now_ms, effective_timeout, title, body, label, cards_limit)
-	if refusal != .None {
+	id := notif.queue_post(&s.queue, source_id, urgency, now_ms, effective_timeout, title, body, label, cards_limit) or refusal {
 		return -i64(refusal)
 	}
 	history_push(s, id, source_id, urgency, now_ms, title, body, label)
@@ -443,8 +442,7 @@ post_export :: proc "c" (title: ^string, body: ^string, urgency: i64, timeout_ms
 	if title == nil {
 		return -i64(notif.Notification_Refusal.Empty_Title)
 	}
-	u, u_ok := urgency_of_arg(urgency)
-	if !u_ok {
+	u := urgency_of_arg(urgency) or {
 		return REFUSAL_BAD_URGENCY
 	}
 	if timeout_ms < 0 {
@@ -778,8 +776,7 @@ draw_center :: proc "contextless" (frame: ^interface.Frame, window: ^display.Win
 		if y + CENTER_CARD_HEIGHT > window.height - CENTER_PAD_Y {
 			break
 		}
-		idx, ok := history_entry_newest_first(&service_state, offset)
-		if !ok {
+		idx := history_entry_newest_first(&service_state, offset) or {
 			break
 		}
 		h := &service_state.history[idx]

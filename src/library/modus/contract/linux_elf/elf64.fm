@@ -564,8 +564,7 @@ elf64_load_with_interpreter :: proc "contextless" (
 	}
 
 	if !main_image.interp.present {
-		main_res, main_err := elf64_load_into_memory(main_image, main_bytes, main_load_bias, ops)
-		if main_err != .None {
+		main_res := elf64_load_into_memory(main_image, main_bytes, main_load_bias, ops) or main_err {
 			return {}, main_err
 		}
 		return Elf64_Load_With_Interp_Result{
@@ -625,12 +624,10 @@ elf64_load_with_interpreter :: proc "contextless" (
 		}
 	}
 
-	main_res, main_err := elf64_load_into_memory(main_image, main_bytes, main_load_bias, ops)
-	if main_err != .None {
+	main_res := elf64_load_into_memory(main_image, main_bytes, main_load_bias, ops) or main_err {
 		return {}, main_err
 	}
-	interp_res, interp_err := elf64_load_into_memory(interp_image, interp_bytes, interp_base, ops)
-	if interp_err != .None {
+	interp_res := elf64_load_into_memory(interp_image, interp_bytes, interp_base, ops) or interp_err {
 		return {}, interp_err
 	}
 

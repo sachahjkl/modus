@@ -62,8 +62,7 @@ list_keep_items :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Eval
 		switch hv.kind {
 		case .Integer, .Boolean, .Handle, .Enum, .Enum_Set:
 		case .Text:
-			bytes, kept := kept_bytes_add(keeping, transmute([]u8)hv.text, 1)
-			if !kept {
+			bytes := kept_bytes_add(keeping, transmute([]u8)hv.text, 1) or {
 				return 0, kept_bytes_refusal(keeping, len(hv.text))
 			}
 			hv.text = string(bytes)
@@ -71,8 +70,7 @@ list_keep_items :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Eval
 			if description_of_line != nil && description_of_line(hv.file) {
 				return 0, {refusal = .Description_Of_Line, kind = .Record}
 			}
-			bytes, kept := kept_bytes_add(keeping, hv.record, 8)
-			if !kept {
+			bytes := kept_bytes_add(keeping, hv.record, 8) or {
 				return 0, kept_bytes_refusal(keeping, len(hv.record))
 			}
 			hv.record = bytes
@@ -147,8 +145,7 @@ kept_list_read :: proc "contextless" (evaluation: ^Evaluation, items: []Host_Val
 		if hv.kind == .List {
 			evaluation.list_items[first + idx] = {kind = .List, data = u64(first) + u64(hv.integer), meta = hv.detail}
 		} else {
-			v, v_ok := host_to_value(evaluation, hv)
-			if !v_ok {
+			v := host_to_value(evaluation, hv) or {
 				return {}, errors.error_make(.Over_Limit, .None, 0, i64(evaluation.list_item_count + len(items)), i64(len(evaluation.list_items))), false
 			}
 			evaluation.list_items[first + idx] = v

@@ -34,8 +34,7 @@ freedoom_resources :: proc() -> (wad: Resource_File, license: Resource_File, ok:
 		rt.err_str(rt.fmt1("modustool: the build needs the variable {}, the file freedoom1.wad of the package freedoom: run the tool in a shell of the flake\n", FREEDOOM_WAD_VARIABLE))
 		return {}, {}, false
 	}
-	data, read_ok := rt.read_file(wad_path)
-	if !read_ok {
+	data := rt.read_file(wad_path) or {
 		rt.err_str(rt.fmt2("modustool: cannot open {} ({})\n", wad_path, FREEDOOM_WAD_VARIABLE))
 		return {}, {}, false
 	}

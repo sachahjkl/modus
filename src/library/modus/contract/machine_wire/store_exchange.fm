@@ -699,8 +699,7 @@ store_page_write :: proc "contextless" (output: []u8, message: Message, phase: S
 			conflicts = min(version.conflict_count - first.conflict, room / STORE_CONFLICT_WIRE_SIZE)
 		}
 	}
-	body, ok := frame_begin(output, message, STORE_PAGE_HEADER_SIZE + entries * STORE_ENTRY_WIRE_SIZE + conflicts * STORE_CONFLICT_WIRE_SIZE)
-	if !ok {
+	body := frame_begin(output, message, STORE_PAGE_HEADER_SIZE + entries * STORE_ENTRY_WIRE_SIZE + conflicts * STORE_CONFLICT_WIRE_SIZE) or {
 		return nil, first
 	}
 	identifier, common, whole := store_identifier, common_hash, version_hash

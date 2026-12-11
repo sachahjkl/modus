@@ -229,8 +229,7 @@ batch_owner_of :: proc "contextless" (b: ^Batch, number: u64) -> (owner: u16, fo
 	if b.owner_count == 0 {
 		return 0, false
 	}
-	slot, ok := owner_slot_find(b, number)
-	if !ok {
+	slot := owner_slot_find(b, number) or {
 		return 0, false
 	}
 	return b.owner_values[slot], true

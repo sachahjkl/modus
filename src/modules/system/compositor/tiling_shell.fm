@@ -1379,8 +1379,7 @@ tiling_divider_press :: proc "contextless" (x, y: int) -> bool {
 	}
 	m := &tiling_controller_state.manager
 	ws := m.active_workspace
-	hit, found := tiling_split_node_at(m, ws, tiling_work_rect(), x, y, 6)
-	if !found {
+	hit := tiling_split_node_at(m, ws, tiling_work_rect(), x, y, 6) or {
 		return false
 	}
 	tiling_divider_drag = {

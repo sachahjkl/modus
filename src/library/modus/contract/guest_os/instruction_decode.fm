@@ -201,8 +201,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 		index_number := sib >> 3 & 0x7 | (rex_x ? 8 : 0)
 		// The index 4 with no REX.X is no index.
 		if index_number != 4 {
-			index_register, index_known := enum_word.member_of_word(General_Register, u64(index_number))
-			if !index_known {
+			index_register := enum_word.member_of_word(General_Register, u64(index_number)) or {
 				return {}, .Unknown_Opcode // Cannot happen: four bits name each register.
 			}
 			operand.index, operand.has_index = index_register, true
@@ -210,8 +209,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 		if mode == 0 && sib & 0x7 == 5 {
 			displacement = 4
 		} else {
-			base_register, base_known := enum_word.member_of_word(General_Register, u64(sib & 0x7 | (rex_b ? 8 : 0)))
-			if !base_known {
+			base_register := enum_word.member_of_word(General_Register, u64(sib & 0x7 | (rex_b ? 8 : 0))) or {
 				return {}, .Unknown_Opcode
 			}
 			operand.base, operand.has_base = base_register, true
@@ -220,8 +218,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 		displacement = 4 // rip-relative in 64-bit code, an absolute address in 32-bit code.
 		operand.rip_relative = long_mode
 	} else {
-		base_register, base_known := enum_word.member_of_word(General_Register, u64(rm | (rex_b ? 8 : 0)))
-		if !base_known {
+		base_register := enum_word.member_of_word(General_Register, u64(rm | (rex_b ? 8 : 0))) or {
 			return {}, .Unknown_Opcode
 		}
 		operand.base, operand.has_base = base_register, true
@@ -268,8 +265,7 @@ device_access_decode :: proc "contextless" (bytes: []u8, long_mode: bool) -> (ac
 			access.high_byte = true
 			number -= 4
 		}
-		register, known := enum_word.member_of_word(General_Register, u64(number))
-		if !known {
+		register := enum_word.member_of_word(General_Register, u64(number)) or {
 			return {}, .Unknown_Opcode // Cannot happen: four bits name each register.
 		}
 		access.register = register

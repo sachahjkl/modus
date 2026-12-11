@@ -60,8 +60,7 @@ site_icon_problems :: proc(pages: []Site_Page, written: collections.Map(string, 
 	// size_problem checks one icon: it exists, a stated size is its size,
 	// and an icon that must be opaque is.
 	size_problem :: proc(icon_files: ^collections.Map(string, []u8), path, sizes: string, must_be_opaque: bool) -> string {
-		data, found := rt.map_str_get(icon_files, path)
-		if !found {
+		data := rt.map_str_get(icon_files, path) or {
 			return rt.fmt1("{} is not an icon that the command wrote", path)
 		}
 		if rt.str_has_suffix(path, ".png") {

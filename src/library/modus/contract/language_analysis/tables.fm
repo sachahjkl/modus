@@ -128,8 +128,7 @@ snapshot_required_bytes :: proc "contextless" (tables: Snapshot_Tables) -> (size
 
 // snapshot_encode validates tables and serializes a canonical language analysis snapshot into out.
 snapshot_encode :: proc "contextless" (tables: Snapshot_Tables, out: []u8) -> (written: int, refusal: Analysis_Refusal) {
-	required, fits_u32 := snapshot_required_bytes(tables)
-	if !fits_u32 {
+	required := snapshot_required_bytes(tables) or {
 		return 0, .Capacity_Exceeded
 	}
 	if required > u64(len(out)) {
@@ -283,7 +282,7 @@ snapshot_encode :: proc "contextless" (tables: Snapshot_Tables, out: []u8) -> (w
 		cursor += u64(len(tables.strings))
 	}
 
-	if write_err := snapshot_header_write(out, header); write_err != .None {
+	snapshot_header_write(out, header) or write_err {
 		return 0, write_err
 	}
 	return int(cursor), .None

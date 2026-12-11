@@ -115,8 +115,7 @@ guest_object_size :: proc "contextless" (hash: blake3.Hash) -> (bytes: u64, refu
 @(private = "file")
 guest_prepare :: proc "contextless" (spec: ^gb.Guest_Build_Spec, user_data: rawptr) -> pr.Recipe_Refusal {
 	guest_buffers_end()
-	kernel_bytes, kernel_refusal := guest_object_size(spec.kernel_hash)
-	if kernel_refusal != .None {
+	kernel_bytes := guest_object_size(spec.kernel_hash) or kernel_refusal {
 		return kernel_refusal
 	}
 	archive_bytes: u64
@@ -127,8 +126,7 @@ guest_prepare :: proc "contextless" (spec: ^gb.Guest_Build_Spec, user_data: rawp
 		}
 	}
 	own, _ := system.budget_read()
-	plan, plan_refusal := recipes_core.guest_build_plan(own.pages, SERVICE_RESERVE_PAGES, spec, kernel_bytes, archive_bytes)
-	if plan_refusal != .None {
+	plan := recipes_core.guest_build_plan(own.pages, SERVICE_RESERVE_PAGES, spec, kernel_bytes, archive_bytes) or plan_refusal {
 		system.log_fact(.Info, Guest_Memory_Past_Bound{pages = spec.memory_pages, left = own.pages})
 		return plan_refusal
 	}
@@ -235,8 +233,7 @@ guest_execute :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, spec: ^gb
 // fills, so no stack of a call of the service holds a copy. ring_spec is
 // the recipe of a command of the delegated ring, nil for an export.
 guest_build_queue :: proc "contextless" (principal: u64, recipe_hash: blake3.Hash, mode: pr.Build_Mode, ring_spec: ^pr.Recipe_Spec = nil, ring_tag: u32 = 0, result_offset: u64 = 0) -> pr.Recipe_Refusal {
-	job, refusal := recipes_core.guest_queue_place(&guest_queue, principal)
-	if refusal != .None {
+	job := recipes_core.guest_queue_place(&guest_queue, principal) or refusal {
 		return refusal
 	}
 	job.recipe_hash = recipe_hash

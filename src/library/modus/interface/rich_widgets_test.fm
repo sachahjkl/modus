@@ -411,8 +411,7 @@ text_input_rich_caret_selection_and_word_edit :: proc(t: ^testing.T) {
 	testing.expect(t, string(text_input_copy(buf[:], count, &state)) == "alpha")
 	has_sel_rect := false
 	for rec in table.records[:table.record_count] {
-		primitive, problem := draw_record.read(rec)
-		if problem != .None {
+		primitive := draw_record.read(rec) or {
 			continue
 		}
 		if rect, ok := primitive.(draw_record.Draw_Rectangle); ok {

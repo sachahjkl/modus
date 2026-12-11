@@ -345,8 +345,7 @@ linux_launch_app :: proc "contextless" (
 	if session == nil || pending == nil {
 		return .None, false
 	}
-	entry, found := desktop_catalog_find(&session.catalog, name)
-	if !found {
+	entry := desktop_catalog_find(&session.catalog, name) or {
 		return .None, false
 	}
 	exec_cmd := desktop_entry_exec(entry)

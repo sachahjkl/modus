@@ -95,8 +95,7 @@ encode_font_outlines_v1 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool)
 	}
 
 	total_size := place
-	buf, aok := memory.arena_allocate_bytes(arena, total_size, FONT_OUTLINES_ALIGNMENT)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total_size, FONT_OUTLINES_ALIGNMENT) or { return nil, false }
 	memory.bytes_zero(buf)
 
 	// Header (64 bytes): "OUTLINES", version=1, font_count, file_size, reserved[40].
@@ -164,8 +163,7 @@ parse_sessions_lex :: proc(arena: ^memory.Arena, src: string) -> (entries: []Ses
 			field, fok := lex_read_ident(&r)
 			if !fok || lex_peek(&r) != '=' do return nil, false
 			r.pos += 1
-			val, vok := lex_read_string(&r)
-			if !vok do return nil, false
+			val := lex_read_string(&r) or { return nil, false }
 			switch field {
 			case "id":
 				if has_id do return nil, false
@@ -229,8 +227,7 @@ read_sessions_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) 
 	}
 	if _, vok := parse_sessions_lex(arena, DEFAULT_SESSIONS_TEXT); !vok do return nil, false
 	fallback := transmute([]u8)string(DEFAULT_SESSIONS_TEXT)
-	buf, aok := memory.arena_allocate_bytes(arena, len(fallback), 1)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, len(fallback), 1) or { return nil, false }
 	_ = memory.bytes_copy(buf, fallback)
 	return buf, true
 }
@@ -339,8 +336,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 				owner_name = v
 				has_owner = true
 			} else {
-				atom, aok := lex_read_atom(&r)
-				if !aok do return nil, false
+				atom := lex_read_atom(&r) or { return nil, false }
 				val, uok := plan_parse_u64(atom)
 				if !uok || !plan_budget_field_valid(field, val) do return nil, false
 				if field == "budget_pages" do has_pages = true
@@ -381,8 +377,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 @(private = "file")
 encode_chosen_values_v3 :: proc(arena: ^memory.Arena, fields: []Plan_Owner_Field) -> (bytes: []u8, ok: bool) {
 	total := CHOSEN_VALUES_HEADER_SIZE + len(fields) * CHOSEN_VALUES_ENTRY_SIZE
-	buf, aok := memory.arena_allocate_bytes(arena, total, 8)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 	memory.bytes_zero(buf)
 	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("CHOSENVL"))
 	write_u32_le(buf, 8, 3)
@@ -404,22 +399,19 @@ encode_chosen_values_v3 :: proc(arena: ^memory.Arena, fields: []Plan_Owner_Field
 // for principal 0 (generation 1) accepted by `modus:contract/plan_values.set_check`.
 encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -> (bytes: []u8, ok: bool) {
 	if arena == nil || len(owners) == 0 || len(owners) > PLAN_VALUES_OWNER_CAP do return nil, false
-	empty_locks, eok := encode_chosen_values_v3(arena, nil)
-	if !eok do return nil, false
+	empty_locks := encode_chosen_values_v3(arena, nil) or { return nil, false }
 
 	owner_defs := collections.array_make([]u8, 0, memory.arena_allocator(arena))
 	total := PLAN_VALUES_HEADER_SIZE
 	for o in owners {
-		def_bytes, dok := encode_chosen_values_v3(arena, o.fields)
-		if !dok do return nil, false
+		def_bytes := encode_chosen_values_v3(arena, o.fields) or { return nil, false }
 		if collections.append(&owner_defs, def_bytes) != .None do return nil, false
 		block := PLAN_VALUES_OWNER_HEAD + len(def_bytes) + len(empty_locks)
 		total += (block + 7) & ~int(7)
 	}
 	if total > PLAN_VALUES_SET_SIZE do return nil, false
 
-	buf, aok := memory.arena_allocate_bytes(arena, total, 8)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
 	memory.bytes_zero(buf)
 	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("PLANVALS"))
 	write_u32_le(buf, 8, 2)  // version = 2
@@ -456,8 +448,7 @@ encode_default_plan_values_resource :: proc(arena: ^memory.Arena) -> (bytes: []u
 		if !rok || len(data) == 0 do return nil, false
 		src = string(data)
 	}
-	owners, pok := parse_default_plan_lex(arena, src)
-	if !pok do return nil, false
+	owners := parse_default_plan_lex(arena, src) or { return nil, false }
 	return encode_plan_values_v2(arena, owners)
 }
 
@@ -465,12 +456,9 @@ encode_default_plan_values_resource :: proc(arena: ^memory.Arena) -> (bytes: []u
 // for desktop boot images.
 append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
 	if arena == nil || extra_res == nil do return false
-	font_bytes, fok := encode_font_outlines_v1(arena)
-	if !fok do return false
-	sess_bytes, sok := read_sessions_resource(arena)
-	if !sok do return false
-	plan_bytes, pok := encode_default_plan_values_resource(arena)
-	if !pok do return false
+	font_bytes := encode_font_outlines_v1(arena) or { return false }
+	sess_bytes := read_sessions_resource(arena) or { return false }
+	plan_bytes := encode_default_plan_values_resource(arena) or { return false }
 	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) != .None do return false
@@ -478,10 +466,8 @@ append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.A
 	// The WAD is optional: without it `doom` finds no `freedoom` tree and reports it.
 	wad_path, has_wad := os.lookup_env(FREEDOOM_WAD_ENV, memory.arena_allocator(arena))
 	if has_wad && len(wad_path) > 0 && is_regular_file(wad_path) {
-		wad_bytes, wad_ok := read_file_bytes(arena, wad_path)
-		if !wad_ok do return false
-		lic_bytes, lic_ok := read_file_bytes(arena, FREEDOOM_LICENSE_PATH)
-		if !lic_ok do return false
+		wad_bytes := read_file_bytes(arena, wad_path) or { return false }
+		lic_bytes := read_file_bytes(arena, FREEDOOM_LICENSE_PATH) or { return false }
 		if collections.append(extra_res, Boot_Image_File{name = "freedoom/freedoom1.wad", data = wad_bytes}) != .None do return false
 		if collections.append(extra_res, Boot_Image_File{name = "freedoom/LICENSE", data = lic_bytes}) != .None do return false
 	}
@@ -489,8 +475,7 @@ append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.A
 	// The Linux recorder ELF is optional: when provided, `linuxulator` falls back to it.
 	rec_path, has_rec := os.lookup_env(LINUX_RECORDER_ELF_ENV, memory.arena_allocator(arena))
 	if has_rec && len(rec_path) > 0 && is_regular_file(rec_path) {
-		rec_bytes, rec_ok := read_file_bytes(arena, rec_path)
-		if !rec_ok do return false
+		rec_bytes := read_file_bytes(arena, rec_path) or { return false }
 		if collections.append(extra_res, Boot_Image_File{name = LINUX_RECORDER_RESOURCE_NAME, data = rec_bytes}) != .None do return false
 	}
 	return true
@@ -694,8 +679,7 @@ encode_image_tree_v2 :: proc(arena: ^memory.Arena, resources: []Boot_Image_File)
 	}
 
 	total_size := IMAGE_TREE_HEADER_SIZE + node_count * IMAGE_TREE_NODE_SIZE + entry_count * IMAGE_TREE_ENTRY_SIZE + names_bytes
-	buf, aok := memory.arena_allocate_bytes(arena, total_size, 8)
-	if !aok do return nil, false
+	buf := memory.arena_allocate_bytes(arena, total_size, 8) or { return nil, false }
 	memory.bytes_zero(buf)
 
 	// Header (24 bytes): "IMGTREEF", version=2, node_count, entry_count, names_bytes.

@@ -113,8 +113,7 @@ write_type :: proc "contextless" (writer: ^Writer, file: []u8, type: module.Type
 // write_type: "?" for a byte that names no type (a description is input
 // that nobody checked), never a type that the file does not hold.
 write_type_word :: proc "contextless" (writer: ^Writer, file: []u8, word: u8, detail: u32) {
-	type, type_ok := module.type_of_word(word)
-	if !type_ok {
+	type := module.type_of_word(word) or {
 		write_part(writer, "?")
 		return
 	}
@@ -161,8 +160,7 @@ write_parameter_type :: proc "contextless" (writer: ^Writer, file: []u8, type: m
 // write_parameter_type_word writes the type of a parameter from its byte in
 // a module file, as write_parameter_type: "?" for a byte that names no type.
 write_parameter_type_word :: proc "contextless" (writer: ^Writer, file: []u8, word: u8, detail: u32, direction_word: u8) {
-	type, type_ok := module.type_of_word(word)
-	if !type_ok {
+	type := module.type_of_word(word) or {
 		write_part(writer, "?")
 		return
 	}
@@ -176,8 +174,7 @@ write_parameter_type_word :: proc "contextless" (writer: ^Writer, file: []u8, wo
 // "Hexadecimal(4)", "Status(Log_Level)", "Module_Name(32)", "Hash(32)". A
 // byte of the type or of the kind that names nothing is "?".
 write_field_type :: proc "contextless" (writer: ^Writer, file: []u8, item: module.Field) {
-	kind, kind_ok := module.field_kind(item)
-	if !kind_ok {
+	kind := module.field_kind(item) or {
 		write_part(writer, "?")
 		return
 	}

@@ -29,8 +29,7 @@ pdr_budget_take :: proc "contextless" (user: rawptr, bytes, alignment: int) -> r
 	if align < 1 {
 		align = 1
 	}
-	slice, ok := memory.arena_allocate_bytes(&budget.arena, bytes, align)
-	if !ok {
+	slice := memory.arena_allocate_bytes(&budget.arena, bytes, align) or {
 		return nil
 	}
 	return raw_data(slice)

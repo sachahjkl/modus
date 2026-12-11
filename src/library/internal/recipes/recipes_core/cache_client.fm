@@ -318,12 +318,11 @@ cache_quic_client_exchange :: proc "contextless" (
 	if client == nil || !client.configured {
 		return {}, .Not_Configured
 	}
-	req_len, enc_refusal := object_cache.encode_request(request, client.request_buf[:])
-	if enc_refusal != .None {
+	req_len := object_cache.encode_request(request, client.request_buf[:]) or {
 		return {}, .Bad_Request
 	}
 	if !client.connected || client.connection.state != .Connected {
-		if conn_err := cache_quic_client_connect(client); conn_err != .None {
+		cache_quic_client_connect(client) or conn_err {
 			return {}, conn_err
 		}
 	}
@@ -472,8 +471,7 @@ pipeline_open_frame_slot :: proc "contextless" (
 	frame_index: u64,
 	preserve_busy: bool,
 ) -> bool {
-	stream_id, opened := quic.stream_open(&client.connection)
-	if !opened {
+	stream_id := quic.stream_open(&client.connection) or {
 		return false
 	}
 	offset := frame_index * object_cache.FRAME_PAYLOAD_BYTES
@@ -483,8 +481,7 @@ pipeline_open_frame_slot :: proc "contextless" (
 		object_kind = .Blob,
 		offset      = offset,
 	}
-	req_len, enc_refusal := object_cache.encode_request(&req, st.req_buf[:])
-	if enc_refusal != .None {
+	req_len := object_cache.encode_request(&req, st.req_buf[:]) or {
 		quic.stream_reset(&client.connection, stream_id, 1)
 		quic.stream_stop_sending(&client.connection, stream_id, 1)
 		return false
@@ -543,8 +540,7 @@ cache_quic_fetch_object_to_store :: proc "contextless" (
 
 	// Fetch frame 0 first (retrying monotonically on .Busy) to establish
 	// object_size and frame_count before opening the pipelined window.
-	resp0, frame0_refusal := fetch_frame_with_busy(client, expected_hash, kind, 0)
-	if frame0_refusal != .None {
+	resp0 := fetch_frame_with_busy(client, expected_hash, kind, 0) or frame0_refusal {
 		return 0, frame0_refusal
 	}
 	if resp0.status == .Not_Found {
@@ -560,14 +556,13 @@ cache_quic_fetch_object_to_store :: proc "contextless" (
 	if object_size > OUTPUT_BYTES_MOST {
 		return 0, .Malformed_Output
 	}
-	frame_count, count_ok := object_cache.object_frame_count(object_size)
-	if !count_ok {
+	frame_count := object_cache.object_frame_count(object_size) or {
 		return 0, .Malformed_Output
 	}
 	if object_cache.object_frame_verify(kind, expected_hash, object_size, 0, resp0.proof, resp0.payload) != .Trust_By_Hash {
 		return 0, .Hash_Mismatch
 	}
-	if room_refusal := retention_make_room(state, object_size); room_refusal != .None {
+	retention_make_room(state, object_size) or room_refusal {
 		return 0, room_refusal
 	}
 	client.last_fetch_frames = frame_count
@@ -918,8 +913,7 @@ cache_quic_fetch_closure_to_store :: proc "contextless" (
 			}
 		}
 
-		obj_size, fetch_refusal := cache_quic_fetch_object_to_store(client, state, item.hash, item.kind)
-		if fetch_refusal != .None {
+		obj_size := cache_quic_fetch_object_to_store(client, state, item.hash, item.kind) or fetch_refusal {
 			return 0, fetch_refusal
 		}
 		if head == 1 {
@@ -931,8 +925,7 @@ cache_quic_fetch_closure_to_store :: proc "contextless" (
 			// already present locally (for example during Verify mode after a local
 			// build), cache_quic_fetch_object_to_store returns early without issuing
 			// a Get_Object exchange.
-			tree_bytes, read_ref := store_read_and_validate_tree(state, item.hash, client.pipeline_response_bufs[1][:object_cache.MAX_TREE_PAYLOAD_BYTES])
-			if read_ref != .None {
+			tree_bytes := store_read_and_validate_tree(state, item.hash, client.pipeline_response_bufs[1][:object_cache.MAX_TREE_PAYLOAD_BYTES]) or read_ref {
 				return 0, read_ref
 			}
 			entry_count := tree_hash.tree_entry_count(tree_bytes)
@@ -1040,8 +1033,7 @@ cache_quic_fetch_realisation :: proc "contextless" (
 		return false, .Malformed_Output
 	}
 
-	root_size, closure_refusal := cache_quic_fetch_closure_to_store(ctx.client, state, realisation.output_hash, realisation.output_kind)
-	if closure_refusal != .None {
+	root_size := cache_quic_fetch_closure_to_store(ctx.client, state, realisation.output_hash, realisation.output_kind) or closure_refusal {
 		return false, closure_refusal
 	}
 	out_realisation^ = realisation
@@ -1068,8 +1060,7 @@ cache_quic_put_object_checked :: proc "contextless" (
 		uploader_public_key = uploader_public_key,
 		uploader_signature  = uploader_signature,
 	}
-	head_resp, head_err := cache_quic_client_exchange(client, &head)
-	if head_err != .None {
+	head_resp := cache_quic_client_exchange(client, &head) or head_err {
 		return {}, false, head_err
 	}
 	if head_resp.status != .Ok {
@@ -1081,14 +1072,12 @@ cache_quic_put_object_checked :: proc "contextless" (
 	if head_resp.put_state != .Accept_Frames || head_resp.offset != 0 {
 		return .Refused, false, .Bad_Response
 	}
-	frame_count, count_ok := object_cache.object_frame_count(u64(len(data)))
-	if !count_ok {
+	frame_count := object_cache.object_frame_count(u64(len(data))) or {
 		return .Refused, false, .Bad_Request
 	}
 	for frame_index in u64(0) ..< frame_count {
 		offset := frame_index * object_cache.FRAME_PAYLOAD_BYTES
-		frame_len, len_ok := object_cache.object_frame_length(u64(len(data)), frame_index)
-		if !len_ok {
+		frame_len := object_cache.object_frame_length(u64(len(data)), frame_index) or {
 			return .Refused, false, .Bad_Request
 		}
 		frame_req := object_cache.Cache_Request {
@@ -1097,8 +1086,7 @@ cache_quic_put_object_checked :: proc "contextless" (
 			offset      = offset,
 			payload     = data[offset:offset + frame_len],
 		}
-		frame_resp, frame_err := cache_quic_client_exchange(client, &frame_req)
-		if frame_err != .None {
+		frame_resp := cache_quic_client_exchange(client, &frame_req) or frame_err {
 			return {}, false, frame_err
 		}
 		if frame_resp.status != .Ok {
@@ -1143,8 +1131,7 @@ cache_quic_put_realisation :: proc "contextless" (
 		kind        = .Put_Realisation,
 		realisation = record,
 	}
-	resp, exch_err := cache_quic_client_exchange(client, &req)
-	if exch_err != .None {
+	resp := cache_quic_client_exchange(client, &req) or exch_err {
 		return {}, exch_err
 	}
 	return resp.status, .None
@@ -1245,8 +1232,7 @@ store_read_and_validate_tree :: proc "contextless" (
 	if _, val_ref := tree_hash.tree_validate(tree_bytes); val_ref != .None {
 		return nil, .Malformed_Output
 	}
-	recomputed, hash_refusal := tree_hash.tree_hash(tree_bytes)
-	if hash_refusal != .None {
+	recomputed := tree_hash.tree_hash(tree_bytes) or {
 		return nil, .Malformed_Output
 	}
 	if recomputed != expected_hash {
@@ -1272,12 +1258,10 @@ cache_quic_put_store_object :: proc "contextless" (
 	frame_buf := client.pipeline_response_bufs[0][:]
 	switch kind {
 	case .Tree:
-		tree_bytes, read_ref := store_read_and_validate_tree(state, object_hash, frame_buf[:object_cache.MAX_TREE_PAYLOAD_BYTES])
-		if read_ref != .None {
+		tree_bytes := store_read_and_validate_tree(state, object_hash, frame_buf[:object_cache.MAX_TREE_PAYLOAD_BYTES]) or read_ref {
 			return read_ref, {}, .None
 		}
-		sign_bytes, sign_ok := object_cache.put_object_signing_bytes(.Tree, object_hash, u64(len(tree_bytes)), uploader_public_key)
-		if !sign_ok {
+		sign_bytes := object_cache.put_object_signing_bytes(.Tree, object_hash, u64(len(tree_bytes)), uploader_public_key) or {
 			return .Malformed_Output, {}, .None
 		}
 		sig: [object_cache.SIGNATURE_SIZE]u8
@@ -1321,8 +1305,7 @@ cache_quic_put_store_object :: proc "contextless" (
 		case .Damaged:
 			return .Hash_Mismatch, {}, .None
 		}
-		sign_bytes, sign_ok := object_cache.put_object_signing_bytes(.Blob, object_hash, object_size, uploader_public_key)
-		if !sign_ok {
+		sign_bytes := object_cache.put_object_signing_bytes(.Blob, object_hash, object_size, uploader_public_key) or {
 			return .Malformed_Output, {}, .None
 		}
 		sig: [object_cache.SIGNATURE_SIZE]u8
@@ -1337,8 +1320,7 @@ cache_quic_put_store_object :: proc "contextless" (
 			uploader_public_key = uploader_public_key,
 			uploader_signature  = sig,
 		}
-		head_resp, head_err := cache_quic_client_exchange(client, &head)
-		if head_err != .None {
+		head_resp := cache_quic_client_exchange(client, &head) or head_err {
 			return publish_refusal_of_client_err(head_err), {}, head_err
 		}
 		if head_resp.status != .Ok {
@@ -1351,8 +1333,7 @@ cache_quic_put_store_object :: proc "contextless" (
 		if head_resp.put_state != .Accept_Frames || head_resp.offset != 0 {
 			return .Malformed_Output, .Refused, .Bad_Response
 		}
-		frame_count, count_ok := object_cache.object_frame_count(object_size)
-		if !count_ok {
+		frame_count := object_cache.object_frame_count(object_size) or {
 			return .Malformed_Output, {}, .Bad_Request
 		}
 		// Stream Pass 2: read aligned 1 MiB frames from store into frame_buf
@@ -1375,8 +1356,7 @@ cache_quic_put_store_object :: proc "contextless" (
 				offset      = offset,
 				payload     = frame_buf[:frame_len],
 			}
-			frame_resp, frame_err := cache_quic_client_exchange(client, &frame_req)
-			if frame_err != .None {
+			frame_resp := cache_quic_client_exchange(client, &frame_req) or frame_err {
 				return publish_refusal_of_client_err(frame_err), {}, frame_err
 			}
 			if frame_resp.status != .Ok {
@@ -1433,8 +1413,7 @@ cache_quic_put_closure_from_store :: proc "contextless" (
 	if object_cache.hash_is_zero(root_hash) || object_cache.hash_is_zero(uploader_public_key) {
 		return .Malformed_Output, {}, .Bad_Request
 	}
-	checked_kind, kind_ok := object_cache.cache_object_kind_of_word(u64(root_kind))
-	if !kind_ok {
+	checked_kind := object_cache.cache_object_kind_of_word(u64(root_kind)) or {
 		return .Bad_Output_Kind, {}, .Bad_Request
 	}
 	if checked_kind == .Blob {
@@ -1445,8 +1424,7 @@ cache_quic_put_closure_from_store :: proc "contextless" (
 	// for the active tree node bytes and closure_queue[:uploaded_count] as the
 	// uploaded deduplication set.
 	tree_scratch := client.pipeline_response_bufs[1][:object_cache.MAX_TREE_PAYLOAD_BYTES]
-	root_bytes, root_ref := store_read_and_validate_tree(state, root_hash, tree_scratch)
-	if root_ref != .None {
+	root_bytes := store_read_and_validate_tree(state, root_hash, tree_scratch) or root_ref {
 		return root_ref, {}, .None
 	}
 	loaded_hash := root_hash
@@ -1466,8 +1444,7 @@ cache_quic_put_closure_from_store :: proc "contextless" (
 		frame := &stack[depth - 1]
 		if frame.entry_index < frame.entry_count {
 			if loaded_hash != frame.hash {
-				reloaded, reload_ref := store_read_and_validate_tree(state, frame.hash, tree_scratch)
-				if reload_ref != .None {
+				reloaded := store_read_and_validate_tree(state, frame.hash, tree_scratch) or reload_ref {
 					return reload_ref, {}, .None
 				}
 				loaded_hash = frame.hash
@@ -1522,8 +1499,7 @@ cache_quic_put_closure_from_store :: proc "contextless" (
 				if depth >= CACHE_PUBLISH_DEPTH_MOST {
 					return .Malformed_Output, {}, .None
 				}
-				child_bytes, child_ref := store_read_and_validate_tree(state, entry.hash, tree_scratch)
-				if child_ref != .None {
+				child_bytes := store_read_and_validate_tree(state, entry.hash, tree_scratch) or child_ref {
 					return child_ref, {}, .None
 				}
 				loaded_hash = entry.hash
@@ -1626,15 +1602,13 @@ cache_quic_publish_realisation :: proc "contextless" (
 	if object_cache.hash_is_zero(recipe_hash) || object_cache.hash_is_zero(uploader_public_key) {
 		return {}, .Malformed_Output, {}, .Bad_Request
 	}
-	local_record, load_ref := load_realisation_for_publish(state, recipe_hash)
-	if load_ref != .None {
+	local_record := load_realisation_for_publish(state, recipe_hash) or load_ref {
 		return {}, load_ref, {}, .None
 	}
 	if object_cache.hash_is_zero(local_record.output_hash) {
 		return {}, .Store_Damaged, {}, .None
 	}
-	checked_kind, kind_ok := object_cache.cache_object_kind_of_word(u64(local_record.output_kind))
-	if !kind_ok {
+	checked_kind := object_cache.cache_object_kind_of_word(u64(local_record.output_kind)) or {
 		return {}, .Store_Damaged, {}, .None
 	}
 
@@ -1667,8 +1641,7 @@ cache_quic_publish_realisation :: proc "contextless" (
 		output_kind       = checked_kind,
 		signer_public_key = uploader_public_key,
 	}
-	sign_bytes, sign_ok := object_cache.realisation_signing_bytes(&pub_record)
-	if !sign_ok {
+	sign_bytes := object_cache.realisation_signing_bytes(&pub_record) or {
 		return stats, .Malformed_Output, {}, .None
 	}
 	if !sign_proc(sign_bytes[:], &pub_record.signature, sign_user) {
@@ -1695,8 +1668,7 @@ cache_quic_get_references :: proc "contextless" (
 		kind        = .Get_References,
 		object_hash = object_hash,
 	}
-	resp, exch_err := cache_quic_client_exchange(client, &req)
-	if exch_err != .None {
+	resp := cache_quic_client_exchange(client, &req) or exch_err {
 		return 0, {}, exch_err
 	}
 	if resp.status != .Ok {
@@ -1729,8 +1701,7 @@ cache_quic_get_release_pointer :: proc "contextless" (
 		},
 	}
 	copy(req.release_pointer.name[:], name)
-	resp, exch_err := cache_quic_client_exchange(client, &req)
-	if exch_err != .None {
+	resp := cache_quic_client_exchange(client, &req) or exch_err {
 		return {}, {}, exch_err
 	}
 	return resp.release_pointer, resp.status, .None

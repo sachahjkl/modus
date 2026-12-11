@@ -185,8 +185,7 @@ layer_command :: proc "contextless" (client_index: int, command: display.Command
 
 	switch command {
 	case .Layer_Configure:
-		cfg, ok := display.layer_config_of_values(record.values)
-		if !ok {
+		cfg := display.layer_config_of_values(record.values) or {
 			client.commands_refused += 1
 			layer_refused_count += 1
 			return false
@@ -254,8 +253,7 @@ layer_command :: proc "contextless" (client_index: int, command: display.Command
 			layer_refused_count += 1
 			return false
 		}
-		mapped, ok := display.layer_mapped_of_values(record.values)
-		if !ok {
+		mapped := display.layer_mapped_of_values(record.values) or {
 			client.commands_refused += 1
 			layer_refused_count += 1
 			return false

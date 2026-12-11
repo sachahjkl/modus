@@ -359,8 +359,7 @@ reader_principal_word :: proc "contextless" (s: ^State, plan: ^Row_Plan) -> u64 
 // list_page_reserve checks whether asker may hold a list page and reserves
 // a slot under LIST_PAGE_ASKERS_MOST.
 list_page_reserve :: proc "contextless" (s: ^State, asker_id: ws.Process_Identity, command_op: u32) -> (already_held: bool, asker_index: int, status: call_outcome.Call_Outcome, refusal: errors.Error_Record) {
-	idx, found := process_find(s, asker_id)
-	if !found {
+	idx := process_find(s, asker_id) or {
 		return false, -1, .Nothing_Has_That_Name, make_error(command_op, .Absent, .Processes)
 	}
 	if s.processes[idx].has_list_page {
@@ -595,8 +594,7 @@ resolve_end_from_request :: proc "contextless" (s: ^State, work: ^Plan_Work, req
 		if lent.present == 0 {
 			return -1, facts, false
 		}
-		idx, ok := process_find(s, {lent.process_slot, lent.process_serial})
-		if !ok {
+		idx := process_find(s, {lent.process_slot, lent.process_serial}) or {
 			return -1, facts, false
 		}
 		facts.started_by_asker = lent.started_by_asker != 0
@@ -610,8 +608,7 @@ resolve_end_from_request :: proc "contextless" (s: ^State, work: ^Plan_Work, req
 				if conn.present == 0 {
 					return -1, facts, false
 				}
-				idx, ok := process_find(s, {conn.process_slot, conn.process_serial})
-				if !ok {
+				idx := process_find(s, {conn.process_slot, conn.process_serial}) or {
 					return -1, facts, false
 				}
 				facts.asker_acts_for_principal = conn.asker_acts_for_principal != 0
@@ -955,8 +952,7 @@ check_limits :: proc "contextless" (s: ^State, work: ^Plan_Work, ring_room: Ring
 // completely without mutating State. On refusal, State is untouched.
 plan_resolve :: proc "contextless" (s: ^State, image: []u8, list_copy: []u8, req: ^ws.Resolved_Wiring_Request, asker_id: ws.Process_Identity, command_op: u32, work: ^Plan_Work, ring_room: Ring_Room_Proc = nil, ring_room_data: rawptr = nil) -> (status: call_outcome.Call_Outcome, refusal: errors.Error_Record) {
 	work^ = {}
-	asker_idx, asker_found := process_find(s, asker_id)
-	if !asker_found {
+	asker_idx := process_find(s, asker_id) or {
 		return .Nothing_Has_That_Name, make_error(command_op, .Absent, .Processes)
 	}
 	form, req_ok := ws.resolved_request_check(req)
@@ -1237,8 +1233,7 @@ unwire_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identity, wi
 	if end_word == .None || wiring_number == 0 {
 		return -1, .None, false, .Argument_Refused, make_error(command_op, .Bad_Value, .Wirings)
 	}
-	asker_idx, asker_found := process_find(s, asker_id)
-	if !asker_found {
+	asker_idx := process_find(s, asker_id) or {
 		return -1, .None, false, .Nothing_Has_That_Name, make_error(command_op, .Absent, .Processes)
 	}
 	for &kept, idx in s.wirings {
@@ -1256,8 +1251,7 @@ unwire_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identity, wi
 // revoke_asker_apply ends every wiring asked by asker_id with End_Word.Revoked
 // and writes each action into `actions`.
 revoke_asker_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identity, actions: []Stop_Action) -> (count: int, found: bool) {
-	asker_idx, ok := process_find(s, asker_id)
-	if !ok {
+	asker_idx := process_find(s, asker_id) or {
 		return 0, false
 	}
 	for idx in 0 ..< len(s.wirings) {
@@ -1288,8 +1282,7 @@ revoke_asker_apply :: proc "contextless" (s: ^State, asker_id: ws.Process_Identi
 // naming the process is detached (if its side already closed while the peer
 // stays open) or ended with the proper End_Word, and the process slot is freed.
 process_stop_apply :: proc "contextless" (s: ^State, notice: ws.Process_Stop_Notice, actions: []Stop_Action) -> (action_count: int, proc_index: int, matched: bool) {
-	idx, found := process_find(s, {notice.process_slot, notice.process_serial})
-	if !found {
+	idx := process_find(s, {notice.process_slot, notice.process_serial}) or {
 		return 0, -1, false
 	}
 	stopped_by_kernel := notice.kind == .Process_Stopped && notice.cause != .None

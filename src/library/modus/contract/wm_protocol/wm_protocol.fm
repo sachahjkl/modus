@@ -352,8 +352,7 @@ surface_event_decode :: proc "contextless" (data: []u8) -> (ev: Surface_Event, s
 	if len(data) > SURFACE_EVENT_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	kind, kind_ok := surface_event_kind_from_word(byte_order.read_u32_little_endian(data, 0))
-	if !kind_ok {
+	kind := surface_event_kind_from_word(byte_order.read_u32_little_endian(data, 0)) or {
 		return {}, .Unknown_Kind
 	}
 	return Surface_Event {
@@ -406,19 +405,16 @@ layout_tx_command_decode :: proc "contextless" (data: []u8) -> (cmd: Layout_Tx_C
 	if len(data) > LAYOUT_TX_COMMAND_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	op, op_ok := layout_tx_op_from_word(byte_order.read_u32_little_endian(data, 0))
-	if !op_ok {
+	op := layout_tx_op_from_word(byte_order.read_u32_little_endian(data, 0)) or {
 		return {}, .Unknown_Kind
 	}
 	if data[32] > 1 || data[35] != 0 {
 		return {}, .Invalid_Field
 	}
-	dec, dec_ok := decoration_mode_from_word(data[33])
-	if !dec_ok {
+	dec := decoration_mode_from_word(data[33]) or {
 		return {}, .Invalid_Field
 	}
-	flags, flags_ok := wm_action_flags_from_word(byte_order.read_u32_little_endian(data, 36))
-	if !flags_ok {
+	flags := wm_action_flags_from_word(byte_order.read_u32_little_endian(data, 36)) or {
 		return {}, .Invalid_Field
 	}
 	return Layout_Tx_Command {
@@ -471,16 +467,13 @@ layer_config_decode :: proc "contextless" (data: []u8) -> (cfg: Layer_Config, st
 	if len(data) > LAYER_CONFIG_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	anchor, anchor_ok := layer_anchor_from_word(data[0])
-	if !anchor_ok {
+	anchor := layer_anchor_from_word(data[0]) or {
 		return {}, .Invalid_Field
 	}
-	level, level_ok := layer_level_from_word(data[1])
-	if !level_ok {
+	level := layer_level_from_word(data[1]) or {
 		return {}, .Invalid_Field
 	}
-	kb, kb_ok := layer_kb_interactivity_from_word(data[2])
-	if !kb_ok {
+	kb := layer_kb_interactivity_from_word(data[2]) or {
 		return {}, .Invalid_Field
 	}
 	if data[3] != 0 {

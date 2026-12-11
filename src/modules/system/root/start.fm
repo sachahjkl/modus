@@ -647,8 +647,7 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	}
 	for &item in system.image_entries(image) {
 		if is_role_holder(system.name_of(item.name[:]), .Storage) && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
-			mapping, given := image_entry_mapping(&item, storage.FILE_ADDRESS)
-			if !given {
+			mapping := image_entry_mapping(&item, storage.FILE_ADDRESS) or {
 				return start_refuse(work, .Data_Damaged, .Damaged, .Modules)
 			}
 			system.value_put(&work.values, system.GRANT_VALUE_STORAGE_FILE_SIZE, item.size)
@@ -931,8 +930,7 @@ start_service_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 		work.mappings_full = true
 		return .Succeeded
 	}
-	file_mapping, given := image_entry_mapping(entry, isolated.FILE_ADDRESS)
-	if !given {
+	file_mapping := image_entry_mapping(entry, isolated.FILE_ADDRESS) or {
 		return start_refuse(work, .Data_Damaged, .Damaged, .Modules, 1)
 	}
 	slot := work.slot
@@ -963,8 +961,7 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 	// wirings of the start policy (start_floor_of). A floor that this
 	// service cannot pay refuses the start, with its line, before any page
 	// moves.
-	start_budget, budget_ok := budget_of(work.file, name, work.principal)
-	if !budget_ok {
+	start_budget := budget_of(work.file, name, work.principal) or {
 		return start_refuse(work, .Budget_Or_Capacity_Exhausted, .Budget, .Pages)
 	}
 	process_budget := start_budget.amounts

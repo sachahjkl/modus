@@ -38,8 +38,7 @@ unit_family_and_scale :: proc "contextless" (u: value_kinds.Integer_Unit) -> (fa
 	case .None:
 		return .None, 1
 	case .Size:
-		size_unit, ok := enum_word.member_of_word(value_kinds.Size_Unit, u64(u.unit))
-		if !ok {
+		size_unit := enum_word.member_of_word(value_kinds.Size_Unit, u64(u.unit)) or {
 			return .None, 1
 		}
 		switch size_unit {
@@ -50,8 +49,7 @@ unit_family_and_scale :: proc "contextless" (u: value_kinds.Integer_Unit) -> (fa
 		case .Blocks:    return .Size_Blocks, 1
 		}
 	case .Time:
-		dur_unit, ok := enum_word.member_of_word(value_kinds.Duration_Unit, u64(u.unit))
-		if !ok {
+		dur_unit := enum_word.member_of_word(value_kinds.Duration_Unit, u64(u.unit)) or {
 			return .None, 1
 		}
 		switch dur_unit {
@@ -79,15 +77,13 @@ align_integer_units :: proc "contextless" (a_val, b_val: i64, a_u, b_u: value_ki
 	}
 	if sa < sb {
 		ratio := sb / sa
-		scaled, fits := console_language.integer_multiply(b_val, ratio)
-		if !fits {
+		scaled := console_language.integer_multiply(b_val, ratio) or {
 			return 0, 0, {}, .Overflow
 		}
 		return a_val, scaled, a_u, .Ok
 	}
 	ratio := sa / sb
-	scaled, fits := console_language.integer_multiply(a_val, ratio)
-	if !fits {
+	scaled := console_language.integer_multiply(a_val, ratio) or {
 		return 0, 0, {}, .Overflow
 	}
 	return scaled, b_val, b_u, .Ok
@@ -118,8 +114,7 @@ convert_integer_unit :: proc "contextless" (val: i64, from, to: value_kinds.Inte
 	}
 	if sf >= st {
 		ratio := sf / st
-		scaled, fits := console_language.integer_multiply(val, ratio)
-		if !fits {
+		scaled := console_language.integer_multiply(val, ratio) or {
 			return 0, .Overflow
 		}
 		return scaled, .Ok

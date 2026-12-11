@@ -144,8 +144,7 @@ peer_init :: proc "contextless" (peer: ^Peer, identity_public_key: [machine_mesh
 	if peer == nil || services.signature_verify == nil || services.fill_random == nil {
 		return false
 	}
-	identity, ok := machine_mesh.machine_identity_from_public_key(identity_public_key)
-	if !ok {
+	identity := machine_mesh.machine_identity_from_public_key(identity_public_key) or {
 		return false
 	}
 	peer^ = {}
@@ -374,8 +373,7 @@ serve_pairing_element :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_
 	if finish_status != .Ok {
 		return refusal_write(output, .Pairing_Refused, u32(finish_status))
 	}
-	reply, ok := frame_begin(output, .Pairing_Element_Reply, PAIRING_ELEMENT_REPLY_SIZE)
-	if !ok {
+	reply := frame_begin(output, .Pairing_Element_Reply, PAIRING_ELEMENT_REPLY_SIZE) or {
 		return refusal_write(output, .Malformed, 0)
 	}
 	copy(reply[:32], own_element[:])
@@ -398,8 +396,7 @@ serve_pairing_confirm :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_
 	if status != .Ok {
 		return refusal_write(output, .Pairing_Refused, u32(status))
 	}
-	reply, ok := frame_begin(output, .Pairing_Confirmed, PAIRING_CONFIRMED_SIZE)
-	if !ok {
+	reply := frame_begin(output, .Pairing_Confirmed, PAIRING_CONFIRMED_SIZE) or {
 		return refusal_write(output, .Malformed, 0)
 	}
 	copy(reply, paired.transcript_fingerprint[:])
@@ -423,8 +420,7 @@ pairing_element_write :: proc "contextless" (peer: ^Peer, server_identity: [mach
 	if start_status != .Ok {
 		return nil, start_status
 	}
-	body, ok := frame_begin(output, .Pairing_Element, PAIRING_ELEMENT_SIZE)
-	if !ok {
+	body := frame_begin(output, .Pairing_Element, PAIRING_ELEMENT_SIZE) or {
 		return nil, machine_mesh.pairing_fail(&peer.pairing, .Refused_Nil_Input)
 	}
 	copy(body[:32], element[:])
@@ -453,8 +449,7 @@ pairing_element_reply_accept :: proc "contextless" (peer: ^Peer, answer: []u8, n
 	if finish_status != .Ok {
 		return nil, finish_status
 	}
-	confirm_body, frame_ok := frame_begin(output, .Pairing_Confirm, PAIRING_CONFIRM_SIZE)
-	if !frame_ok {
+	confirm_body := frame_begin(output, .Pairing_Confirm, PAIRING_CONFIRM_SIZE) or {
 		return nil, machine_mesh.pairing_fail(&peer.pairing, .Refused_Nil_Input)
 	}
 	copy(confirm_body, own_tag[:])
@@ -487,8 +482,7 @@ pairing_confirmed_accept :: proc "contextless" (peer: ^Peer, server_identity: [m
 // offset: 0 for its first piece, then the offset that
 // object_response_accept gives.
 object_request_write :: proc "contextless" (output: []u8, kind: object_cache.Cache_Object_Kind, hash: blake3.Hash, offset: u64 = 0) -> []u8 {
-	body, ok := frame_begin(output, .Object_Request, OBJECT_REQUEST_SIZE)
-	if !ok {
+	body := frame_begin(output, .Object_Request, OBJECT_REQUEST_SIZE) or {
 		return nil
 	}
 	request_hash := hash
@@ -504,8 +498,7 @@ serve_object_request :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_C
 	if len(body) != OBJECT_REQUEST_SIZE || byte_order.read_u32_little_endian(body, 4) != 0 {
 		return refusal_write(output, .Malformed, 0)
 	}
-	kind, kind_ok := object_cache.cache_object_kind_of_word(u64(byte_order.read_u32_little_endian(body, 0)))
-	if !kind_ok {
+	kind := object_cache.cache_object_kind_of_word(u64(byte_order.read_u32_little_endian(body, 0))) or {
 		return refusal_write(output, .Malformed, 0)
 	}
 	hash: blake3.Hash
@@ -521,8 +514,7 @@ serve_object_request :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_C
 		return refusal_write(output, .Malformed, 0)
 	}
 	piece := bytes[offset:][:min(len(bytes) - int(offset), OBJECT_CHUNK_BYTES)]
-	reply, ok := frame_begin(output, .Object_Response, OBJECT_RESPONSE_HEADER_SIZE + len(piece))
-	if !ok {
+	reply := frame_begin(output, .Object_Response, OBJECT_RESPONSE_HEADER_SIZE + len(piece)) or {
 		return refusal_write(output, .Malformed, 0)
 	}
 	byte_order.write_u32_little_endian(reply, 0, u32(kind))
@@ -635,8 +627,7 @@ object_response_accept :: proc "contextless" (peer: ^Peer, kind: object_cache.Ca
 // ---- Signed grants ----
 
 grant_present_write :: proc "contextless" (output: []u8, grant: ^machine_mesh.Signed_Grant) -> (frame: []u8, status: machine_mesh.Grant_Check_Status) {
-	body, ok := frame_begin(output, .Grant_Present, machine_mesh.SIGNED_GRANT_WIRE_SIZE)
-	if !ok {
+	body := frame_begin(output, .Grant_Present, machine_mesh.SIGNED_GRANT_WIRE_SIZE) or {
 		return nil, .Refused_Buffer_Too_Small
 	}
 	written, encode_status := machine_mesh.signed_grant_encode(grant, body)
@@ -667,8 +658,7 @@ serve_grant_present :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_Co
 	if status != .Accepted {
 		return refusal_write(output, .Grant_Refused, u32(status))
 	}
-	reply, ok := frame_begin(output, .Grant_Accepted, GRANT_ACCEPTED_SIZE)
-	if !ok {
+	reply := frame_begin(output, .Grant_Accepted, GRANT_ACCEPTED_SIZE) or {
 		return refusal_write(output, .Malformed, 0)
 	}
 	byte_order.write_u64_little_endian(reply, 0, grant.grant_serial)
@@ -716,8 +706,7 @@ serve_store_offer :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_Cont
 
 @(private)
 serve_role_call :: proc "contextless" (peer: ^Peer, grant: ^Machine_Grant, body: []u8, output: []u8) -> []u8 {
-	call, ok := role_call_read(body)
-	if !ok {
+	call := role_call_read(body) or {
 		return refusal_write(output, .Malformed, 0)
 	}
 	if call.role not_in grant.roles || peer.services.role_holder == nil {
@@ -749,8 +738,7 @@ serve_relay_deposit :: proc "contextless" (peer: ^Peer, serve_context: ^Serve_Co
 	if status != .Ok {
 		return refusal_write(output, .Relay_Refused, u32(status))
 	}
-	reply, ok := frame_begin(output, .Relay_Deposited, 0)
-	if !ok {
+	reply := frame_begin(output, .Relay_Deposited, 0) or {
 		return refusal_write(output, .Malformed, 0)
 	}
 	return frame_bytes(output, reply)

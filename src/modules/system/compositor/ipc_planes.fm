@@ -105,8 +105,7 @@ ipc_planes_poll_wm_commands :: proc "contextless" (out: []wmp.Layout_Tx_Command)
 	}
 	count := 0
 	for count < len(out) {
-		rec, ok := system.receive(&ipc_planes_wm_ring.completions)
-		if !ok {
+		rec := system.receive(&ipc_planes_wm_ring.completions) or {
 			break
 		}
 		raw: [wmp.LAYOUT_TX_COMMAND_SIZE]u8
@@ -164,8 +163,7 @@ ipc_planes_poll_bus_events :: proc "contextless" (out: []ring.Record) -> int {
 	}
 	count := 0
 	for count < len(out) {
-		rec, ok := system.receive(&ipc_planes_bus_ring.completions)
-		if !ok {
+		rec := system.receive(&ipc_planes_bus_ring.completions) or {
 			break
 		}
 		out[count] = rec

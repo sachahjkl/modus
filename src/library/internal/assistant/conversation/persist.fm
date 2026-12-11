@@ -235,8 +235,7 @@ persist_decode :: proc "contextless" (destination: ^Conversation, data: []u8) ->
 	cursor := PERSIST_HEADER_BYTES
 	prev_number: u64 = 0
 	for _ in 0 ..< entry_count {
-		next_cursor, refusal := persist_validate_entry(data, cursor, last_serial, last_act, last_entry, &prev_number)
-		if refusal != .None {
+		next_cursor := persist_validate_entry(data, cursor, last_serial, last_act, last_entry, &prev_number) or refusal {
 			return refusal
 		}
 		cursor = next_cursor
@@ -272,14 +271,12 @@ persist_validate_entry :: proc "contextless" (data: []u8, cursor: int, last_seri
 		return cursor, .Truncated
 	}
 	hdr := data[cursor:cursor + PERSIST_ENTRY_HEADER_BYTES]
-	kind, kind_ok := enum_word.member_of_word(Entry_Kind, u64(hdr[0]))
-	if !kind_ok {
+	kind := enum_word.member_of_word(Entry_Kind, u64(hdr[0])) or {
 		return cursor, .Bad_Enum
 	}
 	act_kind_word := hdr[1]
 	state_word := hdr[2]
-	turn, turn_ok := enum_word.member_of_word(Turn_State, u64(hdr[3]))
-	if !turn_ok {
+	turn := enum_word.member_of_word(Turn_State, u64(hdr[3])) or {
 		return cursor, .Bad_Enum
 	}
 	step := hdr[4]

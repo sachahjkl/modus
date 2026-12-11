@@ -105,8 +105,7 @@ decl_hash_text :: proc "contextless" (ws: ^Declaration_Workspace, hash: blake3.H
 		buffer[7 + 2 * index] = hex[value >> 4]
 		buffer[7 + 2 * index + 1] = hex[value & 0x0F]
 	}
-	text, ok := text_arena_alloc(&ws.evaluation, string(buffer[:]))
-	if !ok {
+	text := text_arena_alloc(&ws.evaluation, string(buffer[:])) or {
 		return "blake3"
 	}
 	return value_text(&ws.evaluation, text)
@@ -177,12 +176,10 @@ decl_lazy_field :: proc "contextless" (ws: ^Declaration_Workspace, record: Value
 	if !is_lazy_record(record.kind) {
 		return {}, false, true
 	}
-	sym, interned := lex_parser.intern_lookup(&eval.interner, name)
-	if !interned {
+	sym := lex_parser.intern_lookup(&eval.interner, name) or {
 		return {}, false, true
 	}
-	tref, found := lazy_record_lookup_thunk(eval, record, sym)
-	if !found {
+	tref := lazy_record_lookup_thunk(eval, record, sym) or {
 		return {}, false, true
 	}
 	value, ok = vm_force_thunk(eval, tref, 0, lex_parser.NO_NODE)
@@ -193,8 +190,7 @@ decl_lazy_field :: proc "contextless" (ws: ^Declaration_Workspace, record: Value
 @(private)
 decl_shape_names :: proc "contextless" (ws: ^Declaration_Workspace, record: Value) -> []lex_parser.Sym_Id {
 	eval := &ws.evaluation
-	shape_id, ok := lazy_record_base_shape(eval, record)
-	if !ok {
+	shape_id := lazy_record_base_shape(eval, record) or {
 		return nil
 	}
 	shape := &eval.shapes[shape_id]
@@ -337,8 +333,7 @@ decl_pins :: proc "contextless" (ws: ^Declaration_Workspace, declaration: int) -
 @(private)
 decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration: int, name: string) -> (value: Value, ok: bool) {
 	eval := &ws.evaluation
-	sym, interned := lex_parser.intern(&eval.interner, name)
-	if !interned {
+	sym := lex_parser.intern(&eval.interner, name) or {
 		decl_host_fail(ws, .Pool_Exhausted, name, {})
 		return {}, false
 	}
@@ -647,14 +642,12 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 	pairs: [2 * 8]Value
 	pair_count := 0
 	add_pair :: proc "contextless" (ws: ^Declaration_Workspace, pairs: ^[2 * 8]Value, count: ^int, key: string, item: Value, chunk: u16) -> bool {
-		key_value, key_ok := text_arena_alloc(&ws.evaluation, key)
-		if !key_ok {
+		key_value := text_arena_alloc(&ws.evaluation, key) or {
 			ws.exhausted = .Text
 			decl_host_fail(ws, .Pool_Exhausted, key, {})
 			return false
 		}
-		thunk, thunk_ok := alloc_forced_thunk(&ws.evaluation, item, chunk, lex_parser.NO_NODE)
-		if !thunk_ok {
+		thunk := alloc_forced_thunk(&ws.evaluation, item, chunk, lex_parser.NO_NODE) or {
 			return false
 		}
 		pairs[count^] = key_value
@@ -662,8 +655,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 		count^ += 2
 		return true
 	}
-	kind_value, kind_ok := text_arena_alloc(eval, function.name)
-	if !kind_ok {
+	kind_value := text_arena_alloc(eval, function.name) or {
 		ws.exhausted = .Text
 		decl_host_fail(ws, .Pool_Exhausted, function.name, {})
 		return {}, false
@@ -685,8 +677,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 			}
 			// github and git default to .Source when provenance is omitted.
 			if parameter == "provenance" {
-				sym, interned := lex_parser.intern(&eval.interner, "Source")
-				if !interned {
+				sym := lex_parser.intern(&eval.interner, "Source") or {
 					decl_host_fail(ws, .Pool_Exhausted, "provenance", {})
 					return {}, false
 				}
@@ -718,8 +709,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 	}
 	if reference_count > 1 {
 		// The detail names the two references, so the reader sees which to drop.
-		detail, detail_ok := concat_into_arena(ws, given_references[0], " and ", given_references[1])
-		if !detail_ok {
+		detail := concat_into_arena(ws, given_references[0], " and ", given_references[1]) or {
 			ws.exhausted = .Text
 			decl_host_fail(ws, .Pool_Exhausted, given_references[0], {})
 			return {}, false
@@ -879,16 +869,14 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 			decl_host_fail(ws, .Type_Error, path, field_place)
 			return {}, true, false
 		}
-		has, has_ok := decl_has_input(ws, base, name)
-		if !has_ok {
+		has := decl_has_input(ws, base, name) or {
 			return {}, true, false
 		}
 		if !has {
 			decl_host_fail(ws, .Field_Unknown, name, field_place)
 			return {}, true, false
 		}
-		name_sym, interned := lex_parser.intern(&eval.interner, name)
-		if !interned {
+		name_sym := lex_parser.intern(&eval.interner, name) or {
 			decl_host_fail(ws, .Pool_Exhausted, name, field_place)
 			return {}, true, false
 		}
@@ -915,8 +903,7 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 		}
 	}
 	ws.override_count = first + added
-	declaration, decl_ok := decl_declaration_add(ws, {in_tree = true, has_tree = true, tree = base_entry.tree, loaded = .Running, text_chunk = u16(eval.chunk_count), override_first = first, override_count = added})
-	if !decl_ok {
+	declaration := decl_declaration_add(ws, {in_tree = true, has_tree = true, tree = base_entry.tree, loaded = .Running, text_chunk = u16(eval.chunk_count), override_first = first, override_count = added}) or {
 		return {}, true, false
 	}
 	// The reference reads its own chunk of the text of its lexicon: the names
@@ -931,8 +918,7 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 		decl_host_fail(ws, .Import_Not_Found, LEXICON_FILE_NAME, place)
 		return {}, true, false
 	}
-	root, root_ok := decl_load_source_into_chunk(ws, source, declaration)
-	if !root_ok {
+	root := decl_load_source_into_chunk(ws, source, declaration) or {
 		return {}, true, false
 	}
 	ws.declarations[declaration].lexicon = root
@@ -950,17 +936,15 @@ decl_reference_serialize :: proc "contextless" (ws: ^Declaration_Workspace, writ
 	for index in 0 ..< entry.override_count {
 		override := ws.overrides[entry.override_first + index]
 		name := lex_parser.sym_text(&ws.evaluation.interner, override.name)
-		path, path_ok := concat_into_arena(ws, "inputs.", name)
-		if !path_ok {
+		path := concat_into_arena(ws, "inputs.", name) or {
 			ws.exhausted = .Text
 			return .Pool_Exhausted
 		}
 		declaration_eval.output_write_string(writer, path)
-		value, ok := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE)
-		if !ok {
+		value := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE) or {
 			return decl_result_from_refusal(ws).failure_kind
 		}
-		if err := serialize_value_into(ws, writer, value, depth + 1, true); err != .None {
+		serialize_value_into(ws, writer, value, depth + 1, true) or err {
 			return err
 		}
 	}

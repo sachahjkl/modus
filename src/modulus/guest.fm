@@ -795,12 +795,10 @@ guest_run :: proc "contextless" (index: u32, v: [7]u64, results: ^[7]u64) -> Ope
 	if guest_index == caller_index {
 		return .Wrong_State
 	}
-	requests, refusal := op.guest_registers_check(registers)
-	if refusal != .None {
+	requests := op.guest_registers_check(registers) or {
 		return .Argument_Refused
 	}
-	processor_index, processor_known := op.guest_processor_of_word(v[2])
-	if !processor_known {
+	processor_index := op.guest_processor_of_word(v[2]) or {
 		return .Argument_Refused
 	}
 

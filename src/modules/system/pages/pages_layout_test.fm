@@ -51,8 +51,7 @@ pages_layout_nominal_and_wide :: proc() -> int {
 	for size in ([2][2]int{{WIDTH, HEIGHT}, {1024, 768}}) {
 		window := interface.Area{0, 0, size[0], size[1]}
 		for counts in ([5][2]int{{0, 0}, {1, 1}, {18, 9}, {KERNEL_ROWS, PROCESS_ROWS}, {KERNEL_ROWS + 1, PROCESS_ROWS + 1}}) {
-			places, ok := pages_layout(&pages_test_tree, size[0], size[1], counts[0], counts[1])
-			if !ok do return 10
+			places := pages_layout(&pages_test_tree, size[0], size[1], counts[0], counts[1]) or { return 10 }
 
 			sections := [3]interface.Area{places.kernel_section, places.rules_section, places.process_section}
 			for a, i in sections {
@@ -116,8 +115,7 @@ pages_layout_narrow_and_short_edges :: proc() -> int {
 	}
 	for size in edges {
 		window := interface.Area{0, 0, size[0], size[1]}
-		places, ok := pages_layout(&pages_test_tree, size[0], size[1])
-		if !ok do return 40
+		places := pages_layout(&pages_test_tree, size[0], size[1]) or { return 40 }
 
 		sections := [3]interface.Area{places.kernel_section, places.rules_section, places.process_section}
 		for a, i in sections {

@@ -241,12 +241,10 @@ origin_parse_url :: proc "contextless" (raw_url: string) -> (origin: Web_Origin,
 		// Strict RFC 4291 IPv6 literal parser + RFC 5952 canonical lowercase
 		// compressed output so `[::1]` and `[0:0:0:0:0:0:0:1]` normalize identically.
 		inner := host_raw[1:len(host_raw) - 1]
-		groups, ipv6_ok := parse_ipv6_groups(inner)
-		if !ipv6_ok {
+		groups := parse_ipv6_groups(inner) or {
 			return {}, .Bad_Host_Byte
 		}
-		written, fmt_ok := format_ipv6_canonical(groups, out.host[:])
-		if !fmt_ok {
+		written := format_ipv6_canonical(groups, out.host[:]) or {
 			return {}, .Host_Too_Long
 		}
 		out.host_len = u16(written)
@@ -259,8 +257,7 @@ origin_parse_url :: proc "contextless" (raw_url: string) -> (origin: Web_Origin,
 	}
 
 	if has_port {
-		parsed_port, port_ok := parse_port_u16(port_raw)
-		if !port_ok {
+		parsed_port := parse_port_u16(port_raw) or {
 			return {}, .Bad_Port
 		}
 		out.port = parsed_port
@@ -401,8 +398,7 @@ history_navigate :: proc "contextless" (
 	if int(stack.count) > HISTORY_CAPACITY {
 		return {}, .Table_Full
 	}
-	parsed, err := origin_parse_url(raw_url)
-	if err != .None {
+	parsed := origin_parse_url(raw_url) or err {
 		return {}, err
 	}
 
@@ -767,8 +763,7 @@ origin_host_is_canonical :: proc "contextless" (host: string) -> bool {
 		if len(host) < 4 || host[len(host) - 1] != ']' {
 			return false
 		}
-		groups, ok := parse_ipv6_groups(host[1:len(host) - 1])
-		if !ok {
+		groups := parse_ipv6_groups(host[1:len(host) - 1]) or {
 			return false
 		}
 		canon_buf: [64]u8

@@ -186,8 +186,7 @@ enum_type :: proc "contextless" (file: []u8, index: u32) -> (value: Enum_Type, p
 		return {}, .Bad_Member_Name
 	}
 	for number in 0 ..< value.member_count {
-		item, item_ok := enum_member(file, value, number)
-		if !item_ok {
+		item := enum_member(file, value, number) or {
 			return {}, .Bad_Member_Count
 		}
 		name := string_at(file, item.name_offset, item.name_count)
@@ -277,8 +276,7 @@ function_enums_check :: proc "contextless" (file: []u8, function: Function) -> (
 			continue
 		}
 		enum_index, getter := enum_detail_of(function.parameter_details[index])
-		described, found := enum_type(file, enum_index)
-		if found != .None {
+		described := enum_type(file, enum_index) or found {
 			return index, found
 		}
 		if word == u8(Type.Enum_Set) && !enum_set_values_fit(file, described) {
@@ -287,8 +285,7 @@ function_enums_check :: proc "contextless" (file: []u8, function: Function) -> (
 		if getter == 0 {
 			continue
 		}
-		getter_function, getter_found := function_of_export(file, getter)
-		if !getter_found {
+		getter_function := function_of_export(file, getter) or {
 			return index, .No_Getter
 		}
 		if getter_function.parameter_count != 0 || getter_function.error_record != 0 || getter_function.result != word {
@@ -303,8 +300,7 @@ function_enums_check :: proc "contextless" (file: []u8, function: Function) -> (
 		if getter != 0 {
 			return -1, .No_Enum
 		}
-		described, found := enum_type(file, enum_index)
-		if found != .None {
+		described := enum_type(file, enum_index) or found {
 			return -1, found
 		}
 		if function.result == u8(Type.Enum_Set) && !enum_set_values_fit(file, described) {

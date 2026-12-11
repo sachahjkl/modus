@@ -325,8 +325,7 @@ origin_request_decode :: proc "contextless" (bytes: []u8) -> (request: Origin_Re
 		return {}, .Size_Wrong
 	}
 	reader := Message_Reader{bytes = bytes}
-	kind, known := enum_word.member_of_word(Origin_Request_Kind, u64(take_u8(&reader)))
-	if !known {
+	kind := enum_word.member_of_word(Origin_Request_Kind, u64(take_u8(&reader))) or {
 		return {}, .Kind_Unknown
 	}
 	request.kind = kind
@@ -362,8 +361,7 @@ origin_reply_decode :: proc "contextless" (bytes: []u8) -> (reply: Origin_Reply,
 		return {}, .Size_Wrong
 	}
 	reader := Message_Reader{bytes = bytes}
-	status, known := enum_word.member_of_word(Origin_Reply_Status, u64(take_u8(&reader)))
-	if !known {
+	status := enum_word.member_of_word(Origin_Reply_Status, u64(take_u8(&reader))) or {
 		return {}, .Status_Unknown
 	}
 	reply.status = status
@@ -402,8 +400,7 @@ origin_render_tree_decode :: proc "contextless" (bytes: []u8) -> (tree: Origin_R
 		return {}, .Size_Wrong
 	}
 	reader := Message_Reader{bytes = bytes}
-	status, known := enum_word.member_of_word(Origin_Reply_Status, u64(take_u8(&reader)))
-	if !known {
+	status := enum_word.member_of_word(Origin_Reply_Status, u64(take_u8(&reader))) or {
 		return {}, .Status_Unknown
 	}
 	tree.status = status
@@ -722,8 +719,7 @@ origin_ask :: proc "contextless" (request: ^Origin_Request) -> Origin_Reply {
 	reply_bytes: [max(ORIGIN_REPLY_BYTES, ORIGIN_RENDER_TREE_BYTES)]u8
 	sent := origin_request_encode(request, request_bytes[:])
 	count := origin_worker_serve(request_bytes[:sent], nil, reply_bytes[:])
-	reply, problem := origin_reply_decode(reply_bytes[:count])
-	if problem != .None {
+	reply := origin_reply_decode(reply_bytes[:count]) or {
 		return {status = .Refused_Malformed}
 	}
 	return reply
@@ -738,8 +734,7 @@ origin_render_ask :: proc "contextless" (origin: ^html_css.Document_Origin, sour
 	reply_bytes: [max(ORIGIN_REPLY_BYTES, ORIGIN_RENDER_TREE_BYTES)]u8
 	sent := origin_request_encode(&request, request_bytes[:])
 	count := origin_worker_serve(request_bytes[:sent], source, reply_bytes[:])
-	tree, problem := origin_render_tree_decode(reply_bytes[:count])
-	if problem != .None {
+	tree := origin_render_tree_decode(reply_bytes[:count]) or {
 		return {status = .Refused_Malformed}
 	}
 	return tree

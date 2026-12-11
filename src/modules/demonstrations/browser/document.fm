@@ -350,8 +350,7 @@ document_paint :: proc "contextless" (table: ^interface.Draw_Table, view: interf
 		interface.draw_rectangle(table, view.x, view.y, view.width, view.height, page_color)
 	}
 	for record in document_records[:document_record_count] {
-		primitive, problem := draw_record.read(record)
-		if problem != .None {
+		primitive := draw_record.read(record) or {
 			continue
 		}
 		left := draw_record.pixels_floor(record.left)

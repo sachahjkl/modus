@@ -33,8 +33,7 @@ Fetch_Buffers :: struct {
 
 @(private = "file")
 fetch_buffers_make :: proc() -> (bufs: Fetch_Buffers, ok: bool) {
-	slab, allocated := os.memory_allocate(2 * FETCH_TEST_BODY_BYTES)
-	if !allocated do return {}, false
+	slab := os.memory_allocate(2 * FETCH_TEST_BODY_BYTES) or { return {}, false }
 	return Fetch_Buffers{
 		slab    = slab,
 		scratch = slab[:FETCH_TEST_BODY_BYTES],

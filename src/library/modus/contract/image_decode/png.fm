@@ -312,8 +312,7 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 			}
 			width := byte_order.read_u32_big_endian(bytes, data_offset)
 			height := byte_order.read_u32_big_endian(bytes, data_offset + 4)
-			output_bytes, dim_refusal := validate_dimensions(width, height)
-			if dim_refusal != .None {
+			output_bytes := validate_dimensions(width, height) or dim_refusal {
 				return {}, dim_refusal
 			}
 			bit_depth := bytes[data_offset + 8]
@@ -322,8 +321,7 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 			filter_method := bytes[data_offset + 11]
 			interlace := bytes[data_offset + 12]
 
-			color_type, color_ok := png_color_type_of_word(color_word)
-			if !color_ok {
+			color_type := png_color_type_of_word(color_word) or {
 				return {}, .Corrupt_Stream
 			}
 			if bit_depth != 8 {
@@ -445,8 +443,7 @@ png_parse_chunks :: proc "contextless" (bytes: []u8, ws: ^Png_Workspace) -> (met
 
 // png_probe validates all PNG chunks, CRCs, and IHDR bounds without decoding pixels.
 png_probe :: proc "contextless" (bytes: []u8) -> (header: Image_Header, refusal: Image_Decode_Refusal) {
-	meta, parse_refusal := png_parse_chunks(bytes, nil)
-	if parse_refusal != .None {
+	meta := png_parse_chunks(bytes, nil) or parse_refusal {
 		return {}, parse_refusal
 	}
 	return Image_Header{
@@ -522,8 +519,7 @@ idat_next_byte :: #force_inline proc "contextless" (cursor: ^Idat_Cursor) -> (b:
 @(private)
 idat_refill_bits :: #force_inline proc "contextless" (cursor: ^Idat_Cursor, needed: u32) {
 	for cursor.bit_count < needed {
-		b, ok := idat_next_byte(cursor)
-		if !ok {
+		b := idat_next_byte(cursor) or {
 			return
 		}
 		cursor.bit_buffer |= u64(b) << cursor.bit_count
@@ -756,8 +752,7 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 	codelen_order := DEFLATE_CODELEN_ORDER
 	codelen_lengths: [19]u8
 	for i in 0 ..< hclen {
-		v, ok := idat_read_bits(cursor, 3)
-		if !ok {
+		v := idat_read_bits(cursor, 3) or {
 			return .Truncated
 		}
 		codelen_lengths[codelen_order[i]] = u8(v)
@@ -770,8 +765,7 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 	all_lengths: [286 + 30]u8
 	index := 0
 	for index < total_codes {
-		sym, ok := deflate_huffman_decode(cursor, &ws.codelen_table)
-		if !ok {
+		sym := deflate_huffman_decode(cursor, &ws.codelen_table) or {
 			return .Corrupt_Stream
 		}
 		if sym < 16 {
@@ -781,8 +775,7 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 			if index == 0 {
 				return .Corrupt_Stream
 			}
-			extra, extra_ok := idat_read_bits(cursor, 2)
-			if !extra_ok {
+			extra := idat_read_bits(cursor, 2) or {
 				return .Truncated
 			}
 			repeat := int(extra) + 3
@@ -795,8 +788,7 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 				index += 1
 			}
 		} else if sym == 17 {
-			extra, extra_ok := idat_read_bits(cursor, 3)
-			if !extra_ok {
+			extra := idat_read_bits(cursor, 3) or {
 				return .Truncated
 			}
 			repeat := int(extra) + 3
@@ -808,8 +800,7 @@ deflate_read_dynamic_tables :: proc "contextless" (cursor: ^Idat_Cursor, ws: ^Pn
 				index += 1
 			}
 		} else if sym == 18 {
-			extra, extra_ok := idat_read_bits(cursor, 7)
-			if !extra_ok {
+			extra := idat_read_bits(cursor, 7) or {
 				return .Truncated
 			}
 			repeat := int(extra) + 11
@@ -1032,8 +1023,7 @@ png_sink_emit_byte :: #force_inline proc "contextless" (sink: ^Png_Inflate_Sink,
 
 @(private)
 png_finish_streamed_row :: proc "contextless" (sink: ^Png_Inflate_Sink) -> Image_Decode_Refusal #no_bounds_check {
-	filter, filter_ok := png_filter_of_word(sink.ws.raw_row[0])
-	if !filter_ok {
+	filter := png_filter_of_word(sink.ws.raw_row[0]) or {
 		return .Corrupt_Stream
 	}
 	row_bytes := sink.meta.row_bytes
@@ -1099,8 +1089,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 		if !ok_final || !ok_type {
 			return .Truncated
 		}
-		block_kind, kind_ok := deflate_block_kind_of_word(u8(btype_word))
-		if !kind_ok {
+		block_kind := deflate_block_kind_of_word(u8(btype_word)) or {
 			return .Corrupt_Stream
 		}
 
@@ -1123,8 +1112,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 				return .Decompression_Bomb
 			}
 			for _ in 0 ..< int(stored_len) {
-				b, ok_b := idat_read_aligned_byte(&cursor)
-				if !ok_b {
+				b := idat_read_aligned_byte(&cursor) or {
 					return .Truncated
 				}
 				refusal := png_sink_emit_byte(sink, b)
@@ -1145,8 +1133,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 				}
 			}
 			for {
-				sym, sym_ok := deflate_huffman_decode(&cursor, &sink.ws.litlen_table)
-				if !sym_ok {
+				sym := deflate_huffman_decode(&cursor, &sink.ws.litlen_table) or {
 					return .Corrupt_Stream
 				}
 				if sym < 256 {
@@ -1158,8 +1145,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 					break
 				} else if sym <= 285 {
 					len_idx := int(sym) - 257
-					extra_bits, ok_le := idat_read_bits(&cursor, u32(len_extra[len_idx]))
-					if !ok_le {
+					extra_bits := idat_read_bits(&cursor, u32(len_extra[len_idx])) or {
 						return .Truncated
 					}
 					match_len := int(len_base[len_idx]) + int(extra_bits)
@@ -1167,8 +1153,7 @@ png_inflate_idat :: proc "contextless" (bytes: []u8, sink: ^Png_Inflate_Sink) ->
 					if !dist_ok || dist_sym >= 30 {
 						return .Corrupt_Stream
 					}
-					dist_extra_bits, ok_de := idat_read_bits(&cursor, u32(dist_extra[dist_sym]))
-					if !ok_de {
+					dist_extra_bits := idat_read_bits(&cursor, u32(dist_extra[dist_sym])) or {
 						return .Truncated
 					}
 					distance := int(dist_base[dist_sym]) + int(dist_extra_bits)
@@ -1235,8 +1220,7 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 	}
 	ws := (^Png_Workspace)(raw_data(scratch[align_pad:]))
 
-	meta, parse_refusal := png_parse_chunks(bytes, ws)
-	if parse_refusal != .None {
+	meta := png_parse_chunks(bytes, ws) or parse_refusal {
 		return {}, parse_refusal
 	}
 	if u64(len(output_rgba)) < meta.output_bytes {
@@ -1279,8 +1263,7 @@ png_decode_rgba :: proc "contextless" (bytes: []u8, output_rgba: []u8, scratch: 
 		// before touching a single byte of output_rgba.
 		for row_idx in 0 ..< int(meta.height) {
 			row_start := row_idx * stride_raw
-			filter, filter_ok := png_filter_of_word(flat[row_start])
-			if !filter_ok {
+			filter := png_filter_of_word(flat[row_start]) or {
 				return {}, .Corrupt_Stream
 			}
 			if meta.color_type == .Indexed {

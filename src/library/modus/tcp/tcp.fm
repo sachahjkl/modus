@@ -1018,8 +1018,7 @@ arrive :: proc "contextless" (table: ^Table, item: Incoming, now: u64, output: ^
 		table.bad_checksums += 1
 		return
 	}
-	header, ok := header_read(item.segment)
-	if !ok {
+	header := header_read(item.segment) or {
 		table.malformed += 1
 		return
 	}

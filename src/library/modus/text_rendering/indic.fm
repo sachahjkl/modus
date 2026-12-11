@@ -309,8 +309,7 @@ indic_syllable_read :: proc "contextless" (text: []u8, place: int) -> (syllable:
 	if first_length == 0 || !first_valid {
 		return {}, false
 	}
-	script, of_india := indic_script_of_character(first_character)
-	if !of_india {
+	script := indic_script_of_character(first_character) or {
 		return {}, false
 	}
 	syllable.script = script
@@ -1023,8 +1022,7 @@ indic_shaped :: #force_no_inline proc "contextless" (shaper: ^Shaper, shaped: ^S
 	if spacing.cell_advance > 0 || vector_font.layout_budget_spent(&shaper.budget) {
 		return false
 	}
-	syllable, read := indic_syllable_read(shaper.text, shaper.place)
-	if !read {
+	syllable := indic_syllable_read(shaper.text, shaper.place) or {
 		return false
 	}
 	// The font of its first character of the script: the dotted circle of a

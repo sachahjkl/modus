@@ -523,8 +523,7 @@ get :: proc "contextless" (work: ^Work, key: []u8, value: []u8) -> (found: bool)
 // end of the tree, or on a failure.
 first_from :: proc "contextless" (work: ^Work, key: []u8, after: bool, key_out: []u8, value_out: []u8) -> (found: bool) {
 	pool_trim(work.pool)
-	path, ok := descend(work, key)
-	if !ok {
+	path := descend(work, key) or {
 		return false
 	}
 	leaf := bytes_of(work, path.slots[path.depth - 1])
@@ -677,8 +676,7 @@ put :: proc "contextless" (work: ^Work, key: []u8, value: []u8, replace: bool) -
 		work.root_is_reference = true
 		return false
 	}
-	path, ok := descend(work, key)
-	if !ok {
+	path := descend(work, key) or {
 		return false
 	}
 	if path.found && !replace {

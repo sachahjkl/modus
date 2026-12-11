@@ -204,8 +204,7 @@ classify_interface_codes :: proc "contextless" (
 	if interface_class != HID_INTERFACE_CLASS || interface_subclass != HID_BOOT_SUBCLASS {
 		return .None, false
 	}
-	proto, proto_ok := enum_word.member_of_word(Boot_Protocol_Code, u64(interface_protocol))
-	if !proto_ok {
+	proto := enum_word.member_of_word(Boot_Protocol_Code, u64(interface_protocol)) or {
 		return .None, false
 	}
 	switch proto {
@@ -245,8 +244,7 @@ boot_report_length :: proc "contextless" (kind: Hid_Device_Kind) -> u16 {
 // Interrupt-IN endpoint descriptor, refusing truncated or corrupt descriptors.
 @(require_results)
 find_boot_hid_interface :: proc "contextless" (config_raw: []u8) -> (match: Boot_Hid_Match, refusal: Hid_Refusal) {
-	cfg, cfg_ref := usb.parse_configuration_descriptor(config_raw)
-	if cfg_ref != .None {
+	cfg := usb.parse_configuration_descriptor(config_raw) or {
 		return {}, .Bad_Descriptor
 	}
 	if int(cfg.total_length) > len(config_raw) {
@@ -270,8 +268,7 @@ find_boot_hid_interface :: proc "contextless" (config_raw: []u8) -> (match: Boot
 		}
 		sub := config_raw[offset : offset + desc_len]
 		if desc_type == u8(usb.Descriptor_Type.Interface) {
-			iface, iface_ref := usb.parse_interface_descriptor(sub)
-			if iface_ref != .None {
+			iface := usb.parse_interface_descriptor(sub) or {
 				return {}, .Bad_Descriptor
 			}
 			if !found {
@@ -290,8 +287,7 @@ find_boot_hid_interface :: proc "contextless" (config_raw: []u8) -> (match: Boot
 				in_matched_iface = false
 			}
 		} else if desc_type == u8(usb.Descriptor_Type.Endpoint) {
-			ep, ep_ref := usb.parse_endpoint_descriptor(sub)
-			if ep_ref != .None {
+			ep := usb.parse_endpoint_descriptor(sub) or {
 				return {}, .Bad_Descriptor
 			}
 			if in_matched_iface && !match.has_interrupt_in && ep.direction == .In && ep.transfer_type == .Interrupt {

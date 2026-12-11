@@ -138,8 +138,7 @@ layer_configure :: proc "contextless" (window: ^Window, cfg: wm_protocol.Layer_C
 	if window == nil || window.ring.head == nil {
 		return false
 	}
-	values, ok := layer_config_to_values(cfg)
-	if !ok {
+	values := layer_config_to_values(cfg) or {
 		return false
 	}
 	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Layer_Configure), values = values})
@@ -152,8 +151,7 @@ layer_set_input_region :: proc "contextless" (window: ^Window, region: wm_protoc
 		return false
 	}
 	parts: [LAYER_INPUT_REGION_MAX_PARTS]ring.Record
-	part_count, ok := layer_input_region_parts(region, &parts)
-	if !ok {
+	part_count := layer_input_region_parts(region, &parts) or {
 		return false
 	}
 	// Check ring room up front so a multi-part region update never sends a partial batch.

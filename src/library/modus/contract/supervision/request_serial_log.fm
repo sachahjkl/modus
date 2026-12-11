@@ -87,8 +87,7 @@ request_serial_log_check :: proc "contextless" (
 	if log == nil || client_id == 0 || request_serial == 0 {
 		return .Invalid_Input, 0
 	}
-	slot, found := find_client_slot(log, client_id)
-	if !found {
+	slot := find_client_slot(log, client_id) or {
 		_, has_room := find_free_client_slot(log)
 		if !has_room {
 			return .Table_Full, 0
@@ -122,10 +121,8 @@ request_serial_log_commit :: proc "contextless" (
 	if request_serial == 0 {
 		return .Zero_Request_Serial
 	}
-	slot, found := find_client_slot(log, client_id)
-	if !found {
-		free_slot, has_room := find_free_client_slot(log)
-		if !has_room {
+	slot := find_client_slot(log, client_id) or {
+		free_slot := find_free_client_slot(log) or {
 			return .Table_Full
 		}
 		log.clients[free_slot] = {
@@ -187,8 +184,7 @@ request_serial_log_remove_client :: proc "contextless" (log: ^Request_Serial_Log
 	if log == nil || client_id == 0 {
 		return false
 	}
-	slot, found := find_client_slot(log, client_id)
-	if !found {
+	slot := find_client_slot(log, client_id) or {
 		return false
 	}
 	log.clients[slot] = {}

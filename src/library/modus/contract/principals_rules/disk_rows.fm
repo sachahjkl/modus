@@ -223,7 +223,7 @@ disk_grant_row_make :: proc "contextless" (
 	store_blocks: u64,
 ) -> (row: Disk_Grant_Row, refusal: Principals_Rules_Refusal) {
 	bytes := transmute([]u8)nickname
-	if check := nickname_check(bytes); check != .None {
+	nickname_check(bytes) or check {
 		return {}, check
 	}
 	hash_copy := module_hash
@@ -260,8 +260,7 @@ disk_rows_set_validate :: proc "contextless" (rows: ^Disk_Rows_Set) -> Principal
 	if rows.principal >= PRINCIPAL_CAPACITY {
 		return .Bad_Principal
 	}
-	kind, kind_ok := start_policy_kind_from_word(u64(rows.start_policy_kind))
-	if !kind_ok {
+	kind := start_policy_kind_from_word(u64(rows.start_policy_kind)) or {
 		return .Unknown_Start_Policy_Kind
 	}
 	policy_hash := rows.start_policy_hash
@@ -296,7 +295,7 @@ disk_rows_set_validate :: proc "contextless" (rows: ^Disk_Rows_Set) -> Principal
 		if item.nickname_length > DISK_NICKNAME_LIMIT {
 			return .Nickname_Too_Long
 		}
-		if check := nickname_check(item.nickname[:item.nickname_length]); check != .None {
+		nickname_check(item.nickname[:item.nickname_length]) or check {
 			return check
 		}
 		if is_zero_bytes(item.module_hash[:]) {
@@ -341,7 +340,7 @@ disk_rows_set_validate :: proc "contextless" (rows: ^Disk_Rows_Set) -> Principal
 disk_rows_set_canonicalize :: proc "contextless" (
 	input: ^Disk_Rows_Set,
 ) -> (canonical: Disk_Rows_Set, refusal: Principals_Rules_Refusal) {
-	if check := disk_rows_set_validate(input); check != .None {
+	disk_rows_set_validate(input) or check {
 		return {}, check
 	}
 	out: Disk_Rows_Set
@@ -395,8 +394,7 @@ disk_rows_set_canonicalize :: proc "contextless" (
 disk_rows_set_digest :: proc "contextless" (
 	rows: ^Disk_Rows_Set,
 ) -> (digest: blake3.Hash, refusal: Principals_Rules_Refusal) {
-	canonical, check := disk_rows_set_canonicalize(rows)
-	if check != .None {
+	canonical := disk_rows_set_canonicalize(rows) or check {
 		return {}, check
 	}
 	buffer: [DISK_ROWS_DIGEST_BUFFER_SIZE]u8

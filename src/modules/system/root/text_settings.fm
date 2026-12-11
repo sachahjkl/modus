@@ -272,16 +272,14 @@ settings_keyboard_layout_from_control :: proc "contextless" (values: [7]u64) -> 
 			return false
 		}
 	}
-	layout, ok := enum_word.member_of_word(settings.Keyboard_Layout, values[0])
-	if !ok {
+	layout := enum_word.member_of_word(settings.Keyboard_Layout, values[0]) or {
 		return false
 	}
-	pass: settings.Pass
-	switch layout {
+	pass: settings.Pass = switch layout {
 	case .United_States:
-		pass = .Keyboard_Layout_US
+		.Keyboard_Layout_US
 	case .French:
-		pass = .Keyboard_Layout_French
+		.Keyboard_Layout_French
 	case:
 		return false
 	}

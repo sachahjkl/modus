@@ -514,8 +514,7 @@ copy_once :: #force_inline proc "contextless" (record: ^Draw_Record) -> Draw_Rec
 // points of a path) is checked where the table is: the record does not hold
 // it. path_points_read is the border of the points.
 read :: proc "contextless" (record: Draw_Record) -> (primitive: Draw_Primitive, problem: Problem) {
-	kind, known := draw_kind_of_word(record.kind)
-	if !known {
+	kind := draw_kind_of_word(record.kind) or {
 		return nil, .Unknown_Kind
 	}
 	if !all_zero(record.reserved) {
@@ -645,8 +644,7 @@ read :: proc "contextless" (record: Draw_Record) -> (primitive: Draw_Primitive, 
 		if !all_zero(fields.memory_reserved) || !all_zero(fields.reserved) {
 			return nil, .Reserved_Not_Zero
 		}
-		format, format_ok := picture_format_of_word(fields.format)
-		if !format_ok {
+		format := picture_format_of_word(fields.format) or {
 			return nil, .Field_Past_Bound
 		}
 		return Draw_Picture{memory = fields.memory, format = format, first = fields.first, stride = fields.stride, generation = fields.generation}, .None
@@ -921,8 +919,7 @@ path_points_walk :: proc "contextless" (records: []Path_Point_Record, points: []
 	previous: Path_Command
 	for index in 0 ..< len(records) {
 		words := intrinsics.volatile_load((^[3]u32)(&records[index]))
-		command, known := path_command_of_word(words[0])
-		if !known {
+		command := path_command_of_word(words[0]) or {
 			return 0, .Unknown_Command
 		}
 		x, y := i32(words[1]), i32(words[2])
@@ -1143,8 +1140,7 @@ clip_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Cli
 	order: Clip_Order
 	outermost := 0
 	for place in 0 ..< len(records) {
-		kind, known := draw_kind_of_word(intrinsics.volatile_load(&records[place].kind))
-		if !known {
+		kind := draw_kind_of_word(intrinsics.volatile_load(&records[place].kind)) or {
 			continue
 		}
 		switch kind {
@@ -1152,17 +1148,17 @@ clip_order_check :: proc "contextless" (records: []Draw_Record) -> (problem: Cli
 			if order.depth == 0 {
 				outermost = place
 			}
-			if step := clip_order_push(&order); step != .None {
+			clip_order_push(&order) or step {
 				return step, place
 			}
 		case .Clip_Pop:
-			if step := clip_order_pop(&order); step != .None {
+			clip_order_pop(&order) or step {
 				return step, place
 			}
 		case .None, .Rectangle, .Text, .Picture, .Text_Grid, .Gradient, .Path, .Element_Push, .Element_Pop:
 		}
 	}
-	if end := clip_order_end(order); end != .None {
+	clip_order_end(order) or end {
 		return end, outermost
 	}
 	return .None, 0

@@ -407,8 +407,7 @@ roles_reconcile :: proc "contextless" (state: ^Plans_State) -> pr.Plan_Refusal {
 		return .Roles_Refused
 	}
 	state.roles.serial, state.roles.generation = serial, generation
-	entry, entry_refusal := principal_entry(state, MACHINE_PRINCIPAL)
-	if entry_refusal != .None {
+	entry := principal_entry(state, MACHINE_PRINCIPAL) or entry_refusal {
 		return entry_refusal
 	}
 	current_plan, current_record, _ := entry_current_plan(entry)
@@ -420,7 +419,7 @@ roles_reconcile :: proc "contextless" (state: ^Plans_State) -> pr.Plan_Refusal {
 			}
 			stored_refusal = state.roles_refusal
 			if state.roles.generation != 0 {
-				if defaults_refusal := roles_send(state, nil, 0, .Rollback); defaults_refusal != .None {
+				roles_send(state, nil, 0, .Rollback) or defaults_refusal {
 					return defaults_refusal
 				}
 			}
@@ -582,7 +581,7 @@ roles_give :: proc "contextless" (state: ^Plans_State, principal: u64, plan: ^pr
 		return .Roles_Refused
 	}
 	if !state.roles.synchronized {
-		if refusal := roles_reconcile(state); refusal != .None {
+		roles_reconcile(state) or refusal {
 			return refusal
 		}
 	}
@@ -592,7 +591,7 @@ roles_give :: proc "contextless" (state: ^Plans_State, principal: u64, plan: ^pr
 	}
 	// The set had no answer or came after another: read the core, give it
 	// the generation of the store, and send the set once more.
-	if reconcile_refusal := roles_reconcile(state); reconcile_refusal != .None {
+	roles_reconcile(state) or reconcile_refusal {
 		return reconcile_refusal
 	}
 	return roles_send(state, plan, generation, step)
@@ -638,8 +637,7 @@ principal_entry :: proc "contextless" (state: ^Plans_State, principal: u64) -> (
 	case .Failed:
 		return nil, .Store_Failed
 	}
-	current, current_refusal := pr.decode_plan_current(bytes, principal)
-	if current_refusal != .None {
+	current := pr.decode_plan_current(bytes, principal) or {
 		return nil, .Store_Damaged
 	}
 	if current.highest_generation > MAX_HISTORY_PER_PRINCIPAL {
@@ -648,8 +646,7 @@ principal_entry :: proc "contextless" (state: ^Plans_State, principal: u64) -> (
 	entry^ = {principal = principal}
 	for generation in u64(1) ..= current.highest_generation {
 		index := entry.history_count
-		record, load_refusal := generation_load(state, principal, generation, &entry.plans[index], &entry.plan_memory[index])
-		if load_refusal != .None {
+		record := generation_load(state, principal, generation, &entry.plans[index], &entry.plan_memory[index]) or load_refusal {
 			entry_release(state, entry)
 			return nil, load_refusal
 		}
@@ -697,8 +694,7 @@ generation_load :: proc "contextless" (state: ^Plans_State, principal, generatio
 	case .Failed:
 		return {}, .Store_Failed
 	}
-	count, count_ok := pr.plan_generation_entry_count(bytes)
-	if !count_ok {
+	count := pr.plan_generation_entry_count(bytes) or {
 		return {}, .Store_Damaged
 	}
 	taken, memory, taken_ok := plan_take(state, principal, count)
@@ -744,8 +740,7 @@ entry_current_plan :: proc "contextless" (entry: ^Principal_Plans_State) -> (pla
 // Applied_Plan_Record for principal, or found = false when no plan is
 // applied or the store of the principal cannot be read.
 current_plan :: proc "contextless" (state: ^Plans_State, principal: u64) -> (plan: ^pr.Plan_Spec, record: pr.Applied_Plan_Record, found: bool) {
-	entry, refusal := principal_entry(state, principal)
-	if refusal != .None {
+	entry := principal_entry(state, principal) or {
 		return nil, {}, false
 	}
 	return entry_current_plan(entry)
@@ -764,8 +759,7 @@ compute_difference :: proc "contextless" (state: ^Plans_State, proposed: ^pr.Pla
 		state.counters.total_refusals += 1
 		return .Empty_Plan
 	}
-	entry, entry_refusal := principal_entry(state, proposed.principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, proposed.principal) or entry_refusal {
 		difference_clear(out_diff)
 		state.counters.total_refusals += 1
 		return entry_refusal
@@ -815,8 +809,7 @@ commit_generation :: proc "contextless" (state: ^Plans_State, entry: ^Principal_
 		return {}, .No_Memory
 	}
 	defer memory_give(state, object)
-	written, encode_refusal := pr.encode_plan_generation(&record, &kept, object)
-	if encode_refusal != .None {
+	written := pr.encode_plan_generation(&record, &kept, object) or encode_refusal {
 		return {}, encode_refusal
 	}
 	generation_name := pr.plan_object_name(plan.principal, next_generation, false)
@@ -829,8 +822,7 @@ commit_generation :: proc "contextless" (state: ^Plans_State, entry: ^Principal_
 		highest_generation = next_generation,
 		current_plan_hash  = record.plan_hash,
 	}
-	current_written, current_refusal := pr.encode_plan_current(&current, state.current_bytes[:])
-	if current_refusal != .None {
+	current_written := pr.encode_plan_current(&current, state.current_bytes[:]) or current_refusal {
 		return {}, current_refusal
 	}
 	// The roles go to the core before the commit: a set that the core
@@ -883,8 +875,7 @@ apply_plan :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .Empty_Plan
 	}
-	entry, entry_refusal := principal_entry(state, proposed.principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, proposed.principal) or entry_refusal {
 		difference_clear(out_diff)
 		state.counters.total_refusals += 1
 		return {}, entry_refusal
@@ -1115,8 +1106,7 @@ apply_request :: proc "contextless" (
 	if len(plan_name) == 0 || len(plan_name) > pr.PLAN_DISPLAY_NAME_BYTES {
 		return 0, .Invalid_Name
 	}
-	entry, entry_refusal := principal_entry(state, proposed.principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, proposed.principal) or entry_refusal {
 		return 0, entry_refusal
 	}
 	if refusal = pending_dialog_clear(state, entry, display); refusal != .None {
@@ -1194,8 +1184,7 @@ pending_decision :: proc "contextless" (state: ^Plans_State, entry: ^Principal_P
 	if ticket == 0 || !entry.pending.active || entry.pending.step != step || entry.pending.display_serial != ticket {
 		return false, true, .No_Pending_Apply
 	}
-	decision, polled := display_poll(display, ticket)
-	if !polled {
+	decision := display_poll(display, ticket) or {
 		pending_clear(state, entry)
 		return false, true, .Display_Refused
 	}
@@ -1242,8 +1231,7 @@ apply_poll :: proc "contextless" (
 	if out_diff == nil {
 		return {}, true, .Buffer_Too_Small
 	}
-	entry, entry_refusal := principal_entry(state, principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, principal) or entry_refusal {
 		return {}, true, entry_refusal
 	}
 	accepted: bool
@@ -1307,8 +1295,7 @@ rollback_request :: proc "contextless" (
 	}
 	difference_clear(out_diff)
 	lists_clear(lists)
-	entry, entry_refusal := principal_entry(state, principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, principal) or entry_refusal {
 		return 0, entry_refusal
 	}
 	if refusal = pending_dialog_clear(state, entry, display); refusal != .None {
@@ -1378,8 +1365,7 @@ rollback_poll :: proc "contextless" (
 	defer if refusal != .None {
 		state.counters.total_refusals += 1
 	}
-	entry, entry_refusal := principal_entry(state, principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, principal) or entry_refusal {
 		return {}, true, entry_refusal
 	}
 	accepted: bool
@@ -1420,8 +1406,7 @@ rollback_commit :: proc "contextless" (
 	defer if refusal != .None {
 		state.counters.total_refusals += 1
 	}
-	entry, entry_refusal := principal_entry(state, principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, principal) or entry_refusal {
 		return {}, entry_refusal
 	}
 	if entry.history_count == 0 || entry.current_generation == 0 {
@@ -1437,8 +1422,7 @@ rollback_commit :: proc "contextless" (
 		highest_generation = entry.highest_generation,
 		current_plan_hash  = selected.plan_hash,
 	}
-	written, encode_refusal := pr.encode_plan_current(&current, state.current_bytes[:])
-	if encode_refusal != .None {
+	written := pr.encode_plan_current(&current, state.current_bytes[:]) or encode_refusal {
 		return {}, encode_refusal
 	}
 	// The core takes the roles of the selected generation before the
@@ -1469,8 +1453,7 @@ rollback_commit :: proc "contextless" (
 // generation and leaves this one: the next apply writes the generation after it,
 // so no apply overwrites a generation that a rollback can still select.
 highest_generation :: proc "contextless" (state: ^Plans_State, principal: u64) -> u64 {
-	entry, refusal := principal_entry(state, principal)
-	if refusal != .None {
+	entry := principal_entry(state, principal) or {
 		return 0
 	}
 	return entry.highest_generation
@@ -1480,8 +1463,7 @@ highest_generation :: proc "contextless" (state: ^Plans_State, principal: u64) -
 // principal, with the refusal that such a rollback gives, and changes no state
 // and no counter: a reader sees the generation before it asks for the rollback.
 rollback_target :: proc "contextless" (state: ^Plans_State, principal: u64) -> (selected: pr.Applied_Plan_Record, refusal: pr.Plan_Refusal) {
-	entry, entry_refusal := principal_entry(state, principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, principal) or entry_refusal {
 		return {}, entry_refusal
 	}
 	if entry.history_count == 0 || entry.current_generation == 0 {
@@ -1498,8 +1480,7 @@ history_snapshot :: proc "contextless" (
 	principal: u64,
 	out: []pr.Applied_Plan_Record,
 ) -> (count: int, current_generation: u64, refusal: pr.Plan_Refusal) {
-	entry, entry_refusal := principal_entry(state, principal)
-	if entry_refusal != .None {
+	entry := principal_entry(state, principal) or entry_refusal {
 		return 0, 0, entry_refusal
 	}
 	limit := min(int(entry.history_count), len(out))

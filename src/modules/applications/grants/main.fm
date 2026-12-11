@@ -823,15 +823,13 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 	frame := interface.window_frame_start(&window_memory, window)
 	table := frame.table
 	tip_text = ""
-	tokens, tokens_ok := box_layout.tokens_for(graphics.appearance, .Standard)
-	if !tokens_ok {
+	tokens := box_layout.tokens_for(graphics.appearance, .Standard) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return false
 	}
 	interface.draw_rectangle(table, 0, 0, window.width, window.height, tokens.surface_background)
 
-	boxes, layout_ok := grants_layout(&box_tree, window.width, window.height, tokens)
-	if !layout_ok {
+	boxes := grants_layout(&box_tree, window.width, window.height, tokens) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return false
 	}

@@ -415,8 +415,7 @@ build :: proc "contextless" (frame: ^interface.Frame) -> (drawn: int) {
 
 	interface.background(frame, {0, 0, WIDTH, HEIGHT})
 	visible := visible_rows_from(first_row)
-	places, layout_ok := hall_window_layout(&hall_layout_tree, WIDTH, HEIGHT, row_heights[:], first_row, visible, hall_tokens)
-	if !layout_ok {
+	places := hall_window_layout(&hall_layout_tree, WIDTH, HEIGHT, row_heights[:], first_row, visible, hall_tokens) or {
 		return 0
 	}
 	hall_places = places

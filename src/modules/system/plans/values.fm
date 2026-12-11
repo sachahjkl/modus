@@ -77,8 +77,7 @@ values_replace :: proc "contextless" (user: rawptr, set: []u8, step: rd.Plan_Rol
 	}
 	intrinsics.mem_zero(values_pages, plan_values.SET_SIZE)
 	intrinsics.mem_copy_non_overlapping(values_pages, raw_data(set), len(set))
-	completion, completion_answered := values_command(step)
-	if !completion_answered {
+	completion := values_command(step) or {
 		return .None, false
 	}
 	if completion.kind == u32(call_outcome.Call_Outcome.Succeeded) {
@@ -97,8 +96,7 @@ values_replace :: proc "contextless" (user: rawptr, set: []u8, step: rd.Plan_Rol
 // generation that the store committed.
 @(private = "file")
 values_commit_send :: proc "contextless" (user: rawptr, generation: u64) -> (taken: bool, answered: bool) {
-	completion, completion_answered := values_command(.Committed, generation)
-	if !completion_answered {
+	completion := values_command(.Committed, generation) or {
 		return false, false
 	}
 	return completion.kind == u32(call_outcome.Call_Outcome.Succeeded), true

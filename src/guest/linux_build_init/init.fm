@@ -153,8 +153,7 @@ map_bytes :: proc "contextless" (count: int) -> (bytes: []u8, ok: bool) {
 
 open_path :: proc "contextless" (flags: uintptr, mode: uintptr, parts: ..string) -> int {
 	path: [PATH_BYTES]u8
-	pointer, ok := c_text(path[:], ..parts)
-	if !ok {
+	pointer := c_text(path[:], ..parts) or {
 		return -36 // ENAMETOOLONG
 	}
 	return linux_call(uintptr(Linux_Call.Open), pointer, flags, mode)
@@ -233,8 +232,7 @@ mount_file_systems :: proc "contextless" () -> bool {
 // windows that the command line declares.
 load_modules :: proc "contextless" () -> bool {
 	command_line: [SMALL_FILE_BYTES]u8
-	line, read_ok := read_whole(command_line[:], "/proc/cmdline")
-	if !read_ok {
+	line := read_whole(command_line[:], "/proc/cmdline") or {
 		say("linux_build_init: the modules were not loaded: /proc/cmdline was not read")
 		return false
 	}
@@ -284,8 +282,7 @@ disk_open :: proc "contextless" (serial: string, flags: uintptr) -> (descriptor:
 		if !read_ok || trimmed(found) != serial {
 			continue
 		}
-		numbers, numbers_ok := read_whole(text[:], "/sys/block/", name, "/dev")
-		if !numbers_ok {
+		numbers := read_whole(text[:], "/sys/block/", name, "/dev") or {
 			continue
 		}
 		numbers = trimmed(numbers)
@@ -338,8 +335,7 @@ make_folders :: proc "contextless" (root: string, path: string) -> bool {
 			continue
 		}
 		folder: [PATH_BYTES]u8
-		pointer, ok := c_text(folder[:], root, "/", path[:index])
-		if !ok {
+		pointer := c_text(folder[:], root, "/", path[:index]) or {
 			return false
 		}
 		if result := linux_call(uintptr(Linux_Call.Mkdir), pointer, 0o755); result < 0 && result != ERROR_EXISTS {
@@ -364,8 +360,7 @@ unpack_inputs :: proc "contextless" () -> bool {
 		say("linux_build_init: the input disk was not read")
 		return false
 	}
-	header, refusal := gb.validate_disk_image(image, .Inputs_Read_Only, 0)
-	if refusal != .None {
+	header := gb.validate_disk_image(image, .Inputs_Read_Only, 0) or {
 		say("linux_build_init: the input disk is not a disk of inputs that the contract reads")
 		return false
 	}
@@ -436,8 +431,7 @@ run :: proc "contextless" (arguments: []uintptr, environment: []uintptr, folder:
 // to init's argv, and preserves arbitrary shell syntax and length.
 command_run :: proc "contextless" (epoch: u64) -> (status: u32, ok: bool) {
 	line_buffer: [SMALL_FILE_BYTES]u8
-	line, read_ok := read_whole(line_buffer[:], "/proc/cmdline")
-	if !read_ok {
+	line := read_whole(line_buffer[:], "/proc/cmdline") or {
 		say("linux_build_init: no command was run: /proc/cmdline was not read")
 		return 0, false
 	}

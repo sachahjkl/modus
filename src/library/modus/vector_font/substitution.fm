@@ -313,8 +313,7 @@ layout_lookups_walk :: proc "contextless" (font: ^Font_File, place: Table, scrip
 				return .Too_Short
 			}
 			if default_offset != 0 {
-				system_part, system_ok := part_at(script, default_offset)
-				if !system_ok {
+				system_part := part_at(script, default_offset) or {
 					return .Too_Short
 				}
 				language_system = system_part
@@ -331,8 +330,7 @@ layout_lookups_walk :: proc "contextless" (font: ^Font_File, place: Table, scrip
 	}
 	// The features of the language system with the tag, then their lookups.
 	feature_count := read_u16(feature_list, 0) or_else 0
-	index_count, index_count_read := read_u16(language_system, 4)
-	if !index_count_read {
+	index_count := read_u16(language_system, 4) or {
 		return .Too_Short
 	}
 	lookup_count := read_u16(lookup_list, 0) or_else 0
@@ -342,8 +340,7 @@ layout_lookups_walk :: proc "contextless" (font: ^Font_File, place: Table, scrip
 		if reads > LAYOUT_WALK_READ_LIMIT {
 			return .Too_Much_Work
 		}
-		feature_index, index_read := read_u16(language_system, 6 + 2 * index_number)
-		if !index_read {
+		feature_index := read_u16(language_system, 6 + 2 * index_number) or {
 			return .Too_Short
 		}
 		if feature_index >= feature_count {
@@ -380,8 +377,7 @@ layout_lookups_walk :: proc "contextless" (font: ^Font_File, place: Table, scrip
 			if reads > LAYOUT_WALK_READ_LIMIT {
 				return .Too_Much_Work
 			}
-			lookup_index, lookup_index_read := read_u16(feature, 4 + 2 * lookup_number)
-			if !lookup_index_read {
+			lookup_index := read_u16(feature, 4 + 2 * lookup_number) or {
 				return .Too_Short
 			}
 			if lookup_index >= lookup_count {
@@ -451,8 +447,7 @@ gsub_find :: proc "contextless" (font: ^Font_File, script, other_script, tag: Fe
 	lookups: Layout_Lookups
 	layout_lookups(font, font.gsub, script, other_script, tag, &lookups) or_return
 	for lookup in lookups.parts[:lookups.count] {
-		found, lookup_problem := lookup_single_substitution(lookup, glyph, &substitute)
-		if lookup_problem != .None {
+		found := lookup_single_substitution(lookup, glyph, &substitute) or lookup_problem {
 			return 0, lookup_problem
 		}
 		if found {
@@ -508,8 +503,7 @@ lookup_subtable :: proc "contextless" (lookup: []u8, number: int, wanted, extens
 // are refused.
 @(private)
 lookup_multiple_substitution :: proc "contextless" (lookup: []u8, glyph: int, out: []int) -> (count: int, found: bool, problem: Font_Problem) {
-	subtable_count, count_read := read_u16(lookup, 4)
-	if !count_read {
+	subtable_count := read_u16(lookup, 4) or {
 		return 0, false, .Too_Short
 	}
 	for number in 0 ..< min(subtable_count, SUBSTITUTION_SUBTABLE_LIMIT) {
@@ -544,8 +538,7 @@ lookup_multiple_substitution :: proc "contextless" (lookup: []u8, glyph: int, ou
 			return 0, false, .Unknown_Format
 		}
 		for place in 0 ..< glyph_count {
-			value, value_read := read_u16(sequence, 2 + 2 * place)
-			if !value_read {
+			value := read_u16(sequence, 2 + 2 * place) or {
 				return 0, false, .Too_Short
 			}
 			out[place] = value
@@ -605,22 +598,19 @@ lookup_single_substitution :: proc "contextless" (lookup: []u8, glyph: int, subs
 		}
 		switch format {
 		case 1:
-			delta, delta_read := read_i16(subtable, 4)
-			if !delta_read {
+			delta := read_i16(subtable, 4) or {
 				return false, .Too_Short
 			}
 			substitute^ = (glyph + delta) & 0xFFFF
 			return true, .None
 		case 2:
-			glyph_count, glyph_count_read := read_u16(subtable, 4)
-			if !glyph_count_read {
+			glyph_count := read_u16(subtable, 4) or {
 				return false, .Too_Short
 			}
 			if coverage_index >= glyph_count {
 				return false, .Unknown_Format
 			}
-			value, value_read := read_u16(subtable, 6 + 2 * coverage_index)
-			if !value_read {
+			value := read_u16(subtable, 6 + 2 * coverage_index) or {
 				return false, .Too_Short
 			}
 			substitute^ = value

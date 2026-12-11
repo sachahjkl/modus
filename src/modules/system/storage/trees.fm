@@ -346,8 +346,7 @@ HASH_CONFIRMATION_LIMIT :: 4
 root_by_hash :: proc "contextless" (store_index: int, hash: [32]u8, size: u64) -> (root: Pointer, data_check: u64) {
 	search := storage_mount.hash_search_begin(&opened, hash, size, store_index)
 	for _ in 0 ..< HASH_CONFIRMATION_LIMIT {
-		candidate, found := storage_mount.hash_index_next(&opened, &search)
-		if !found {
+		candidate := storage_mount.hash_index_next(&opened, &search) or {
 			return {}, 0
 		}
 		if state_damaged(candidate) || size > format.OBJECT_SIZE_LIMIT {
@@ -661,8 +660,7 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 	}
 	thinned_before := plan.thinned
 	for !plan_refused() && projected() > i64(store.limit) {
-		item, found := oldest_version_entry()
-		if !found {
+		item := oldest_version_entry() or {
 			break
 		}
 		version_remove_first(item)
@@ -1170,8 +1168,7 @@ entry_free :: proc "contextless" (index: int) {
 	plan_entry_remove(index)
 	// The entry was read through the check of its leaf: a word that names
 	// no kind frees nothing, as None does.
-	old_kind, old_kind_ok := format.entry_kind_of_word(old.kind)
-	if !old_kind_ok {
+	old_kind := format.entry_kind_of_word(old.kind) or {
 		return
 	}
 	switch old_kind {
@@ -1230,8 +1227,7 @@ entries_add :: proc "contextless" (store: Store_Of, path: []Entry_Name, rows: []
 		if row.name_offset < 0 || row.name_count < 0 || row.name_offset > i64(len(names)) || row.name_count > i64(len(names)) - row.name_offset {
 			return call_outcome.fail_with_value_first(error, .Argument_Refused, .Out_Of_Range, .Bytes, 3, row.name_offset + row.name_count, i64(len(names)), i64(number + 1))
 		}
-		kept, ok := name_keep(string(names[row.name_offset:][:row.name_count]), error, 3)
-		if !ok {
+		kept := name_keep(string(names[row.name_offset:][:row.name_count]), error, 3) or {
 			if error != nil {
 				error.found = i64(number + 1) // The row of the name.
 			}
@@ -1571,8 +1567,7 @@ oldest_version_entry :: proc "contextless" () -> (index: int, found: bool) {
 	if oldest.failed || !oldest.found {
 		return index, found
 	}
-	tree_index, refusal := plan_tree_open(oldest.path[:oldest.depth])
-	if refusal != .None {
+	tree_index := plan_tree_open(oldest.path[:oldest.depth]) or {
 		return index, found
 	}
 	entry_index, has := plan_entry_load(tree_index, oldest.name)
@@ -1605,8 +1600,7 @@ oldest_visit :: proc "contextless" (_: ^tree.Walk, key: []u8, value: []u8) {
 	name := (^Entry_Name)(raw_data(key))^
 	nesting := oldest.nesting
 	// A word of the disk that names no kind holds no version to read.
-	kind, kind_ok := format.entry_kind_of_word(entry.kind)
-	if !kind_ok {
+	kind := format.entry_kind_of_word(entry.kind) or {
 		return
 	}
 	switch kind {
@@ -1823,8 +1817,7 @@ tree_usage_record :: proc "contextless" (one: ^tree.Walk, _: []u8, value: []u8) 
 	entry := (^Entry)(raw_data(value))^
 	// The kind is a word of the disk: a word that names no kind counts
 	// nothing, as None does.
-	kind, kind_ok := format.entry_kind_of_word(entry.kind)
-	if !kind_ok {
+	kind := format.entry_kind_of_word(entry.kind) or {
 		return
 	}
 	switch kind {

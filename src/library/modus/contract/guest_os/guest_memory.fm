@@ -98,12 +98,10 @@ guest_linear_to_physical :: proc "contextless" (memory: Guest_Memory, registers:
 // the end of the mapped memory gives fewer.
 guest_instruction_fetch :: proc "contextless" (memory: Guest_Memory, registers: op.Guest_Registers, linear: u64, out: []u8) -> (count: int) {
 	for index in 0 ..< len(out) {
-		physical, mapped := guest_linear_to_physical(memory, registers, linear + u64(index))
-		if !mapped {
+		physical := guest_linear_to_physical(memory, registers, linear + u64(index)) or {
 			return index
 		}
-		bytes, inside := guest_memory_range(memory, physical, 1)
-		if !inside {
+		bytes := guest_memory_range(memory, physical, 1) or {
 			return index
 		}
 		out[index] = bytes[0]

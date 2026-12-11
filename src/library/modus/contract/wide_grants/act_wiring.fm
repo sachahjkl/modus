@@ -318,12 +318,10 @@ act_stream_record_validate :: proc "contextless" (record: ^Act_Stream_Record) ->
 	if record.grant_serial == 0 {
 		return .None, .None, .No_Active_Grant
 	}
-	parsed_producer, producer_ok := act_producer_from_word(record.producer_word)
-	if !producer_ok {
+	parsed_producer := act_producer_from_word(record.producer_word) or {
 		return .None, .None, .Bad_Producer
 	}
-	parsed_kind, kind_ok := act_kind_from_word(record.act_kind_word)
-	if !kind_ok {
+	parsed_kind := act_kind_from_word(record.act_kind_word) or {
 		return .None, .None, .Bad_Act_Kind
 	}
 	if act_kind_requires_target_window(parsed_kind) && record.target_window_id == 0 {
@@ -543,15 +541,14 @@ act_wiring_attach :: proc "contextless" (
 	for producer in ACT_PRODUCERS_WIRED {
 		source_name := transmute([]u8)ACT_PRODUCER_NAMES[producer]
 		output_name := transmute([]u8)string(ACT_OUTPUT_NAME)
-		space_number, open_refusal := space_open(store, source_name, output_name, terms)
-		if open_refusal != .None {
+		space_number := space_open(store, source_name, output_name, terms) or open_refusal {
 			return act_space_refusal_map(open_refusal)
 		}
 		opened[producer] = space_number
 	}
 
 	retained := router.retained
-	if load_refusal := retained_grants_load(store, &retained); load_refusal != .None {
+	retained_grants_load(store, &retained) or load_refusal {
 		return load_refusal
 	}
 	allowance := act_grant_allowance(plan, duration_ms)
@@ -600,7 +597,7 @@ act_wiring_attach :: proc "contextless" (
 	}
 	retained.rows[retained.count] = row
 	retained.count += 1
-	if persist_refusal := retained_grants_persist(store, &retained); persist_refusal != .None {
+	retained_grants_persist(store, &retained) or persist_refusal {
 		return persist_refusal
 	}
 
@@ -722,7 +719,7 @@ act_wiring_emit :: proc "contextless" (
 	if valid_refusal != .None {
 		return 0, valid_refusal
 	}
-	if gate := act_wiring_accepts_stream_record(router, &local, producer); gate != .None {
+	act_wiring_accepts_stream_record(router, &local, producer) or gate {
 		return 0, gate
 	}
 	if store == nil || store.principal != router.principal_id {
@@ -733,8 +730,7 @@ act_wiring_emit :: proc "contextless" (
 		return 0, .Producer_Not_Wired
 	}
 	encoded := act_stream_record_encode(&local)
-	appended_serial, append_refusal := record_append(store, space_number, encoded[:], local.timestamp_ms)
-	if append_refusal != .None {
+	appended_serial := record_append(store, space_number, encoded[:], local.timestamp_ms) or append_refusal {
 		return 0, act_space_refusal_map(append_refusal)
 	}
 	router.emitted_counts[producer] += 1
@@ -753,8 +749,7 @@ act_wiring_revoke :: proc "contextless" (
 	reason: Revocation_Reason,
 	now_ms: u64,
 ) -> Act_Wiring_Refusal {
-	parsed_reason, reason_ok := revocation_reason_from_word(u64(reason))
-	if !reason_ok {
+	parsed_reason := revocation_reason_from_word(u64(reason)) or {
 		return .Bad_Revocation_Reason
 	}
 	switch router.state {

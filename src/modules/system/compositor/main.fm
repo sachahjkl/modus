@@ -1098,8 +1098,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		screen_releases_owed_send() // screen_of_memory.odin
 		for record in system.receive(&control.commands) {
 			quality_record_read()
-			kind, kind_ok := display.control_of_ring_word(record.kind)
-			if !kind_ok {
+			kind := display.control_of_ring_word(record.kind) or {
 				system.log_fact(.Info, Control_Word_Refused{word = u64(record.kind)})
 				continue
 			}
@@ -1140,8 +1139,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		window_events_pass() // The records that wait go before the new ones.
 		for record in system.receive(&input.commands) {
 			quality_record_read()
-			kind, kind_ok := display.input_of_ring_word(record.kind)
-			if !kind_ok {
+			kind := display.input_of_ring_word(record.kind) or {
 				system.log_fact(.Info, Input_Word_Refused{word = u64(record.kind)})
 				continue
 			}
@@ -1210,15 +1208,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 				target_x, target_y: u32
 				if width_word > 1 {
-					scaled_x, x_problem := virtio_input.scale_axis_coordinate(i32(x_word), {0, i32(width_word - 1)}, u32(desktop_width))
-					if x_problem != .None {
+					scaled_x := virtio_input.scale_axis_coordinate(i32(x_word), {0, i32(width_word - 1)}, u32(desktop_width)) or {
 						continue
 					}
 					target_x = scaled_x
 				}
 				if height_word > 1 {
-					scaled_y, y_problem := virtio_input.scale_axis_coordinate(i32(y_word), {0, i32(height_word - 1)}, u32(desktop_height))
-					if y_problem != .None {
+					scaled_y := virtio_input.scale_axis_coordinate(i32(y_word), {0, i32(height_word - 1)}, u32(desktop_height)) or {
 						continue
 					}
 					target_y = scaled_y
@@ -1252,8 +1248,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// are counted, and the first one of a window writes a line,
 				// so a window that writes many cannot fill the log of the
 				// compositor.
-				command, command_ok := display.command_of_ring_word(record.kind)
-				if !command_ok {
+				command := display.command_of_ring_word(record.kind) or {
 					if client.commands_refused == 0 {
 						system.log_fact(.Info, Window_Word_Refused{word = u64(record.kind)})
 					}
@@ -2224,7 +2219,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		// button instead of starting a resize drag.
 		if position := window_position_at(pointer_x, pointer_y); position >= 0 {
 			hit_client := &clients[order[position]]
-			if btn := title_button_at(hit_client, pointer_x, pointer_y); btn != .None {
+			title_button_at(hit_client, pointer_x, pointer_y) or btn {
 				raise(position)
 				switch btn {
 				case .None:

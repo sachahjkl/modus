@@ -152,7 +152,7 @@ runner_prepare :: proc "contextless" (
 		return .Zero_Kernel_Hash
 	}
 	runner^ = {}
-	if spec_refusal := validate_build_spec(spec); spec_refusal != .None {
+	validate_build_spec(spec) or spec_refusal {
 		runner.state = .Refused
 		runner.refusal = spec_refusal
 		return spec_refusal
@@ -273,12 +273,10 @@ runner_handle_block_request :: proc "contextless" (
 	if runner == nil || runner.state != .Running {
 		return .Io_Error
 	}
-	checked_role, role_ok := guest_disk_role_of_word(u64(role))
-	if !role_ok {
+	checked_role := guest_disk_role_of_word(u64(role)) or {
 		return .Unsupported
 	}
-	checked_op, op_ok := guest_block_operation_of_word(u64(operation))
-	if !op_ok {
+	checked_op := guest_block_operation_of_word(u64(operation)) or {
 		return .Unsupported
 	}
 
@@ -475,8 +473,7 @@ runner_answer_exit :: proc "contextless" (
 
 	case .Port_Read:
 		mask := port_read_mask(b)
-		port, port_ok := guest_io_port_of_word(a)
-		if !port_ok {
+		port := guest_io_port_of_word(a) or {
 			write_port_read_result(registers, b, mask)
 			registers.rip = next_rip
 			return true
@@ -511,8 +508,7 @@ runner_answer_exit :: proc "contextless" (
 		return true
 
 	case .Port_Write:
-		port, port_ok := guest_io_port_of_word(a)
-		if !port_ok {
+		port := guest_io_port_of_word(a) or {
 			registers.rip = next_rip
 			return true
 		}

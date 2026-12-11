@@ -21,8 +21,7 @@ site_join3 :: proc(arena: ^memory.Arena, a, b, c: string) -> string {
 
 verify_site_links_walk :: proc(arena: ^memory.Arena, root_dir: string, rel_dir: string, checked: ^int, broken: ^collections.Array(string)) {
 	full_dir := len(rel_dir) > 0 ? site_join3(arena, root_dir, "/", rel_dir) : root_dir
-	entries, ok := list_dir(arena, full_dir)
-	if !ok do return
+	entries := list_dir(arena, full_dir) or { return }
 	for e in entries {
 		child_rel := len(rel_dir) > 0 ? site_join3(arena, rel_dir, "/", e.name) : e.name
 		if e.is_dir {
@@ -31,8 +30,7 @@ verify_site_links_walk :: proc(arena: ^memory.Arena, root_dir: string, rel_dir: 
 		}
 		if !strings.has_suffix(e.name, ".html") do continue
 		full_file := site_join3(arena, root_dir, "/", child_rel)
-		html, rok := read_text_file(arena, full_file)
-		if !rok do continue
+		html := read_text_file(arena, full_file) or { continue }
 		verify_html_links_in_file(arena, root_dir, child_rel, html, checked, broken)
 	}
 }

@@ -184,8 +184,7 @@ browser_smp_transition_cpu :: proc "contextless" (
 	if cpu_id >= table.cpu_count || table.cpu_count > MAX_BROWSER_CPUS {
 		return .Cpu_Out_Of_Range
 	}
-	validated_next, ok := enum_word.member_of_argument(next_state)
-	if !ok {
+	validated_next := enum_word.member_of_argument(next_state) or {
 		return .Invalid_Cpu_Transition
 	}
 	slot := &table.slots[cpu_id]

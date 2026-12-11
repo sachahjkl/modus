@@ -322,8 +322,7 @@ news_read :: proc(folder: string, problems: ^collections.Array(string)) -> []New
 	if !rt.file_exists(folder) {
 		return nil
 	}
-	files, listed := rt.list_dir(folder)
-	if !listed {
+	files := rt.list_dir(folder) or {
 		rt.arr_push(problems, foundation.join(folder, ": cannot list the folder"))
 		return nil
 	}
@@ -335,8 +334,7 @@ news_read :: proc(folder: string, problems: ^collections.Array(string)) -> []New
 			rt.arr_push(problems, foundation.join(NEWS_FOLDER, "/", file.name, ": a folder; the news folder holds only entry files"))
 			continue
 		}
-		content, read_ok := rt.read_text(foundation.join(folder, "/", file.name))
-		if !read_ok {
+		content := rt.read_text(foundation.join(folder, "/", file.name)) or {
 			rt.arr_push(problems, foundation.join(NEWS_FOLDER, "/", file.name, ": cannot read"))
 			continue
 		}

@@ -213,20 +213,17 @@ site_type_env_load_folder :: proc(env: ^Site_Type_Env, folder: string) -> (pkg: 
 	}
 	rt.map_str_set(&env.packages, folder, pkg)
 
-	paths, listed := foundation.source_files_in_folder(folder)
-	if !listed {
+	paths := foundation.source_files_in_folder(folder) or {
 		pkg.loaded = false
 		return pkg, false
 	}
 	for file_path in paths {
-		source, read_ok := foundation.read_text_file(file_path)
-		if !read_ok {
+		source := foundation.read_text_file(file_path) or {
 			continue
 		}
 		parsed := rt.fm_parse_file(source)
 		for imp in parsed.imports {
-			target_folder, has_folder := foundation.source_library_package_folder(imp.path)
-			if !has_folder {
+			target_folder := foundation.source_library_package_folder(imp.path) or {
 				continue
 			}
 			alias := imp.alias
@@ -323,14 +320,12 @@ site_expr_peek :: proc(p: ^Site_Expr_Parser) -> (tok: rt.Fm_Token, ok: bool) {
 
 @(private = "file")
 site_expr_parse_or :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	lhs, ok := site_expr_parse_xor(p)
-	if !ok do return 0, false
+	lhs := site_expr_parse_xor(p) or { return 0, false }
 	for {
 		tok, has := site_expr_peek(p)
 		if !has || tok.text != "|" do break
 		p.pos += 1
-		rhs, rok := site_expr_parse_xor(p)
-		if !rok do return 0, false
+		rhs := site_expr_parse_xor(p) or { return 0, false }
 		lhs = lhs | rhs
 	}
 	return lhs, true
@@ -338,14 +333,12 @@ site_expr_parse_or :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
 
 @(private = "file")
 site_expr_parse_xor :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	lhs, ok := site_expr_parse_and(p)
-	if !ok do return 0, false
+	lhs := site_expr_parse_and(p) or { return 0, false }
 	for {
 		tok, has := site_expr_peek(p)
 		if !has || tok.text != "~" do break
 		p.pos += 1
-		rhs, rok := site_expr_parse_and(p)
-		if !rok do return 0, false
+		rhs := site_expr_parse_and(p) or { return 0, false }
 		lhs = lhs ~ rhs
 	}
 	return lhs, true
@@ -353,15 +346,13 @@ site_expr_parse_xor :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
 
 @(private = "file")
 site_expr_parse_and :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	lhs, ok := site_expr_parse_shift(p)
-	if !ok do return 0, false
+	lhs := site_expr_parse_shift(p) or { return 0, false }
 	for {
 		tok, has := site_expr_peek(p)
 		if !has || (tok.text != "&" && tok.text != "&~") do break
 		op_text := tok.text
 		p.pos += 1
-		rhs, rok := site_expr_parse_shift(p)
-		if !rok do return 0, false
+		rhs := site_expr_parse_shift(p) or { return 0, false }
 		if op_text == "&" {
 			lhs = lhs & rhs
 		} else {
@@ -373,8 +364,7 @@ site_expr_parse_and :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
 
 @(private = "file")
 site_expr_parse_shift :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	lhs, ok := site_expr_parse_add(p)
-	if !ok do return 0, false
+	lhs := site_expr_parse_add(p) or { return 0, false }
 	for {
 		tok, has := site_expr_peek(p)
 		if !has || (tok.text != "<<" && tok.text != ">>") do break
@@ -393,15 +383,13 @@ site_expr_parse_shift :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
 
 @(private = "file")
 site_expr_parse_add :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	lhs, ok := site_expr_parse_mul(p)
-	if !ok do return 0, false
+	lhs := site_expr_parse_mul(p) or { return 0, false }
 	for {
 		tok, has := site_expr_peek(p)
 		if !has || (tok.text != "+" && tok.text != "-") do break
 		op_text := tok.text
 		p.pos += 1
-		rhs, rok := site_expr_parse_mul(p)
-		if !rok do return 0, false
+		rhs := site_expr_parse_mul(p) or { return 0, false }
 		if op_text == "+" {
 			lhs += rhs
 		} else {
@@ -413,15 +401,13 @@ site_expr_parse_add :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
 
 @(private = "file")
 site_expr_parse_mul :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	lhs, ok := site_expr_parse_unary(p)
-	if !ok do return 0, false
+	lhs := site_expr_parse_unary(p) or { return 0, false }
 	for {
 		tok, has := site_expr_peek(p)
 		if !has || (tok.text != "*" && tok.text != "/" && tok.text != "%") do break
 		op_text := tok.text
 		p.pos += 1
-		rhs, rok := site_expr_parse_unary(p)
-		if !rok do return 0, false
+		rhs := site_expr_parse_unary(p) or { return 0, false }
 		if op_text == "*" {
 			lhs *= rhs
 		} else if op_text == "/" {
@@ -437,8 +423,7 @@ site_expr_parse_mul :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
 
 @(private = "file")
 site_expr_parse_unary :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	tok, has := site_expr_peek(p)
-	if !has do return 0, false
+	tok := site_expr_peek(p) or { return 0, false }
 	if tok.text == "+" {
 		p.pos += 1
 		return site_expr_parse_unary(p)
@@ -458,12 +443,10 @@ site_expr_parse_unary :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
 
 @(private = "file")
 site_expr_parse_primary :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
-	tok, has := site_expr_peek(p)
-	if !has do return 0, false
+	tok := site_expr_peek(p) or { return 0, false }
 	if tok.text == "(" {
 		p.pos += 1
-		v, ok := site_expr_parse_or(p)
-		if !ok do return 0, false
+		v := site_expr_parse_or(p) or { return 0, false }
 		close_tok, has_close := site_expr_peek(p)
 		if has_close && close_tok.text == ")" {
 			p.pos += 1
@@ -721,8 +704,7 @@ site_resolve_type_layout :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, t
 	if pkg == nil {
 		return 0, 1, false
 	}
-	parsed, found := rt.map_str_get(&pkg.decls, trimmed)
-	if !found {
+	parsed := rt.map_str_get(&pkg.decls, trimmed) or {
 		return 0, 1, false
 	}
 	decl := parsed.decl
@@ -893,8 +875,7 @@ site_type_target_dependence_text :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Pa
 	if pkg == nil {
 		return ""
 	}
-	parsed, found := rt.map_str_get(&pkg.decls, trimmed)
-	if !found {
+	parsed := rt.map_str_get(&pkg.decls, trimmed) or {
 		return ""
 	}
 	return site_type_target_dependence_decl(env, pkg, parsed.decl, depth + 1)
@@ -1378,8 +1359,7 @@ site_type_add :: proc(site: ^Site, type: Site_Type) {
 
 // site_type_use_add records that a place names a type, once.
 site_type_use_add :: proc(site: ^Site, key, text, page: string) {
-	index, found := site_type_index(site, key)
-	if !found {
+	index := site_type_index(site, key) or {
 		return
 	}
 	types := rt.arr_slice(&site.types)
@@ -1748,8 +1728,7 @@ site_identifiers_of :: proc(text: string) -> []string {
 // column of types takes the look of its place. A text that names no type of
 // the site is written as text.
 site_type_reference :: proc(site: ^Site, b: ^strings.Builder, key, text: string, marked: bool) {
-	index, found := site_type_index(site, key)
-	if !found {
+	index := site_type_index(site, key) or {
 		// A type with no card: its name as a value of the kind Type, with no
 		// reference. The command prints the count.
 		site.type_names_without_card += 1

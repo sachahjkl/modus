@@ -198,8 +198,7 @@ interrupts_deliver_in_kernel :: proc "contextless" () -> (delivered: bool) {
 	interrupt_timer_check(controller)
 	interrupt_lines_poll(controller)
 	for {
-		vector, taken := interrupt_take(controller)
-		if !taken {
+		vector := interrupt_take(controller) or {
 			return
 		}
 		frame := Frame {

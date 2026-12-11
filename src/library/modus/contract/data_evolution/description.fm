@@ -338,12 +338,10 @@ description_validate :: proc "contextless" (description: ^Stored_Type_Descriptio
 			}
 		}
 
-		field_type, type_ok := stored_field_type_of_word(u8(field.field_type))
-		if !type_ok {
+		field_type := stored_field_type_of_word(u8(field.field_type)) or {
 			return .Invalid_Field_Type
 		}
-		field_kind, kind_ok := stored_field_kind_of_word(u8(field.field_kind))
-		if !kind_ok {
+		field_kind := stored_field_kind_of_word(u8(field.field_kind)) or {
 			return .Invalid_Field_Kind
 		}
 
@@ -446,7 +444,7 @@ description_validate :: proc "contextless" (description: ^Stored_Type_Descriptio
 // description_encoded_size computes the exact byte length of the canonical
 // binary encoding of description.
 description_encoded_size :: proc "contextless" (description: ^Stored_Type_Description) -> (size: int, err: Description_Error) {
-	if validation_err := description_validate(description); validation_err != .None {
+	description_validate(description) or validation_err {
 		return 0, validation_err
 	}
 	// Type header: u16 name_len + name + u32 record_size + u16 field_count.
@@ -469,8 +467,7 @@ description_encoded_size :: proc "contextless" (description: ^Stored_Type_Descri
 // description_encode writes the canonical binary encoding of description into
 // out_buffer. On any error, out_buffer is untouched.
 description_encode :: proc "contextless" (description: ^Stored_Type_Description, out_buffer: []u8) -> (written: int, err: Description_Error) {
-	needed, size_err := description_encoded_size(description)
-	if size_err != .None {
+	needed := description_encoded_size(description) or size_err {
 		return 0, size_err
 	}
 	if len(out_buffer) < needed {
@@ -647,7 +644,7 @@ description_decode :: proc "contextless" (
 		return 0, .Trailing_Bytes
 	}
 
-	if validation_err := description_validate(out_description); validation_err != .None {
+	description_validate(out_description) or validation_err {
 		out_description^ = {}
 		return 0, validation_err
 	}
@@ -665,8 +662,7 @@ description_hash_of_canonical_bytes :: proc "contextless" (canonical_bytes: []u8
 // domain-separated BLAKE3 description hash.
 description_hash :: proc "contextless" (description: ^Stored_Type_Description) -> (hash: blake3.Hash, err: Description_Error) {
 	buffer: [MAX_CANONICAL_DESCRIPTION_BYTES]u8
-	written, encode_err := description_encode(description, buffer[:])
-	if encode_err != .None {
+	written := description_encode(description, buffer[:]) or encode_err {
 		return {}, encode_err
 	}
 	return description_hash_of_canonical_bytes(buffer[:written]), .None

@@ -1326,8 +1326,7 @@ surface_create_answer_wait :: proc "contextless" (window: ^Window, deadline: u64
 		system.log(.Warning, "display: ", string(window.title[:window.title_count]), ": ", window.early_records_dropped, " records came before the answer of the compositor, past the records that the window keeps: they are lost")
 	}
 	for {
-		record, received := system.receive(&window.ring.completions)
-		if !received {
+		record := system.receive(&window.ring.completions) or {
 			if system.time() >= deadline {
 				return 0, .Late
 			}
@@ -1477,8 +1476,7 @@ key_shown :: proc "contextless" (window: ^Window, serial: u64) {
 // the window stays as it was, and the caller tries again later.
 resizable_set :: proc "contextless" (window: ^Window, limits: Size_Limits) -> (problem: Size_Limits_Problem, sent: bool) {
 	words := [4]u64{u64(max(limits.least_width, 0)), u64(max(limits.least_height, 0)), u64(max(limits.largest_width, 0)), u64(max(limits.largest_height, 0))}
-	checked, refused := size_limits_of_words(words, window.width, window.height)
-	if refused != .None {
+	checked := size_limits_of_words(words, window.width, window.height) or refused {
 		return refused, false
 	}
 	// Logical pixels, which mean the same at each scale: the unit of the
@@ -1821,8 +1819,7 @@ next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 		} else {
 			record = system.receive(&window.ring.completions) or_return
 		}
-		read, read_ok := event_of_record(record)
-		if !read_ok {
+		read := event_of_record(record) or {
 			system.log(.Warning, "display: ", string(window.title[:window.title_count]), ": the compositor sent a record of the kind ", u64(record.kind), ", which names no event or has a size out of its range: it is refused")
 			continue
 		}
@@ -1948,8 +1945,7 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 			return {}, false
 		}
 		words := [settings.PRESENTATION_WORDS]u64{record.values[3], record.values[4], record.values[5], record.values[6]}
-		presentation, presentation_ok := settings.presentation_of_words(words, scale)
-		if !presentation_ok {
+		presentation := settings.presentation_of_words(words, scale) or {
 			return {}, false
 		}
 		event.scale = scale
@@ -2125,8 +2121,7 @@ text_state_started: bool
 // the bytes of a font file, nor point this process at other bytes. The
 // settings page, which the process `settings` writes, gives choices only.
 text_settings_open :: proc "contextless" (ctx: ^system.Context) {
-	problems, loaded := text_settings_load(ctx)
-	if !loaded {
+	problems := text_settings_load(ctx) or {
 		return
 	}
 	switch {

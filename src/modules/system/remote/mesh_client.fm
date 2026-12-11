@@ -304,8 +304,7 @@ mesh_frame_buffer: [machine_wire.FRAME_LIMIT]u8
 // mesh_fetch_object asks a paired machine for an object by its kind and
 // hash. The object is kept only when its bytes hash to the hash.
 mesh_fetch_object :: proc "contextless" (identity: [32]u8, kind_word: u64, hash: blake3.Hash, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	kind, kind_ok := object_cache.cache_object_kind_of_word(kind_word)
-	if !kind_ok {
+	kind := object_cache.cache_object_kind_of_word(kind_word) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, i64(kind_word))
 	}
 	request, begun, identifier := mesh_client_begin(identity, machine_wire.object_request_write(mesh_frame_buffer[:], kind, hash), error)
@@ -328,8 +327,7 @@ mesh_call_role :: proc "contextless" (identity: [32]u8, role_word: u64, export: 
 	if flags_word > u64(max(u32)) {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Flags, .None, 4, i64(flags_word))
 	}
-	flags, flags_ok := machine_wire.role_call_flags_of_word(u32(flags_word))
-	if !flags_ok {
+	flags := machine_wire.role_call_flags_of_word(u32(flags_word)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Flags, .None, 4, i64(flags_word))
 	}
 	if len(arguments) > machine_wire.ROLE_ARGUMENT_LIMIT {
@@ -910,8 +908,7 @@ mesh_client_work :: proc "contextless" (now_us: u64) -> (deadline_us: u64) {
 		}
 		// The datagrams of the link go through the endpoint of the server.
 		for quic_endpoint.free_count > 0 && connection.state != .Idle && connection.state != .Closed {
-			place, has := quic_server.place_take(&quic_endpoint)
-			if !has {
+			place := quic_server.place_take(&quic_endpoint) or {
 				break
 			}
 			length := quic.connection_datagram_send(connection, quic_server.data_bytes(&quic_endpoint, place), now_us)

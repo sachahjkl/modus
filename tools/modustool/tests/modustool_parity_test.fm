@@ -531,8 +531,7 @@ run_one_fm :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(^testing.T, ^me
 }
 
 run_modustool_fm_all :: proc() -> int {
-	slab, ok := os.memory_allocate(16 * 1024 * 1024)
-	if !ok do return -1
+	slab := os.memory_allocate(16 * 1024 * 1024) or { return -1 }
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 

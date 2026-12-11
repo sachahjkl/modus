@@ -153,15 +153,15 @@ validate_tree_for_wire :: proc "contextless" (tree: ^Semantic_Tree) -> (wire_tex
 				return 0, .Multiple_Focused_Nodes
 			}
 		}
-		if r := validate_text_range(tree, node.name_first, node.name_count); r != .None {
+		validate_text_range(tree, node.name_first, node.name_count) or r {
 			return 0, r
 		}
-		if r := validate_text_range(tree, node.description_first, node.description_count); r != .None {
+		validate_text_range(tree, node.description_first, node.description_count) or r {
 			return 0, r
 		}
 		wire_text_bytes += int(node.name_count) + int(node.description_count)
 		if .Protected not_in node.states {
-			if r := validate_text_range(tree, node.value_text_first, node.value_text_count); r != .None {
+			validate_text_range(tree, node.value_text_first, node.value_text_count) or r {
 				return 0, r
 			}
 			wire_text_bytes += int(node.value_text_count)
@@ -190,8 +190,7 @@ validate_tree_for_wire :: proc "contextless" (tree: ^Semantic_Tree) -> (wire_tex
 
 // remote_tree_encoded_size returns the exact wire byte length of tree.
 remote_tree_encoded_size :: proc "contextless" (tree: ^Semantic_Tree) -> (size: int, refusal: Remote_Tree_Wire_Refusal) {
-	wire_text_bytes, r := validate_tree_for_wire(tree)
-	if r != .None {
+	wire_text_bytes := validate_tree_for_wire(tree) or r {
 		return 0, r
 	}
 	return REMOTE_TREE_WIRE_HEADER_SIZE + tree.node_count * REMOTE_TREE_WIRE_NODE_SIZE + wire_text_bytes, .None
@@ -208,8 +207,7 @@ remote_tree_encode :: proc "contextless" (
 	written: int,
 	refusal: Remote_Tree_Wire_Refusal,
 ) {
-	wire_text_bytes, r := validate_tree_for_wire(tree)
-	if r != .None {
+	wire_text_bytes := validate_tree_for_wire(tree) or r {
 		return 0, r
 	}
 	needed := REMOTE_TREE_WIRE_HEADER_SIZE + tree.node_count * REMOTE_TREE_WIRE_NODE_SIZE + wire_text_bytes
@@ -333,28 +331,22 @@ remote_tree_decode :: proc "contextless" (
 		if byte_order.read_u16_little_endian(wire, offset + 58) != 0 {
 			return 0, .Wire_Malformed
 		}
-		role, role_ok := element_role_of_word(wire[offset + 24])
-		if !role_ok {
+		role := element_role_of_word(wire[offset + 24]) or {
 			return 0, .Unknown_Role
 		}
-		live, live_ok := live_mode_of_word(wire[offset + 25])
-		if !live_ok {
+		live := live_mode_of_word(wire[offset + 25]) or {
 			return 0, .Unknown_Live_Mode
 		}
-		toggle, toggle_ok := toggle_state_of_word(wire[offset + 26])
-		if !toggle_ok {
+		toggle := toggle_state_of_word(wire[offset + 26]) or {
 			return 0, .Unknown_Toggle_State
 		}
-		expanded, expanded_ok := expanded_state_of_word(wire[offset + 27])
-		if !expanded_ok {
+		expanded := expanded_state_of_word(wire[offset + 27]) or {
 			return 0, .Unknown_Expanded_State
 		}
-		states, states_ok := element_states_of_word(byte_order.read_u32_little_endian(wire, offset + 28))
-		if !states_ok {
+		states := element_states_of_word(byte_order.read_u32_little_endian(wire, offset + 28)) or {
 			return 0, .Unknown_States
 		}
-		actions, actions_ok := element_actions_of_word(byte_order.read_u64_little_endian(wire, offset + 32))
-		if !actions_ok {
+		actions := element_actions_of_word(byte_order.read_u64_little_endian(wire, offset + 32)) or {
 			return 0, .Unknown_Actions
 		}
 		val_first := byte_order.read_u32_little_endian(wire, offset + 52)
@@ -441,8 +433,7 @@ semantic_tree_move_focus :: proc "contextless" (
 	focused_element: u32,
 	refusal: Remote_Tree_Wire_Refusal,
 ) {
-	checked_dir, dir_ok := focus_direction_of_word(u64(direction))
-	if !dir_ok {
+	checked_dir := focus_direction_of_word(u64(direction)) or {
 		return 0, .Invalid_Direction
 	}
 	if _, val_r := validate_tree_for_wire(tree); val_r != .None {

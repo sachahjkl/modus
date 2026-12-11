@@ -452,8 +452,7 @@ ristretto255_encode :: proc "contextless" (point: Ristretto_Point) -> [RISTRETTO
 // element (RFC 9496 Section 4.3.1). Non-canonical or invalid encodings are
 // refused and return the identity element with ok = false.
 ristretto255_decode :: proc "contextless" (input: [RISTRETTO255_ELEMENT_SIZE]u8) -> (point: Ristretto_Point, ok: bool) {
-	s, canonical := fe_from_bytes_canonical(input)
-	if !canonical {
+	s := fe_from_bytes_canonical(input) or {
 		return ristretto255_identity(), false
 	}
 	if fe_is_negative(s) == 1 {

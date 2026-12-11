@@ -679,8 +679,7 @@ fm_eval_simple_int :: proc(expr: string) -> (i64, bool) {
 	// Strip underscores
 	clean := str_remove_all(s, "_")
 	if strings.has_prefix(clean, "0x") || strings.has_prefix(clean, "0X") {
-		v, ok := strconv.parse_u64(clean[2:], 16)
-		if !ok do return 0, false
+		v := strconv.parse_u64(clean[2:], 16) or { return 0, false }
 		return neg ? -i64(v) : i64(v), true
 	}
 	if strings.has_prefix(clean, "0b") || strings.has_prefix(clean, "0B") {
@@ -691,8 +690,7 @@ fm_eval_simple_int :: proc(expr: string) -> (i64, bool) {
 		}
 		return neg ? -i64(v) : i64(v), true
 	}
-	v, ok := strconv.parse_i64(clean, 10)
-	if !ok do return 0, false
+	v := strconv.parse_i64(clean, 10) or { return 0, false }
 	return neg ? -v : v, true
 }
 

@@ -205,8 +205,7 @@ demo_palette_open :: proc "contextless" () {
 }
 
 demo_action_run :: proc "contextless" (action_word: u32) {
-	action, ok := enum_word.member_of_word(Demo_Action, u64(action_word))
-	if !ok {
+	action := enum_word.member_of_word(Demo_Action, u64(action_word)) or {
 		return
 	}
 	switch action {

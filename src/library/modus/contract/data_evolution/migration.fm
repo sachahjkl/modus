@@ -287,14 +287,12 @@ migration_plan_derive :: proc "contextless" (
 		return plan
 	}
 
-	old_hash, old_err := description_hash(old_description)
-	if old_err != .None {
+	old_hash := description_hash(old_description) or {
 		plan.classification = .Invalid_Description
 		plan.reason = direction == .Forward ? .Invalid_Source_Description : .Invalid_Target_Description
 		return plan
 	}
-	new_hash, new_err := description_hash(new_description)
-	if new_err != .None {
+	new_hash := description_hash(new_description) or {
 		plan.classification = .Invalid_Description
 		plan.reason = direction == .Forward ? .Invalid_Target_Description : .Invalid_Source_Description
 		return plan

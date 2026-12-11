@@ -221,8 +221,7 @@ the_scripts_of_india_shape_as_harfbuzz :: proc(t: ^testing.T) {
 			place := 0
 			budget := vector_font.layout_budget_of_text(len(text))
 			for {
-				syllable, read := indic_syllable_read(text, place)
-				if !read {
+				syllable := indic_syllable_read(text, place) or {
 					break
 				}
 				buffer: vector_font.Engine_Buffer

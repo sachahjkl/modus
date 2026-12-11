@@ -213,15 +213,14 @@ space_open_for :: proc "contextless" (service: ^Space_Service, connection: ^syst
 	if !output_ok {
 		return output_failure, 0
 	}
-	if allowed := wide_grants.space_open_allowed(&service.store, source_name, output_name, &reader); allowed != .None {
+	wide_grants.space_open_allowed(&service.store, source_name, output_name, &reader) or allowed {
 		return space_refusal_fail(error, allowed, allowed == .Act_Space ? 2 : 1)
 	}
 	if terms == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 3)
 	}
 	service.copied_space_terms = intrinsics.volatile_load(terms)
-	number, refusal := wide_grants.space_open(&service.store, source_name, output_name, service.copied_space_terms)
-	if refusal != .None {
+	number := wide_grants.space_open(&service.store, source_name, output_name, service.copied_space_terms) or refusal {
 		return space_refusal_fail(error, refusal, 3)
 	}
 	return .Succeeded, i64(number)
@@ -262,8 +261,7 @@ record_append_for :: proc "contextless" (service: ^Space_Service, connection: ^s
 		return space_refusal_fail(error, .Wrong_Size, 2)
 	}
 	intrinsics.mem_copy_non_overlapping(&service.copied_record[0], record.bytes, int(count))
-	serial, refusal := wide_grants.record_append(&service.store, u32(space), service.copied_record[:count], time_ms)
-	if refusal != .None {
+	serial := wide_grants.record_append(&service.store, u32(space), service.copied_record[:count], time_ms) or refusal {
 		return space_refusal_fail(error, refusal, 2)
 	}
 	return .Succeeded, i64(min(serial, u64(max(i64))))
@@ -318,8 +316,7 @@ records_read_for :: proc "contextless" (
 	if limit < 1 || limit > wide_grants.SPACE_RECORDS_MOST {
 		return space_refusal_fail(error, .Bad_Limit, 3)
 	}
-	count, refusal := wide_grants.records_read(&service.store, u32(space), after, int(limit), &reader, service.read_heads[:], service.read_bytes[:])
-	if refusal != .None {
+	count := wide_grants.records_read(&service.store, u32(space), after, int(limit), &reader, service.read_heads[:], service.read_bytes[:]) or refusal {
 		return space_refusal_fail(error, refusal, 1)
 	}
 	kept := min(count, len(service.read_heads))
@@ -358,8 +355,7 @@ spaces_for :: proc "contextless" (service: ^Space_Service, connection: ^system.C
 	if result == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	}
-	count, refusal := wide_grants.space_rows(&service.store, &reader, result^)
-	if refusal != .None {
+	count := wide_grants.space_rows(&service.store, &reader, result^) or refusal {
 		return space_refusal_fail(error, refusal, 1)
 	}
 	return .Succeeded, i64(count)
@@ -386,8 +382,7 @@ space_stats_for :: proc "contextless" (service: ^Space_Service, connection: ^sys
 	if out == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
 	}
-	row, refusal := wide_grants.space_stats(&service.store, u32(space), &reader)
-	if refusal != .None {
+	row := wide_grants.space_stats(&service.store, u32(space), &reader) or refusal {
 		return space_refusal_fail(error, refusal, 1)
 	}
 	out^ = row
@@ -412,12 +407,12 @@ space_verify_for :: proc "contextless" (service: ^Space_Service, connection: ^sy
 	if !space_number_valid(space) {
 		return space_refusal_fail(error, .Unknown_Space, 1)
 	}
-	if ready := wide_grants.space_store_ready(&service.store); ready != .None {
+	wide_grants.space_store_ready(&service.store) or ready {
 		return space_refusal_fail(error, ready, 1)
 	}
 	held := wide_grants.space_of(&service.store, u32(space))
 	if held != nil {
-		if read_refusal := wide_grants.space_read_allowed(&service.store, held, &reader); read_refusal != .None {
+		wide_grants.space_read_allowed(&service.store, held, &reader) or read_refusal {
 			return space_refusal_fail(error, read_refusal, 1)
 		}
 	} else if reader.principal != service.store.principal {
@@ -451,7 +446,7 @@ source_count_for :: proc "contextless" (service: ^Space_Service, connection: ^sy
 	if _, failure, ok := principal_reader_of(service.store.principal, connection, error); !ok {
 		return failure, 0
 	}
-	if ready := wide_grants.space_store_ready(&service.store); ready != .None {
+	wide_grants.space_store_ready(&service.store) or ready {
 		return space_refusal_fail(error, ready, 0)
 	}
 	return .Succeeded, i64(wide_grants.source_count(&service.store))
@@ -467,7 +462,7 @@ record_count_for :: proc "contextless" (service: ^Space_Service, connection: ^sy
 	if _, failure, ok := principal_reader_of(service.store.principal, connection, error); !ok {
 		return failure, 0
 	}
-	if ready := wide_grants.space_store_ready(&service.store); ready != .None {
+	wide_grants.space_store_ready(&service.store) or ready {
 		return space_refusal_fail(error, ready, 0)
 	}
 	return .Succeeded, i64(min(wide_grants.kept_record_count(&service.store), u64(max(i64))))

@@ -662,8 +662,7 @@ plan_entries_same_identity :: proc "contextless" (first, second: ^Plan_Entry) ->
 	if first.kind_word != second.kind_word {
 		return false
 	}
-	kind, ok := plan_entry_kind_of_word(first.kind_word)
-	if !ok {
+	kind := plan_entry_kind_of_word(first.kind_word) or {
 		return false
 	}
 	if kind == .Role_Holder && first.role_word != second.role_word {
@@ -698,7 +697,7 @@ plan_validate :: proc "contextless" (plan: ^Plan_Spec) -> (refusal: Plan_Refusal
 	first_invalid := count
 	invalid_refusal := Plan_Refusal.None
 	for index in u32(0) ..< count {
-		if entry_refusal := plan_entry_check(plan, &plan.entries[index]); entry_refusal != .None {
+		plan_entry_check(plan, &plan.entries[index]) or entry_refusal {
 			first_invalid = index
 			invalid_refusal = entry_refusal
 			break
@@ -727,8 +726,7 @@ plan_validate :: proc "contextless" (plan: ^Plan_Spec) -> (refusal: Plan_Refusal
 // The check of one entry alone.
 @(private = "file")
 plan_entry_check :: proc "contextless" (plan: ^Plan_Spec, entry: ^Plan_Entry) -> Plan_Refusal {
-	kind, kind_ok := plan_entry_kind_of_word(entry.kind_word)
-	if !kind_ok {
+	kind := plan_entry_kind_of_word(entry.kind_word) or {
 		return .Bad_Entry_Kind
 	}
 	if !entry_name_valid(entry.name_bytes[:], entry.name_length) {
@@ -741,8 +739,7 @@ plan_entry_check :: proc "contextless" (plan: ^Plan_Spec, entry: ^Plan_Entry) ->
 	case .None:
 		return .Bad_Entry_Kind
 	case .Role_Holder:
-		role, role_ok := role_contract.role_from_word(entry.role_word)
-		if !role_ok {
+		role := role_contract.role_from_word(entry.role_word) or {
 			return .Bad_Role
 		}
 		if !role_contract.disk_holder_allowed_for_principal(role, plan.principal) {
@@ -1185,14 +1182,12 @@ plan_diff_compute :: proc "contextless" (current: ^Plan_Spec, proposed: ^Plan_Sp
 	changes, changes_memory := out_diff.changes, out_diff.changes_memory
 	out_diff^ = {changes = changes, changes_memory = changes_memory}
 	if current != nil {
-		current_hash, current_refusal := plan_hash(current)
-		if current_refusal != .None {
+		current_hash := plan_hash(current) or current_refusal {
 			return current_refusal
 		}
 		out_diff.current_plan_hash = current_hash
 	}
-	proposed_hash, proposed_refusal := plan_hash(proposed)
-	if proposed_refusal != .None {
+	proposed_hash := plan_hash(proposed) or proposed_refusal {
 		out_diff^ = {changes = changes, changes_memory = changes_memory}
 		return proposed_refusal
 	}

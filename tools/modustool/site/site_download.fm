@@ -36,8 +36,7 @@ site_publisher_key_files_write :: proc(site: ^Site) -> bool {
 	site.release_public_key = ""
 	site.firmware_certificate_present = false
 	if data, read_ok := rt.read_file(build.RELEASE_PUBLIC_KEY_FILE); read_ok {
-		public_key, valid := build.release_key_decode(transmute(string)data)
-		if !valid {
+		public_key := build.release_key_decode(transmute(string)data) or {
 			rt.err_str(foundation.join("modustool: site: ", build.RELEASE_PUBLIC_KEY_FILE, " must hold the 32 bytes of a public key in base64url with no padding\n"))
 			return false
 		}
@@ -47,8 +46,7 @@ site_publisher_key_files_write :: proc(site: ^Site) -> bool {
 		site_write_file(site, SITE_RELEASE_KEY_PEM_FILE, transmute([]u8)build.release_public_key_pem(public_key)) or_return
 	}
 	if certificate, read_ok := rt.read_file(build.RELEASE_FIRMWARE_CERTIFICATE_FILE); read_ok {
-		certificate_bytes, valid := build.pem_body_bytes(transmute(string)certificate)
-		if !valid {
+		certificate_bytes := build.pem_body_bytes(transmute(string)certificate) or {
 			rt.err_str(foundation.join("modustool: site: ", build.RELEASE_FIRMWARE_CERTIFICATE_FILE, " must be a certificate in PEM\n"))
 			return false
 		}

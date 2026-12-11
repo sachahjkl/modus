@@ -108,8 +108,7 @@ tls_record_header_parse :: proc "c" (input: ^system.Bytes_To_Read, header: ^syst
 	// One copy: a byte that changes after the check is never read.
 	copied: [tls_tcp.RECORD_HEADER_SIZE]u8
 	copy(copied[:], input.bytes[:tls_tcp.RECORD_HEADER_SIZE])
-	parsed, refusal := tls_tcp.record_parse_header(copied[:], false)
-	if refusal != .None {
+	parsed := tls_tcp.record_parse_header(copied[:], false) or refusal {
 		return record_header_refusal(refusal, copied, error)
 	}
 	header.records[0] = parsed
@@ -157,8 +156,7 @@ tls_record_header_write :: proc "c" (content_type_word: i64, payload_length: i64
 	if content_type_word < 0 || content_type_word > i64(max(u8)) {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, content_type_word, largest_content_type)
 	}
-	content_type, known := tls_tcp.content_type_of_word(u8(content_type_word))
-	if !known {
+	content_type := tls_tcp.content_type_of_word(u8(content_type_word)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, content_type_word, largest_content_type)
 	}
 	limit := record_payload_limit(u8(content_type))

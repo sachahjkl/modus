@@ -66,8 +66,7 @@ copy_typed_object :: proc "contextless" (bytes: []u8) -> (copied: []u8, ok: bool
 // order of the tables. A table whose hash the caller does not expect is a
 // refusal: the owner never writes over an object that it refused.
 storage_typed_object_validate :: proc "contextless" (bytes: []u8, expected_hashes: []blake3.Hash) -> (check: Typed_Object_Check) {
-	copied, copied_ok := copy_typed_object(bytes)
-	if !copied_ok {
+	copied := copy_typed_object(bytes) or {
 		check.refusal = .Object_Too_Large
 		return check
 	}
@@ -122,8 +121,7 @@ migrate_typed_object :: proc "contextless" (
 	direction: data_evolution.Migration_Direction,
 	out_bytes: []u8,
 ) -> (outcome: Typed_Object_Migration) {
-	copied, copied_ok := copy_typed_object(source_bytes)
-	if !copied_ok {
+	copied := copy_typed_object(source_bytes) or {
 		outcome.refusal = .Object_Too_Large
 		return outcome
 	}

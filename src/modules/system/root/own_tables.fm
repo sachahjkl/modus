@@ -81,8 +81,7 @@ own_handle_count :: proc "contextless" () -> (handles: u64, ok: bool) {
 // runs, and a refusal names the full table. It gives the parts that it
 // closed.
 handles_room_make :: proc "contextless" (needed: int) -> (closed: int) {
-	handles, ok := own_handle_count()
-	if !ok {
+	handles := own_handle_count() or {
 		return 0
 	}
 	free := int(op.HANDLE_TABLE_CAPACITY - 1) - int(handles)

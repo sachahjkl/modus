@@ -162,8 +162,7 @@ twins_start :: proc "contextless" (processes: ^[TWIN_COUNT]system.Handle, table:
 	}
 	cycles = u64(intrinsics.read_cycle_counter() - start) / TWIN_COUNT
 	for name in TWIN_NAMES {
-		report, found := report_of(name)
-		if !found {
+		report := report_of(name) or {
 			return 0, 0, false
 		}
 		paid += TWIN_AMOUNTS.pages - report.budget.pages

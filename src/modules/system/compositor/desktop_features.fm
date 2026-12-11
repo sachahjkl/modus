@@ -1578,8 +1578,7 @@ desktop_snap_front_window :: proc "contextless" (zone: desktop_layout.Snap_Zone)
 // desktop_zone_frame gives the frame of a zone of the work area: its place
 // and its outer size, in logical pixels.
 desktop_zone_frame :: proc "contextless" (zone: desktop_layout.Snap_Zone) -> (x, y, outer_width, outer_height: int, ok: bool) {
-	rect, found := desktop_layout.snap_zone_rect(desktop_work_area_of(), zone)
-	if !found {
+	rect := desktop_layout.snap_zone_rect(desktop_work_area_of(), zone) or {
 		return 0, 0, 0, 0, false
 	}
 	return int(rect.x), int(rect.y), int(rect.width), int(rect.height), true

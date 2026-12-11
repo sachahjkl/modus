@@ -82,16 +82,15 @@ place_x_wide :: #force_inline proc "contextless" (placement: ^Placement, x: i32)
 
 place_y_wide :: proc "contextless" (placement: ^Placement, y: i32) -> i64 {
 	units := i64(y)
-	height: i64
-	switch {
+	height: i64 = switch {
 	case !placement.grid_fit || units <= 0:
-		height = divide_rounded(units * placement.vertical_numerator, placement.vertical_denominator)
+		divide_rounded(units * placement.vertical_numerator, placement.vertical_denominator)
 	case units <= placement.x_height:
-		height = divide_rounded(units * placement.x_height_place, placement.x_height)
+		divide_rounded(units * placement.x_height_place, placement.x_height)
 	case units <= placement.cap_height:
-		height = placement.x_height_place + divide_rounded((units - placement.x_height) * (placement.cap_height_place - placement.x_height_place), placement.cap_height - placement.x_height)
+		placement.x_height_place + divide_rounded((units - placement.x_height) * (placement.cap_height_place - placement.x_height_place), placement.cap_height - placement.x_height)
 	case:
-		height = placement.cap_height_place + divide_rounded((units - placement.cap_height) * placement.vertical_numerator, placement.vertical_denominator)
+		placement.cap_height_place + divide_rounded((units - placement.cap_height) * placement.vertical_numerator, placement.vertical_denominator)
 	}
 	return placement.origin_y - height
 }

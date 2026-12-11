@@ -321,8 +321,7 @@ cff_private_read :: proc "contextless" (font: ^Font_File, table: []u8, size, off
 cff_private_of :: proc "contextless" (font: ^Font_File, table: []u8, number: int) -> (local: Cff_Index, vsindex: int, problem: Font_Problem) {
 	size, offset := int(font.cff.private_size), int(font.cff.private_offset)
 	if font.cff.font_dicts.count > 0 {
-		data, read := cff_item(table, &font.cff.font_dicts, number)
-		if !read {
+		data := cff_item(table, &font.cff.font_dicts, number) or {
 			return {}, 0, .Too_Short
 		}
 		font_dict := cff_dict_read(font, data) or_return
@@ -533,8 +532,7 @@ Cff_Machine :: struct {
 @(private)
 cff_glyph_outline :: #force_no_inline proc "contextless" (font: ^Font_File, glyph: int, outline: ^Outline) -> Font_Problem {
 	table := cff_table(font)
-	data, read := cff_item(table, &font.cff.char_strings, glyph)
-	if !read {
+	data := cff_item(table, &font.cff.char_strings, glyph) or {
 		return .Too_Short
 	}
 	number := cff_font_dict_of(font, table, glyph) or_return
@@ -833,8 +831,7 @@ cff_run :: proc "contextless" (machine: ^Cff_Machine, data: []u8, depth: int) {
 			subrs := code == 10 ? &machine.local : &machine.font.cff.global_subrs
 			number := int(s[n - 1] >> 16) + cff_bias(subrs.count)
 			machine.count -= 1
-			sub, read := cff_item(machine.table, subrs, number)
-			if !read {
+			sub := cff_item(machine.table, subrs, number) or {
 				cff_fail(machine, .Unknown_Format)
 				return
 			}

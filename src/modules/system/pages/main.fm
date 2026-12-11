@@ -378,8 +378,7 @@ rule :: proc "contextless" (table: ^interface.Draw_Table, row: interface.Area, c
 draw :: proc "contextless" (frame: ^interface.Frame, width, height: int) {
 	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
 	interface.background(frame, {0, 0, width, height})
-	places, layout_ok := pages_layout(&pages_layout_tree, width, height, desired_lines(kernel_half.run_count, KERNEL_ROWS), desired_lines(process_half.run_count, PROCESS_ROWS))
-	if !layout_ok {
+	places := pages_layout(&pages_layout_tree, width, height, desired_lines(kernel_half.run_count, KERNEL_ROWS), desired_lines(process_half.run_count, PROCESS_ROWS)) or {
 		return
 	}
 	table := frame.table

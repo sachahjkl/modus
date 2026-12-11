@@ -168,7 +168,7 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 				return ivrs, .Other_Segment
 			}
 			ivrs.units[ivrs.unit_count] = {register_base = load_64(block, 8), requester = load_16(block, 4), capability_offset = load_16(block, 6)}
-			if entry_problem := device_entries_read(&ivrs, block[header:], u8(ivrs.unit_count)); entry_problem != .None {
+			device_entries_read(&ivrs, block[header:], u8(ivrs.unit_count)) or entry_problem {
 				return ivrs, entry_problem
 			}
 			ivrs.unit_count += 1

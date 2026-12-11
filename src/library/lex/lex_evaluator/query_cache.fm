@@ -205,8 +205,7 @@ query_cache_carve :: proc "contextless" (cache: ^Query_Cache, memory: []u8, pool
 
 	l1_ctrl := qc_carve_slice(u8, base, &at, l1_slots)
 	l1_refs := qc_carve_slice(u32, base, &at, l1_slots)
-	l1_idx, ok1 := hash_table.slice_index_init(u32, l1_ctrl, l1_refs, seed)
-	if !ok1 {
+	l1_idx := hash_table.slice_index_init(u32, l1_ctrl, l1_refs, seed) or {
 		return false
 	}
 	cache.l1_index = l1_idx
@@ -217,8 +216,7 @@ query_cache_carve :: proc "contextless" (cache: ^Query_Cache, memory: []u8, pool
 
 	l2_ctrl := qc_carve_slice(u8, base, &at, l2_slots)
 	l2_refs := qc_carve_slice(u32, base, &at, l2_slots)
-	l2_idx, ok2 := hash_table.slice_index_init(u32, l2_ctrl, l2_refs, seed)
-	if !ok2 {
+	l2_idx := hash_table.slice_index_init(u32, l2_ctrl, l2_refs, seed) or {
 		return false
 	}
 	cache.l2_index = l2_idx
@@ -449,8 +447,7 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		hasher_put_str(h, txt)
 		return true, false
 	case .Hash:
-		hv, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		hv := hash_of(&ws.evaluation, value) or {
 			return false, false
 		}
 		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Hash))
@@ -461,24 +458,21 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		hasher_put_str(h, member_name_of(&ws.evaluation, value))
 		return true, false
 	case .Module_Ref:
-		hv, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		hv := hash_of(&ws.evaluation, value) or {
 			return false, false
 		}
 		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Module_Ref))
 		blake3.hasher_update(h, hv[:])
 		return true, false
 	case .Tree_Ref:
-		hv, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		hv := hash_of(&ws.evaluation, value) or {
 			return false, false
 		}
 		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Tree_Ref))
 		blake3.hasher_update(h, hv[:])
 		return true, false
 	case .Follow_Ref:
-		hv, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		hv := hash_of(&ws.evaluation, value) or {
 			return false, false
 		}
 		fname := value_follow_name(&ws.evaluation, value)
@@ -537,8 +531,7 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 			for oi in 0 ..< entry.override_count {
 				override := ws.overrides[entry.override_first + oi]
 				hasher_put_str(h, lex_parser.sym_text(&ws.evaluation.interner, override.name))
-				oval, ook := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE)
-				if !ook {
+				oval := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE) or {
 					return false, false
 				}
 				iok, icl := hash_value_stream(ws, h, oval, depth + 1, true)
@@ -548,8 +541,7 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 			}
 			return true, false
 		}
-		shape_id, sok := lazy_record_base_shape(&ws.evaluation, value)
-		if !sok {
+		shape_id := lazy_record_base_shape(&ws.evaluation, value) or {
 			return false, false
 		}
 		shape := &ws.evaluation.shapes[shape_id]
@@ -559,12 +551,10 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		for i in 0 ..< fcount {
 			sym := ws.evaluation.shape_fields[int(shape.fields_off) + i]
 			hasher_put_str(h, lex_parser.sym_text(&ws.evaluation.interner, sym))
-			tref, found := lazy_record_lookup_thunk(&ws.evaluation, value, sym)
-			if !found {
+			tref := lazy_record_lookup_thunk(&ws.evaluation, value, sym) or {
 				return false, false
 			}
-			fval, fok := vm_force_thunk(&ws.evaluation, tref, 0, lex_parser.NO_NODE)
-			if !fok {
+			fval := vm_force_thunk(&ws.evaluation, tref, 0, lex_parser.NO_NODE) or {
 				return false, false
 			}
 			iok, icl := hash_value_stream(ws, h, fval, depth + 1, strip_descriptions)
@@ -841,8 +831,7 @@ l2_entry_validate :: proc "contextless" (
 			fdeps := cache.l2_field_deps[int(dep.fields_off):int(dep.fields_off) + int(dep.field_count)]
 			for fd in fdeps {
 				fname := field_dep_name(cache, fd)
-				fval, fok := field_force(&ws.evaluation, vres.value, fname, 0, lex_parser.NO_NODE)
-				if !fok {
+				fval := field_force(&ws.evaluation, vres.value, fname, 0, lex_parser.NO_NODE) or {
 					return false
 				}
 				fh, hok, fcl := hash_value_canonical(ws, fval)
@@ -929,8 +918,7 @@ l2_store_entry :: proc "contextless" (
 		need_new_slot = true
 	}
 
-	out_off, out_ok := l2_alloc_bytes(cache, output_bytes)
-	if !out_ok {
+	out_off := l2_alloc_bytes(cache, output_bytes) or {
 		return false
 	}
 	deps_off := u32(cache.l2_deps_used)
@@ -941,8 +929,7 @@ l2_store_entry :: proc "contextless" (
 			target_hash = imp.tree,
 			file_hash   = blake3.hash(transmute([]u8)imp.source),
 		}
-		poff, pok := l2_alloc_bytes(cache, transmute([]u8)imp.path)
-		if !pok {
+		poff := l2_alloc_bytes(cache, transmute([]u8)imp.path) or {
 			return false
 		}
 		dep.path_off = poff
@@ -985,13 +972,11 @@ l2_store_entry :: proc "contextless" (
 			for fi in 0 ..< fcount {
 				sym := ti.fields[fi]
 				fname := lex_parser.sym_text(&ws.evaluation.interner, sym)
-				tref, found := lazy_record_lookup_thunk(&ws.evaluation, imp.root_value, sym)
-				if !found {
+				tref := lazy_record_lookup_thunk(&ws.evaluation, imp.root_value, sym) or {
 					dep.has_closure = true
 					break
 				}
-				fval, fok := vm_force_thunk(&ws.evaluation, tref, 0, lex_parser.NO_NODE)
-				if !fok {
+				fval := vm_force_thunk(&ws.evaluation, tref, 0, lex_parser.NO_NODE) or {
 					dep.has_closure = true
 					break
 				}
@@ -1000,8 +985,7 @@ l2_store_entry :: proc "contextless" (
 					dep.has_closure = true
 					break
 				}
-				noff, nok := l2_alloc_bytes(cache, transmute([]u8)fname)
-				if !nok {
+				noff := l2_alloc_bytes(cache, transmute([]u8)fname) or {
 					return false
 				}
 				cache.l2_field_deps[cache.l2_fields_used] = {

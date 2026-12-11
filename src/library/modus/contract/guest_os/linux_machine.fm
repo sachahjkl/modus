@@ -182,8 +182,7 @@ machine_debug_register :: proc "contextless" (machine: ^Linux_Machine, registers
 		return .Failed
 	}
 	place := index == 4 || index == 5 ? index + 2 : index
-	general, known := enum_word.member_of_word(General_Register, u64(modrm & 7 | (rex & 1) << 3))
-	if !known {
+	general := enum_word.member_of_word(General_Register, u64(modrm & 7 | (rex & 1) << 3)) or {
 		machine.failure = .Unknown_Exit // Four bits name each register: this does not happen.
 		return .Failed
 	}
@@ -475,8 +474,7 @@ machine_port_owned :: proc "contextless" (port: u16) -> bool {
 }
 
 machine_port_read_byte :: proc "contextless" (machine: ^Linux_Machine, port: u16) -> u8 {
-	device, owned := legacy_device_of_port(port)
-	if !owned {
+	device := legacy_device_of_port(port) or {
 		return 0xFF
 	}
 	switch device {
@@ -494,8 +492,7 @@ machine_port_read_byte :: proc "contextless" (machine: ^Linux_Machine, port: u16
 }
 
 machine_port_write_byte :: proc "contextless" (machine: ^Linux_Machine, port: u16, value: u8) {
-	device, owned := legacy_device_of_port(port)
-	if !owned {
+	device := legacy_device_of_port(port) or {
 		return
 	}
 	switch device {

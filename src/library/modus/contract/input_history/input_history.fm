@@ -383,8 +383,7 @@ page_delta_validate :: proc "contextless" (payload: []u8) -> (header: Page_Delta
 // page_delta_apply validates a Page_Delta payload completely before copying
 // its changed byte ranges into page. On refusal, page is untouched.
 page_delta_apply :: proc "contextless" (payload: []u8, page: ^[HISTORY_PAGE_SIZE]u8) -> bool {
-	header, valid := page_delta_validate(payload)
-	if !valid {
+	header := page_delta_validate(payload) or {
 		return false
 	}
 	cursor := size_of(Page_Delta_Header)
@@ -452,8 +451,7 @@ payload_valid :: proc "contextless" (kind: History_Record_Kind, payload: []u8) -
 		if !reason_ok || reason == .None {
 			return false
 		}
-		div_kind, div_ok := divergence_kind_of_word(u64(entry.divergence_kind))
-		if !div_ok {
+		div_kind := divergence_kind_of_word(u64(entry.divergence_kind)) or {
 			return false
 		}
 		if (reason == .Divergence) != (div_kind != .None) {
@@ -694,12 +692,10 @@ history_reader_open :: proc "contextless" (buffer: []u8) -> (reader: History_Rea
 	if header.capacity_bytes > available || header.written_bytes > header.capacity_bytes || header.read_bytes > header.written_bytes {
 		return {}, false
 	}
-	end_reason, reason_ok := history_end_reason_of_word(u64(header.end_reason))
-	if !reason_ok {
+	end_reason := history_end_reason_of_word(u64(header.end_reason)) or {
 		return {}, false
 	}
-	div_kind, div_ok := divergence_kind_of_word(u64(header.divergence_kind))
-	if !div_ok {
+	div_kind := divergence_kind_of_word(u64(header.divergence_kind)) or {
 		return {}, false
 	}
 	if (end_reason == .Divergence) != (div_kind != .None) {
@@ -923,16 +919,14 @@ replay_step_check :: proc "contextless" (actual: Replay_Actual_Event, has_record
 			}
 		}
 	case .Cycle_Counter:
-		entry, ok := cycle_counter_from_payload(recorded_payload)
-		if !ok {
+		entry := cycle_counter_from_payload(recorded_payload) or {
 			return {.Missing_Record, u64(actual.kind), 0}
 		}
 		if entry.is_rdtscp != actual.is_rdtscp {
 			return {.Unexpected_Instruction, u64(entry.is_rdtscp), u64(actual.is_rdtscp)}
 		}
 	case .Processor_Identification:
-		entry, ok := cpuid_from_payload(recorded_payload)
-		if !ok {
+		entry := cpuid_from_payload(recorded_payload) or {
 			return {.Missing_Record, u64(actual.kind), 0}
 		}
 		if entry.leaf != actual.cpuid_leaf {
@@ -1167,8 +1161,7 @@ replay_shared_mapping_check :: proc "contextless" (command_values: [7]u64, compl
 	if command_values[3] & ~op.MAP_FLAGS_KNOWN != 0 {
 		return {.Unexpected_Arguments, u64(access), command_values[3]}
 	}
-	asked, asked_ok := shared_mapping_access_of_map_flags(transmute(op.Map_Flags)command_values[3])
-	if !asked_ok {
+	asked := shared_mapping_access_of_map_flags(transmute(op.Map_Flags)command_values[3]) or {
 		return {.Unexpected_Arguments, u64(access), command_values[3]}
 	}
 	if asked != access {
@@ -1207,8 +1200,7 @@ Divergence_Report :: struct {
 // border at that point gives the report of the header with no record. scratch holds one record:
 // at least MAX_RECORD_PAYLOAD_BYTES bytes.
 divergence_report_of_history :: proc "contextless" (buffer: []u8, scratch: []u8) -> (report: Divergence_Report, found: bool, ok: bool) {
-	reader, opened := history_reader_open(buffer)
-	if !opened {
+	reader := history_reader_open(buffer) or {
 		return {}, false, false
 	}
 	end_reason, _ := history_end_reason_of_word(u64(reader.header.end_reason))

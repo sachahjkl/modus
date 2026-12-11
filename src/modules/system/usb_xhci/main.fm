@@ -45,8 +45,7 @@ reply :: proc "contextless" (tag: u32, outcome: call_outcome.Call_Outcome, value
 
 @(private = "file")
 handle_command :: proc "contextless" (command: ring.Record) {
-	parsed, ok := usb.ring_command_from_word(command.kind)
-	if !ok {
+	parsed := usb.ring_command_from_word(command.kind) or {
 		reply(command.tag, .Operation_Unsupported, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)))
 		return
 	}
@@ -116,8 +115,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			reply(command.tag, .Nothing_Has_That_Name, errors.ring_fail(command.kind, .Absent, .None, 1, i64(port_id)))
 			return
 		}
-		grant, ref := usb.endpoint_grant_mint(&controller.endpoint_grants, target)
-		if ref != .None {
+		grant := usb.endpoint_grant_mint(&controller.endpoint_grants, target) or ref {
 			reply(command.tag, .Wrong_State, errors.ring_fail(command.kind, .Refused, .Grants, 1, i64(ref)))
 			return
 		}
@@ -153,8 +151,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			reply(command.tag, .Argument_Refused, errors.ring_fail(command.kind, .Too_Long, .Bytes, 3, i64(setup.length), i64(usb.MAX_CONTROL_TRANSFER_BYTES)))
 			return
 		}
-		transferred, ref := xhci.control_transfer_granted(&controller, token, slot_id, setup, ctrl_xfer_buf[:setup.length])
-		if ref != .None {
+		transferred := xhci.control_transfer_granted(&controller, token, slot_id, setup, ctrl_xfer_buf[:setup.length]) or ref {
 			outcome: call_outcome.Call_Outcome = ref == .Endpoint_Access_Refused ? .Grant_Or_Right_Missing : .Wrong_State
 			reply(command.tag, outcome, errors.ring_fail(command.kind, .Refused, .None, 1, i64(ref)))
 			return

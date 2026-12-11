@@ -484,8 +484,7 @@ start_from_bytes_check :: proc "contextless" (request: ^Start_From_Bytes_Request
 	if request.principal != principal {
 		return .Other_Principal
 	}
-	name, name_ok := packed_name(&request.nickname, request.nickname_length)
-	if !name_ok {
+	name := packed_name(&request.nickname, request.nickname_length) or {
 		return .Trailing_Nickname_Bytes
 	}
 	if name != nickname {

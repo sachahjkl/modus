@@ -648,8 +648,7 @@ persisted_table_send :: proc "contextless" (principal: u64, call: Persisted_Tabl
 		command = .Table_Write
 	}
 	values := [7]u64{0 = u64(given[0]), 1 = u64(given[1]), 2 = u64(given[2])}
-	tag, place_sent := principals_place_send(command, &persisted_table_input, size_of(persisted_table_input), &values, 3)
-	if !place_sent {
+	tag := principals_place_send(command, &persisted_table_input, size_of(persisted_table_input), &values, 3) or {
 		persisted_table_end(principal)
 		return TABLE_CAUSE_NO_SERVICE, false
 	}
@@ -810,8 +809,7 @@ persisted_table_answer :: proc "contextless" (record: ring.Record, status: rd.Pr
 	case .Storage_Refused:
 		// The error record is a claim of the principals service: its kind
 		// and its unit must name members, and a refusal names a kind.
-		error_record, error_record_known := errors.refusal_record_of_values(record.values)
-		if !error_record_known {
+		error_record := errors.refusal_record_of_values(record.values) or {
 			persisted_table_failed(principal, TABLE_CAUSE_BAD_ERROR_RECORD)
 			return
 		}
@@ -863,8 +861,7 @@ persisted_table_read_take :: proc "contextless" (principal: u64, values: [7]u64)
 	absent := outcome == .Absent
 	from_disk: disk_process.Grant_Table
 	if outcome == .Decoded && problem == .None {
-		decoded, decode_problem := disk_process.table_body_decode(&persisted_table_read_copy)
-		if decode_problem != .None {
+		decoded := disk_process.table_body_decode(&persisted_table_read_copy) or {
 			persisted_table_read_failed(principal, TABLE_CAUSE_UNDECODED)
 			return
 		}

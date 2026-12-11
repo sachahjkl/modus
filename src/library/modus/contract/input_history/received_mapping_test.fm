@@ -251,8 +251,7 @@ received_map :: proc(t: ^testing.T, session: ^Received_Session, handle: u64, wri
 		command_kind        = u32(op.Operation.Memory_Map),
 		command_values      = {0 = handle, 3 = flags, 5 = page_count},
 	}
-	recorded_address, go_on := received_entry(t, session, actual, address, trailing = false)
-	if !go_on {
+	recorded_address := received_entry(t, session, actual, address, trailing = false) or {
 		return false
 	}
 	access := write ? Shared_Mapping_Access.Read_Write : Shared_Mapping_Access.Read

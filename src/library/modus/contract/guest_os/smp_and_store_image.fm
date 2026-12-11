@@ -220,7 +220,7 @@ guest_store_image_make :: proc "contextless" (
 	if hash_is_zero(kernel_hash) {
 		return {}, .Zero_Kernel_Hash
 	}
-	if name_ref := guest_store_object_name_valid(kernel_name); name_ref != .None {
+	guest_store_object_name_valid(kernel_name) or name_ref {
 		return {}, name_ref
 	}
 	has_initrd_name := len(initrd_name) > 0
@@ -229,7 +229,7 @@ guest_store_image_make :: proc "contextless" (
 		return {}, .Bad_Object_Name
 	}
 	if has_initrd_name {
-		if initrd_ref := guest_store_object_name_valid(initrd_name); initrd_ref != .None {
+		guest_store_object_name_valid(initrd_name) or initrd_ref {
 			return {}, initrd_ref
 		}
 	}
@@ -257,7 +257,7 @@ guest_store_image_validate :: proc "contextless" (spec: ^Guest_Store_Image_Spec)
 	if int(spec.kernel_name_length) == 0 || int(spec.kernel_name_length) > GUEST_OBJECT_NAME_CAPACITY {
 		return .Bad_Object_Name
 	}
-	if name_ref := guest_store_object_name_valid(string(spec.kernel_object_name[:spec.kernel_name_length])); name_ref != .None {
+	guest_store_object_name_valid(string(spec.kernel_object_name[:spec.kernel_name_length])) or name_ref {
 		return name_ref
 	}
 	if int(spec.initrd_name_length) > GUEST_OBJECT_NAME_CAPACITY {
@@ -269,7 +269,7 @@ guest_store_image_validate :: proc "contextless" (spec: ^Guest_Store_Image_Spec)
 		return .Bad_Object_Name
 	}
 	if has_initrd_name {
-		if initrd_ref := guest_store_object_name_valid(string(spec.initrd_object_name[:spec.initrd_name_length])); initrd_ref != .None {
+		guest_store_object_name_valid(string(spec.initrd_object_name[:spec.initrd_name_length])) or initrd_ref {
 			return initrd_ref
 		}
 	}

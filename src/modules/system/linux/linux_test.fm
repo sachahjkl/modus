@@ -1822,8 +1822,7 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	partial_ok := true
 	for y in u32(0) ..< HEIGHT {
 		for x in u32(0) ..< WIDTH {
-			off, ok := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false)
-			if !ok {
+			off := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false) or {
 				partial_ok = false
 				break
 			}
@@ -1865,8 +1864,7 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	full_ok := true
 	for y in u32(0) ..< HEIGHT {
 		for x in u32(0) ..< WIDTH {
-			off, ok := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false)
-			if !ok {
+			off := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false) or {
 				full_ok = false
 				break
 			}
@@ -1924,8 +1922,7 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	venus_ok := true
 	for y in u32(9) ..< 9 + 48 {
 		for x in u32(5) ..< 5 + 50 {
-			off, ok := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false)
-			if !ok {
+			off := gui_surface_pixel_offset(&bus.gpu.surface, x, y, false) or {
 				venus_ok = false
 				break
 			}
@@ -2093,8 +2090,7 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 	// Verify 8 initial Receive commands were posted to the frame service.
 	rx_posted_cmds := 0
 	for {
-		rec, ok := ring.pop(&net.frames_ring.commands)
-		if !ok {
+		rec := ring.pop(&net.frames_ring.commands) or {
 			break
 		}
 		testing.expect_value(t, rec.kind, u32(frame.Command.Receive))

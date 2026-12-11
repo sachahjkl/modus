@@ -423,12 +423,10 @@ parse_endpoint_descriptor :: proc "contextless" (raw: []u8) -> (ep: Endpoint_Des
 	addr := raw[2]
 	ep_num := addr & 0x0F
 	dir: Direction = (addr & 0x80) != 0 ? .In : .Out
-	dci, dci_ok := dci_of_endpoint(ep_num, dir)
-	if !dci_ok {
+	dci := dci_of_endpoint(ep_num, dir) or {
 		return {}, .Bad_Endpoint
 	}
-	tt, tt_ok := enum_word.member_of_word(Transfer_Type, u64(raw[3] & 0x03))
-	if !tt_ok {
+	tt := enum_word.member_of_word(Transfer_Type, u64(raw[3] & 0x03)) or {
 		return {}, .Bad_Endpoint
 	}
 	mps := byte_order.read_u16_little_endian(raw, 4) & 0x07FF
@@ -481,8 +479,7 @@ parse_configuration_tree :: proc "contextless" (
 		}
 		sub := raw[offset : offset + desc_len]
 		if desc_type == u8(Descriptor_Type.Interface) {
-			iface, iface_ref := parse_interface_descriptor(sub)
-			if iface_ref != .None {
+			iface := parse_interface_descriptor(sub) or iface_ref {
 				return {}, {}, false, 0, iface_ref
 			}
 			if !has_iface {
@@ -490,8 +487,7 @@ parse_configuration_tree :: proc "contextless" (
 				has_iface = true
 			}
 		} else if desc_type == u8(Descriptor_Type.Endpoint) {
-			ep, ep_ref := parse_endpoint_descriptor(sub)
-			if ep_ref != .None {
+			ep := parse_endpoint_descriptor(sub) or ep_ref {
 				return {}, {}, false, 0, ep_ref
 			}
 			if endpoints != nil && int(endpoint_cnt) < MAX_ENDPOINTS_PER_DEVICE {

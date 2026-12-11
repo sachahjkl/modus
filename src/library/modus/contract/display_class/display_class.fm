@@ -108,8 +108,7 @@ display_pixel_format_of_word :: proc "contextless" (word: u64) -> (format: Displ
 // display_pixel_format_bytes_per_pixel gives the exact byte width of one pixel
 // for a validated format, or 0 for an invalid enum word.
 display_pixel_format_bytes_per_pixel :: proc "contextless" (format: Display_Pixel_Format) -> u32 {
-	checked, ok := enum_word.member_of_word(Display_Pixel_Format, u64(format))
-	if !ok {
+	checked := enum_word.member_of_word(Display_Pixel_Format, u64(format)) or {
 		return 0
 	}
 	switch checked {
@@ -177,7 +176,7 @@ display_mode_table_add :: proc "contextless" (table: ^Display_Mode_Table, mode: 
 	if table == nil || table.count < 0 || table.count > DISPLAY_MODE_TABLE_CAPACITY {
 		return .Mode_Index_Out_Of_Range
 	}
-	if refusal := display_mode_validate(mode); refusal != .None {
+	display_mode_validate(mode) or refusal {
 		return refusal
 	}
 	for index in 0 ..< table.count {
@@ -197,10 +196,10 @@ display_mode_table_add :: proc "contextless" (table: ^Display_Mode_Table, mode: 
 // mode at scale using rounded half-up checked u64 arithmetic, refusing any
 // logical screen smaller than DISPLAY_MIN_LOGICAL_WIDTH x DISPLAY_MIN_LOGICAL_HEIGHT.
 display_logical_size_of_mode :: proc "contextless" (mode: Display_Mode, scale: Display_Scale) -> (size: Display_Logical_Size, refusal: Display_Class_Refusal) {
-	if mode_refusal := display_mode_validate(mode); mode_refusal != .None {
+	display_mode_validate(mode) or mode_refusal {
 		return {}, mode_refusal
 	}
-	if scale_refusal := display_scale_validate(scale); scale_refusal != .None {
+	display_scale_validate(scale) or scale_refusal {
 		return {}, scale_refusal
 	}
 	percent := u64(scale.percent)
@@ -233,8 +232,7 @@ display_select_mode_and_scale :: proc "contextless" (
 		return {}, .Mode_Index_Out_Of_Range
 	}
 	mode := table.modes[mode_index]
-	logical, logical_refusal := display_logical_size_of_mode(mode, scale)
-	if logical_refusal != .None {
+	logical := display_logical_size_of_mode(mode, scale) or logical_refusal {
 		return {}, logical_refusal
 	}
 	return Display_Selection {
@@ -256,8 +254,7 @@ display_resize_apply :: proc "contextless" (
 	if state == nil {
 		return .Mode_Index_Out_Of_Range
 	}
-	selection, refusal := display_select_mode_and_scale(table, mode_index, scale)
-	if refusal != .None {
+	selection := display_select_mode_and_scale(table, mode_index, scale) or refusal {
 		return refusal
 	}
 	if state.serial == max(u64) {

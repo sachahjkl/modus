@@ -160,8 +160,7 @@ site_graph_layout :: proc(inputs: []Site_Graph_Input, band_columns: int) -> (lay
 	has_edge := rt.alloc_slice(bool, count)
 	for input, from in inputs {
 		for name, place in input.imports {
-			to, found := rt.map_str_get(&index_of, name)
-			if !found {
+			to := rt.map_str_get(&index_of, name) or {
 				return Site_Graph_Layout{}, foundation.join(input.name, " imports ", name, ", which is not a module of the build")
 			}
 			if to == from {

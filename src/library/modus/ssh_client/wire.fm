@@ -202,8 +202,7 @@ decode_byte :: proc "contextless" (dec: ^Packet_Decoder) -> (value: u8, ok: bool
 }
 
 decode_bool :: proc "contextless" (dec: ^Packet_Decoder) -> (value: bool, ok: bool) {
-	b, b_ok := decode_byte(dec)
-	if !b_ok {
+	b := decode_byte(dec) or {
 		return false, false
 	}
 	return b != 0, true
@@ -228,8 +227,7 @@ decode_raw :: proc "contextless" (dec: ^Packet_Decoder, count: int) -> (slice: [
 }
 
 decode_ssh_bytes :: proc "contextless" (dec: ^Packet_Decoder) -> (slice: []u8, ok: bool) {
-	length, length_ok := decode_u32(dec)
-	if !length_ok {
+	length := decode_u32(dec) or {
 		return nil, false
 	}
 	if int(length) > len(dec.buffer) - dec.offset {

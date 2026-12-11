@@ -135,8 +135,7 @@ history_find_last_write :: proc "contextless" (history_bytes: []u8, address: u64
 		return {}, .Bad_Address
 	}
 	watch_end := address + size
-	reader, opened := history_reader_open(history_bytes)
-	if !opened {
+	reader := history_reader_open(history_bytes) or {
 		return {}, .Damaged_History
 	}
 	found := false
@@ -206,8 +205,7 @@ checkpoint_plan_for_target :: proc "contextless" (checkpoints: ^Checkpoint_Ring,
 		return {status = .Invalid_Request}
 	}
 	target := Replay_Position{point_number = target_point}
-	chosen, found := checkpoint_ring_nearest_before(checkpoints, target)
-	if !found {
+	chosen := checkpoint_ring_nearest_before(checkpoints, target) or {
 		return {status = .No_Prior_Checkpoint, target_position = target, replay_points_to_advance = target_point}
 	}
 	return Step_Back_Plan {

@@ -78,8 +78,7 @@ pin_state_of_word :: proc "contextless" (word: u64) -> (state: Pin_State, ok: bo
 // that names none, a principal of the other kind or past the limit, or a
 // payload that is not the size of its kind is refused.
 pin_request_of_values :: proc "contextless" (command: Command, values: [7]u64) -> (request: Pin_Request, ok: bool) {
-	kind, kind_ok := pin_kind_of_word(values[0])
-	if !kind_ok {
+	kind := pin_kind_of_word(values[0]) or {
 		return {}, false
 	}
 	switch kind {

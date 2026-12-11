@@ -91,8 +91,7 @@ history_count :: proc "contextless" (history: ^History) -> (count: int) {
 // equal scores give the newest line first. count: the candidates written.
 history_candidates :: proc "contextless" (history: ^History, candidates: []Candidate) -> (count: int) {
 	for count < len(candidates) {
-		text, ok := history_line(history, count)
-		if !ok {
+		text := history_line(history, count) or {
 			break
 		}
 		candidates[count] = {name = text, kind = .History_Line, tie_order = u32(count), number = u32(count)}

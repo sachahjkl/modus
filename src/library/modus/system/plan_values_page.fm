@@ -51,8 +51,7 @@ plan_values_of_process :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64, c
 // wait: the wait ends when the root service writes the page again after the
 // read into copy. A process with no page adds nothing.
 plan_values_wait :: proc "contextless" (wait: ^Wait, values: ^[op.CONTEXT_VALUES]u64, copy: ^Plan_Values_Copy) {
-	page, mapped := plan_values_page_of_process(values)
-	if !mapped {
+	page := plan_values_page_of_process(values) or {
 		return
 	}
 	wait_word(wait, plan_values.owner_page_sequence(page), copy.sequence)
@@ -61,8 +60,7 @@ plan_values_wait :: proc "contextless" (wait: ^Wait, values: ^[op.CONTEXT_VALUES
 // plan_values_changed says if the root service wrote the page again after
 // the read into copy: the owner then reads its values again.
 plan_values_changed :: proc "contextless" (values: ^[op.CONTEXT_VALUES]u64, copy: ^Plan_Values_Copy) -> bool {
-	page, mapped := plan_values_page_of_process(values)
-	if !mapped {
+	page := plan_values_page_of_process(values) or {
 		return false
 	}
 	return plan_values.owner_page_sequence_load(page) != copy.sequence

@@ -261,8 +261,7 @@ owned_find :: proc "contextless" (slot: u64, name: string) -> int {
 	if keys == nil {
 		return -1
 	}
-	field, ok := owned_tag(keys, name)
-	if !ok {
+	field := owned_tag(keys, name) or {
 		return -1
 	}
 	for index in 0 ..< store_numbers() {
@@ -316,8 +315,7 @@ owned_store_open :: proc "contextless" (index: int, slot: u64, keys: ^Principal_
 		return "", false
 	}
 	owner := format.store_owner_of(&sb)
-	opened_name, name_ok := principal_keys.owner_open(keys, &owner, store_cell(index).name, buffer)
-	if !name_ok {
+	opened_name := principal_keys.owner_open(keys, &owner, store_cell(index).name, buffer) or {
 		return "", false
 	}
 	if sb.store_generation > owned_min_generation[index] {

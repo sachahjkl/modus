@@ -63,8 +63,7 @@ root_role_holders_measure :: proc "contextless" () -> (digest: blake3.Hash, hold
 		}
 		count += 1
 	}
-	measured, measured_ok := attestation.measure_role_holders(holders[:count])
-	if !measured_ok {
+	measured := attestation.measure_role_holders(holders[:count]) or {
 		return {}, 0, false
 	}
 	return measured, count, true

@@ -396,8 +396,7 @@ pin_check :: proc "contextless" (pin: ^Pin) -> (refusal: Pins_Refusal, field: st
 // and names its pin and its field; a refused evaluation gives its place.
 // On a refusal, count is 0.
 pins_read :: proc "contextless" (output: []u8, pins: []Pin) -> (count: int, problem: Pins_Problem) {
-	header, validate_refusal := declaration_eval.output_validate(output)
-	if validate_refusal != .None {
+	header := declaration_eval.output_validate(output) or {
 		return 0, {refusal = .Output_Not_Read}
 	}
 	reader := declaration_eval.Output_Reader{bytes = output, offset = declaration_eval.OUTPUT_HEADER_BYTES}
@@ -409,23 +408,20 @@ pins_read :: proc "contextless" (output: []u8, pins: []Pin) -> (count: int, prob
 	}
 	// The output is valid whole, so each read below succeeds; the reads
 	// still check, so that a fault of the validation is no read past the end.
-	tag, tag_refusal := declaration_eval.output_read_tag(&reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(&reader) or {
 		return 0, {refusal = .Output_Not_Read}
 	}
 	if tag != .Record {
 		return 0, {refusal = .Not_A_Record}
 	}
-	pin_count, count_refusal := declaration_eval.output_read_u32(&reader)
-	if count_refusal != .None {
+	pin_count := declaration_eval.output_read_u32(&reader) or {
 		return 0, {refusal = .Output_Not_Read}
 	}
 	if u64(pin_count) > u64(len(pins)) || pin_count > PINS_MOST {
 		return 0, {refusal = .Too_Many_Pins}
 	}
 	for index in 0 ..< int(pin_count) {
-		name, name_refusal := declaration_eval.output_read_string(&reader)
-		if name_refusal != .None {
+		name := declaration_eval.output_read_string(&reader) or {
 			return 0, {refusal = .Output_Not_Read}
 		}
 		if !name_valid(name) {
@@ -444,30 +440,25 @@ pins_read :: proc "contextless" (output: []u8, pins: []Pin) -> (count: int, prob
 
 @(private = "file")
 pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^Pin, name: string) -> (problem: Pins_Problem) {
-	tag, tag_refusal := declaration_eval.output_read_tag(reader)
-	if tag_refusal != .None {
+	tag := declaration_eval.output_read_tag(reader) or {
 		return {refusal = .Output_Not_Read, pin = name}
 	}
 	if tag != .Record {
 		return {refusal = .Pin_Not_A_Record, pin = name}
 	}
-	field_count, count_refusal := declaration_eval.output_read_u32(reader)
-	if count_refusal != .None {
+	field_count := declaration_eval.output_read_u32(reader) or {
 		return {refusal = .Output_Not_Read, pin = name}
 	}
 	seen: bit_set[Pin_Field]
 	for _ in 0 ..< field_count {
-		field_name, field_name_refusal := declaration_eval.output_read_string(reader)
-		if field_name_refusal != .None {
+		field_name := declaration_eval.output_read_string(reader) or {
 			return {refusal = .Output_Not_Read, pin = name}
 		}
-		field, known := pin_field_of_name(field_name)
-		if !known {
+		field := pin_field_of_name(field_name) or {
 			return {refusal = .Field_Unknown, pin = name, field = field_name}
 		}
 		seen += {field}
-		value_tag, value_tag_refusal := declaration_eval.output_read_tag(reader)
-		if value_tag_refusal != .None {
+		value_tag := declaration_eval.output_read_tag(reader) or {
 			return {refusal = .Output_Not_Read, pin = name}
 		}
 		switch field {
@@ -477,8 +468,7 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			if value_tag != .Hash {
 				return {refusal = .Field_Wrong_Kind, pin = name, field = field_name}
 			}
-			hash, hash_refusal := declaration_eval.output_read_hash(reader)
-			if hash_refusal != .None {
+			hash := declaration_eval.output_read_hash(reader) or {
 				return {refusal = .Output_Not_Read, pin = name}
 			}
 			if hash_zero(hash) {
@@ -493,8 +483,7 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			if value_tag != .Text {
 				return {refusal = .Field_Wrong_Kind, pin = name, field = field_name}
 			}
-			text, text_refusal := declaration_eval.output_read_string(reader)
-			if text_refusal != .None {
+			text := declaration_eval.output_read_string(reader) or {
 				return {refusal = .Output_Not_Read, pin = name}
 			}
 			if !literal_text_valid(text) {

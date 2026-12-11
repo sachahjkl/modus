@@ -230,8 +230,7 @@ picture_extend :: proc "contextless" (picture: ^Picture, width, height: int) -> 
 	if new_width == picture.width && new_height == picture.height {
 		return .Unchanged
 	}
-	pixels, ok := picture_pixels_for(new_width, new_height)
-	if !ok {
+	pixels := picture_pixels_for(new_width, new_height) or {
 		return .Too_Large
 	}
 	if len(picture.pixels) < pixels {
@@ -1253,8 +1252,7 @@ file_rows_of_header :: proc "contextless" (header: []u8) -> (rows: File_Rows, pr
 		return {}, .Bad_Version
 	}
 	width, height := int(word_read(header, 12)), int(word_read(header, 16))
-	pixels, size_ok := picture_pixels_for(width, height)
-	if !size_ok {
+	pixels := picture_pixels_for(width, height) or {
 		return {}, .Bad_Size
 	}
 	// The high word first: a place past 32 bits is past the limit, and
@@ -1277,8 +1275,7 @@ picture_decode :: proc "contextless" (file: []u8, picture: ^Picture) -> File_Pro
 	if len(file) < FILE_HEADER_BYTES {
 		return .Too_Short
 	}
-	place, problem := file_rows_of_header(file[:FILE_HEADER_BYTES])
-	if problem != .None {
+	place := file_rows_of_header(file[:FILE_HEADER_BYTES]) or problem {
 		return problem
 	}
 	if len(file) < place.offset + place.bytes {
@@ -1293,8 +1290,7 @@ picture_decode :: proc "contextless" (file: []u8, picture: ^Picture) -> File_Pro
 // pixels of this one. The memory of the picture must hold the pixels of
 // the file: the caller grows it first, from the size of the header.
 picture_decode_parts :: proc "contextless" (header, rows: []u8, picture: ^Picture) -> File_Problem {
-	place, problem := file_rows_of_header(header)
-	if problem != .None {
+	place := file_rows_of_header(header) or problem {
 		return problem
 	}
 	if len(header) != FILE_HEADER_BYTES || len(rows) != place.bytes {
@@ -1932,14 +1928,13 @@ color_of_text :: proc "contextless" (text: string) -> (color: graphics.Color, ok
 		return 0, false
 	}
 	for byte in transmute([]u8)digits {
-		value: graphics.Color
-		switch byte {
+		value: graphics.Color = switch byte {
 		case '0' ..= '9':
-			value = graphics.Color(byte - '0')
+			graphics.Color(byte - '0')
 		case 'a' ..= 'f':
-			value = graphics.Color(byte - 'a' + 10)
+			graphics.Color(byte - 'a' + 10)
 		case 'A' ..= 'F':
-			value = graphics.Color(byte - 'A' + 10)
+			graphics.Color(byte - 'A' + 10)
 		case:
 			return 0, false
 		}

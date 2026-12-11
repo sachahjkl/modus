@@ -916,8 +916,7 @@ get_result :: proc "contextless" (decoder: ^Decoder) -> Vulkan_Result {
 	if decoder.problem != .None {
 		return .Error_Unknown
 	}
-	result, ok := vulkan_result_of_word(word)
-	if !ok {
+	result := vulkan_result_of_word(word) or {
 		fail(decoder, .Unknown_Result)
 		return .Error_Unknown
 	}

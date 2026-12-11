@@ -1011,8 +1011,7 @@ rasterize_triangle :: proc "contextless" (
 	pass_width: u32,
 	scissor_x0, scissor_y0, scissor_x1, scissor_y1: i32,
 ) -> (rasterized: bool, pixels_shaded: u64) {
-	setup, ok := triangle_setup(v0, v1, v2, scissor_x0, scissor_y0, scissor_x1, scissor_y1)
-	if !ok {
+	setup := triangle_setup(v0, v1, v2, scissor_x0, scissor_y0, scissor_x1, scissor_y1) or {
 		return false, 0
 	}
 	target := Fragment_Target{
@@ -1132,8 +1131,7 @@ software_device_and_indices_validate :: proc "contextless" (stream: Gpu_Command_
 		return .Shader_Mode_Invalid
 	}
 	for mode, i in device.pipeline_shaders {
-		decoded, mode_ok := software_shader_mode_of_word(u32(mode))
-		if !mode_ok {
+		decoded := software_shader_mode_of_word(u32(mode)) or {
 			return .Shader_Mode_Invalid
 		}
 		min_stride: u32 = 0
@@ -1266,11 +1264,10 @@ software_3d_execute :: proc "contextless" (stream: Gpu_Command_Stream, device: S
 // of the triangle rasterizer.
 @(private)
 software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, device: Software_Device, form: Rasterizer_Form) -> (summary: Software_Execution_Summary, refusal: Gpu_Refusal) {
-	stream_summary, val_refusal := stream_validate(stream, device.resources)
-	if val_refusal != .None {
+	stream_summary := stream_validate(stream, device.resources) or val_refusal {
 		return {}, val_refusal
 	}
-	if dev_refusal := software_device_and_indices_validate(stream, device); dev_refusal != .None {
+	software_device_and_indices_validate(stream, device) or dev_refusal {
 		return {}, dev_refusal
 	}
 

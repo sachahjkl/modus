@@ -304,8 +304,7 @@ writer_names :: proc "contextless" (plan: ^wiring_core.Row_Plan, child_offset, c
 @(private = "file")
 make_row_objects :: proc "contextless" (asker_budget: system.Handle, plan: ^wiring_core.Row_Plan, obj: ^Row_Objects, error: ^errors.Error_Record, child_offset: u64 = 0, child_size: u64 = 0) -> call_outcome.Call_Outcome {
 	writer_file := plan_writer_file(plan)
-	description, desc_ok := module.record_stream_type(writer_file, plan.description)
-	if !desc_ok {
+	description := module.record_stream_type(writer_file, plan.description) or {
 		error^ = errors.error_make(.Bad_Value, .Record_Types)
 		return .Argument_Refused
 	}
@@ -326,8 +325,7 @@ make_row_objects :: proc "contextless" (asker_budget: system.Handle, plan: ^wiri
 		condition_bytes := transmute([size_of(output.Writer_Condition)]u8)plan.condition
 		obj.condition_memory = page_write(asker_budget, condition_bytes[:], error) or_return
 	}
-	size, described := output.description_file_write(description_copy[:], writer_file, plan.description)
-	if !described {
+	size := output.description_file_write(description_copy[:], writer_file, plan.description) or {
 		error^ = errors.error_make(.Too_Long, .Bytes, 0, 0, output.DESCRIPTION_FILE_BYTES_MOST)
 		return .Argument_Refused
 	}
@@ -552,8 +550,7 @@ handle_grant_asker_budget :: proc "contextless" (cmd: ws.Command) -> ws.Response
 	if !prove_core_handle(cmd.budget_handle, .Budget, .Asker_Wiring_Budget) {
 		return {outcome = .Grant_Or_Right_Missing, tag = cmd.tag, error_record = errors.error_make(.Handle_Rights, .Lent_Handles)}
 	}
-	idx, found := wiring_core.process_find(&state, cmd.process)
-	if !found {
+	idx := wiring_core.process_find(&state, cmd.process) or {
 		system.close(system.Handle(cmd.budget_handle))
 		return {outcome = .Nothing_Has_That_Name, tag = cmd.tag, error_record = errors.error_make(.Absent, .Processes)}
 	}
@@ -866,8 +863,7 @@ handle_commit_start_wiring :: proc "contextless" (cmd: ws.Command) -> ws.Respons
 	if !prepared_batch.active || prepared_batch.id != cmd.batch_id {
 		return {outcome = .Wrong_State, tag = cmd.tag, error_record = errors.error_make(.State, .Wirings)}
 	}
-	child_idx, child_found := wiring_core.process_find(&state, cmd.process)
-	if !child_found {
+	child_idx := wiring_core.process_find(&state, cmd.process) or {
 		abort_prepared_batch()
 		return {outcome = .Nothing_Has_That_Name, tag = cmd.tag, error_record = errors.error_make(.Absent, .Processes)}
 	}
@@ -959,8 +955,7 @@ handle_unwire :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 @(private = "file")
 handle_revoke_asker :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 	actions := stop_actions
-	count, found := wiring_core.revoke_asker_apply(&state, cmd.process, actions)
-	if !found {
+	count := wiring_core.revoke_asker_apply(&state, cmd.process, actions) or {
 		return {outcome = .Succeeded, tag = cmd.tag, ended_count = 0}
 	}
 	for idx in 0 ..< count {
@@ -983,14 +978,12 @@ handle_query :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 			query_values = {u64(state.wirings_running), wiring_core.registered_process_count(&state), u64(state.list_page_holders)},
 		}
 	case .Asker_Count:
-		idx, found := wiring_core.process_find(&state, cmd.process)
-		if !found {
+		idx := wiring_core.process_find(&state, cmd.process) or {
 			return {outcome = .Nothing_Has_That_Name, tag = cmd.tag, error_record = errors.error_make(.Absent, .Processes)}
 		}
 		return {outcome = .Succeeded, tag = cmd.tag, query_values = {u64(state.processes[idx].wirings_asked), 0, 0}}
 	case .Process_Ends:
-		idx, found := wiring_core.process_find(&state, cmd.process)
-		if !found {
+		idx := wiring_core.process_find(&state, cmd.process) or {
 			return {outcome = .Nothing_Has_That_Name, tag = cmd.tag, error_record = errors.error_make(.Absent, .Processes)}
 		}
 		return {outcome = .Succeeded, tag = cmd.tag, query_values = {u64(state.processes[idx].ends_given), u64(state.processes[idx].log_ends_given), 0}}
@@ -1002,8 +995,7 @@ handle_query :: proc "contextless" (cmd: ws.Command) -> ws.Response {
 stops_drain :: proc "contextless" () {
 	actions := stop_actions
 	for record in system.receive(&stops_ring.commands) {
-		notice, ok := ws.stop_notice_from_record(record)
-		if !ok {
+		notice := ws.stop_notice_from_record(record) or {
 			system.log_fact(.Warning, Stop_Notice_Refused{notice_kind = u64(record.kind)})
 			continue
 		}
@@ -1086,8 +1078,7 @@ process_completions_drain :: proc "contextless" () {
 @(private = "file")
 core_commands_serve :: proc "contextless" () {
 	for record in system.receive(&core_ring.commands) {
-		cmd, ok := ws.command_from_record(record)
-		if !ok {
+		cmd := ws.command_from_record(record) or {
 			resp := ws.Response{
 				outcome      = .Operation_Unsupported,
 				tag          = record.tag,

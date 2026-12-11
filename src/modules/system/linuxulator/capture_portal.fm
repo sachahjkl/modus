@@ -154,16 +154,14 @@ capture_portal_open :: proc "contextless" (
 		return i64(linux_elf.Linux_Errno.EACCES)
 	}
 
-	portal_idx, alloc_ok := capture_portal_alloc(&rt.portals, session_id)
-	if !alloc_ok {
+	portal_idx := capture_portal_alloc(&rt.portals, session_id) or {
 		if rt.capture.stop != nil {
 			rt.capture.stop(rt.capture.user_data, session_id)
 		}
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
 
-	fd, fd_ok := fd_alloc(&rt.fd_table, Fd_Capture_Portal{portal_index = portal_idx}, cloexec, nonblock)
-	if !fd_ok {
+	fd := fd_alloc(&rt.fd_table, Fd_Capture_Portal{portal_index = portal_idx}, cloexec, nonblock) or {
 		rt.portals.slots[int(portal_idx)] = {}
 		if rt.capture.stop != nil {
 			rt.capture.stop(rt.capture.user_data, session_id)

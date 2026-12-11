@@ -179,8 +179,7 @@ validate_machine_list_structure :: proc "contextless" (list: ^Signed_Machine_Lis
 	count := int(list.entry_count)
 	for index in 0 ..< count {
 		entry := &list.entries[index]
-		checked_state, state_ok := machine_entry_state_of_word(u64(entry.state))
-		if !state_ok {
+		checked_state := machine_entry_state_of_word(u64(entry.state)) or {
 			return false, .Refused_Bad_Entry_State
 		}
 		if key_is_zero(entry.machine_id) || key_is_zero(entry.signing_public_key) || key_is_zero(entry.transport_public_key) {
@@ -415,8 +414,7 @@ machine_list_decode :: proc "contextless" (input: []u8) -> (list: Signed_Machine
 		copy(entry.machine_id[:], entry_bytes[0:32])
 		copy(entry.signing_public_key[:], entry_bytes[32:64])
 		copy(entry.transport_public_key[:], entry_bytes[64:96])
-		uses, uses_ok := remote.client_uses_of_word(byte_order.read_u64_little_endian(entry_bytes, 96))
-		if !uses_ok {
+		uses := remote.client_uses_of_word(byte_order.read_u64_little_endian(entry_bytes, 96)) or {
 			return {}, .Refused_Bad_Uses
 		}
 		entry.uses = uses
@@ -425,8 +423,7 @@ machine_list_decode :: proc "contextless" (input: []u8) -> (list: Signed_Machine
 			return {}, .Refused_Malformed_Wire
 		}
 		entry.tpm_attested = tpm_byte == 1
-		state, state_ok := machine_entry_state_of_word(u64(entry_bytes[105]))
-		if !state_ok {
+		state := machine_entry_state_of_word(u64(entry_bytes[105])) or {
 			return {}, .Refused_Bad_Entry_State
 		}
 		entry.state = state

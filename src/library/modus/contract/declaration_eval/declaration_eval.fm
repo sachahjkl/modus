@@ -330,8 +330,7 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 	table_end := BUNDLE_HEADER_BYTES + int(entry_count) * BUNDLE_ENTRY_BYTES
 	for index in 0 ..< int(entry_count) {
 		offset := BUNDLE_HEADER_BYTES + index * BUNDLE_ENTRY_BYTES
-		kind, kind_ok := enum_word.member_of_word(Bundle_Entry_Kind, u64(bytes[offset]))
-		if !kind_ok {
+		kind := enum_word.member_of_word(Bundle_Entry_Kind, u64(bytes[offset])) or {
 			return .Unknown_Entry_Kind
 		}
 		if bytes[offset + 1] != 0 || bytes[offset + 2] != 0 || bytes[offset + 3] != 0 || byte_order.read_u32_little_endian(bytes, offset + 52) != 0 {
@@ -762,12 +761,10 @@ output_read_header :: proc "contextless" (bytes: []u8) -> (header: Output_Header
 	if byte_order.read_u64_little_endian(bytes, 0) != 0 {
 		return {}, {}, .Bad_Reserved
 	}
-	status, status_ok := enum_word.member_of_word(Output_Status, u64(bytes[8]))
-	if !status_ok {
+	status := enum_word.member_of_word(Output_Status, u64(bytes[8])) or {
 		return {}, {}, .Unknown_Status
 	}
-	failure_kind, failure_ok := enum_word.member_of_word(Failure_Kind, u64(bytes[9]))
-	if !failure_ok {
+	failure_kind := enum_word.member_of_word(Failure_Kind, u64(bytes[9])) or {
 		return {}, {}, .Unknown_Failure_Kind
 	}
 	if byte_order.read_u16_little_endian(bytes, 10) != 0 {
@@ -849,8 +846,7 @@ output_read_string :: proc "contextless" (reader: ^Output_Reader) -> (text: stri
 
 output_read_tag :: proc "contextless" (reader: ^Output_Reader) -> (tag: Value_Tag, refusal: Output_Refusal) {
 	word := output_read_u8(reader) or_return
-	member, ok := enum_word.member_of_word(Value_Tag, u64(word))
-	if !ok {
+	member := enum_word.member_of_word(Value_Tag, u64(word)) or {
 		return .Integer, .Unknown_Value_Tag
 	}
 	return member, .None
@@ -913,8 +909,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		_, _, refusal = output_read_integer_unit(reader)
 		return refusal
 	case .Boolean:
-		b, r := output_read_u8(reader)
-		if r != .None {
+		b := output_read_u8(reader) or r {
 			return r
 		}
 		if b > 1 {
@@ -960,8 +955,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		if refusal != .None {
 			return refusal
 		}
-		right_count, r := output_read_u32(reader)
-		if r != .None {
+		right_count := output_read_u32(reader) or r {
 			return r
 		}
 		// Each right string occupies at least 4 bytes (u32 length).
@@ -976,8 +970,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		}
 		return .None
 	case .List:
-		count, r := output_read_u32(reader)
-		if r != .None {
+		count := output_read_u32(reader) or r {
 			return r
 		}
 		// Each list item occupies at least 1 byte (Value_Tag).
@@ -985,14 +978,13 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 			return .Truncated
 		}
 		for _ in 0 ..< count {
-			if err := output_validate_value(reader, depth + 1); err != .None {
+			output_validate_value(reader, depth + 1) or err {
 				return err
 			}
 		}
 		return .None
 	case .Record:
-		count, r := output_read_u32(reader)
-		if r != .None {
+		count := output_read_u32(reader) or r {
 			return r
 		}
 		// Each field occupies at least 5 bytes (u32 name_len + Value_Tag).
@@ -1002,15 +994,14 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		previous_name := ""
 		has_previous := false
 		for _ in 0 ..< count {
-			name, name_err := output_read_string(reader)
-			if name_err != .None {
+			name := output_read_string(reader) or name_err {
 				return name_err
 			}
 			if has_previous && name <= previous_name {
 				return .Unsorted_Record
 			}
 			previous_name, has_previous = name, true
-			if err := output_validate_value(reader, depth + 1); err != .None {
+			output_validate_value(reader, depth + 1) or err {
 				return err
 			}
 		}
@@ -1022,8 +1013,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		if refusal != .None {
 			return refusal
 		}
-		count, r := output_read_u32(reader)
-		if r != .None {
+		count := output_read_u32(reader) or r {
 			return r
 		}
 		// Each override occupies at least 5 bytes (u32 path length + Value_Tag).
@@ -1034,19 +1024,18 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 			if _, path_refusal := output_read_string(reader); path_refusal != .None {
 				return path_refusal
 			}
-			if err := output_validate_value(reader, depth + 1); err != .None {
+			output_validate_value(reader, depth + 1) or err {
 				return err
 			}
 		}
 		return .None
 	case .Described:
-		if err := output_validate_value(reader, depth + 1); err != .None {
+		output_validate_value(reader, depth + 1) or err {
 			return err
 		}
 		return output_validate_value(reader, depth + 1)
 	case .Flag_Set:
-		count, r := output_read_u32(reader)
-		if r != .None {
+		count := output_read_u32(reader) or r {
 			return r
 		}
 		if u64(count) > u64(len(reader.bytes) - reader.offset) / 4 {
@@ -1055,8 +1044,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		previous_name := ""
 		has_previous := false
 		for _ in 0 ..< count {
-			name, name_err := output_read_string(reader)
-			if name_err != .None {
+			name := output_read_string(reader) or name_err {
 				return name_err
 			}
 			if has_previous && name <= previous_name {

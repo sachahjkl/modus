@@ -322,8 +322,7 @@ request_of_record :: proc "contextless" (kind: u32, values: [7]u64, source: Requ
 		}
 		return {command = .Measure_Start_Policy, authorization = .None}, .Succeeded, {}
 	}
-	authorization, authorization_ok := authorization_of_word(authorization_word)
-	if !authorization_ok {
+	authorization := authorization_of_word(authorization_word) or {
 		return {}, .Argument_Refused, errors.error_make(.Bad_Value, .None, (command == .Seal || command == .Seal_Authorized) ? 1 : UNSEAL_AUTHORIZATION_ARGUMENT, cast(i64)authorization_word, i64(max(Authorization)))
 	}
 	return {command = command, authorization = authorization}, .Succeeded, {}

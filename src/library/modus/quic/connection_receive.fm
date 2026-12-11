@@ -77,8 +77,7 @@ connection_datagram_receive :: proc "contextless" (connection: ^Connection, rece
 		return fail_at(error, .State, 1, int(connection.state))
 	case .Handshake, .Connected, .Closing:
 	}
-	datagram, taken := datagram_take(received, connection.datagram_copy[:], error)
-	if !taken {
+	datagram := datagram_take(received, connection.datagram_copy[:], error) or {
 		return false
 	}
 	processed := false
@@ -281,8 +280,7 @@ packet_receive :: proc "contextless" (connection: ^Connection, datagram: []u8, h
 	}
 	payload := datagram[opened.payload_offset:][:opened.payload_length]
 	connection.packet_data_dropped = false
-	ack_eliciting, frames_ok := frames_process(connection, level, payload, now)
-	if !frames_ok {
+	ack_eliciting := frames_process(connection, level, payload, now) or {
 		return true
 	}
 	if connection.packet_data_dropped {
@@ -610,8 +608,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 		if reader.failed {
 			return encoding_error(connection, type, now)
 		}
-		stream, ok := stream_of_frame(connection, stream_id, type, now)
-		if !ok {
+		stream := stream_of_frame(connection, stream_id, type, now) or {
 			return false
 		}
 		if stream != nil {
@@ -623,8 +620,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 		if reader.failed {
 			return encoding_error(connection, type, now)
 		}
-		stream, ok := stream_of_frame(connection, stream_id, type, now)
-		if !ok {
+		stream := stream_of_frame(connection, stream_id, type, now) or {
 			return false
 		}
 		if stream != nil {
@@ -666,8 +662,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 			// RFC 9000, section 19.8: the end of the data past 2^62 - 1.
 			return encoding_error(connection, type, now)
 		}
-		stream, ok := stream_of_frame(connection, stream_id, type, now)
-		if !ok {
+		stream := stream_of_frame(connection, stream_id, type, now) or {
 			return false
 		}
 		if stream == nil {
@@ -687,8 +682,7 @@ frame_process :: proc "contextless" (connection: ^Connection, level: Encryption_
 		if reader.failed {
 			return encoding_error(connection, type, now)
 		}
-		stream, ok := stream_of_frame(connection, stream_id, type, now)
-		if !ok {
+		stream := stream_of_frame(connection, stream_id, type, now) or {
 			return false
 		}
 		if stream != nil {

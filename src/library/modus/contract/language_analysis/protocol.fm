@@ -141,8 +141,7 @@ ring_request_validate :: proc "contextless" (request: Analysis_Ring_Request) -> 
 	if request.request_id == 0 || request.flags != 0 {
 		return {}, .Bad_Request
 	}
-	parsed_kind, kind_ok := request_kind_of_word(u64(request.kind_word))
-	if !kind_ok {
+	parsed_kind := request_kind_of_word(u64(request.kind_word)) or {
 		return {}, .Unknown_Enum_Word
 	}
 	if request.cursor_offset > request.source_bytes {
@@ -156,8 +155,7 @@ ring_response_validate :: proc "contextless" (response: Analysis_Ring_Response, 
 	if response.request_id == 0 || response.flags != 0 {
 		return {}, .Bad_Request
 	}
-	parsed_status, status_ok := refusal_of_word(u64(response.refusal_word))
-	if !status_ok {
+	parsed_status := refusal_of_word(u64(response.refusal_word)) or {
 		return {}, .Unknown_Enum_Word
 	}
 	if response.snapshot_bytes > snapshot_capacity {

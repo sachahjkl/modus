@@ -176,8 +176,7 @@ scan_u32 :: proc "contextless" (s: ^Lex_Scanner) -> (value: u32, ok: bool) {
 
 @(private = "file")
 scan_bool :: proc "contextless" (s: ^Lex_Scanner) -> (value: bool, ok: bool) {
-	ident, id_ok := scan_ident(s)
-	if !id_ok {
+	ident := scan_ident(s) or {
 		return false, false
 	}
 	if ident == "true" {
@@ -271,31 +270,26 @@ parse_rule_object :: proc "contextless" (s: ^Lex_Scanner) -> (rule: Wm_App_Rule,
 			}
 			rule.app_name_len = u8(len(raw))
 		case "floating":
-			v, v_ok := scan_bool(s)
-			if !v_ok {
+			v := scan_bool(s) or {
 				return {}, .Invalid_Value
 			}
 			rule.floating = v
 		case "decoration":
-			dname, d_ok := scan_string(s)
-			if !d_ok {
+			dname := scan_string(s) or {
 				return {}, .Invalid_Value
 			}
-			mode, m_ok := parse_decoration_name(dname)
-			if !m_ok {
+			mode := parse_decoration_name(dname) or {
 				return {}, .Invalid_Value
 			}
 			rule.has_decoration = true
 			rule.decoration = mode
 		case "width":
-			w, w_ok := scan_u32(s)
-			if !w_ok {
+			w := scan_u32(s) or {
 				return {}, .Invalid_Value
 			}
 			rule.width = w
 		case "height":
-			h, h_ok := scan_u32(s)
-			if !h_ok {
+			h := scan_u32(s) or {
 				return {}, .Invalid_Value
 			}
 			rule.height = h
@@ -354,8 +348,7 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 
 		switch key {
 		case "modifier":
-			val, v_ok := scan_string(&s)
-			if !v_ok {
+			val := scan_string(&s) or {
 				return {}, .Invalid_Value
 			}
 			switch val {
@@ -369,8 +362,7 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 				return {}, .Invalid_Value
 			}
 		case "workspaces":
-			n, n_ok := scan_u32(&s)
-			if !n_ok {
+			n := scan_u32(&s) or {
 				return {}, .Invalid_Value
 			}
 			if n < u32(WM_MIN_WORKSPACES) || n > u32(WM_MAX_WORKSPACES) {
@@ -378,8 +370,7 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 			}
 			cfg.workspaces = u8(n)
 		case "gaps_inner":
-			n, n_ok := scan_u32(&s)
-			if !n_ok {
+			n := scan_u32(&s) or {
 				return {}, .Invalid_Value
 			}
 			if n > u32(WM_MAX_GAPS_PX) {
@@ -387,8 +378,7 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 			}
 			cfg.gaps_inner = u16(n)
 		case "gaps_outer":
-			n, n_ok := scan_u32(&s)
-			if !n_ok {
+			n := scan_u32(&s) or {
 				return {}, .Invalid_Value
 			}
 			if n > u32(WM_MAX_GAPS_PX) {
@@ -396,8 +386,7 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 			}
 			cfg.gaps_outer = u16(n)
 		case "border_px":
-			n, n_ok := scan_u32(&s)
-			if !n_ok {
+			n := scan_u32(&s) or {
 				return {}, .Invalid_Value
 			}
 			if n > u32(WM_MAX_BORDER_PX) {
@@ -405,18 +394,15 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 			}
 			cfg.border_px = u16(n)
 		case "focus_follows_mouse":
-			v, v_ok := scan_bool(&s)
-			if !v_ok {
+			v := scan_bool(&s) or {
 				return {}, .Invalid_Value
 			}
 			cfg.focus_follows_mouse = v
 		case "default_decoration", "decoration":
-			dname, d_ok := scan_string(&s)
-			if !d_ok {
+			dname := scan_string(&s) or {
 				return {}, .Invalid_Value
 			}
-			mode, m_ok := parse_decoration_name(dname)
-			if !m_ok {
+			mode := parse_decoration_name(dname) or {
 				return {}, .Invalid_Value
 			}
 			cfg.default_decoration = mode
@@ -433,8 +419,7 @@ wm_config_from_lex :: proc "contextless" (source: []u8, in_vm: bool) -> (cfg: Wm
 					s.pos += 1
 					break
 				}
-				rule, r_err := parse_rule_object(&s)
-				if r_err != .None {
+				rule := parse_rule_object(&s) or r_err {
 					return {}, r_err
 				}
 				if int(cfg.rule_count) >= WM_MAX_APP_RULES {

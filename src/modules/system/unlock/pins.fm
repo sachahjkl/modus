@@ -247,8 +247,7 @@ principal_pin_generation_of :: proc "contextless" (slot: u64) -> (generation: u6
 	if !tpm_service.pin_state_holds_payload(state) {
 		return 0, true
 	}
-	decoded, dec_ref := tpm_attestation.principal_file_pin_decode(pin_payload[:count])
-	if dec_ref != .None {
+	decoded := tpm_attestation.principal_file_pin_decode(pin_payload[:count]) or {
 		return 0, false
 	}
 	return decoded.generation, true
@@ -273,8 +272,7 @@ principal_pin_free :: proc "contextless" (slot: u64, expected_identifier: princi
 	if !tpm_service.pin_state_holds_payload(state) {
 		return true
 	}
-	current, dec_ref := tpm_attestation.principal_file_pin_decode(pin_payload[:count])
-	if dec_ref != .None {
+	current := tpm_attestation.principal_file_pin_decode(pin_payload[:count]) or {
 		return false
 	}
 	if current.state == .Free {
@@ -284,13 +282,11 @@ principal_pin_free :: proc "contextless" (slot: u64, expected_identifier: princi
 	if current.identifier != expected_identifier {
 		return false
 	}
-	freed, free_ref := tpm_attestation.principal_file_pin_free(current)
-	if free_ref != .None {
+	freed := tpm_attestation.principal_file_pin_free(current) or {
 		return false
 	}
 	payload: [tpm_service.PIN_LIMIT]u8
-	out_count, enc_ref := tpm_attestation.principal_file_pin_encode(freed, payload[:])
-	if enc_ref != .None {
+	out_count := tpm_attestation.principal_file_pin_encode(freed, payload[:]) or {
 		return false
 	}
 	if !pin_write(.Principal_File, slot, payload[:out_count]) {

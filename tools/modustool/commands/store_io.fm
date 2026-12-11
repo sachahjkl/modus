@@ -410,8 +410,7 @@ store_resolve_path :: proc(disk: ^Store_Disk, tree_root: store.Pointer, object_p
 		if !found {
 			return entry, "object not found in store", false
 		}
-		kind, kok := store.entry_kind_of_word(found_entry.kind)
-		if !kok {
+		kind := store.entry_kind_of_word(found_entry.kind) or {
 			return entry, "corrupt entry kind in store", false
 		}
 		if is_last {
@@ -474,8 +473,7 @@ store_walk_tree_node :: proc(
 		copy(key[:], key_bytes)
 		name := store.name_of(&key)
 		entry := store_tree_entry_at(&node_buf, i)
-		kind, kok := store.entry_kind_of_word(entry.kind)
-		if !kok do return "corrupt entry kind in leaf", false
+		kind := store.entry_kind_of_word(entry.kind) or { return "corrupt entry kind in leaf", false }
 
 		mark := memory.arena_mark(arena)
 		full_name := name
@@ -646,8 +644,7 @@ store_export_object_to_file :: proc(disk: ^Store_Disk, entry: store.Entry, out_p
 // Lists all stores (when `store_name` is empty) or all objects in `store_name`
 // on `disk_path` (GPT `GUID_MODUS_STORE` partition or raw Modus Store image).
 command_store_list :: proc(disk_path: string, store_name: string) -> int {
-	slab, alloc_ok := os.memory_allocate(STORE_IO_LOCAL_ARENA_BYTES)
-	if !alloc_ok {
+	slab := os.memory_allocate(STORE_IO_LOCAL_ARENA_BYTES) or {
 		err_str("modustool: store-list: cannot allocate working arena\n")
 		return EXIT_FAILURE
 	}
@@ -707,8 +704,7 @@ command_store_list :: proc(disk_path: string, store_name: string) -> int {
 
 // Exports `(store_name, object_name)` from `disk_path` to `out_path` on the host.
 command_store_export :: proc(disk_path: string, store_name: string, object_name: string, out_path: string) -> int {
-	slab, alloc_ok := os.memory_allocate(STORE_IO_LOCAL_ARENA_BYTES)
-	if !alloc_ok {
+	slab := os.memory_allocate(STORE_IO_LOCAL_ARENA_BYTES) or {
 		err_str("modustool: store-export: cannot allocate working arena\n")
 		return EXIT_FAILURE
 	}

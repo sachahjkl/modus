@@ -177,8 +177,7 @@ link_open :: proc "contextless" (links: ^Source_Links, store: ^Space_Store, tag:
 		}
 		free = &links.links[count]
 	}
-	space_number, opened := space_open(store, source, output, terms)
-	if opened != .None {
+	space_number := space_open(store, source, output, terms) or opened {
 		return nil, opened
 	}
 	if link_of_space(links, space_number) != nil {

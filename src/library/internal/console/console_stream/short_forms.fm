@@ -438,8 +438,7 @@ short_form_merge_many :: proc "contextless" (
 		if source.writer_stream != .Record_Output || source.writer_index == 0 || source.writer_index > module.RECORD_STREAM_INDEX_MOST {
 			return {}, .Invalid_Target
 		}
-		rec_detail, file_refusal := validate_source_against_file(source)
-		if file_refusal != .None {
+		rec_detail := validate_source_against_file(source) or file_refusal {
 			return {}, file_refusal
 		}
 		for earlier_idx in 0 ..< idx {
@@ -519,7 +518,7 @@ short_form_list_sum :: proc "contextless" (left, right: ^Short_Form_Wiring_List)
 	}
 	built: Short_Form_Wiring_List
 	for i in 0 ..< left.row_count {
-		if r := short_form_row_validate(left.rows[i]); r != .None {
+		short_form_row_validate(left.rows[i]) or r {
 			return {}, r
 		}
 		for j in 0 ..< built.row_count {
@@ -531,7 +530,7 @@ short_form_list_sum :: proc "contextless" (left, right: ^Short_Form_Wiring_List)
 		built.row_count += 1
 	}
 	for i in 0 ..< right.row_count {
-		if r := short_form_row_validate(right.rows[i]); r != .None {
+		short_form_row_validate(right.rows[i]) or r {
 			return {}, r
 		}
 		for j in 0 ..< built.row_count {

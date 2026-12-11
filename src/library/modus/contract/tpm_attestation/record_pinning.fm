@@ -305,8 +305,7 @@ machine_key_pin_decode :: proc "contextless" (bytes: []u8) -> (pin: Machine_Key_
 	if bytes[MACHINE_KEY_PIN_OFFSET_RESERVED] != 0 {
 		return {}, .Reserved_Not_Zero
 	}
-	form, form_ok := machine_key_form_of_word(u64(bytes[MACHINE_KEY_PIN_OFFSET_FORM]))
-	if !form_ok {
+	form := machine_key_form_of_word(u64(bytes[MACHINE_KEY_PIN_OFFSET_FORM])) or {
 		return {}, .Unknown_Form
 	}
 	decoded := Machine_Key_Pin {
@@ -362,8 +361,7 @@ machine_key_record_matches_pin :: proc "contextless" (pin: Machine_Key_Pin, reco
 	if len(record) < format_header.MAGIC_SIZE {
 		return .Current, .Truncated
 	}
-	form, form_ok := machine_key_form_of_record_magic(record)
-	if !form_ok {
+	form := machine_key_form_of_record_magic(record) or {
 		return .Current, .Unknown_Form
 	}
 	if pin.form == .None {
@@ -407,8 +405,7 @@ machine_key_pin_announce :: proc "contextless" (current: Machine_Key_Pin, new_re
 	if current.form == .None {
 		return {}, .Not_Pinned
 	}
-	form, form_ok := machine_key_form_of_record_magic(new_record)
-	if !form_ok {
+	form := machine_key_form_of_record_magic(new_record) or {
 		return {}, .Unknown_Form
 	}
 	if current.epoch == max(u64) {
@@ -429,8 +426,7 @@ machine_key_pin_announce :: proc "contextless" (current: Machine_Key_Pin, new_re
 // record that the store holds now (the new one when the store kept it, the
 // old one when it did not). Nothing is announced after it.
 machine_key_pin_settle :: proc "contextless" (current: Machine_Key_Pin, kept: []u8) -> (proposed: Machine_Key_Pin, refusal: Pin_Refusal) {
-	form, form_ok := machine_key_form_of_record_magic(kept)
-	if !form_ok {
+	form := machine_key_form_of_record_magic(kept) or {
 		return {}, .Unknown_Form
 	}
 	if current.epoch == max(u64) {
@@ -515,8 +511,7 @@ principal_file_pin_decode :: proc "contextless" (bytes: []u8) -> (pin: Principal
 		return {}, refusal
 	}
 	state_word := byte_order.read_u16_big_endian(bytes, PRINCIPAL_FILE_PIN_OFFSET_STATE)
-	state, state_ok := enum_word.member_of_word(Principal_Pin_State, u64(state_word))
-	if !state_ok {
+	state := enum_word.member_of_word(Principal_Pin_State, u64(state_word)) or {
 		return {}, .Unknown_State
 	}
 	decoded := Principal_File_Pin {

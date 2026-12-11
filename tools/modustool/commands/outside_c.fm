@@ -51,8 +51,7 @@ outside_c_flags :: proc(arena: ^memory.Arena) -> []string {
 outside_source_variable :: proc(arena: ^memory.Arena, work: string) -> (variable: string, entries: []string, ok: bool) {
 	switch work {
 	case "doomgeneric":
-		list, list_ok := memory.arena_allocate_slice(arena, string, 2)
-		if !list_ok do return "", nil, false
+		list := memory.arena_allocate_slice(arena, string, 2) or { return "", nil, false }
 		list[0] = "modus_doom_init"
 		list[1] = "modus_doom_tick"
 		return "DOOMGENERIC_SOURCE", list, true
@@ -78,8 +77,7 @@ outside_cat :: proc(arena: ^memory.Arena, a: string, b: string, c: string = "", 
 
 @(private)
 outside_c_run :: proc(arena: ^memory.Arena, exe: string, args: []string, what: string) -> (err: string) {
-	res, ran := run_capture(arena, exe, args)
-	if !ran do return what
+	res := run_capture(arena, exe, args) or { return what }
 	if res.exit_code != 0 {
 		text := transmute(string)res.stderr_bytes
 		if len(text) > 2000 do text = text[:2000]
@@ -108,8 +106,7 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 	objects, _ := join_path(arena, out_dir, "objects")
 	if os.make_directory_all(objects) != .None do return {}, "", "cannot create the folder of the objects"
 
-	entry_list, entries_ok := list_dir(arena, folder)
-	if !entries_ok do return {}, "", "cannot read the folder of the outside source"
+	entry_list := list_dir(arena, folder) or { return {}, "", "cannot read the folder of the outside source" }
 	names := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for entry in entry_list {
 		if entry.is_dir || !strings.has_suffix(entry.name, ".c") do continue
@@ -120,8 +117,7 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 	sort_strings(name_slice)
 
 	flags := outside_c_flags(arena)
-	memory_asm, memory_ok := read_file_bytes(arena, OUTSIDE_MEMORY_ASSEMBLY)
-	if !memory_ok do return {}, "", "cannot read src/runtime/memory.asm"
+	memory_asm := read_file_bytes(arena, OUTSIDE_MEMORY_ASSEMBLY) or { return {}, "", "cannot read src/runtime/memory.asm" }
 
 	// The folder of the store is named by the hash of its content, so its path
 	// stands for all of its files.
@@ -135,8 +131,7 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 	if memory_hex, hex_ok := blake3_hex(arena, blake3.hash(memory_asm)); hex_ok {
 		stamp_append_field(&kb, "memory_asm", memory_hex)
 	}
-	build_key, key_ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&kb)))
-	if !key_ok do return {}, "", "cannot hash the key of the C part"
+	build_key := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&kb))) or { return {}, "", "cannot hash the key of the C part" }
 
 	linked, _ := join_path(arena, out_dir, "linked.elf")
 	stamp, _ := join_path(arena, out_dir, "stamp")
@@ -182,8 +177,7 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 		// symbol cannot be exported, and the tool reads the entries from .symtab.
 		script, _ := join_path(arena, out_dir, "exports.version")
 		if !write_text_file(script, "{ local: *; };\n") do return {}, "", "cannot write exports.version"
-		object_entries, objects_ok := list_dir(arena, objects)
-		if !objects_ok do return {}, "", "cannot read the folder of the objects"
+		object_entries := list_dir(arena, objects) or { return {}, "", "cannot read the folder of the objects" }
 		object_names := collections.array_make(string, 0, memory.arena_allocator(arena))
 		for entry in object_entries {
 			if entry.is_dir || !strings.has_suffix(entry.name, ".o") do continue
@@ -207,13 +201,11 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 		if message := outside_c_run(arena, tc.lld_bin, collections.to_slice(&link), "ld.lld on the C part"); len(message) > 0 do return {}, "", message
 	}
 
-	elf, elf_ok := read_file_bytes(arena, linked)
-	if !elf_ok do return {}, "", "cannot read the linked C part"
+	elf := read_file_bytes(arena, linked) or { return {}, "", "cannot read the linked C part" }
 	result, convert_err := elf_to_c_part(arena, elf, entries)
 	if len(convert_err) > 0 do return {}, "", convert_err
 
-	rebase_bytes, rebase_ok := memory.arena_allocate_bytes(arena, 8 * len(result.rebases), 8)
-	if !rebase_ok do return {}, "", "arena exhausted"
+	rebase_bytes := memory.arena_allocate_bytes(arena, 8 * len(result.rebases), 8) or { return {}, "", "arena exhausted" }
 	for rebase, index in result.rebases do write_u64_le(rebase_bytes, 8 * index, rebase)
 	image_path, _ := join_path(arena, out_dir, "c_part.image")
 	rebases_path, _ := join_path(arena, out_dir, "c_part.rebases")
@@ -221,8 +213,7 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 	if os.write_entire_file(rebases_path, rebase_bytes) != .None do return {}, "", "cannot write the rebases of the C part"
 	if !fresh && !write_text_file(stamp, build_key) do return {}, "", "cannot write the stamp of the C part"
 
-	image_hex, hex_ok := blake3_hex(arena, blake3.hash(result.image))
-	if !hex_ok do return {}, "", "cannot hash the image of the C part"
+	image_hex := blake3_hex(arena, blake3.hash(result.image)) or { return {}, "", "cannot hash the image of the C part" }
 	return result, image_hex, ""
 }
 

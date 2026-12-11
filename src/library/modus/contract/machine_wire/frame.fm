@@ -184,8 +184,7 @@ REFUSAL_BODY_SIZE :: 8
 // refusal_write writes a Refusal frame: the reason and the status word of
 // the contract that refused. An output too small for it gives no bytes.
 refusal_write :: proc "contextless" (output: []u8, reason: Refusal_Reason, detail: u32) -> []u8 {
-	body, ok := frame_begin(output, .Refusal, REFUSAL_BODY_SIZE)
-	if !ok {
+	body := frame_begin(output, .Refusal, REFUSAL_BODY_SIZE) or {
 		return nil
 	}
 	byte_order.write_u32_little_endian(body, 0, u32(reason))

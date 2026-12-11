@@ -118,8 +118,7 @@ load_elf_image_into_space :: proc "contextless" (
 	argv: []string,
 	envp: []string,
 ) -> (initial_pc: u64, initial_rsp: u64, err: linux_elf.Elf64_Error) {
-	img, parse_err := linux_elf.elf64_parse(elf_bytes)
-	if parse_err != .None {
+	img := linux_elf.elf64_parse(elf_bytes) or parse_err {
 		return 0, 0, parse_err
 	}
 
@@ -140,12 +139,10 @@ load_elf_image_into_space :: proc "contextless" (
 		if res_err != linux_elf.Linux_Errno(0) {
 			return 0, 0, .Missing_Interpreter
 		}
-		interp_bytes, read_ok := read_workspace_whole_file(rt, string(rel_buf[:rel_len]), interp_elf_buf[:])
-		if !read_ok {
+		interp_bytes := read_workspace_whole_file(rt, string(rel_buf[:rel_len]), interp_elf_buf[:]) or {
 			return 0, 0, .Missing_Interpreter
 		}
-		interp_img, ip_err := linux_elf.elf64_parse(interp_bytes)
-		if ip_err != .None {
+		interp_img := linux_elf.elf64_parse(interp_bytes) or ip_err {
 			return 0, 0, ip_err
 		}
 		interp_bias := u64(0)
@@ -197,7 +194,7 @@ load_elf_image_into_space :: proc "contextless" (
 		}
 		rt.exec_path_length = u16(copy_len)
 	}
-	rsp, stack_err := linux_elf.sysv_stack_build(
+	rsp := linux_elf.sysv_stack_build(
 		linux_elf.Sysv_Stack_Input{
 			stack_bottom = LINUX_STACK_BOTTOM,
 			stack_top    = LINUX_STACK_TOP,
@@ -216,8 +213,7 @@ load_elf_image_into_space :: proc "contextless" (
 			random_bytes = rand_bytes,
 		},
 		elf_ops,
-	)
-	if stack_err != .None {
+	) or stack_err {
 		return 0, 0, stack_err
 	}
 

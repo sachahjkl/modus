@@ -82,8 +82,7 @@ active_console_count :: proc "c" (error: ^errors.Error_Record) -> (outcome: call
 
 @(private = "file")
 handle_command :: proc "contextless" (command: ring.Record) {
-	parsed, ok := pr.lexicons_ring_command_of_word(command.kind)
-	if !ok {
+	parsed := pr.lexicons_ring_command_of_word(command.kind) or {
 		ring.push(
 			&service_ring.completions,
 			ring.Record{
@@ -139,8 +138,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			intrinsics.mem_copy_non_overlapping(&copied_caller_stores[0], rawptr(&service_region_base[caller_stores_offset]), int(stores_bytes))
 			caller_slice = copied_caller_stores[:caller_stores_count]
 		}
-		ctx, refusal := lexicons_core.enter_lexicon(&service_state, &copied_development_spec, caller_slice)
-		if refusal != .None {
+		ctx := lexicons_core.enter_lexicon(&service_state, &copied_development_spec, caller_slice) or refusal {
 			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,

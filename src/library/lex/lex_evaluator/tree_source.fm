@@ -43,8 +43,7 @@ tree_entry_find :: proc "contextless" (loader: Declaration_Loader, tree: blake3.
 	// A folder has at most PART_LEVEL_LIMIT levels of parts above its
 	// nodes of entries.
 	for _ in 0 ..= tree_hash.PART_LEVEL_LIMIT {
-		node, found := tree_node_load(loader, current)
-		if !found {
+		node := tree_node_load(loader, current) or {
 			return {lookup = .Tree_Absent, absent = current}
 		}
 		if tree_hash.tree_holds_parts(node) {
@@ -111,8 +110,7 @@ tree_file_read :: proc "contextless" (loader: Declaration_Loader, tree: blake3.H
 	if result.kind != .Object {
 		return "", {lookup = .File_Absent}
 	}
-	bytes, found := loader.load_object(loader.data, .Object, result.hash)
-	if !found {
+	bytes := loader.load_object(loader.data, .Object, result.hash) or {
 		return "", {lookup = .Tree_Absent, absent = result.hash}
 	}
 	return string(bytes), result
@@ -125,8 +123,7 @@ tree_names_visit :: proc "contextless" (loader: Declaration_Loader, tree: blake3
 	if depth > tree_hash.PART_LEVEL_LIMIT {
 		return .File_Absent, {}
 	}
-	node, found := tree_node_load(loader, tree)
-	if !found {
+	node := tree_node_load(loader, tree) or {
 		return .Tree_Absent, tree
 	}
 	parts := tree_hash.tree_holds_parts(node)

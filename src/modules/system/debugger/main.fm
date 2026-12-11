@@ -429,8 +429,7 @@ root_completion_take :: proc "contextless" (record: ring.Record) {
 // goes to root_completion_take.
 root_completions_take :: proc "contextless" (wanted: u32) -> (completion: ring.Record, found: bool) {
 	for _ in 0 ..< ring.CAPACITY {
-		record, has_record := system.receive(&requests.completions)
-		if !has_record {
+		record := system.receive(&requests.completions) or {
 			break
 		}
 		if wanted != 0 && record.tag == wanted {
@@ -692,8 +691,7 @@ record_next_ready :: proc "contextless" () -> (record: op.Fault_Record, ok: bool
 // waits for the answer of the debugger, and the stop is an event.
 records_take :: proc "contextless" () {
 	for _ in 0 ..< op.FAULT_RECORD_CAPACITY {
-		record, ok := record_next_ready()
-		if !ok {
+		record := record_next_ready() or {
 			break
 		}
 		record_keep(record)
@@ -909,8 +907,7 @@ hex_column :: proc "contextless" (column: []u8, address: u64) {
 
 // The memory of the process, for the package debugging.
 process_memory_read :: proc "contextless" (state: rawptr, address: u64, into: []u8) -> bool {
-	thread, has_thread := any_thread()
-	if !has_thread {
+	thread := any_thread() or {
 		return false
 	}
 	done := 0
@@ -960,8 +957,7 @@ address_name_write :: proc "contextless" (state: rawptr, writer: ^system.Writer,
 	name := found.place.procedure
 	inside := found.place.offset_in_procedure
 	if name == "" {
-		global, has := global_at(found.object, found.offset)
-		if !has {
+		global := global_at(found.object, found.offset) or {
 			return
 		}
 		name, inside = global.name, found.offset - global.address

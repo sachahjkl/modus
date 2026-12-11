@@ -138,8 +138,7 @@ target_check :: proc "contextless" (target: Draw_Table_Venus_Target) -> (ids: Dr
 	if _, format_ok := texture_format_of(target.format); !format_ok {
 		return {}, .Unknown_Enum_Word
 	}
-	load_op, load_ok := webgpu_subset.load_op_of_word(u32(target.load_op))
-	if !load_ok {
+	load_op := webgpu_subset.load_op_of_word(u32(target.load_op)) or {
 		return {}, .Unknown_Enum_Word
 	}
 	switch load_op {
@@ -228,7 +227,7 @@ encode_draw_table_venus_objects :: proc "contextless" (encoder: ^Encoder, target
 	}
 	mark := encoder.used_bytes
 	count := encoder.command_count
-	if problem := write_objects(encoder, target, setup, ids); problem != .None {
+	write_objects(encoder, target, setup, ids) or problem {
 		encoder.used_bytes = mark
 		encoder.command_count = count
 		return problem
@@ -353,8 +352,7 @@ draw_table_to_venus :: proc "contextless" (
 	scratch: []u8,
 	destination: []u8,
 ) -> (result: Draw_Table_Venus_Result, draw_problem: webgpu_subset.Draw_Table_Translation_Problem, problem: Venus_Problem) {
-	ids, target_problem := target_check(target)
-	if target_problem != .None {
+	ids := target_check(target) or target_problem {
 		return {}, .None, target_problem
 	}
 	texture_format, _ := texture_format_of(target.format)
@@ -382,8 +380,7 @@ draw_table_to_venus :: proc "contextless" (
 		has_damage_rect  = target.has_damage_rect,
 		damage_rect      = target.damage_rect,
 	}
-	translation, translation_problem := webgpu_subset.draw_table_translate_to_webgpu(records, text_bytes, config, command_storage, vertex_storage, index_storage)
-	if translation_problem != .None {
+	translation := webgpu_subset.draw_table_translate_to_webgpu(records, text_bytes, config, command_storage, vertex_storage, index_storage) or translation_problem {
 		return {}, translation_problem, .Draw_Table_Refused
 	}
 	if u64(translation.vertex_bytes_used) > target.vertex_buffer_bytes || u64(translation.index_bytes_used) > target.index_buffer_bytes {
@@ -412,7 +409,7 @@ draw_table_to_venus :: proc "contextless" (
 	}
 
 	measure := encoder_measure()
-	if measure_problem := record_frame(&measure, &frame); measure_problem != .None {
+	record_frame(&measure, &frame) or measure_problem {
 		return {}, .None, measure_problem
 	}
 	if measure.used_bytes > virtio_gpu.MAX_SUBMIT_3D_BYTES {
@@ -422,7 +419,7 @@ draw_table_to_venus :: proc "contextless" (
 		return {}, .None, .Buffer_Too_Short
 	}
 	encoder := encoder_init(destination[:measure.used_bytes])
-	if write_problem := record_frame(&encoder, &frame); write_problem != .None {
+	record_frame(&encoder, &frame) or write_problem {
 		return {}, .None, write_problem
 	}
 	return Draw_Table_Venus_Result{written = encoder.used_bytes, venus_command_count = encoder.command_count, translation = translation}, .None, .None

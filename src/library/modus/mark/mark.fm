@@ -235,8 +235,7 @@ mark_pixel :: proc "contextless" (which: Mark, cell_size, x, y: int, variant: Va
 	if !variant_is_drawn(variant, cell_size) || x < 0 || y < 0 || x >= mark_size(cell_size) || y >= mark_size(cell_size) {
 		return 0, false
 	}
-	index, found := mark_cell_part(which, x / cell_size, y / cell_size)
-	if !found {
+	index := mark_cell_part(which, x / cell_size, y / cell_size) or {
 		return 0, false
 	}
 	return part_pixel(which, index, cell_size, x, y, variant, on_light), true

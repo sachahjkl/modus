@@ -179,8 +179,7 @@ stage_export_refuses_each_other_form :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	seed, ok := stage_test_seed(t, &arena)
-	if !ok {
+	seed := stage_test_seed(t, &arena) or {
 		return
 	}
 	export, is_stage := stage_export(seed)

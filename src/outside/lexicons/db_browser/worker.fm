@@ -882,8 +882,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		}
 		res.engine_ready = true
 
-		fresh, load_prob := load_database_from_store(0)
-		if load_prob != .None {
+		fresh := load_database_from_store(0) or load_prob {
 			res.problem = load_prob
 			worker_publish_result(&res, false)
 			return
@@ -1044,8 +1043,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 			worker_publish_result(&res, false)
 			return
 		}
-		fresh, load_prob := load_database_from_store(req.generation)
-		if load_prob != .None {
+		fresh := load_database_from_store(req.generation) or load_prob {
 			res.problem = load_prob
 			worker_publish_result(&res, false)
 			return
@@ -1094,8 +1092,7 @@ worker_handle_request :: proc "contextless" (ctx: ^system.Context, req: ^core.Wo
 		worker_current_generation = new_gen
 		system.log_fact(.Info, Version_Restored{from_generation = req.generation, to_generation = new_gen})
 
-		fresh, load_prob := load_database_from_store(0)
-		if load_prob != .None {
+		fresh := load_database_from_store(0) or load_prob {
 			res.problem = load_prob
 			worker_publish_result(&res, false)
 			return

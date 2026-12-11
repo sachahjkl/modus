@@ -93,8 +93,7 @@ glyph_render_placed :: proc "contextless" (font: ^Font_File, measures: Font_Meas
 	outline := Outline{points = memory.points[:], contour_ends = memory.contours[:]}
 	glyph_outline(font, glyph, &outline) or_return
 	row_length := 3 * width + 2 * STRIPE_MARGIN
-	target, ok := accumulation_of(memory.cells[:], row_length, height)
-	if !ok {
+	target := accumulation_of(memory.cells[:], row_length, height) or {
 		return {}, .Too_Many_Points
 	}
 	placement := placement_of(measures, style, true)

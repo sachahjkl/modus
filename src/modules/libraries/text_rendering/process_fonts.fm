@@ -293,8 +293,7 @@ line_fit :: proc "c" (face: i64, size: i64, text: ^system.Bytes_To_Read, room: i
 // glyph_find finds a character in the chain of a face, over the fonts of the calling process, the script font set with them: the first font that has it. The result is the font (a text_rendering.Outline_Font) times 65536 plus the glyph index in that font, 0 for a character that no font of the chain has, or a call outcome with an error record: a face that is not 1 to 5 (argument 1), a character past U+10FFFF or below 0 (argument 2), or fonts of the process that are not open (Absent).
 @(export, link_name = "glyph_find")
 glyph_find :: proc "c" (face: i64, character: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	face_checked, face_ok := text_rendering.face_of_word(face)
-	if !face_ok {
+	face_checked := text_rendering.face_of_word(face) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, face, i64(max(text_rendering.Face)))
 	}
 	if character < 0 || character > 0x10FFFF {
@@ -313,8 +312,7 @@ glyph_find :: proc "c" (face: i64, character: i64, error: ^errors.Error_Record) 
 // glyph_outline appends the outline of a glyph of a font of the chain of a face, over the fonts of the calling process: its points, in units of the font, and the index after the last point of each contour. The result is the advance of the glyph in units of the font, or a call outcome with an error record: a face that is not 1 to 5 (argument 1), a font that the face does not name or that is not open (argument 2), a glyph index past the font (argument 3), points (argument 4) or contours (argument 5) that do not fit their table (Full), an outline that the reader refuses (Bad_Value: value the vector_font.Font_Problem), or fonts of the process that are not open (Absent). The tables of the caller start empty: the count on entry is 0. On a refusal both counts stay 0, so the caller reads no record; the reader may have written records past them, in the capacity of the tables, before it refused the outline.
 @(export, link_name = "glyph_outline")
 glyph_outline :: proc "c" (face: i64, font: i64, glyph: i64, points: ^system.Table_To_Append(text_rendering.Outline_Word), contours: ^system.Table_To_Append(text_rendering.Contour_End), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	face_checked, face_ok := text_rendering.face_of_word(face)
-	if !face_ok {
+	face_checked := text_rendering.face_of_word(face) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, face, i64(max(text_rendering.Face)))
 	}
 	if intrinsics.atomic_load_explicit(&process_fonts_stage, .Acquire) != .Open {
@@ -323,8 +321,7 @@ glyph_outline :: proc "c" (face: i64, font: i64, glyph: i64, points: ^system.Tab
 	if font <= 0 {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, font, i64(max(text_rendering.Outline_Font)))
 	}
-	outline_font, font_ok := text_rendering.outline_font_of_word(u64(font))
-	if !font_ok {
+	outline_font := text_rendering.outline_font_of_word(u64(font)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, font, i64(max(text_rendering.Outline_Font)))
 	}
 	opened := text_rendering.font_at(&text_rendering.state.font_set, outline_font)
@@ -362,8 +359,7 @@ glyph_outline :: proc "c" (face: i64, font: i64, glyph: i64, points: ^system.Tab
 // cell_cluster_read reads the cluster of a grid of cells that starts at a byte of a UTF-8 text, in a face, over the fonts of the calling process: a base and its marks, composed and in canonical order, and the split of a SARA AM of Thai (text_rendering.cluster_read). sara_am_taken is the byte of the SARA AM whose NIKHAHIT the cluster before took, -1 for none. It appends the cluster and its marks. The result is 1, 0 at the end of the text, or a call outcome with an error record: a face that is not 1 to 5 (argument 1), a text of more than 65536 bytes (argument 2), a byte past the text (argument 3), a table of clusters (argument 5) or of marks (argument 6) that has no room for the answer (Full), or fonts of the process that are not open (Absent). Nothing is written on a refusal.
 @(export, link_name = "cell_cluster_read")
 cell_cluster_read :: proc "c" (face: i64, text: ^system.Bytes_To_Read, place: i64, sara_am_taken: i64, cluster: ^system.Table_To_Append(text_rendering.Cell_Cluster), marks: ^system.Table_To_Append(text_rendering.Cell_Mark), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	face_checked, face_ok := text_rendering.face_of_word(face)
-	if !face_ok {
+	face_checked := text_rendering.face_of_word(face) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, face, i64(max(text_rendering.Face)))
 	}
 	bytes, text_outcome := process_text(text, 2, error)
@@ -376,8 +372,7 @@ cell_cluster_read :: proc "c" (face: i64, text: ^system.Bytes_To_Read, place: i6
 	if intrinsics.atomic_load_explicit(&process_fonts_stage, .Acquire) != .Open {
 		return call_outcome.fail(error, .Wrong_State, .State, .None, 0)
 	}
-	read, ok := text_rendering.cluster_read(&text_rendering.state.font_set, face_checked, bytes, int(place), int(clamp(sara_am_taken, -1, i64(len(bytes)))))
-	if !ok {
+	read := text_rendering.cluster_read(&text_rendering.state.font_set, face_checked, bytes, int(place), int(clamp(sara_am_taken, -1, i64(len(bytes))))) or {
 		return .Succeeded, 0
 	}
 	if cluster.count >= min(cluster.capacity, TABLE_LIMIT) {

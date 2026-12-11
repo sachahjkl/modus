@@ -120,8 +120,7 @@ print_help :: proc() {
 }
 
 main :: proc() -> int {
-	slab, alloc_ok := os.memory_allocate(MAIN_ARENA_BYTES)
-	if !alloc_ok {
+	slab := os.memory_allocate(MAIN_ARENA_BYTES) or {
 		commands.err_str("modustool: cannot allocate working arena\n")
 		return commands.EXIT_FAILURE
 	}

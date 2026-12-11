@@ -318,8 +318,7 @@ tables_return :: proc "contextless" (file: []u8, function: module.Function, argu
 // the checks of tables_return. An export with no table of error details:
 // nothing to do.
 error_details_return :: proc "contextless" (file: []u8, function: module.Function, arguments: []Argument, region: []u8, offset: u64) -> (problem: Return_Problem, parameter: int) {
-	index, has_details := module.error_details_parameter(file, function)
-	if !has_details {
+	index := module.error_details_parameter(file, function) or {
 		return .None, 0
 	}
 	return tables_return_of(file, function, arguments, region, offset, index + 1)
@@ -398,8 +397,7 @@ room_missing :: proc "contextless" (file: []u8, function: module.Function, argum
 	for word, index in function.parameters[:min(int(function.parameter_count), len(arguments))] {
 		// A byte that names no type: encode refused it already, and no table
 		// after it is measured.
-		type, type_ok := module.type_of_word(word)
-		if !type_ok {
+		type := module.type_of_word(word) or {
 			return {}
 		}
 		// An absent optional parameter writes no bytes past the argument record.
@@ -422,8 +420,7 @@ room_missing :: proc "contextless" (file: []u8, function: module.Function, argum
 			if !ok {
 				continue
 			}
-			direction, direction_ok := module.direction_of_word(function.parameter_directions[index])
-			if !direction_ok {
+			direction := module.direction_of_word(function.parameter_directions[index]) or {
 				continue
 			}
 			capacity := u64(len(argument.records)) / size

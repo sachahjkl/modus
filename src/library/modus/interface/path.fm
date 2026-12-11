@@ -88,8 +88,7 @@ path_draw :: #force_no_inline proc "contextless" (table: ^Draw_Table, view: grap
 	}
 	records := ([^]draw_record.Path_Point_Record)(&table.text[start])[:int(count / draw_record.PATH_POINT_SIZE)]
 	points: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point = ---
-	point_count, problem := draw_record.path_points_read(records, points[:])
-	if problem != .None {
+	point_count := draw_record.path_points_read(records, points[:]) or {
 		return
 	}
 	stroke_width := i64(path.stroke_width)

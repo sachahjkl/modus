@@ -93,8 +93,7 @@ header_processes_word_valid :: proc "contextless" (head: ^Header) -> bool {
 // machine at once, from its header. ok is false for a file that the header
 // refuses, a processes byte that names no member among them.
 module_processes_of :: proc "contextless" (file: []u8) -> (processes: Module_Processes, ok: bool) {
-	head, error := header(file)
-	if error != .None {
+	head := header(file) or {
 		return .Any, false
 	}
 	return head.processes, true
@@ -104,8 +103,7 @@ module_processes_of :: proc "contextless" (file: []u8) -> (processes: Module_Pro
 // its header. ok is false for a file that the header refuses, a category
 // byte or a tag bit among them: a reader never shows a guess.
 module_category_of :: proc "contextless" (file: []u8) -> (category: Module_Category, subjects: Subjects, ok: bool) {
-	head, error := header(file)
-	if error != .None {
+	head := header(file) or {
 		return .None, {}, false
 	}
 	return head.category, head.subjects, true
@@ -151,8 +149,7 @@ record :: proc "contextless" (file: []u8, kind: Table_Kind, index: u32, $T: type
 // }
 // ```
 validate :: proc "contextless" (file: []u8) -> Error {
-	head, error := header(file)
-	if error != .None {
+	head := header(file) or error {
 		return error
 	}
 	if head.memory_size % PAGE_SIZE != 0 {
@@ -389,8 +386,7 @@ bind :: proc "contextless" (file: []u8, memory: []u8, imports: []Bound_Import, e
 				return false
 			}
 		}
-		address, ok := export_address(item.file, item.base, export_index)
-		if !ok {
+		address := export_address(item.file, item.base, export_index) or {
 			error.stage = u32(Load_Stage.Bind)
 			return false
 		}
@@ -621,8 +617,7 @@ record_has_text_view :: proc "contextless" (file: []u8, of: Record) -> bool {
 // detail. 0: a record cannot have such a field, and a byte of the type that
 // names no type.
 field_size :: proc "contextless" (item: Field) -> u32 {
-	type, type_ok := field_type(item)
-	if !type_ok {
+	type := field_type(item) or {
 		return 0
 	}
 	detail := item.detail

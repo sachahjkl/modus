@@ -222,7 +222,7 @@ register_principal :: proc "contextless" (state: ^Principals_State, input: ^rd.R
 		state.counters.total_refusals += 1
 		return .Invalid_Principal_Id
 	}
-	if name_ref := validate_principal_name(&input.name, input.name_length); name_ref != .None {
+	validate_principal_name(&input.name, input.name_length) or name_ref {
 		state.counters.total_refusals += 1
 		return name_ref
 	}
@@ -298,8 +298,7 @@ session_transition :: proc "contextless" (state: ^Principals_State, input: ^rd.S
 	if state == nil || !state.initialized || input == nil {
 		return .Uninitialized
 	}
-	action, ok := rd.session_action_from_word(input.action_word)
-	if !ok {
+	action := rd.session_action_from_word(input.action_word) or {
 		state.counters.total_refusals += 1
 		return .Invalid_Session_Action
 	}
@@ -515,8 +514,7 @@ client_key_command :: proc "contextless" (state: ^Principals_State, input: ^rd.C
 	if state == nil || !state.initialized || input == nil {
 		return 0, .Uninitialized
 	}
-	action, ok := rd.client_key_action_from_word(input.action_word)
-	if !ok {
+	action := rd.client_key_action_from_word(input.action_word) or {
 		state.counters.total_refusals += 1
 		return 0, .Invalid_Client_Key_Action
 	}
@@ -622,8 +620,7 @@ start_policy_command :: proc "contextless" (state: ^Principals_State, input: ^rd
 	if state == nil || !state.initialized || input == nil {
 		return .Uninitialized
 	}
-	action, ok := rd.start_policy_action_from_word(input.action_word)
-	if !ok {
+	action := rd.start_policy_action_from_word(input.action_word) or {
 		state.counters.total_refusals += 1
 		return .Invalid_Start_Policy_Action
 	}
@@ -656,8 +653,7 @@ start_policy_command :: proc "contextless" (state: ^Principals_State, input: ^rd
 			state.counters.total_refusals += 1
 			return .Start_Policy_Forbidden_With_Passphrase
 		}
-		candidate_name, name_ref := validate_nickname_field(&input.nickname, input.nickname_length)
-		if name_ref != .None {
+		candidate_name := validate_nickname_field(&input.nickname, input.nickname_length) or name_ref {
 			state.counters.total_refusals += 1
 			return name_ref
 		}

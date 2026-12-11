@@ -197,8 +197,7 @@ line_records_ask :: proc "contextless" (function: module.Function, export: u32, 
 	for {
 		wait := system.wait_begin()
 		for _ in 0 ..< ring.CAPACITY {
-			completion, has_completion := system.receive(&sandbox.ring.completions)
-			if !has_completion {
+			completion := system.receive(&sandbox.ring.completions) or {
 				break
 			}
 			if completion.tag != sandbox.calls {
@@ -210,8 +209,7 @@ line_records_ask :: proc "contextless" (function: module.Function, export: u32, 
 			if outcome != .Succeeded {
 				return {}, 0, false
 			}
-			described, has_record := module.record_type(line_records.file, function.result_detail)
-			if !has_record {
+			described := module.record_type(line_records.file, function.result_detail) or {
 				return {}, 0, false
 			}
 			rows, _ := isolated.result_table(sandbox.region, buffer, u64(value), u64(described.size))
@@ -264,8 +262,7 @@ line_records_call_begins :: proc "contextless" (process: string) {
 		if !valid || table.rows == 0 || total == 0 {
 			return
 		}
-		number, has_number := table_field(table, "number")
-		if !has_number {
+		number := table_field(table, "number") or {
 			line_records.unavailable = true
 			return
 		}

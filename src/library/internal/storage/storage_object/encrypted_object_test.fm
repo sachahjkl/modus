@@ -111,8 +111,7 @@ enc_write_node :: proc "contextless" (counter: ^Counter, bytes: ^Block) -> Point
 	disk := (^Enc_Disk)(counter.data)
 	block_num := u64(disk.block_count)
 	sealed := bytes^
-	check, ok := store_encryption.object_node_seal(&disk.keys, block_num, (^Node)(&sealed))
-	if !ok {
+	check := store_encryption.object_node_seal(&disk.keys, block_num, (^Node)(&sealed)) or {
 		return {}
 	}
 	_ = enc_disk_push(disk, sealed)

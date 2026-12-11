@@ -111,8 +111,7 @@ BOOT_VARIABLE_ATTRIBUTES :: EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE
 // line: the start goes on.
 rescue_entry_write :: proc "contextless" () {
 	path: [rescue_entry.DEVICE_PATH_LIMIT]u8
-	path_size, path_ok := boot_program_path(path[:])
-	if !path_ok {
+	path_size := boot_program_path(path[:]) or {
 		return
 	}
 	variables := system.runtime_services
@@ -216,13 +215,11 @@ boot_program_path :: proc "contextless" (output: []u8) -> (size: int, ok: bool) 
 		rescue_entry_refused("the firmware gives no device path of the boot program", 0)
 		return 0, false
 	}
-	device_bytes, device_ok := rescue_entry.device_path_copy(([^]u8)(device_path), output, false)
-	if !device_ok {
+	device_bytes := rescue_entry.device_path_copy(([^]u8)(device_path), output, false) or {
 		rescue_entry_refused("the device path of the boot program does not fit its room", 0)
 		return 0, false
 	}
-	file_bytes, file_ok := rescue_entry.device_path_copy(([^]u8)(image.file_path), output[device_bytes:], true)
-	if !file_ok {
+	file_bytes := rescue_entry.device_path_copy(([^]u8)(image.file_path), output[device_bytes:], true) or {
 		rescue_entry_refused("the device path of the boot program does not fit its room", 0)
 		return 0, false
 	}
@@ -236,8 +233,7 @@ rescue_option_write :: proc "contextless" (number: u16, path: []u8) -> bool {
 	record := info.load_options_write(.Rescue)
 	record_bytes := transmute([info.LOAD_OPTIONS_SIZE]u8)record
 	option: [rescue_entry.OPTION_LIMIT]u8
-	size, fits := rescue_entry.option_write(path, record_bytes[:], option[:])
-	if !fits {
+	size := rescue_entry.option_write(path, record_bytes[:], option[:]) or {
 		rescue_entry_refused("the boot entry does not fit its room", 0)
 		return false
 	}

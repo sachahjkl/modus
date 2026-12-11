@@ -343,8 +343,7 @@ log_row_fields :: proc "contextless" (command_name: string, table: Table, detail
 	}
 	wanted := [5]Wanted{{"number", &fields.number}, {"time", &fields.time}, {"process", &fields.process}, {"level", &fields.level}, {"form", &fields.form}}
 	for item in wanted {
-		found, has := table_field(table, item.name)
-		if !has {
+		found := table_field(table, item.name) or {
 			fail(command_name, " takes rows of log.records: the records ", type_text(table.file, .Record, detail), " have no field ", item.name, fields_text(table, item.name))
 			return {}, false
 		}
@@ -399,8 +398,7 @@ facts_description :: proc "contextless" (name: string, buffer: []u8 = nil) -> (f
 		return nil, 0, false
 	}
 	columns: [COLUMN_CAPACITY]Column
-	count, columns_ok := facts_columns(matches[0].file, matches[0].description, &columns)
-	if !columns_ok {
+	count := facts_columns(matches[0].file, matches[0].description, &columns) or {
 		return nil, 0, false
 	}
 	_, type_name, _ := fact_name_split(name)
@@ -420,12 +418,10 @@ facts_description :: proc "contextless" (name: string, buffer: []u8 = nil) -> (f
 // log.records: see facts_start.
 table_facts :: proc "contextless" (arguments: []Value) -> Value {
 	name := arguments[1].text
-	table, table_ok := table_of(arguments[0])
-	if !table_ok {
+	table := table_of(arguments[0]) or {
 		return fail("facts: the table has no valid description")
 	}
-	fields, fields_ok := log_row_fields("facts", table, arguments[0].detail)
-	if !fields_ok {
+	fields := log_row_fields("facts", table, arguments[0].detail) or {
 		return {}
 	}
 	matches: [FACT_MATCH_CAPACITY]Fact_Match
@@ -435,8 +431,7 @@ table_facts :: proc "contextless" (arguments: []Value) -> Value {
 	}
 	first := matches[0]
 	columns: [COLUMN_CAPACITY]Column
-	column_count, columns_ok := facts_columns(first.file, first.description, &columns)
-	if !columns_ok {
+	column_count := facts_columns(first.file, first.description, &columns) or {
 		return fail("facts: the fact type ", name, " has a field named as a field of the head, or more fields than a table has columns (", i64(COLUMN_CAPACITY - FACT_HEAD_COLUMNS), ")")
 	}
 	_, type_name, _ := fact_name_split(name)
@@ -477,8 +472,7 @@ table_facts :: proc "contextless" (arguments: []Value) -> Value {
 			if !answer_ok || answer_table.rows == 0 {
 				break
 			}
-			fact_fields, fact_fields_ok := fact_row_fields(answer_table)
-			if !fact_fields_ok {
+			fact_fields := fact_row_fields(answer_table) or {
 				return fail("facts: the rows of log.fact_records do not have the fields of a fact")
 			}
 			last := after

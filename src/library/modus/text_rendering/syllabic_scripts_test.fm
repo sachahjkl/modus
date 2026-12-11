@@ -205,8 +205,7 @@ syllabic_word_shape :: proc(file: ^vector_font.Font_File, text: []u8, budget: ^v
 	count := 0
 	place := 0
 	for place < len(text) {
-		window, read := syllabic_window_read(text, place, file)
-		if !read {
+		window := syllabic_window_read(text, place, file) or {
 			// A joiner before a syllable is a cluster of its own, which
 			// draws nothing.
 			character, length, valid := text_encoding.character_decode(text, place)

@@ -87,11 +87,10 @@ guest_smp_prepare :: proc "contextless" (
 		archive_hash = blake3.hash(archive_bytes)
 	}
 
-	spec, spec_ref := guest_os.guest_store_image_make(kernel_hash, kernel_name, archive_hash, archive_name, flags)
-	if spec_ref != .None {
+	spec := guest_os.guest_store_image_make(kernel_hash, kernel_name, archive_hash, archive_name, flags) or spec_ref {
 		return spec_ref
 	}
-	if val_ref := guest_os.guest_store_image_validate(&spec); val_ref != .None {
+	guest_os.guest_store_image_validate(&spec) or val_ref {
 		return val_ref
 	}
 
@@ -100,17 +99,15 @@ guest_smp_prepare :: proc "contextless" (
 		return .Zero_Vcpus
 	}
 
-	madt_window, madt_ok := guest_os.guest_memory_range(guest_memory, LINUX_MADT_GUEST_ADDRESS, LINUX_MADT_GUEST_BYTES)
-	if !madt_ok {
+	madt_window := guest_os.guest_memory_range(guest_memory, LINUX_MADT_GUEST_ADDRESS, LINUX_MADT_GUEST_BYTES) or {
 		return .Buffer_Too_Small
 	}
-	madt_written, madt_ref := guest_os.guest_madt_build(
+	madt_written := guest_os.guest_madt_build(
 		vcpu_count,
 		thread_budget,
 		guest_os.GUEST_LOCAL_APIC_DEFAULT_BASE,
 		madt_window,
-	)
-	if madt_ref != .None {
+	) or madt_ref {
 		return madt_ref
 	}
 	if guest_os.guest_madt_checksum(madt_window[:madt_written]) != 0 {

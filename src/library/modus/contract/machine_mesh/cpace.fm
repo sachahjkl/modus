@@ -209,8 +209,7 @@ cpace_start :: proc "contextless" (
 	if session == nil {
 		return {}, .Refused_Nil_Input
 	}
-	checked_role, role_ok := cpace_role_of_word(u64(role))
-	if !role_ok {
+	checked_role := cpace_role_of_word(u64(role)) or {
 		return {}, .Refused_Bad_Role
 	}
 	if len(own_associated_data) > CPACE_MAX_AD_BYTES {

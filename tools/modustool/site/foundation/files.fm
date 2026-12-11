@@ -98,8 +98,7 @@ path_is_system_source :: proc(p: string) -> bool {
 
 // source_files_in_folder gives the sorted non-test .fm files directly in folder.
 source_files_in_folder :: proc(folder: string) -> (paths: []string, ok: bool) {
-	entries, listed := rt.list_dir(folder)
-	if !listed {
+	entries := rt.list_dir(folder) or {
 		rt.err_str(join("modustool: cannot list ", folder, "\n"))
 		return nil, false
 	}
@@ -126,8 +125,7 @@ source_for_odin_parser :: proc(p, source: string) -> string {
 
 // files_with_suffix gives the sorted paths of the files of a folder that end with suffix.
 files_with_suffix :: proc(folder, suffix: string) -> (paths: []string, ok: bool) {
-	entries, listed := rt.list_dir(folder)
-	if !listed {
+	entries := rt.list_dir(folder) or {
 		rt.err_str(join("modustool: cannot list ", folder, "\n"))
 		return nil, false
 	}
@@ -165,8 +163,7 @@ reset_folder :: proc(p: string) -> bool {
 
 // file_copy_as_new writes the bytes of source to a new file target.
 file_copy_as_new :: proc(target, source: string) -> bool {
-	bytes, read_ok := rt.read_file(source)
-	if !read_ok {
+	bytes := rt.read_file(source) or {
 		rt.err_str(join("modustool: cannot read ", source, "\n"))
 		return false
 	}
@@ -180,8 +177,7 @@ file_copy_as_new :: proc(target, source: string) -> bool {
 
 // source_files_of_a_folder appends the .fm files of a folder and of its subfolders.
 source_files_of_a_folder :: proc(folder: string, files: ^collections.Array(string)) -> bool {
-	entries, listed := rt.list_dir(folder)
-	if !listed {
+	entries := rt.list_dir(folder) or {
 		rt.err_str(join("modustool: cannot list ", folder, "\n"))
 		return false
 	}
@@ -271,8 +267,7 @@ decimal_digits_value :: proc(text: string) -> int {
 
 // manifest_lines gives the lines of a manifest that are not comments, each as its fields.
 manifest_lines :: proc(p: string) -> (lines: [][]string, ok: bool) {
-	text, read_ok := read_text_file(p)
-	if !read_ok {
+	text := read_text_file(p) or {
 		return nil, false
 	}
 	list := rt.arr_make([]string)

@@ -137,8 +137,7 @@ lex_allows_modus_import :: proc "contextless" (imp: string) -> bool {
 
 // Normalizes a slash-separated path by resolving `.` and `..` segments.
 normalize_rel_path :: proc(arena: ^memory.Arena, raw_path: string) -> string {
-	parts, ok := split_by_byte(arena, raw_path, '/')
-	if !ok do return raw_path
+	parts := split_by_byte(arena, raw_path, '/') or { return raw_path }
 	stack := collections.array_make(string, 0, memory.arena_allocator(arena))
 	for p in parts {
 		if len(p) == 0 || p == "." do continue
@@ -185,8 +184,7 @@ library_relative_reaches_kernel :: proc(arena: ^memory.Arena, file_path: string,
 }
 
 library_relative_reaches_other_module :: proc(arena: ^memory.Arena, file_path: string, imp: string) -> bool {
-	landing, rel := library_relative_landing(arena, file_path, imp)
-	if !rel do return false
+	landing := library_relative_landing(arena, file_path, imp) or { return false }
 	if landing != "src/modules" && !strings.has_prefix(landing, "src/modules/") do return false
 	// Module root is `src/modules/<group>/<module>` (4 segments).
 	parts, ok := split_by_byte(arena, landing, '/')
@@ -460,12 +458,10 @@ check_library_imports_of_source :: proc(
 @(private = "file")
 collect_fm_files_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(string)) {
 	if !os.is_dir(dir) do return
-	entries, ok := list_dir(arena, dir)
-	if !ok do return
+	entries := list_dir(arena, dir) or { return }
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
-		full, jok := join_path(arena, dir, e.name)
-		if !jok do continue
+		full := join_path(arena, dir, e.name) or { continue }
 		if e.is_dir {
 			if dir == "src" && (e.name == "md" || e.name == "outside") do continue
 			collect_fm_files_walk(arena, full, out)
@@ -524,8 +520,7 @@ run_check_library_imports :: proc(arena: ^memory.Arena) -> bool {
 
 	for f in collections.to_slice(&src_files) {
 		mark := memory.arena_mark(arena)
-		src, rok := read_text_file(arena, f)
-		if !rok {
+		src := read_text_file(arena, f) or {
 			memory.arena_reset(arena, mark)
 			_ = collections.append(&breaches, Library_Import_Breach{file = f, line = 0, reason = "cannot read source file"})
 			continue
@@ -558,8 +553,7 @@ run_check_library_imports :: proc(arena: ^memory.Arena) -> bool {
 	tool_slice := collections.to_slice(&tool_files)
 	for tf in tool_slice {
 		mark := memory.arena_mark(arena)
-		src, rok := read_text_file(arena, tf)
-		if !rok {
+		src := read_text_file(arena, tf) or {
 			memory.arena_reset(arena, mark)
 			continue
 		}
@@ -665,8 +659,7 @@ check_facts_in_source :: proc(
 	seen_types: ^collections.Map(string, string),
 ) -> (problems: []Fact_Check_Problem, fact_count: int) {
 	probs := collections.array_make(Fact_Check_Problem, 0, memory.arena_allocator(arena))
-	lines, ok := split_by_byte(arena, source, '\n')
-	if !ok do return nil, 0
+	lines := split_by_byte(arena, source, '\n') or { return nil, 0 }
 
 	i := 0
 	for i < len(lines) {
@@ -808,12 +801,10 @@ check_facts_in_source :: proc(
 @(private = "file")
 find_legacy_module_txt_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(string)) {
 	if !os.is_dir(dir) do return
-	entries, ok := list_dir(arena, dir)
-	if !ok do return
+	entries := list_dir(arena, dir) or { return }
 	for e in entries {
 		if strings.has_prefix(e.name, ".") do continue
-		full, jok := join_path(arena, dir, e.name)
-		if !jok do continue
+		full := join_path(arena, dir, e.name) or { continue }
 		if e.is_dir {
 			find_legacy_module_txt_walk(arena, full, out)
 		} else if e.name == "module.txt" {
@@ -839,8 +830,7 @@ run_check_facts :: proc(arena: ^memory.Arena) -> bool {
 	for f in collections.to_slice(&fm_files) {
 		if library_source_is_test(f) do continue
 		mark := memory.arena_mark(arena)
-		src, rok := read_text_file(arena, f)
-		if !rok {
+		src := read_text_file(arena, f) or {
 			memory.arena_reset(arena, mark)
 			continue
 		}
@@ -983,8 +973,7 @@ is_lower_hex_64 :: proc "contextless" (text: string) -> bool {
 
 @(private = "file")
 bytes_to_hex_arena :: proc(arena: ^memory.Arena, data: []u8) -> (hex: string, ok: bool) {
-	encoded, err := encoding.hex_encode(data, false, memory.arena_allocator(arena))
-	if err != .None do return "", false
+	encoded := encoding.hex_encode(data, false, memory.arena_allocator(arena)) or { return "", false }
 	return encoded, true
 }
 
@@ -1021,15 +1010,13 @@ purl_of_github :: proc(arena: ^memory.Arena, owner: string, repo: string, rev: s
 	lo_owner, _ := strings.to_lower(owner, memory.arena_allocator(arena))
 	lo_repo, _ := strings.to_lower(repo, memory.arena_allocator(arena))
 	clean_rev := strings.trim_prefix(rev, "refs/tags/")
-	out, ok := fmt_arena(arena, "pkg:github/{}/{}@{}", purl_encode(arena, lo_owner), purl_encode(arena, lo_repo), purl_encode(arena, clean_rev))
-	if !ok do return ""
+	out := fmt_arena(arena, "pkg:github/{}/{}@{}", purl_encode(arena, lo_owner), purl_encode(arena, lo_repo), purl_encode(arena, clean_rev)) or { return "" }
 	return out
 }
 
 @(private = "file")
 purl_of_download :: proc(arena: ^memory.Arena, name: string, version: string, url: string) -> string {
-	out, ok := fmt_arena(arena, "pkg:generic/{}@{}?download_url={}", purl_encode(arena, name), purl_encode(arena, version), purl_encode(arena, url))
-	if !ok do return ""
+	out := fmt_arena(arena, "pkg:generic/{}@{}?download_url={}", purl_encode(arena, name), purl_encode(arena, version), purl_encode(arena, url)) or { return "" }
 	return out
 }
 
@@ -1066,10 +1053,8 @@ split_table_cells :: proc(arena: ^memory.Arena, line: string) -> []string {
 	t := strings.trim_space(line)
 	if strings.has_prefix(t, "|") do t = t[1:]
 	if strings.has_suffix(t, "|") do t = t[:len(t) - 1]
-	raw, ok := split_by_byte(arena, t, '|')
-	if !ok do return nil
-	out, aok := memory.arena_allocate_slice(arena, string, len(raw))
-	if !aok do return nil
+	raw := split_by_byte(arena, t, '|') or { return nil }
+	out := memory.arena_allocate_slice(arena, string, len(raw)) or { return nil }
 	for i in 0 ..< len(raw) {
 		out[i] = strings.trim_space(raw[i])
 	}
@@ -1083,8 +1068,7 @@ parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
 	algos := collections.array_make(Credits_Algorithm_Row, 0, memory.arena_allocator(arena))
 	probs := collections.array_make(string, 0, memory.arena_allocator(arena))
 
-	lines, ok := split_by_byte(arena, content, '\n')
-	if !ok {
+	lines := split_by_byte(arena, content, '\n') or {
 		_ = collections.append(&probs, "docs/CREDITS.md: failed splitting lines")
 		return Credits_Doc{problems = collections.to_slice(&probs)}
 	}
@@ -1160,8 +1144,7 @@ parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
 				}
 				continue
 			}
-			inp, iok := extract_code_span(cells[0])
-			if !iok {
+			inp := extract_code_span(cells[0]) or {
 				if msg, mok := fmt_arena(arena, "docs/CREDITS.md:{}: Build inputs name must be a backticked span", line_no); mok {
 					_ = collections.append(&probs, msg)
 				}
@@ -1200,17 +1183,14 @@ parse_credits_md :: proc(arena: ^memory.Arena, content: string) -> Credits_Doc {
 collect_rel_files_sorted :: proc(arena: ^memory.Arena, base: string, rel: string, out: ^collections.Array(string)) -> bool {
 	dir := base
 	if len(rel) > 0 {
-		joined, jok := join_path(arena, base, rel)
-		if !jok do return false
+		joined := join_path(arena, base, rel) or { return false }
 		dir = joined
 	}
-	entries, ok := list_dir(arena, dir)
-	if !ok do return false
+	entries := list_dir(arena, dir) or { return false }
 	for e in entries {
 		child := e.name
 		if len(rel) > 0 {
-			joined, jok := join_path(arena, rel, e.name)
-			if !jok do return false
+			joined := join_path(arena, rel, e.name) or { return false }
 			child = joined
 		}
 		if e.is_dir {
@@ -1237,8 +1217,7 @@ place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: s
 		for rel in fslice {
 			full, _ := join_path(arena, place, rel)
 			mark := memory.arena_mark(arena)
-			data, rok := read_file_bytes(arena, full)
-			if !rok {
+			data := read_file_bytes(arena, full) or {
 				memory.arena_reset(arena, mark)
 				return "", "", "", "cannot read file inside directory"
 			}
@@ -1266,8 +1245,7 @@ place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: s
 		return sh, bh, "listing", ""
 	}
 	mark := memory.arena_mark(arena)
-	data, rok := read_file_bytes(arena, place)
-	if !rok {
+	data := read_file_bytes(arena, place) or {
 		memory.arena_reset(arena, mark)
 		return "", "", "", "cannot read file"
 	}
@@ -1282,8 +1260,7 @@ place_hashes_of_repo :: proc(arena: ^memory.Arena, place: string) -> (sha_hex: s
 
 @(private = "file")
 json_obj_str :: proc(tape: ^json.Tape, obj: json.Value_Index, key: string) -> (val: string, ok: bool) {
-	v, found := json.tape_object_get(tape, obj, key)
-	if !found do return "", false
+	v := json.tape_object_get(tape, obj, key) or { return "", false }
 	return json.tape_string(tape, v)
 }
 
@@ -1551,8 +1528,7 @@ sbom_collect_repo :: proc(arena: ^memory.Arena) -> Sbom_Document {
 				sha := ""
 				sha_of := ""
 				if len(pin.nix_archive_hash) > 0 {
-					decoded, sha_ok := sri_sha256_to_hex(arena, pin.nix_archive_hash)
-					if !sha_ok {
+					decoded := sri_sha256_to_hex(arena, pin.nix_archive_hash) or {
 						if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` has invalid nix_archive_hash", pin.name); mok {
 							_ = collections.append(&probs, msg)
 						}
@@ -1860,14 +1836,12 @@ read_declared_inputs_output :: proc(
 		_ = collections.append(probs, "lexicon.lex: `inputs` must evaluate to a record")
 		return nil
 	}
-	count, cr := declaration_eval.output_read_u32(&reader)
-	if cr != .None {
+	count := declaration_eval.output_read_u32(&reader) or {
 		_ = collections.append(probs, "lexicon.lex: cannot read `inputs` record count")
 		return nil
 	}
 	for _ in 0 ..< int(count) {
-		name, nr := declaration_eval.output_read_string(&reader)
-		if nr != .None {
+		name := declaration_eval.output_read_string(&reader) or {
 			_ = collections.append(probs, "lexicon.lex: cannot read input name")
 			return nil
 		}
@@ -1878,26 +1852,22 @@ read_declared_inputs_output :: proc(
 			}
 			return nil
 		}
-		fcount, fcr := declaration_eval.output_read_u32(&reader)
-		if fcr != .None {
+		fcount := declaration_eval.output_read_u32(&reader) or {
 			_ = collections.append(probs, "lexicon.lex: cannot read input source field count")
 			return nil
 		}
 		spec := Declared_Input_Spec{name = name}
 		for _ in 0 ..< int(fcount) {
-			fname, fnr := declaration_eval.output_read_string(&reader)
-			if fnr != .None {
+			fname := declaration_eval.output_read_string(&reader) or {
 				_ = collections.append(probs, "lexicon.lex: cannot read input source field name")
 				return nil
 			}
-			ftag, ftr := declaration_eval.output_read_tag(&reader)
-			if ftr != .None {
+			ftag := declaration_eval.output_read_tag(&reader) or {
 				_ = collections.append(probs, "lexicon.lex: cannot read input source field tag")
 				return nil
 			}
 			if ftag == .Text {
-				fval, fvr := declaration_eval.output_read_string(&reader)
-				if fvr != .None {
+				fval := declaration_eval.output_read_string(&reader) or {
 					_ = collections.append(probs, "lexicon.lex: cannot read input source field text")
 					return nil
 				}
@@ -1931,13 +1901,11 @@ run_check_pins :: proc(arena: ^memory.Arena) -> bool {
 	alloc := memory.arena_allocator(arena)
 	probs := collections.array_make(string, 0, alloc)
 
-	lexicon_src, lex_ok := read_text_file(arena, LEXICON_FILE)
-	if !lex_ok {
+	lexicon_src := read_text_file(arena, LEXICON_FILE) or {
 		err_str("modustool: [FAIL] pins: cannot read lexicon.lex\n")
 		return false
 	}
-	pins_src, pins_ok := read_text_file(arena, PINS_FILE)
-	if !pins_ok {
+	pins_src := read_text_file(arena, PINS_FILE) or {
 		err_str("modustool: [FAIL] pins: cannot read pins.lex\n")
 		return false
 	}
@@ -1953,14 +1921,12 @@ run_check_pins :: proc(arena: ^memory.Arena) -> bool {
 	eval_cfg := lex_evaluator.Declaration_Config{stack_bytes = 2 * 1024 * 1024}
 
 	// 1. Evaluate `pins.lex` through the one Lex evaluator + `lexicon_pins` contract.
-	pins_out, po_ok := memory.arena_allocate_bytes(arena, lexicon_pins.PINS_OUTPUT_BYTES_MOST, 8)
-	if !po_ok {
+	pins_out := memory.arena_allocate_bytes(arena, lexicon_pins.PINS_OUTPUT_BYTES_MOST, 8) or {
 		err_str("modustool: [FAIL] pins: out of memory allocating pins output buffer\n")
 		return false
 	}
 	pins_written, _ := lex_evaluator.declaration_evaluate_to_buffer(ws, pins_src, "", eval_cfg, pins_out)
-	pins_arr, pa_ok := memory.arena_allocate_slice(arena, lexicon_pins.Pin, lexicon_pins.PINS_MOST)
-	if !pa_ok {
+	pins_arr := memory.arena_allocate_slice(arena, lexicon_pins.Pin, lexicon_pins.PINS_MOST) or {
 		err_str("modustool: [FAIL] pins: out of memory allocating pins array\n")
 		return false
 	}

@@ -996,8 +996,7 @@ site_structured_data_walk :: proc(tape: ^json.Tape, value: json.Value_Index, def
 site_structured_data_problems :: proc(text: string, page_addresses: collections.Map(string, bool)) -> []string {
 	addresses_map := page_addresses
 	problems := rt.arr_make(string)
-	tape, parsed := rt.json_parse(text)
-	if !parsed {
+	tape := rt.json_parse(text) or {
 		rt.arr_push(&problems, "the JSON-LD does not parse")
 		return rt.arr_slice(&problems)
 	}

@@ -195,7 +195,7 @@ is_redirect_status :: proc "contextless" (status: u16) -> bool {
 fetch_response_read :: proc "contextless" (base: ^Address, raw: []u8, redirects_followed: int, body_scratch, body_output: []u8) -> (result: Fetch_Result) {
 	body_limit := min(len(body_scratch), len(body_output))
 	head := &fetch_response_head
-	if problem := fetch_problem_of_refusal(http_client.parse_response_head(raw, head)); problem != .None {
+	fetch_problem_of_refusal(http_client.parse_response_head(raw, head)) or problem {
 		result.problem = problem
 		return
 	}
@@ -236,17 +236,16 @@ fetch_response_read :: proc "contextless" (base: ^Address, raw: []u8, redirects_
 		result.problem = .Status_Refused
 		return
 	}
-	content_type, typed := http_client.response_header_get(head, "content-type")
-	if !typed {
+	content_type := http_client.response_header_get(head, "content-type") or {
 		result.problem = .Content_Type_Refused
 		return
 	}
-	if problem := content_type_check(content_type); problem != .None {
+	content_type_check(content_type) or problem {
 		result.problem = problem
 		return
 	}
 	body_count, _, body_refusal := http_client.parse_response(raw, head, body_scratch[:body_limit])
-	if problem := fetch_problem_of_refusal(body_refusal); problem != .None {
+	fetch_problem_of_refusal(body_refusal) or problem {
 		result.problem = problem
 		return
 	}

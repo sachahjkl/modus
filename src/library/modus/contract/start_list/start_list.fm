@@ -644,20 +644,16 @@ name_valid :: proc "contextless" (field: ^[MODULE_NAME_SIZE]u8) -> (length: int,
 // row_of_record is the border of one row: each word becomes its member, or
 // the row is refused with the problem of its first wrong field.
 row_of_record :: proc "contextless" (record: ^Row_Record) -> (row: Start_Row, problem: List_Problem) {
-	length, named := name_valid(&record.module_name)
-	if !named {
+	length := name_valid(&record.module_name) or {
 		return {}, .Bad_Name
 	}
-	needs, parts_known := parts_of_word(record.needs)
-	if !parts_known {
+	needs := parts_of_word(record.needs) or {
 		return {}, .Unknown_Part
 	}
-	rule, rule_known := enum_word.member_of_word(Absent_Part_Rule, u64(record.absent_rule))
-	if !rule_known {
+	rule := enum_word.member_of_word(Absent_Part_Rule, u64(record.absent_rule)) or {
 		return {}, .Unknown_Rule
 	}
-	mark, mark_known := enum_word.member_of_word(Usable_Mark, u64(record.usable_mark))
-	if !mark_known {
+	mark := enum_word.member_of_word(Usable_Mark, u64(record.usable_mark)) or {
 		return {}, .Unknown_Mark
 	}
 	if record.restart_count > RESTART_LIMIT {
@@ -761,8 +757,7 @@ list_read_rows :: proc "contextless" (bytes: []u8, list: ^List, with_wirings: bo
 	for index in 0 ..< row_count {
 		record: Row_Record
 		intrinsics.mem_copy_non_overlapping(&record, raw_data(bytes[size_of(List_Header) + index * size_of(Row_Record):]), size_of(Row_Record))
-		row, row_problem := row_of_record(&record)
-		if row_problem != .None {
+		row := row_of_record(&record) or row_problem {
 			return row_problem, index, {}
 		}
 		for earlier in 0 ..< index {
@@ -874,8 +869,7 @@ row_make :: proc "contextless" (name: string, needs: Machine_Parts, absent_rule:
 		return {}, false
 	}
 	intrinsics.mem_copy_non_overlapping(&row.module_name[0], raw_data(name), len(name))
-	length, named := name_valid(&row.module_name)
-	if !named {
+	length := name_valid(&row.module_name) or {
 		return {}, false
 	}
 	row.name_length, row.needs, row.absent_rule, row.usable_mark, row.restart_count = length, needs, absent_rule, usable_mark, restart_count
@@ -1067,8 +1061,7 @@ parts_page_read :: proc "contextless" (page: rawptr) -> (parts: Machine_Parts, s
 		return {}, 0, 0, false
 	case .Written:
 	}
-	known_parts, parts_known := parts_of_word(copied.present)
-	if !parts_known {
+	known_parts := parts_of_word(copied.present) or {
 		return {}, 0, 0, false
 	}
 	parts = known_parts

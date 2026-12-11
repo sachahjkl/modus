@@ -110,8 +110,7 @@ removal_record_decode :: proc "contextless" (bytes: []u8) -> (record: Removal_Re
 	if slot == MACHINE {
 		return {}, .Bad_Slot
 	}
-	step, step_ok := enum_word.member_of_word(Removal_Step, u64(bytes[REMOVAL_OFFSET_STEP]))
-	if !step_ok {
+	step := enum_word.member_of_word(Removal_Step, u64(bytes[REMOVAL_OFFSET_STEP])) or {
 		return {}, .Bad_Step
 	}
 	for b in bytes[REMOVAL_OFFSET_RESERVED:REMOVAL_OFFSET_GENERATION] {

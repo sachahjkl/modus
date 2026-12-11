@@ -353,8 +353,7 @@ disk_module_imports_fonts :: proc "contextless" (file: []u8) -> bool {
 		return false
 	}
 	for index in 1 ..< module.count(file, .Imports) {
-		imp, ok := module.record(file, .Imports, index, module.Import)
-		if !ok {
+		imp := module.record(file, .Imports, index, module.Import) or {
 			continue
 		}
 		for &entry in system.image_entries(image) {
@@ -492,8 +491,7 @@ disk_process_run :: proc "contextless" (name: string, file: []u8, hash: [disk_pr
 			}
 			for &item in system.image_entries(image) {
 				if is_role_holder(system.name_of(item.name[:]), .Storage) && item.offset % system.PAGE_SIZE == 0 && item.offset <= u64(len(image)) && item.size <= u64(len(image)) - item.offset {
-					mapping, given := image_entry_mapping(&item, storage.FILE_ADDRESS)
-					if !given {
+					mapping := image_entry_mapping(&item, storage.FILE_ADDRESS) or {
 						// The file of the storage service does not have the hash
 						// of its entry (image_entry_mapping names it on the log):
 						// the disk process would read a file that nothing
@@ -571,8 +569,7 @@ disk_grant_change :: proc "contextless" (caller: ^Started, record: ring.Record, 
 		return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Acts_For_Principal, 1)
 	}
 	number := record.values[5]
-	asked, known := enum_word.member_of_word(start_grant.Grant, number)
-	if !known {
+	asked := enum_word.member_of_word(start_grant.Grant, number) or {
 		return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .None, 2, i64(min(number, 1 << 62)), i64(max(start_grant.Grant)))
 	}
 	asked_name := start_grant.GRANT_NAMES[asked]

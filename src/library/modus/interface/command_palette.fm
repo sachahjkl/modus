@@ -366,16 +366,15 @@ command_palette_draw :: proc "contextless" (table: ^Draw_Table, p: ^Command_Pale
 					lx += cat_w + 10
 				}
 			}
-			label_color: graphics.Color
-			switch {
+			label_color: graphics.Color = switch {
 			case item.disabled:
-				label_color = graphics.colors.dim
+				graphics.colors.dim
 			case chosen:
-				label_color = graphics.COLOR_WHITE
+				graphics.COLOR_WHITE
 			case item.danger:
-				label_color = graphics.colors.failed
+				graphics.colors.failed
 			case:
-				label_color = graphics.colors.text
+				graphics.colors.text
 			}
 			shown_label := text_fit(table, FONT_INTERFACE, item.label, max(right_edge - lx, 0))
 			draw_text(table, lx, text_y, shown_label, label_color, FONT_INTERFACE)

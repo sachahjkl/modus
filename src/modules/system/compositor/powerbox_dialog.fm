@@ -163,8 +163,7 @@ window_grant_add :: proc "contextless" (process_name, resource_text, chosen_stor
 		length += copy(resource_bytes[length:], resource_text)
 		resource = string(resource_bytes[:length])
 	}
-	grant_id, refusal := bar.window_grant_record(&window_grants, process_name, resource)
-	if refusal != .None {
+	grant_id := bar.window_grant_record(&window_grants, process_name, resource) or {
 		system.log_fact(.Warning, Window_Grant_Not_Listed{window = value_kinds.module_name_field(process_name)})
 		return
 	}
@@ -176,8 +175,7 @@ window_grant_add :: proc "contextless" (process_name, resource_text, chosen_stor
 // lists, and gives false when no grant of that number holds. A revocation
 // only takes authority away: the trusted display does it at once.
 window_grant_revoke :: proc "contextless" (grant_id: u64) -> bool {
-	revoked, ok := bar.window_grant_revoke(&window_grants, grant_id)
-	if !ok {
+	revoked := bar.window_grant_revoke(&window_grants, grant_id) or {
 		return false
 	}
 	system.log_fact(.Info, Window_Grant_Revoked{grant = revoked.grant_id, resource = value_kinds.text_field(bar.window_grant_resource(&revoked), GRANT_RESOURCE_FIELD_BYTES), window = value_kinds.module_name_field(bar.window_grant_process(&revoked))})
@@ -562,24 +560,23 @@ powerbox_and_wide_grant_key :: proc "contextless" (code: u32, pressed: bool, mod
 		return true
 	}
 	if plan_difference_dialog.open {
-		key: bar.Plan_Difference_Key
-		switch code {
+		key: bar.Plan_Difference_Key = switch code {
 		case display.KEY_TAB, display.KEY_LEFT, display.KEY_RIGHT:
-			key = .Next
+			.Next
 		case display.KEY_UP:
-			key = .Line_Previous
+			.Line_Previous
 		case display.KEY_DOWN:
-			key = .Line_Next
+			.Line_Next
 		case display.KEY_PAGE_UP:
-			key = .Page_Previous
+			.Page_Previous
 		case display.KEY_PAGE_DOWN:
-			key = .Page_Next
+			.Page_Next
 		case display.KEY_ENTER:
-			key = .Act
+			.Act
 		case display.KEY_ESCAPE:
-			key = .Escape
+			.Escape
 		case:
-			key = .Other
+			.Other
 		}
 		focus := plan_difference_dialog.focus
 		first_line := plan_difference_dialog.first_line
@@ -663,8 +660,7 @@ powerbox_dialog_records :: proc "contextless" (table: ^interface.Draw_Table) {
 			interface.draw_text(table, list_x + 12, list_y + 5, "No store", graphics.colors.dim, interface.FONT_INTERFACE)
 		}
 		for i in powerbox_prompt.picker_first ..< visible_end {
-			name, shown := powerbox_picker_name(i)
-			if !shown {
+			name := powerbox_picker_name(i) or {
 				continue // Its page comes.
 			}
 			ry := list_y + 1 + (i - powerbox_prompt.picker_first) * POWERBOX_PICKER_LINE
@@ -745,8 +741,7 @@ plan_difference_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		interface.draw_text(table, text_x, line_y + text_offset, "Reading the difference", graphics.colors.dim, interface.FONT_INTERFACE)
 	}
 	for index in dialog.first_line ..< dialog.first_line + visible {
-		line, ok := bar.plan_difference_line(dialog, index)
-		if !ok {
+		line := bar.plan_difference_line(dialog, index) or {
 			break
 		}
 		color := line.added ? graphics.colors.process : graphics.colors.failed

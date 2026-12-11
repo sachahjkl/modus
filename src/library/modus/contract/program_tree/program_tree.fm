@@ -224,8 +224,7 @@ program_tree_lookup_asset :: proc "contextless" (
 		if read_subtree == nil {
 			return {}, {}, .Subtree_Read_Failed
 		}
-		next_tree, read_ok := read_subtree(entry.hash, scratch, user_data)
-		if !read_ok {
+		next_tree := read_subtree(entry.hash, scratch, user_data) or {
 			return {}, {}, .Subtree_Read_Failed
 		}
 		recomputed, hash_ref := tree_hash.tree_hash(next_tree)

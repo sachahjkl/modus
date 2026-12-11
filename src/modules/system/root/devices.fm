@@ -136,8 +136,7 @@ sound_driver_start :: proc "contextless" () -> bool {
 	if len(image_file_checked("sound")) == 0 {
 		return false
 	}
-	place, found := sound_device_place()
-	if !found {
+	place := sound_device_place() or {
 		return false
 	}
 	driver, ring_mem, status := driver_start(place, DRIVER_SOUND)
@@ -160,8 +159,7 @@ usb_xhci_driver_start :: proc "contextless" () -> bool {
 	if len(image_file_checked("usb_xhci")) == 0 {
 		return false
 	}
-	place, found := usb_xhci_device_place()
-	if !found {
+	place := usb_xhci_device_place() or {
 		return false
 	}
 	driver, ring_mem, status := driver_start(place, DRIVER_USB_XHCI)
@@ -287,8 +285,7 @@ device_grant_live_revoke :: proc "contextless" (principal: u64, serial: u64) -> 
 	if table == nil {
 		return 0, false
 	}
-	removed, removed_ok := rd.device_grant_table_revoke(&table.device_grants, serial)
-	if !removed_ok {
+	removed := rd.device_grant_table_revoke(&table.device_grants, serial) or {
 		return 0, false
 	}
 	persisted_table_changed(principal)
@@ -374,8 +371,7 @@ gpu_driver_start :: proc "contextless" () -> bool {
 	if gpu_client_ring_memory != 0 {
 		return true
 	}
-	place, found := gpu_device_place()
-	if !found {
+	place := gpu_device_place() or {
 		return false
 	}
 	driver, ring_mem, status := driver_start(place, DRIVER_GPU)
@@ -566,8 +562,7 @@ driver_start :: proc "contextless" (
 		system.log_fact(.Error, Device_Unclassified{device = u64(place.device), bus = u64(place.bus), service = module_name_field(service_name)})
 		return nil, 0, .Wrong_State
 	}
-	identity, identity_found := classified_identity_at(place, kind.role)
-	if !identity_found {
+	identity := classified_identity_at(place, kind.role) or {
 		if place.bus == 0 {
 			system.log_fact(.Error, Virtio_Device_Absent{device = u64(place.device), service = module_name_field(service_name)})
 		} else {
@@ -944,8 +939,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		if bar.size == 0 {
 			continue
 		}
-		split, split_ref := pci.bar_split_excluding_msix(u32(index), bar, msix)
-		if split_ref != .None {
+		split := pci.bar_split_excluding_msix(u32(index), bar, msix) or {
 			return armed, .Argument_Refused
 		}
 		if split.count == 0 {

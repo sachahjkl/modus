@@ -86,8 +86,7 @@ tablet_state_feed :: proc "contextless" (state: ^Tablet_State, raw: virtio_input
 	if !state.initialized {
 		return {}, false, .Unknown_Event_Type
 	}
-	decoded, decode_problem := virtio_input.event_decode(raw)
-	if decode_problem != .None {
+	decoded := virtio_input.event_decode(raw) or decode_problem {
 		state.unknown_events_ignored += 1
 		return {}, false, decode_problem
 	}

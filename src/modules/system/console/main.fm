@@ -583,8 +583,7 @@ history_walk :: proc "contextless" (step: int) {
 		history_place = 0
 		return
 	}
-	text, ok := line_editor.history_line(&history, place - 1)
-	if !ok {
+	text := line_editor.history_line(&history, place - 1) or {
 		return
 	}
 	if history_place == 0 {

@@ -755,8 +755,7 @@ link_pages: manual_pages.Pages
 // keeping the read-only memory mapping alive, verifies the BLAKE3 hash and
 // format, and writes the result on the log.
 link_pages_open :: proc "contextless" (ctx: ^system.Context) {
-	store_client, store_ok := storage.open(ctx)
-	if !store_ok {
+	store_client := storage.open(ctx) or {
 		system.log_fact(.Info, No_Link_Pages{})
 		return
 	}
@@ -775,8 +774,7 @@ link_pages_open :: proc "contextless" (ctx: ^system.Context) {
 		system.log_fact(.Warning, Link_Pages_Hash_Wrong{})
 		return
 	}
-	pages, problem := manual_pages.validate(mapped.bytes)
-	if problem != .None {
+	pages := manual_pages.validate(mapped.bytes) or problem {
 		storage.mapped_object_close(&mapped)
 		system.log_fact(.Warning, Link_Pages_Refused{rule = u64(problem)})
 		return

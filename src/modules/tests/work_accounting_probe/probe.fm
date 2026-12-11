@@ -193,8 +193,7 @@ service_init :: proc "contextless" (service: ^Accounted_Service, requirements: w
 	if service == nil {
 		return .Invalid_State
 	}
-	table, refusal := work_budget.table_init(requirements, service_own_budget)
-	if refusal != .None {
+	table := work_budget.table_init(requirements, service_own_budget) or refusal {
 		return refusal
 	}
 	service^ = {
@@ -460,7 +459,7 @@ connection_worker_execute_request :: proc "contextless" (
 	if service == nil || !service.table.initialized {
 		return .Invalid_State
 	}
-	if begin_refusal := work_budget.connection_begin_request(&service.table, connection_identifier); begin_refusal != .None {
+	work_budget.connection_begin_request(&service.table, connection_identifier) or begin_refusal {
 		if error != nil {
 			error^ = work_budget.work_budget_refusal_to_error_record(begin_refusal, 1, i64(connection_identifier))
 		}
@@ -495,7 +494,7 @@ connection_worker_execute_request :: proc "contextless" (
 			}
 			return .Budget_Exhausted
 		}
-		if charge_refusal := work_budget.connection_charge_pages(&service.table, connection_identifier, requested_scratch_pages); charge_refusal != .None {
+		work_budget.connection_charge_pages(&service.table, connection_identifier, requested_scratch_pages) or charge_refusal {
 			if error != nil {
 				error^ = work_budget.work_budget_refusal_to_error_record(charge_refusal, 2, i64(requested_scratch_pages))
 			}
@@ -595,7 +594,7 @@ probe_service: Accounted_Service
 @(export, link_name = "run_two_client_isolation_probe")
 run_two_client_isolation_probe :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	own_budget := system.own_budget()
-	if init_refusal := service_init(&probe_service, PROBE_REQUIREMENTS, own_budget, modus_runtime_ops()); init_refusal != .None {
+	service_init(&probe_service, PROBE_REQUIREMENTS, own_budget, modus_runtime_ops()) or init_refusal {
 		if error != nil {
 			error^ = work_budget.work_budget_refusal_to_error_record(init_refusal)
 		}
@@ -640,12 +639,12 @@ run_two_client_isolation_probe :: proc "c" (error: ^errors.Error_Record) -> (out
 		return system.own_operation_outcome(read_status), 0
 	}
 
-	if connect_a := service_connect_client(&probe_service, 1, spend_a, amounts_a.pages, amounts_a.processor, amounts_a.threads, error); connect_a != .None {
+	service_connect_client(&probe_service, 1, spend_a, amounts_a.pages, amounts_a.processor, amounts_a.threads, error) or {
 		system.close(spend_a)
 		system.close(spend_b)
 		return .Wrong_State, 0
 	}
-	if connect_b := service_connect_client(&probe_service, 2, spend_b, amounts_b.pages, amounts_b.processor, amounts_b.threads, error); connect_b != .None {
+	service_connect_client(&probe_service, 2, spend_b, amounts_b.pages, amounts_b.processor, amounts_b.threads, error) or {
 		_, _ = service_disconnect_client(&probe_service, 1)
 		system.close(spend_b)
 		return .Wrong_State, 0

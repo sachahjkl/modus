@@ -501,8 +501,7 @@ server_datagram_receive :: proc "contextless" (server: ^Server, received: []u8, 
 	error: errors.Error_Record
 	// One copy, in the memory of the server: each decision below reads it,
 	// and the record opens the same bytes.
-	datagram, taken := datagram_take(received, server.datagram_copy[:], &error)
-	if !taken {
+	datagram := datagram_take(received, server.datagram_copy[:], &error) or {
 		server.counters.unreadable += 1
 		outcome.release_remote = !server_remote_has_record(server, remote)
 		return
@@ -808,8 +807,7 @@ server_retry :: proc "contextless" (server: ^Server, header: ^Packet_Header, rem
 	if !retry_token_make(server.cryptography, &server.retry_key, server.token_counter, remote, &facts, &token, &error) {
 		return 0
 	}
-	length, ok := retry_packet_write(server.cryptography, answer, 0, connection_identifier_bytes(&header.source_connection_id), facts.retry_source_connection_id[:], token[:], connection_identifier_bytes(&facts.original_destination_connection_id), &error)
-	if !ok {
+	length := retry_packet_write(server.cryptography, answer, 0, connection_identifier_bytes(&header.source_connection_id), facts.retry_source_connection_id[:], token[:], connection_identifier_bytes(&facts.original_destination_connection_id), &error) or {
 		return 0
 	}
 	server.counters.retries += 1
@@ -828,8 +826,7 @@ server_retry :: proc "contextless" (server: ^Server, header: ^Packet_Header, rem
 server_initial_is_authentic :: proc "contextless" (server: ^Server, datagram: []u8, header: ^Packet_Header) -> bool {
 	server.counters.authenticity_checks += 1
 	error: errors.Error_Record
-	copy_of_the_datagram, taken := datagram_take(datagram, server.authenticity_copy[:], &error)
-	if !taken {
+	copy_of_the_datagram := datagram_take(datagram, server.authenticity_copy[:], &error) or {
 		return false
 	}
 	client_keys, server_keys: Packet_Keys

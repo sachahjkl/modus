@@ -177,8 +177,7 @@ lexicon_enter_scope_validate :: proc "contextless" (
 		if !clean {
 			return .Invalid_Store_Name, index
 		}
-		req_rights, rights_ok := pr.plan_store_rights_of_word(req_store.rights_word)
-		if !rights_ok {
+		req_rights := pr.plan_store_rights_of_word(req_store.rights_word) or {
 			return .Unknown_Store_Rights, index
 		}
 		req_name := req_store.name_bytes[:req_store.name_length]

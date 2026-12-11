@@ -47,8 +47,7 @@ assistive_holder_attach :: proc "contextless" (nickname: string, kind: bar.Assis
 // assistive_holder_detach ends a holder and its mark. With the last
 // holder, the magnification that a holder asked for ends too.
 assistive_holder_detach :: proc "contextless" (id: u64) -> bool {
-	detached, ok := bar.assistive_detach(&assistive_registry, id)
-	if !ok {
+	detached := bar.assistive_detach(&assistive_registry, id) or {
 		return false
 	}
 	system.log_fact(.Info, Assistive_Holder_Detached{holder = detached.id, holders = u64(assistive_registry.count), nickname = value_kinds.module_name_field(bar.assistive_holder_nickname(&detached))})

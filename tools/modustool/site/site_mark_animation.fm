@@ -194,16 +194,14 @@ site_mark_animation_write :: proc(site: ^Site) -> bool {
 site_mark_animation_problems :: proc(files: collections.Map(string, []u8)) -> []string {
 	files_map := files
 	problems := rt.arr_make(string)
-	tile_maps, tile_maps_ok := site_mark_tile_maps()
-	if !tile_maps_ok {
+	tile_maps := site_mark_tile_maps() or {
 		rt.arr_push(&problems, "the tile maps of the animations of the mark cannot be built")
 		return rt.arr_slice(&problems)
 	}
 	maps := [SITE_MARK_SHEET_COUNT]^resources.Mark_Tile_Map{&tile_maps.dark, &tile_maps.light, &tile_maps.icon}
 	for tile_map in maps {
 		path := site_mark_sheet_path(tile_map.picture.file_name)
-		data, found := rt.map_str_get(&files_map, path)
-		if !found {
+		data := rt.map_str_get(&files_map, path) or {
 			rt.arr_push(&problems, rt.fmt1("{} is not written", path))
 			continue
 		}

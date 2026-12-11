@@ -1387,8 +1387,7 @@ memory_rename :: proc(s: ^Memory_Store, from, to: string) -> bool {
 		byte_vec_free(&target.pending)
 		target^ = {}
 	}
-	object, ok := memory_find(s, from)
-	if !ok {
+	object := memory_find(s, from) or {
 		return false
 	}
 	object.name = to

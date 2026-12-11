@@ -242,8 +242,7 @@ sound_open :: proc "contextless" (out: ^Sound_Output, ctx: ^system.Context) {
 	if !system.send(&out.stream.commands, ring.Record{kind = u32(timed_stream.Command.Attach), tag = SOUND_TAG_ATTACH, values = {0 = u64(given)}}) {
 		return
 	}
-	attach_rec, attach_ok := sound_wait_tag(&out.stream, SOUND_TAG_ATTACH)
-	if !attach_ok {
+	attach_rec := sound_wait_tag(&out.stream, SOUND_TAG_ATTACH) or {
 		return
 	}
 	attach_status, attach_known := timed_stream.status_of_completion_word(attach_rec.kind)
@@ -253,8 +252,7 @@ sound_open :: proc "contextless" (out: ^Sound_Output, ctx: ^system.Context) {
 	if !system.send(&out.stream.commands, ring.Record{kind = u32(timed_stream.Command.Start), tag = SOUND_TAG_START}) {
 		return
 	}
-	start_rec, start_ok := sound_wait_tag(&out.stream, SOUND_TAG_START)
-	if !start_ok {
+	start_rec := sound_wait_tag(&out.stream, SOUND_TAG_START) or {
 		return
 	}
 	start_status, start_known := timed_stream.status_of_completion_word(start_rec.kind)

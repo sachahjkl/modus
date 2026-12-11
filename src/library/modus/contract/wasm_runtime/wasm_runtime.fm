@@ -199,8 +199,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				ft: Func_Type
 				ft.param_count = u8(pcnt)
 				for p in 0 ..< int(pcnt) {
-					vt, vok := enum_word.member_of_word(Wasm_Val_Type, u64(bytes[pos]))
-					if !vok {
+					vt := enum_word.member_of_word(Wasm_Val_Type, u64(bytes[pos])) or {
 						return .Unsupported_Feature
 					}
 					ft.params[p] = vt
@@ -212,8 +211,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				}
 				ft.result_count = u8(rcnt)
 				if rcnt == 1 {
-					vt, vok := enum_word.member_of_word(Wasm_Val_Type, u64(bytes[pos]))
-					if !vok {
+					vt := enum_word.member_of_word(Wasm_Val_Type, u64(bytes[pos])) or {
 						return .Unsupported_Feature
 					}
 					ft.result = vt
@@ -275,8 +273,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 			}
 			flags := bytes[pos]
 			pos += 1
-			min_p, okmin := read_uleb128_u32(bytes, &pos)
-			if !okmin {
+			min_p := read_uleb128_u32(bytes, &pos) or {
 				return .Bad_Leb128
 			}
 			if flags == 1 {
@@ -305,8 +302,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 				pos += int(nlen)
 				exp.kind = bytes[pos]
 				pos += 1
-				idx, oki := read_uleb128_u32(bytes, &pos)
-				if !oki {
+				idx := read_uleb128_u32(bytes, &pos) or {
 					return .Bad_Leb128
 				}
 				exp.func_index = idx
@@ -324,8 +320,7 @@ wasm_module_parse :: proc "contextless" (bytes: []u8, mod: ^Wasm_Module) -> Wasm
 					return .Truncated
 				}
 				body_end := pos + int(bsz)
-				decl_cnt, okd := read_uleb128_u32(bytes, &pos)
-				if !okd {
+				decl_cnt := read_uleb128_u32(bytes, &pos) or {
 					return .Bad_Leb128
 				}
 				extra := u32(0)
@@ -436,8 +431,7 @@ exec_func :: proc "contextless" (
 		imp := &mod.imports[func_idx]
 		m_str := string(imp.module_name[:imp.module_len])
 		f_str := string(imp.field_name[:imp.field_len])
-		res, allowed := host_import(m_str, f_str, args, host_user_data)
-		if !allowed {
+		res := host_import(m_str, f_str, args, host_user_data) or {
 			return 0, .Import_Not_Granted
 		}
 		return res, .None
@@ -496,8 +490,7 @@ exec_func :: proc "contextless" (
 		case 0x01: // nop
 		case 0x0B: // end
 			if ft.result_count == 1 {
-				v, ok := pop(&stack, &sp)
-				if !ok {
+				v := pop(&stack, &sp) or {
 					return 0, .Trap_Stack_Underflow
 				}
 				return v, .None
@@ -505,16 +498,14 @@ exec_func :: proc "contextless" (
 			return 0, .None
 		case 0x0F: // return
 			if ft.result_count == 1 {
-				v, ok := pop(&stack, &sp)
-				if !ok {
+				v := pop(&stack, &sp) or {
 					return 0, .Trap_Stack_Underflow
 				}
 				return v, .None
 			}
 			return 0, .None
 		case 0x10: // call
-			callee, okc := read_uleb128_u32(bytes, &pc)
-			if !okc {
+			callee := read_uleb128_u32(bytes, &pc) or {
 				return 0, .Bad_Leb128
 			}
 			callee_type_idx: u32
@@ -528,14 +519,12 @@ exec_func :: proc "contextless" (
 			ct := &mod.types[callee_type_idx]
 			call_args: [MAX_WASM_PARAMS]i64
 			for i := int(ct.param_count) - 1; i >= 0; i -= 1 {
-				v, ok := pop(&stack, &sp)
-				if !ok {
+				v := pop(&stack, &sp) or {
 					return 0, .Trap_Stack_Underflow
 				}
 				call_args[i] = v
 			}
-			cres, cref := exec_func(bytes, mod, int(callee), call_args[:ct.param_count], memory, fuel, depth + 1, host_import, host_user_data)
-			if cref != .None {
+			cres := exec_func(bytes, mod, int(callee), call_args[:ct.param_count], memory, fuel, depth + 1, host_import, host_user_data) or cref {
 				return 0, cref
 			}
 			if ct.result_count == 1 {
@@ -560,8 +549,7 @@ exec_func :: proc "contextless" (
 			if !okl || int(lidx) >= total_locals {
 				return 0, .Bad_Leb128
 			}
-			v, ok := pop(&stack, &sp)
-			if !ok {
+			v := pop(&stack, &sp) or {
 				return 0, .Trap_Stack_Underflow
 			}
 			locals[lidx] = v
@@ -571,8 +559,7 @@ exec_func :: proc "contextless" (
 			if !oka || !oko {
 				return 0, .Bad_Leb128
 			}
-			base, ok := pop(&stack, &sp)
-			if !ok {
+			base := pop(&stack, &sp) or {
 				return 0, .Trap_Stack_Underflow
 			}
 			addr := u64(u32(base)) + u64(off)
@@ -600,8 +587,7 @@ exec_func :: proc "contextless" (
 			}
 			byte_order.write_u32_little_endian(memory, int(addr), u32(val))
 		case 0x41: // i32.const
-			v, okv := read_sleb128_i32(bytes, &pc)
-			if !okv {
+			v := read_sleb128_i32(bytes, &pc) or {
 				return 0, .Bad_Leb128
 			}
 			if !push(&stack, &sp, i64(v)) {

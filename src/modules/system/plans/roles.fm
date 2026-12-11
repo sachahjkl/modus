@@ -203,8 +203,7 @@ roles_replace :: proc "contextless" (user: rawptr, set: ^rd.Plan_Roles_Set, step
 		return .Not_In_Image
 	}
 	intrinsics.mem_copy_non_overlapping(roles_page, set, size_of(rd.Plan_Roles_Set))
-	completion, answered := roles_command(step)
-	if !answered {
+	completion := roles_command(step) or {
 		system.log_fact(.Warning, Plan_Roles_Refused{generation = set.generation, refusal_code = u64(rd.Plan_Roles_Refusal.Stale_Serial)})
 		return .Stale_Serial
 	}

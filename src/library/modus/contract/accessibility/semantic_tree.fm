@@ -284,8 +284,7 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 
 	for record_index in 0 ..< len(records) {
 		record := draw_record.copy_once(&records[record_index])
-		kind, known := draw_record.draw_kind_of_word(record.kind)
-		if !known {
+		kind := draw_record.draw_kind_of_word(record.kind) or {
 			return fail(tree, .Record_Invalid, record_index)
 		}
 
@@ -319,8 +318,7 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 		case .None, .Rectangle, .Text, .Picture, .Text_Grid, .Gradient, .Path:
 		}
 
-		primitive, problem := draw_record.read(record)
-		if problem != .None {
+		primitive := draw_record.read(record) or {
 			return fail(tree, .Record_Invalid, record_index)
 		}
 
@@ -427,8 +425,7 @@ semantic_tree_extract :: proc "contextless" (records: []draw_record.Draw_Record,
 				for i in 0 ..< int(fields.detail_count) {
 					offset := int(fields.detail_first) + i * ELEMENT_DETAIL_RECORD_SIZE
 					raw := detail_record_copy_from_bytes(byte_table[offset:][:ELEMENT_DETAIL_RECORD_SIZE])
-					detail, detail_refusal := element_detail_read(raw, byte_table)
-					if detail_refusal != .None {
+					detail := element_detail_read(raw, byte_table) or detail_refusal {
 						return fail(tree, detail_refusal, record_index)
 					}
 					is_protected := .Protected in node.states

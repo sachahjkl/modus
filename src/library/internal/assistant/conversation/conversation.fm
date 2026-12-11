@@ -455,8 +455,7 @@ reply_refused :: proc "contextless" (conversation: ^Conversation, acts_for_princ
 	if !kind_ok || kind_member == .None {
 		return refused(error, .Argument_Refused, .Bad_Value, .None, 2, kind)
 	}
-	unit_member, unit_ok := errors.unit_of_word(unit)
-	if !unit_ok {
+	unit_member := errors.unit_of_word(unit) or {
 		return refused(error, .Argument_Refused, .Bad_Value, .None, 3, unit)
 	}
 	step := request.step_count + 1
@@ -486,8 +485,7 @@ act :: proc "contextless" (conversation: ^Conversation, acts_for_principal: bool
 	if request.turn != .Acts_Coming || request.acts_given >= request.acts_counted {
 		return refused(error, .Wrong_State, .State, .Records, 1, serial, i64(request.acts_counted))
 	}
-	act_kind, kind_ok := assistant_contract.act_kind_of_word(kind)
-	if !kind_ok {
+	act_kind := assistant_contract.act_kind_of_word(kind) or {
 		return refused(error, .Argument_Refused, .Bad_Value, .None, 2, kind, i64(max(assistant_contract.Act_Kind)))
 	}
 	if refused, refusal := text_refusal(error, 3, line, assistant_contract.ACT_LINE_BYTES); refused {
@@ -544,8 +542,7 @@ loop_end :: proc "contextless" (conversation: ^Conversation, acts_for_principal:
 	if request.turn == .Ended {
 		return refused(error, .Wrong_State, .State, .Requests, 1, serial)
 	}
-	cause, cause_ok := assistant_contract.agent_loop_end_of_word(cause_word)
-	if !cause_ok {
+	cause := assistant_contract.agent_loop_end_of_word(cause_word) or {
 		return refused(error, .Argument_Refused, .Bad_Value, .None, 2, cause_word, i64(max(assistant_contract.Agent_Loop_End)))
 	}
 	step := request.step_count
@@ -754,8 +751,7 @@ acts_waiting_step :: proc "contextless" (conversation: ^Conversation, port: Act_
 			entry_touch(conversation, candidate)
 			return true, .Shown, candidate, ""
 		}
-		decision, known := port.poll(candidate.dialog)
-		if !known {
+		decision := port.poll(candidate.dialog) or {
 			// A dialog that the trusted display no longer knows for this
 			// asker shows again: the act never takes a decision that it did
 			// not see.
@@ -794,8 +790,7 @@ act_table :: proc "contextless" (conversation: ^Conversation, acts_for_principal
 	if entry.state != .Done || entry.table_given {
 		return refused(error, .Wrong_State, .State, .None, 1, act, i64(entry.state))
 	}
-	shape, shape_ok := assistant_contract.act_table_shape_of_word(shape_word)
-	if !shape_ok {
+	shape := assistant_contract.act_table_shape_of_word(shape_word) or {
 		return refused(error, .Argument_Refused, .Bad_Value, .None, 2, shape_word)
 	}
 	// The name is in the call region, which the caller can change during
@@ -842,8 +837,7 @@ act_table :: proc "contextless" (conversation: ^Conversation, acts_for_principal
 		if !column_ok || column_name == "" {
 			return refused(error, .Argument_Refused, .Bad_Value, .Bytes, 5, 0, assistant_contract.ACT_TABLE_NAME_BYTES, i64(index + 1))
 		}
-		form, form_ok := column_form_of_words(raw.kind, raw.unit)
-		if !form_ok {
+		form := column_form_of_words(raw.kind, raw.unit) or {
 			return refused(error, .Argument_Refused, .Bad_Value, .None, 5, raw.kind, raw.unit, i64(index + 1))
 		}
 		staging.columns[index] = {name = raw.name, form = form}

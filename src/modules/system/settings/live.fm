@@ -473,8 +473,7 @@ live_net_call :: proc "contextless" (export: u32, arguments: []isolated.Argument
 
 @(private = "file")
 live_net_poll :: proc "contextless" () {
-	adapter_total, adapters_ok := live_net_call(live_net_list_adapters, nil, live_net_adapter_rows[:])
-	if !adapters_ok {
+	adapter_total := live_net_call(live_net_list_adapters, nil, live_net_adapter_rows[:]) or {
 		return
 	}
 	fresh: Network_Snapshot
@@ -585,8 +584,7 @@ live_action_run :: proc "contextless" (action: Live_Action) {
 // carries out the queued actions, then it polls the graph when it is due.
 live_worker_step :: proc "contextless" () {
 	for {
-		action, has_action := live_action_pop()
-		if !has_action {
+		action := live_action_pop() or {
 			break
 		}
 		live_action_run(action)

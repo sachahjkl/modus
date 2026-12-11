@@ -311,8 +311,7 @@ process_interrupt :: proc "contextless" (frame: ^Frame) -> Processor_Loop_Result
 // instructions. false: none waits.
 @(private = "file")
 interrupt_to_process :: proc "contextless" () -> (result: Processor_Loop_Result, interrupted: bool) {
-	vector, taken := interrupt_take_for_process()
-	if !taken {
+	vector := interrupt_take_for_process() or {
 		return .Slice_Ended, false
 	}
 	frame := processor_loop_frame

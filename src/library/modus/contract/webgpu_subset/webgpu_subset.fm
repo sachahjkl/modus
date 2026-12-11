@@ -469,8 +469,7 @@ encoder_reserve_record :: proc "contextless" (encoder: ^Gpu_Command_Encoder, kin
 }
 
 encode_begin_render_pass :: proc "contextless" (encoder: ^Gpu_Command_Encoder, color_texture_id, depth_texture_id: u32, load_op: Load_Op, store_op: Store_Op, clear: Clear_Color = {}) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Begin_Render_Pass)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Begin_Render_Pass) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, color_texture_id)
@@ -485,8 +484,7 @@ encode_begin_render_pass :: proc "contextless" (encoder: ^Gpu_Command_Encoder, c
 }
 
 encode_set_pipeline :: proc "contextless" (encoder: ^Gpu_Command_Encoder, pipeline_id: u32) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Set_Pipeline)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Set_Pipeline) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, pipeline_id)
@@ -494,8 +492,7 @@ encode_set_pipeline :: proc "contextless" (encoder: ^Gpu_Command_Encoder, pipeli
 }
 
 encode_set_vertex_buffer :: proc "contextless" (encoder: ^Gpu_Command_Encoder, slot_index: u32, buffer_id: u32, offset, size: u64) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Set_Vertex_Buffer)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Set_Vertex_Buffer) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, slot_index)
@@ -506,8 +503,7 @@ encode_set_vertex_buffer :: proc "contextless" (encoder: ^Gpu_Command_Encoder, s
 }
 
 encode_set_index_buffer :: proc "contextless" (encoder: ^Gpu_Command_Encoder, buffer_id: u32, index_format: Index_Format, offset, size: u64) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Set_Index_Buffer)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Set_Index_Buffer) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, buffer_id)
@@ -518,8 +514,7 @@ encode_set_index_buffer :: proc "contextless" (encoder: ^Gpu_Command_Encoder, bu
 }
 
 encode_set_bind_group :: proc "contextless" (encoder: ^Gpu_Command_Encoder, slot_index: u32, bind_group_id: u32) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Set_Bind_Group)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Set_Bind_Group) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, slot_index)
@@ -528,8 +523,7 @@ encode_set_bind_group :: proc "contextless" (encoder: ^Gpu_Command_Encoder, slot
 }
 
 encode_set_scissor_rect :: proc "contextless" (encoder: ^Gpu_Command_Encoder, x, y, width, height: u32) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Set_Scissor_Rect)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Set_Scissor_Rect) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, x)
@@ -540,8 +534,7 @@ encode_set_scissor_rect :: proc "contextless" (encoder: ^Gpu_Command_Encoder, x,
 }
 
 encode_draw :: proc "contextless" (encoder: ^Gpu_Command_Encoder, vertex_count, instance_count, first_vertex, first_instance: u32) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Draw)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Draw) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, vertex_count)
@@ -552,8 +545,7 @@ encode_draw :: proc "contextless" (encoder: ^Gpu_Command_Encoder, vertex_count, 
 }
 
 encode_draw_indexed :: proc "contextless" (encoder: ^Gpu_Command_Encoder, index_count, instance_count, first_index: u32, base_vertex: i32, first_instance: u32) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Draw_Indexed)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Draw_Indexed) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, index_count)
@@ -570,8 +562,7 @@ encode_end_render_pass :: proc "contextless" (encoder: ^Gpu_Command_Encoder) -> 
 }
 
 encode_copy_buffer_to_buffer :: proc "contextless" (encoder: ^Gpu_Command_Encoder, src_buffer_id, dst_buffer_id: u32, src_offset, dst_offset, size: u64) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Copy_Buffer_To_Buffer)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Copy_Buffer_To_Buffer) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, src_buffer_id)
@@ -583,8 +574,7 @@ encode_copy_buffer_to_buffer :: proc "contextless" (encoder: ^Gpu_Command_Encode
 }
 
 encode_copy_buffer_to_texture :: proc "contextless" (encoder: ^Gpu_Command_Encoder, src_buffer_id, dst_texture_id: u32, src_offset: u64, bytes_per_row, dst_x, dst_y, width, height: u32) -> Gpu_Refusal {
-	slot, refusal := encoder_reserve_record(encoder, .Copy_Buffer_To_Texture)
-	if refusal != .None {
+	slot := encoder_reserve_record(encoder, .Copy_Buffer_To_Texture) or refusal {
 		return refusal
 	}
 	byte_order.write_u32_little_endian(slot, 8, src_buffer_id)
@@ -693,8 +683,7 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 		if reserved != 0 {
 			return {}, .Non_Zero_Reserved
 		}
-		kind, kind_ok := gpu_command_kind_of_word(kind_word)
-		if !kind_ok {
+		kind := gpu_command_kind_of_word(kind_word) or {
 			return {}, .Unknown_Command_Kind
 		}
 
@@ -716,8 +705,7 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if _, store_ok := store_op_of_word(store_word); !store_ok {
 				return {}, .Unknown_Enum_Word
 			}
-			color_desc, color_refusal := texture_lookup(resources, color_texture_id)
-			if color_refusal != .None {
+			color_desc := texture_lookup(resources, color_texture_id) or color_refusal {
 				return {}, color_refusal
 			}
 			if .Render_Attachment not_in color_desc.usage {
@@ -727,8 +715,7 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 				return {}, .Format_Mismatch
 			}
 			if depth_texture_id != 0 {
-				depth_desc, depth_refusal := texture_lookup(resources, depth_texture_id)
-				if depth_refusal != .None {
+				depth_desc := texture_lookup(resources, depth_texture_id) or depth_refusal {
 					return {}, depth_refusal
 				}
 				if .Render_Attachment not_in depth_desc.usage {
@@ -756,8 +743,7 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 				return {}, .Render_Pass_Not_Active
 			}
 			pipeline_id := byte_order.read_u32_little_endian(record, 8)
-			pipeline_desc, pipe_refusal := pipeline_lookup(resources, pipeline_id)
-			if pipe_refusal != .None {
+			pipeline_desc := pipeline_lookup(resources, pipeline_id) or pipe_refusal {
 				return {}, pipe_refusal
 			}
 			if pipeline_desc.color_format != pass_color_format {
@@ -777,8 +763,7 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			if slot_index >= MAX_VERTEX_BUFFER_SLOTS {
 				return {}, .Invalid_Slot
 			}
-			buf_desc, buf_refusal := buffer_lookup(resources, buffer_id)
-			if buf_refusal != .None {
+			buf_desc := buffer_lookup(resources, buffer_id) or buf_refusal {
 				return {}, buf_refusal
 			}
 			if .Vertex not_in buf_desc.usage {
@@ -798,12 +783,10 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			format_word := byte_order.read_u32_little_endian(record, 12)
 			offset := byte_order.read_u64_little_endian(record, 16)
 			size := byte_order.read_u64_little_endian(record, 24)
-			idx_format, fmt_ok := index_format_of_word(format_word)
-			if !fmt_ok {
+			idx_format := index_format_of_word(format_word) or {
 				return {}, .Unknown_Enum_Word
 			}
-			buf_desc, buf_refusal := buffer_lookup(resources, buffer_id)
-			if buf_refusal != .None {
+			buf_desc := buffer_lookup(resources, buffer_id) or buf_refusal {
 				return {}, buf_refusal
 			}
 			if .Index not_in buf_desc.usage {
@@ -926,12 +909,10 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			src_offset := byte_order.read_u64_little_endian(record, 16)
 			dst_offset := byte_order.read_u64_little_endian(record, 24)
 			size := byte_order.read_u64_little_endian(record, 32)
-			src_desc, src_refusal := buffer_lookup(resources, src_buffer_id)
-			if src_refusal != .None {
+			src_desc := buffer_lookup(resources, src_buffer_id) or src_refusal {
 				return {}, src_refusal
 			}
-			dst_desc, dst_refusal := buffer_lookup(resources, dst_buffer_id)
-			if dst_refusal != .None {
+			dst_desc := buffer_lookup(resources, dst_buffer_id) or dst_refusal {
 				return {}, dst_refusal
 			}
 			if .Copy_Src not_in src_desc.usage || .Copy_Dst not_in dst_desc.usage {
@@ -960,12 +941,10 @@ stream_validate :: proc "contextless" (stream: Gpu_Command_Stream, resources: Re
 			dst_y := byte_order.read_u32_little_endian(record, 32)
 			width := byte_order.read_u32_little_endian(record, 36)
 			height := byte_order.read_u32_little_endian(record, 40)
-			src_desc, src_refusal := buffer_lookup(resources, src_buffer_id)
-			if src_refusal != .None {
+			src_desc := buffer_lookup(resources, src_buffer_id) or src_refusal {
 				return {}, src_refusal
 			}
-			dst_desc, dst_refusal := texture_lookup(resources, dst_texture_id)
-			if dst_refusal != .None {
+			dst_desc := texture_lookup(resources, dst_texture_id) or dst_refusal {
 				return {}, dst_refusal
 			}
 			if .Copy_Src not_in src_desc.usage || .Copy_Dst not_in dst_desc.usage {

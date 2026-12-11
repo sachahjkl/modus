@@ -316,8 +316,7 @@ fetch :: proc "contextless" (path: string, name: string, error: ^errors.Error_Re
 		}
 		pump()
 	}
-	head, head_ok := web.head_read(head_bytes[:head_length])
-	if !head_ok {
+	head := web.head_read(head_bytes[:head_length]) or {
 		return 0, {}, network_failure(error, .Callee_Unavailable, .Refused, .None, path, "the head of the answer is not HTTP/1.1")
 	}
 	if head.status != 200 {
@@ -620,8 +619,7 @@ list :: proc "c" (result: ^[]Module_File_Row, error: ^errors.Error_Record) -> (o
 			if item.name_offset < 0 || item.name_count <= 0 || item.name_count > i64(len(after)) || item.name_offset > i64(len(names)) - item.name_count {
 				return store_failure(error, &store_error, .Refused, .Listing_Entry_Name)
 			}
-			entry_kind, entry_kind_ok := storage.entry_kind_of_word(item.kind)
-			if !entry_kind_ok {
+			entry_kind := storage.entry_kind_of_word(item.kind) or {
 				return store_failure(error, &store_error, .Refused, .Listing_Entry_Kind)
 			}
 			entry_name := string(names[item.name_offset:][:item.name_count])

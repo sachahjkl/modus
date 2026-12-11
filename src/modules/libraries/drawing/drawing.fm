@@ -108,8 +108,7 @@ canvas_scale_of_word :: proc "contextless" (word: i64) -> (scale: Maybe(scale_fa
 	if word < 0 {
 		return nil, false
 	}
-	member, member_ok := enum_word.member_of_word(scale_factor.Scale, u64(word))
-	if !member_ok {
+	member := enum_word.member_of_word(scale_factor.Scale, u64(word)) or {
 		return nil, false
 	}
 	return member, true
@@ -307,12 +306,10 @@ draw_table_of :: proc "contextless" (records: ^system.Table_To_Read(draw_record.
 // damage_of_draw_table_20 gives the rectangles of the surface that differ between the draw table before and the draw table now. The result is a Table of at most 8 rectangles, which no two of them touch. A record that the border of the draw record refuses differs from each record of other bytes, and a text record or a Path record that names bytes past its text table differs from each record: the box of each is damaged. A Path record compares the bytes of its points, wherever they are in its text table, as a text compares its bytes. A Picture record differs when its generation, its format, its picture memory, its first pixel or its stride differs: the module reads no pixel of a picture. A Text_Grid record of the same place and size in the two tables damages, in each row, the span from the first changed cell to the last one; its cells are in its text table, and a grid whose cells its text table does not hold is damaged whole. Nothing is copied in a direct call: the two tables are read where the caller has them, and the rectangles are written into the buffer of the caller. It fails with the outcome Argument_Refused and the error record Too_Long, with the argument, for a table over 2^40 records or bytes.
 @(export, link_name = "damage_of_draw_table_20")
 damage_of_draw_table_20 :: proc "c" (before: ^system.Table_To_Read(draw_record.Draw_Record), before_text: ^system.Bytes_To_Read, now: ^system.Table_To_Read(draw_record.Draw_Record), now_text: ^system.Bytes_To_Read, result: ^[]Damage_Rectangle, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	before_table, before_ok := draw_table_of(before, before_text, ARGUMENT_BEFORE, ARGUMENT_BEFORE_TEXT, error)
-	if !before_ok {
+	before_table := draw_table_of(before, before_text, ARGUMENT_BEFORE, ARGUMENT_BEFORE_TEXT, error) or {
 		return .Argument_Refused, 0
 	}
-	now_table, now_ok := draw_table_of(now, now_text, ARGUMENT_DAMAGE_NOW, ARGUMENT_DAMAGE_NOW_TEXT, error)
-	if !now_ok {
+	now_table := draw_table_of(now, now_text, ARGUMENT_DAMAGE_NOW, ARGUMENT_DAMAGE_NOW_TEXT, error) or {
 		return .Argument_Refused, 0
 	}
 	damage: interface.Damage
@@ -342,8 +339,7 @@ execute_draw_table_in_rectangles_20 :: proc "c" (now: ^system.Table_To_Read(draw
 	if canvas_shape.width <= 0 || canvas_shape.height <= 0 || canvas_shape.stride < canvas_shape.width {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, ARGUMENT_CANVAS, canvas_shape.width <= 0 ? canvas_shape.width : canvas_shape.height <= 0 ? canvas_shape.height : canvas_shape.stride)
 	}
-	scale, scale_ok := canvas_scale_of_word(canvas_shape.scale)
-	if !scale_ok {
+	scale := canvas_scale_of_word(canvas_shape.scale) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, ARGUMENT_CANVAS, canvas_shape.scale)
 	}
 	// No product wraps, also for a stride near 2^62 that a hostile caller
@@ -370,8 +366,7 @@ execute_draw_table_in_rectangles_20 :: proc "c" (now: ^system.Table_To_Read(draw
 	for index in 0 ..< int(rectangle_count) {
 		copied_rectangles[index] = intrinsics.volatile_load(&rectangle_address[index])
 	}
-	table, table_ok := draw_table_of(now, now_text, ARGUMENT_NOW, ARGUMENT_NOW_TEXT, error)
-	if !table_ok {
+	table := draw_table_of(now, now_text, ARGUMENT_NOW, ARGUMENT_NOW_TEXT, error) or {
 		return .Argument_Refused, 0
 	}
 	// The order of the clips and elements is a fact of the whole table: it is
@@ -466,15 +461,13 @@ venus_target_of :: proc "contextless" (shape: Venus_Target) -> (target: venus_vu
 	if shape.format < 0 {
 		return {}, shape.format, false
 	}
-	format_member, format_ok := enum_word.member_of_word(Venus_Target_Format, u64(shape.format))
-	if !format_ok {
+	format_member := enum_word.member_of_word(Venus_Target_Format, u64(shape.format)) or {
 		return {}, shape.format, false
 	}
 	if shape.start < 0 {
 		return {}, shape.start, false
 	}
-	start, start_ok := enum_word.member_of_word(Venus_Frame_Start, u64(shape.start))
-	if !start_ok {
+	start := enum_word.member_of_word(Venus_Frame_Start, u64(shape.start)) or {
 		return {}, shape.start, false
 	}
 	if shape.clear_color < 0 || shape.clear_color > i64(max(u32)) {
@@ -558,8 +551,7 @@ draw_table_to_venus_20 :: proc "c" (now: ^system.Table_To_Read(draw_record.Draw_
 	if !target_ok {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, ARGUMENT_TARGET, refused_word)
 	}
-	table, table_ok := draw_table_of(now, now_text, ARGUMENT_NOW, ARGUMENT_NOW_TEXT, error)
-	if !table_ok {
+	table := draw_table_of(now, now_text, ARGUMENT_NOW, ARGUMENT_NOW_TEXT, error) or {
 		return .Argument_Refused, 0
 	}
 	scratch_slice := ([^]u8)(scratch_address)[:scratch_bytes]

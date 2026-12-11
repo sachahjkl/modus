@@ -151,8 +151,7 @@ member_text :: proc "contextless" (file: []u8, enum_index, member_number: u32, t
 			if text, found = member_text_of_tag(file, enum_index, member_number, tag); found {
 				return
 			}
-			shorter, has_shorter := language_tag.lookup_shorter(tag)
-			if !has_shorter {
+			shorter := language_tag.lookup_shorter(tag) or {
 				break
 			}
 			tag = shorter
@@ -167,15 +166,13 @@ member_text :: proc "contextless" (file: []u8, enum_index, member_number: u32, t
 // order, so a binary search finds one.
 member_text_of_tag :: proc "contextless" (file: []u8, enum_index, member_number: u32, tag: string) -> (text: string, found: bool) {
 	buffer: [language_tag.TAG_CAPACITY]u8
-	wanted, canonical := language_tag.canonical(tag, buffer[:])
-	if !canonical {
+	wanted := language_tag.canonical(tag, buffer[:]) or {
 		return "", false
 	}
 	low, high := u32(1), count(file, .Member_Texts)
 	for low < high {
 		middle := low + (high - low) / 2
-		row, row_found := record(file, .Member_Texts, middle, Member_Text)
-		if !row_found {
+		row := record(file, .Member_Texts, middle, Member_Text) or {
 			return "", false
 		}
 		row_tag := string_at(file, row.tag_offset, row.tag_count)
@@ -199,8 +196,7 @@ member_display_text :: proc "contextless" (file: []u8, enum_index: u32, of: Enum
 	if text, found := member_text(file, enum_index, member_number, tags); found {
 		return text
 	}
-	member, member_found := enum_member(file, of, member_number)
-	if !member_found {
+	member := enum_member(file, of, member_number) or {
 		return ""
 	}
 	return string_at(file, member.name_offset, member.name_count)

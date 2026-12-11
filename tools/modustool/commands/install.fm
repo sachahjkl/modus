@@ -156,8 +156,7 @@ is_device_mounted_in_proc_mounts :: proc "contextless" (mounts_text: string, tar
 @(private = "file")
 stream_copy_fd_to_fd :: proc(src_fd: i32, dst_fd: i32, dst_offset: i64, total_bytes: u64) -> bool {
 	if total_bytes == 0 do return true
-	chunk_buf, alloc_ok := os.memory_allocate(INSTALL_STREAM_CHUNK_BYTES)
-	if !alloc_ok do return false
+	chunk_buf := os.memory_allocate(INSTALL_STREAM_CHUNK_BYTES) or { return false }
 	defer _ = os.memory_free(chunk_buf)
 
 	copied := u64(0)
@@ -348,8 +347,7 @@ install_write_esp_fat32 :: proc(
 	}
 
 	fat_bytes := table_sectors * VOLUME_SECTOR
-	fat_buf, fat_ok := os.memory_allocate(fat_bytes)
-	if !fat_ok {
+	fat_buf := os.memory_allocate(fat_bytes) or {
 		return "cannot allocate FAT32 table buffer", false
 	}
 	defer _ = os.memory_free(fat_buf)
@@ -435,8 +433,7 @@ install_write_esp_fat32 :: proc(
 	// Build Root Directory sector: EFI/, boot.image, boot_a.image, boot_b.image, boot_slot.txt.
 	root_sec: [VOLUME_SECTOR]u8
 	root_cnt := 0
-	efi_short, efi_name_ok := volume_name("EFI")
-	if !efi_name_ok do return "invalid EFI directory name", false
+	efi_short := volume_name("EFI") or { return "invalid EFI directory name", false }
 	if !esp_write_short_entry(root_sec[:], &root_cnt, efi_short, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) {
 		return "failed to add EFI directory entry", false
 	}
@@ -452,8 +449,7 @@ install_write_esp_fat32 :: proc(
 	efi_cnt := 0
 	dot := esp_make_short_alias(".")
 	dotdot := esp_make_short_alias("..")
-	boot_short, boot_name_ok := volume_name("BOOT")
-	if !boot_name_ok do return "invalid BOOT directory name", false
+	boot_short := volume_name("BOOT") or { return "invalid BOOT directory name", false }
 	if !esp_write_short_entry(efi_sec[:], &efi_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) ||
 	   !esp_write_short_entry(efi_sec[:], &efi_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, 0, 0) ||
 	   !esp_write_short_entry(efi_sec[:], &efi_cnt, boot_short, VOLUME_ATTRIBUTE_FOLDER, boot_dir_cl, 0) {
@@ -463,8 +459,7 @@ install_write_esp_fat32 :: proc(
 	// Build EFI/BOOT/ directory sector: ., .., BOOTX64.EFI
 	boot_sec: [VOLUME_SECTOR]u8
 	boot_cnt := 0
-	efi_file_short, efi_f_ok := volume_name("BOOTX64.EFI")
-	if !efi_f_ok do return "invalid BOOTX64.EFI name", false
+	efi_file_short := volume_name("BOOTX64.EFI") or { return "invalid BOOTX64.EFI name", false }
 	if !esp_write_short_entry(boot_sec[:], &boot_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, boot_dir_cl, 0) ||
 	   !esp_write_short_entry(boot_sec[:], &boot_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) ||
 	   !esp_write_short_entry(boot_sec[:], &boot_cnt, efi_file_short, VOLUME_ATTRIBUTE_FILE, efi_file_cl, u32(len(efi_bytes))) {
@@ -569,8 +564,7 @@ install_update_esp :: proc(arena: ^memory.Arena, cfg: Install_Config, cpath: ^[1
 		res.error_message = "cannot read the GPT tables of the installed disk"
 		return res, false
 	}
-	layout, problem := gpt_disk.gpt_validate_regions(head_buf[:], tail_buf[:], total_sectors)
-	if problem != .None {
+	layout := gpt_disk.gpt_validate_regions(head_buf[:], tail_buf[:], total_sectors) or {
 		res.error_message = "the disk holds no valid Modus GPT"
 		return res, false
 	}
@@ -629,8 +623,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 			res.error_message = "refusing to wipe block device without `--yes-wipe-device`"
 			return res, false
 		}
-		mounts_text, mounts_ok := read_text_file(arena, "/proc/mounts")
-		if !mounts_ok {
+		mounts_text := read_text_file(arena, "/proc/mounts") or {
 			res.error_message = "cannot read /proc/mounts to verify block device is unmounted"
 			return res, false
 		}
@@ -772,8 +765,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		spec_count = 3
 	}
 
-	layout, plan_err := gpt_disk.gpt_plan_layout(total_sectors, disk_guid, specs_buf[:spec_count])
-	if plan_err != .None {
+	layout := gpt_disk.gpt_plan_layout(total_sectors, disk_guid, specs_buf[:spec_count]) or {
 		res.error_message = "cannot plan GPT partition layout for requested disk size"
 		return res, false
 	}
@@ -796,7 +788,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 	// 1. Encode and write Protective MBR + Primary GPT (head) + Backup GPT (tail).
 	head_buf: [gpt_disk.GPT_HEAD_BYTES]u8
 	tail_buf: [gpt_disk.GPT_TAIL_BYTES]u8
-	if werr := gpt_disk.gpt_write_table_regions(head_buf[:], tail_buf[:], layout); werr != .None {
+	gpt_disk.gpt_write_table_regions(head_buf[:], tail_buf[:], layout) or {
 		res.error_message = "failed to encode GPT tables"
 		return res, false
 	}
@@ -843,8 +835,7 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		res.error_message = "failed to read back GPT tables for verification"
 		return res, false
 	}
-	verified, verr := gpt_disk.gpt_validate_regions(verify_head[:], verify_tail[:], total_sectors)
-	if verr != .None {
+	verified := gpt_disk.gpt_validate_regions(verify_head[:], verify_tail[:], total_sectors) or {
 		res.error_message = "read-back GPT validation failed"
 		return res, false
 	}

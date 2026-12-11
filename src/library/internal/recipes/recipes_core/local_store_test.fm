@@ -98,8 +98,7 @@ large_store_port :: proc(store: ^Large_Store) -> pr.Private_Store_Port {
 		user = store,
 		read = proc "contextless" (user: rawptr, name: string, into: []u8) -> (int, pr.Private_Store_Status) {
 			store := (^Large_Store)(user)
-			idx, found := large_store_lower_bound(store, name)
-			if !found {
+			idx := large_store_lower_bound(store, name) or {
 				return 0, .Absent
 			}
 			object := store.entries[idx]
@@ -148,8 +147,7 @@ large_store_port :: proc(store: ^Large_Store) -> pr.Private_Store_Port {
 		},
 		read_range = proc "contextless" (user: rawptr, name: string, offset: u64, into: []u8) -> (int, pr.Private_Store_Status) {
 			store := (^Large_Store)(user)
-			idx, found := large_store_lower_bound(store, name)
-			if !found {
+			idx := large_store_lower_bound(store, name) or {
 				return 0, .Absent
 			}
 			object := store.entries[idx]
@@ -160,8 +158,7 @@ large_store_port :: proc(store: ^Large_Store) -> pr.Private_Store_Port {
 		},
 		remove = proc "contextless" (user: rawptr, name: string) -> pr.Private_Store_Status {
 			store := (^Large_Store)(user)
-			idx, found := large_store_lower_bound(store, name)
-			if !found {
+			idx := large_store_lower_bound(store, name) or {
 				return .Absent
 			}
 			if len(store.entries[idx].name) > 0 {

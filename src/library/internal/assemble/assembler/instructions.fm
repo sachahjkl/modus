@@ -434,8 +434,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 		if name == "rip" {
 			return operand, refuse(.Operand_Not_Valid, operand.place)
 		}
-		register, known := register_of_name(name)
-		if !known {
+		register := register_of_name(name) or {
 			return operand, refuse(.Register_Unknown, register_place)
 		}
 		operand.kind = .Register
@@ -443,8 +442,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 		return operand, {}
 	case '$':
 		cursor.position += 1
-		value, ok := signed_number_read(cursor)
-		if !ok {
+		value := signed_number_read(cursor) or {
 			return operand, refuse(.Number_Not_Valid, operand.place)
 		}
 		operand.kind = .Immediate
@@ -454,8 +452,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 	has_label := false
 	character := cursor.text[cursor.position]
 	if (character == '-' || is_digit(character)) && !is_local_reference_here(cursor) {
-		value, ok := signed_number_read(cursor)
-		if !ok {
+		value := signed_number_read(cursor) or {
 			return operand, refuse(.Number_Not_Valid, operand.place)
 		}
 		operand.value = value
@@ -478,8 +475,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 			if name == "rip" {
 				operand.base_is_instruction_pointer = true
 			} else {
-				register, known := register_of_name(name)
-				if !known {
+				register := register_of_name(name) or {
 					return operand, refuse(.Register_Unknown, base_place)
 				}
 				if register.size != .Bits_64 {
@@ -506,8 +502,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 			if index_name == "rip" {
 				return operand, refuse(.Operand_Not_Valid, index_place)
 			}
-			index_register, known := register_of_name(index_name)
-			if !known {
+			index_register := register_of_name(index_name) or {
 				return operand, refuse(.Register_Unknown, index_place)
 			}
 			if index_register.size != .Bits_64 {
@@ -524,8 +519,7 @@ operand_read :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -> (
 			if next_is(cursor, ',') {
 				blanks_skip(cursor)
 				scale_place := place_here(cursor)
-				scale_value, ok := signed_number_read(cursor)
-				if !ok {
+				scale_value := signed_number_read(cursor) or {
 					return operand, refuse(.Number_Not_Valid, scale_place)
 				}
 				switch scale_value {
@@ -771,14 +765,13 @@ put_memory :: proc "contextless" (encoding: ^Encoding, reg_field: u8, operand: O
 		return {}
 	}
 	low := operand.register.number & 7
-	mode: u8
-	switch {
+	mode: u8 = switch {
 	case operand.value == 0 && low != 5:
-		mode = 0
+		0
 	case fits_signed_8(operand.value):
-		mode = 1
+		1
 	case:
-		mode = 2
+		2
 	}
 	if operand.has_index {
 		put_byte(encoding, modrm(mode, reg_field, 4))
@@ -1511,8 +1504,7 @@ two_operand_encode :: proc "contextless" (encoding: ^Encoding, operation: Operat
 	if refusal.refusal != .None {
 		return refusal
 	}
-	opcodes, has_opcodes := two_operand_opcodes(operation)
-	if !has_opcodes {
+	opcodes := two_operand_opcodes(operation) or {
 		return refuse(.Mnemonic_Unknown, word_place)
 	}
 	destination_ok := destination.kind == .Register || destination.kind == .Memory

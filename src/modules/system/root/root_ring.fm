@@ -488,8 +488,7 @@ device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Recor
 		raw: [rd.DEVICE_GRANT_ENCODED_SIZE]u8
 		intrinsics.mem_copy_non_overlapping(&raw[0], mapped, rd.DEVICE_GRANT_ENCODED_SIZE)
 		system.memory_unmap(mapped)
-		decoded, dec_ref := rd.device_grant_decode(raw[:])
-		if dec_ref != .None {
+		decoded := rd.device_grant_decode(raw[:]) or dec_ref {
 			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .Records, 2, i64(dec_ref))
 		}
 		table := disk_grant_table_of(caller.principal)
@@ -520,8 +519,7 @@ device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Recor
 		if !grants_manage_only(caller) && (.Acts_For_Principal not_in caller.start_grant_set.grants || .Acts_For_Principal in caller.revoked) {
 			return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Acts_For_Principal, 1)
 		}
-		stopped, found := device_grant_live_revoke(caller.principal, target)
-		if !found {
+		stopped := device_grant_live_revoke(caller.principal, target) or {
 			return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Grants, 2)
 		}
 		values^ = {0 = stopped}

@@ -147,7 +147,7 @@ attestation_signing_bytes :: proc "contextless" (
 	if out == nil {
 		return 0, .Bad_Wire_Length
 	}
-	if check := attestation_unsigned_check(payload); check != .None {
+	attestation_unsigned_check(payload) or check {
 		return 0, check
 	}
 	domain_len := len(ATTESTATION_DOMAIN)
@@ -165,7 +165,7 @@ attestation_encode :: proc "contextless" (
 	if len(out) < ATTESTATION_PAYLOAD_WIRE_SIZE {
 		return 0, .Bad_Wire_Length
 	}
-	if check := attestation_unsigned_check(payload); check != .None {
+	attestation_unsigned_check(payload) or check {
 		return 0, check
 	}
 	sig := payload.signature
@@ -214,7 +214,7 @@ attestation_decode :: proc "contextless" (wire: []u8) -> (payload: Attestation_P
 	offset += ATTESTATION_PUBLIC_KEY_SIZE
 	copy(decoded.signature[:], wire[offset:][:ATTESTATION_SIGNATURE_SIZE])
 
-	if check := attestation_unsigned_check(&decoded); check != .None {
+	attestation_unsigned_check(&decoded) or check {
 		return {}, check
 	}
 	if is_zero_bytes(decoded.signature[:]) {
@@ -239,7 +239,7 @@ attestation_verify :: proc "contextless" (
 	if verify_sig == nil {
 		return .Missing_Verifier
 	}
-	if check := attestation_unsigned_check(payload); check != .None {
+	attestation_unsigned_check(payload) or check {
 		return check
 	}
 	sig := payload.signature
@@ -281,8 +281,7 @@ attestation_verify :: proc "contextless" (
 	}
 
 	signing_buf: [ATTESTATION_SIGNING_BYTES_SIZE]u8
-	written, build_refusal := attestation_signing_bytes(payload, &signing_buf)
-	if build_refusal != .None {
+	written := attestation_signing_bytes(payload, &signing_buf) or build_refusal {
 		return build_refusal
 	}
 	if !verify_sig(expected_signer_key, signing_buf[:written], payload.signature, user) {

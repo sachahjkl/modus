@@ -72,18 +72,15 @@ argument_text :: proc "contextless" (arguments: []u8, name: string) -> (text: st
 	if tag_refusal != .None || tag != .Record {
 		return "", false
 	}
-	count, count_refusal := declaration_eval.output_read_u32(&reader)
-	if count_refusal != .None {
+	count := declaration_eval.output_read_u32(&reader) or {
 		return "", false
 	}
 	for _ in 0 ..< count {
-		field, field_refusal := declaration_eval.output_read_string(&reader)
-		if field_refusal != .None {
+		field := declaration_eval.output_read_string(&reader) or {
 			return "", false
 		}
 		start := reader.offset
-		value_tag, value_refusal := declaration_eval.output_read_tag(&reader)
-		if value_refusal != .None {
+		value_tag := declaration_eval.output_read_tag(&reader) or {
 			return "", false
 		}
 		if field == name && value_tag == .Text {

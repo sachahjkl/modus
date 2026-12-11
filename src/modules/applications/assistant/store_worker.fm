@@ -220,8 +220,7 @@ store_poll :: proc "contextless" () {
 		system.log_fact(.Info, Store_Write_Failed{status = u64(status)})
 		return
 	}
-	written, refusal := conversation.persist_encode(&talk, buf[:needed])
-	if refusal != .None {
+	written := conversation.persist_encode(&talk, buf[:needed]) or refusal {
 		store_state.dirty = false
 		system.log_fact(.Info, Store_Write_Failed{status = u64(refusal)})
 		return

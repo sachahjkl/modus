@@ -225,8 +225,7 @@ speech_queue_enqueue :: proc "contextless" (queue: ^Speech_Queue, priority: Spee
 	if queue == nil {
 		return 0, .Nil_Queue
 	}
-	checked_priority, priority_ok := speech_priority_of_word(u8(priority))
-	if !priority_ok {
+	checked_priority := speech_priority_of_word(u8(priority)) or {
 		return 0, .Invalid_Priority
 	}
 	if queue.toggle_state != .Enabled {
@@ -353,10 +352,10 @@ speech_mixer_submit_pcm :: proc "contextless" (
 	if queue.toggle_state != .Enabled {
 		return sound_mixer.mixer_set_muted(mixer, slot_index, true)
 	}
-	if gain_refusal := sound_mixer.mixer_set_gain(mixer, slot_index, queue.mixer_gain_q16); gain_refusal != .None {
+	sound_mixer.mixer_set_gain(mixer, slot_index, queue.mixer_gain_q16) or gain_refusal {
 		return gain_refusal
 	}
-	if unmute_refusal := sound_mixer.mixer_set_muted(mixer, slot_index, false); unmute_refusal != .None {
+	sound_mixer.mixer_set_muted(mixer, slot_index, false) or unmute_refusal {
 		return unmute_refusal
 	}
 	return sound_mixer.mixer_submit_frames(mixer, slot_index, start_frame, frames)
@@ -405,20 +404,16 @@ speech_utterance_for_element :: proc "contextless" (
 	expanded: accessibility.Expanded_State,
 	out_buffer: []u8,
 ) -> (written: int, refusal: Speech_Refusal) {
-	checked_role, role_ok := accessibility.element_role_of_word(u8(role))
-	if !role_ok {
+	checked_role := accessibility.element_role_of_word(u8(role)) or {
 		return 0, .Invalid_Role
 	}
-	checked_states, states_ok := accessibility.element_states_of_word(transmute(u32)states)
-	if !states_ok {
+	checked_states := accessibility.element_states_of_word(transmute(u32)states) or {
 		return 0, .Invalid_States
 	}
-	checked_toggle, toggle_ok := accessibility.toggle_state_of_word(u8(toggle))
-	if !toggle_ok {
+	checked_toggle := accessibility.toggle_state_of_word(u8(toggle)) or {
 		return 0, .Invalid_Toggle
 	}
-	checked_expanded, expanded_ok := accessibility.expanded_state_of_word(u8(expanded))
-	if !expanded_ok {
+	checked_expanded := accessibility.expanded_state_of_word(u8(expanded)) or {
 		return 0, .Invalid_Expanded
 	}
 	if len(name) > 0 && !text_encoding.text_valid(transmute([]u8)name) {

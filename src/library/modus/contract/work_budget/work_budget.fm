@@ -286,8 +286,7 @@ work_budget_child_amounts :: proc "contextless" (requirements: Work_Budget_Requi
 // work_budget_check checks whether a client's offered work budget satisfies a
 // service contract's requirements before any thread or memory is created.
 work_budget_check :: proc "contextless" (requirements: Work_Budget_Requirements, offered_pages: u64, offered_time: u64, offered_threads: u64, has_spend_right: bool) -> Work_Budget_Refusal {
-	minimum_pages, valid := work_budget_minimum_pages(requirements)
-	if !valid {
+	minimum_pages := work_budget_minimum_pages(requirements) or {
 		return .Invalid_State
 	}
 	if !has_spend_right {
@@ -335,8 +334,7 @@ account_snapshot :: proc "contextless" (account: Client_Work_Account) -> Account
 
 // accounting_snapshot_validate checks every invariant of an Accounting_Snapshot.
 accounting_snapshot_validate :: proc "contextless" (snapshot: Accounting_Snapshot) -> Work_Budget_Refusal {
-	state, state_ok := work_account_state_from_word(u64(snapshot.state))
-	if !state_ok {
+	state := work_account_state_from_word(u64(snapshot.state)) or {
 		return .Invalid_State
 	}
 	if snapshot.connection_identifier == 0 {
@@ -400,8 +398,7 @@ accounting_snapshot_decode :: proc "contextless" (record: Accounting_Snapshot_Re
 	if record.version != u64(ACCOUNTING_SNAPSHOT_VERSION) {
 		return {}, .Invalid_State
 	}
-	state, state_ok := work_account_state_from_word(record.state_word)
-	if !state_ok {
+	state := work_account_state_from_word(record.state_word) or {
 		return {}, .Invalid_State
 	}
 	candidate := Accounting_Snapshot {
@@ -416,7 +413,7 @@ accounting_snapshot_decode :: proc "contextless" (record: Accounting_Snapshot_Re
 		requests_served              = record.requests_served,
 		exhaustion_count             = record.exhaustion_count,
 	}
-	if check := accounting_snapshot_validate(candidate); check != .None {
+	accounting_snapshot_validate(candidate) or check {
 		return {}, check
 	}
 	return candidate, .None
@@ -451,8 +448,7 @@ work_row_unaccounted :: proc "contextless" () -> Work_Row {
 // writes for one connection: it decodes the record and gives the row, or
 // the refusal of accounting_snapshot_decode and no row.
 work_row_of_snapshot_record :: proc "contextless" (record: Accounting_Snapshot_Record) -> (row: Work_Row, refusal: Work_Budget_Refusal) {
-	snapshot, decoded := accounting_snapshot_decode(record)
-	if decoded != .None {
+	snapshot := accounting_snapshot_decode(record) or decoded {
 		return {}, decoded
 	}
 	return {
@@ -602,7 +598,7 @@ connection_open :: proc "contextless" (
 	if table.service_own_budget != 0 && client_budget_handle == table.service_own_budget {
 		return .Invalid_State
 	}
-	if check := work_budget_check(table.requirements, offered_pages, offered_time, offered_threads, has_spend_right); check != .None {
+	work_budget_check(table.requirements, offered_pages, offered_time, offered_threads, has_spend_right) or check {
 		return check
 	}
 	base_pages, base_ok := work_budget_base_pages(table.requirements)
@@ -750,8 +746,7 @@ connection_release_pages :: proc "contextless" (table: ^Connection_Worker_Table,
 	if slot == nil {
 		return table_is_recently_revoked(table, connection_identifier) ? .Budget_Revoked : .Invalid_State
 	}
-	base_pages, base_ok := work_budget_base_pages(table.requirements)
-	if !base_ok {
+	base_pages := work_budget_base_pages(table.requirements) or {
 		return .Invalid_State
 	}
 	switch slot.account.state {
@@ -881,11 +876,10 @@ connection_replenish :: proc "contextless" (table: ^Connection_Worker_Table, con
 	}
 	switch slot.account.state {
 	case .Exhausted:
-		new_limit, add_ok := checked_add_u64(slot.account.pages_limit, added_pages)
-		if !add_ok {
+		new_limit := checked_add_u64(slot.account.pages_limit, added_pages) or {
 			return .Invalid_State
 		}
-		if check := work_budget_check(table.requirements, new_limit, new_processor_limit_microseconds, 1, true); check != .None {
+		work_budget_check(table.requirements, new_limit, new_processor_limit_microseconds, 1, true) or check {
 			return check
 		}
 		if slot.account.pages_charged > new_limit {

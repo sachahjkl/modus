@@ -39,8 +39,7 @@ Replace_Facts :: struct {
 //   boot image holds.
 // by_signature says that the decision on the signature refused it.
 replace_refusal :: proc "contextless" (facts: Replace_Facts) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64, by_signature: bool) {
-	reason, refused := replace_reason(facts)
-	if !refused {
+	reason := replace_reason(facts) or {
 		return .Succeeded, {}, false
 	}
 	outcome, refusal = root_ring.replace_refusal_record(reason, facts.by, facts.entry_count, facts.problem, 0)

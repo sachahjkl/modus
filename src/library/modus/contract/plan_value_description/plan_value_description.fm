@@ -192,8 +192,7 @@ describe :: proc "contextless" (image: Image, holders: ^Role_Holders, owner, fie
 			}
 			if type == .Enum {
 				enum_index, _ := module.enum_detail_of(function.parameter_details[index])
-				enum_type, problem := module.enum_type(file, enum_index)
-				if problem != .None {
+				enum_type := module.enum_type(file, enum_index) or {
 					return {}, {problem = .Field_Type}
 				}
 				described.enum_type = enum_type

@@ -1294,8 +1294,7 @@ tls_receive :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption_
 message_read :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption_Level, message: []u8, error: ^errors.Error_Record) -> bool {
 	// A type that this handshake does not name (a KeyUpdate, a type of a
 	// later version) fails as each unexpected message does.
-	type, type_known := enum_word.member_of_word(Handshake_Message, u64(message[0]))
-	if !type_known {
+	type := enum_word.member_of_word(Handshake_Message, u64(message[0])) or {
 		return tls_fail(handshake, error, .Unexpected_Message, .State, int(message[0]))
 	}
 	body := message[MESSAGE_HEADER_SIZE:]
@@ -2005,8 +2004,7 @@ raw_public_key_read :: proc "contextless" (handshake: ^Tls_Handshake, body: []u8
 // the signature of the next message, which only the holder of the private key can make.
 @(private)
 certificate_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	information, read := raw_public_key_read(handshake, body, error)
-	if !read {
+	information := raw_public_key_read(handshake, body, error) or {
 		return false
 	}
 	if information == nil {
@@ -2044,8 +2042,7 @@ certificate_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8
 // Then it adds the message to the transcript and waits for the Finished of the server.
 @(private)
 certificate_verify_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	signature, read := signature_scheme_read(handshake, body, error)
-	if !read {
+	signature := signature_scheme_read(handshake, body, error) or {
 		return false
 	}
 	if !signature_verify(handshake, handshake.server_public_key[:], SERVER_SIGNATURE_CONTEXT, signature, error) || !transcript_add(handshake, message, error) {
@@ -2146,8 +2143,7 @@ server_finished_read :: proc "contextless" (handshake: ^Tls_Handshake, message: 
 // key learns nothing of which keys are allowed.
 @(private)
 client_certificate_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	information, read := raw_public_key_read(handshake, body, error)
-	if !read {
+	information := raw_public_key_read(handshake, body, error) or {
 		return false
 	}
 	if information == nil {
@@ -2176,8 +2172,7 @@ client_certificate_read :: proc "contextless" (handshake: ^Tls_Handshake, messag
 // Then it adds the message to the transcript and waits for the Finished of the client.
 @(private)
 client_certificate_verify_read :: proc "contextless" (handshake: ^Tls_Handshake, message: []u8, body: []u8, error: ^errors.Error_Record) -> bool {
-	signature, read := signature_scheme_read(handshake, body, error)
-	if !read {
+	signature := signature_scheme_read(handshake, body, error) or {
 		return false
 	}
 	if !signature_verify(handshake, handshake.client_public_key[:], CLIENT_SIGNATURE_CONTEXT, signature, error) {

@@ -301,8 +301,7 @@ replay_step_back_target :: proc "contextless" (
 		}
 		for i := current_idx - 1; i >= 0; i -= 1 {
 			pt := index.points[i]
-			pt_kind, kind_ok := replay_input_kind_of_word(u64(pt.kind))
-			if !kind_ok {
+			pt_kind := replay_input_kind_of_word(u64(pt.kind)) or {
 				return {}, .Unknown_Input_Kind
 			}
 			if pt_kind == .Memory_Write && replay_ranges_overlap(pt.write_address, pt.write_size, watch_address, watch_size) {
@@ -442,7 +441,7 @@ replay_history_decode :: proc "contextless" (src: []u8, index: ^Replay_History_I
 		cp: Replay_Checkpoint
 		intrinsics.mem_copy_non_overlapping(&cp, &src[at], size_of(Replay_Checkpoint))
 		at += size_of(Replay_Checkpoint)
-		if ref := replay_history_add_checkpoint(index, cp); ref != .None {
+		replay_history_add_checkpoint(index, cp) or ref {
 			index^ = {}
 			return ref
 		}
@@ -451,7 +450,7 @@ replay_history_decode :: proc "contextless" (src: []u8, index: ^Replay_History_I
 		pt: Replay_Input_Point
 		intrinsics.mem_copy_non_overlapping(&pt, &src[at], size_of(Replay_Input_Point))
 		at += size_of(Replay_Input_Point)
-		if ref := replay_history_add_point(index, pt); ref != .None {
+		replay_history_add_point(index, pt) or ref {
 			index^ = {}
 			return ref
 		}

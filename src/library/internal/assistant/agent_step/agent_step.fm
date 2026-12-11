@@ -361,8 +361,7 @@ append_act_record :: proc "contextless" (session: ^Step_Session, now_ms: u64, ki
 		detail_word_1    = detail1,
 		previous_hash    = session.last_act_hash,
 	}
-	digest, hash_refusal := wide_grants.act_record_compute_hash(&rec)
-	if hash_refusal != .None {
+	digest := wide_grants.act_record_compute_hash(&rec) or {
 		return false
 	}
 	rec.record_hash = digest
@@ -558,8 +557,7 @@ host_name_value :: proc "contextless" (data: rawptr, name: string) -> (value: le
 		return {kind = v.kind, integer = v.integer}, true
 	case .List:
 		items := session.var_list_items[v.list_first:v.list_first + v.list_count]
-		first, added := lex_evaluator.list_items_add_host(&session.evaluation, items)
-		if !added {
+		first := lex_evaluator.list_items_add_host(&session.evaluation, items) or {
 			set_refusal(session, .Evaluation_Refused, name)
 			return {}, false
 		}
@@ -685,8 +683,7 @@ host_condition_value :: proc "contextless" (data: rawptr, evaluation: ^lex_evalu
 	// Evaluate the RHS expression directly via lex_evaluator (supports literals,
 	// variables, arithmetic, and read-only calls; forbids unauthorized calls!).
 	rhs_node := lex_parser.node_child(evaluation.tree, node)
-	rhs_val, rhs_ok := lex_evaluator.force(evaluation, rhs_node)
-	if !rhs_ok {
+	rhs_val := lex_evaluator.force(evaluation, rhs_node) or {
 		if session.active_refusal == .None {
 			// Fallback for bare status/member name like `level = Warning`.
 			child_node := lex_parser.node_at(evaluation.tree, rhs_node)
@@ -772,8 +769,7 @@ cell_matches :: proc "contextless" (cell: ^Step_Cell, cond: ^Step_Condition) -> 
 	if cond.is_integer {
 		val := cell.integer
 		if !cell.has_integer {
-			parsed, ok := parse_int64(string(cell.text[:cell.text_count]))
-			if !ok {
+			parsed := parse_int64(string(cell.text[:cell.text_count])) or {
 				return false
 			}
 			val = parsed
@@ -886,8 +882,7 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 			set_refusal(session, .Invalid_Argument, name)
 			return {}, false
 		}
-		dst_idx, slot_ok := alloc_table_slot(session)
-		if !slot_ok {
+		dst_idx := alloc_table_slot(session) or {
 			set_refusal(session, .Tables_Full, name)
 			return {}, false
 		}
@@ -928,8 +923,7 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 			set_refusal(session, .Invalid_Argument, name)
 			return {}, false
 		}
-		dst_idx, slot_ok := alloc_table_slot(session)
-		if !slot_ok {
+		dst_idx := alloc_table_slot(session) or {
 			set_refusal(session, .Tables_Full, name)
 			return {}, false
 		}
@@ -961,8 +955,7 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 			set_refusal(session, .Invalid_Argument, name)
 			return {}, false
 		}
-		dst_idx, slot_ok := alloc_table_slot(session)
-		if !slot_ok {
+		dst_idx := alloc_table_slot(session) or {
 			set_refusal(session, .Tables_Full, name)
 			return {}, false
 		}
@@ -1029,8 +1022,7 @@ run_builtin_helper :: proc "contextless" (session: ^Step_Session, name: string, 
 				items[r] = {kind = .Text, text = string(session.strings[off:off + ln])}
 			}
 		}
-		first, added := lex_evaluator.list_items_add_host(&session.evaluation, items[:src.row_count])
-		if !added {
+		first := lex_evaluator.list_items_add_host(&session.evaluation, items[:src.row_count]) or {
 			set_refusal(session, .Evaluation_Refused, name)
 			return {}, false
 		}
@@ -1109,8 +1101,7 @@ host_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []le
 		return {}, false
 	}
 
-	tbl_idx, tbl_ok := alloc_table_slot(session)
-	if !tbl_ok {
+	tbl_idx := alloc_table_slot(session) or {
 		set_refusal(session, .Tables_Full, name)
 		return {}, false
 	}
@@ -1347,7 +1338,7 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 		return outcome
 	}
 	for line, idx in lines {
-		if r := validate_line_text(line); r != .None {
+		validate_line_text(line) or r {
 			outcome.refusal = r
 			outcome.failed_line = idx + 1
 			return outcome
@@ -1418,8 +1409,7 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 		}
 
 		lex_evaluator.evaluation_start(&session.evaluation, &session.tree, .Console, host, &session.eval_buffers, eval_budget)
-		val, ok := lex_evaluator.line_force(&session.evaluation)
-		if !ok {
+		val := lex_evaluator.line_force(&session.evaluation) or {
 			outcome.refusal = session.active_refusal != .None ? session.active_refusal : .Evaluation_Refused
 			outcome.failed_line = line_num
 			outcome.calls_made = session.step_calls_made
@@ -1432,7 +1422,7 @@ step_run :: proc "contextless" (session: ^Step_Session, lines: []string, transpo
 		line_out := &outcome.lines[outcome.line_count]
 		line_out^ = {line_index = line_num, table_index = -1}
 		if len(session.tree.assigned_name) > 0 {
-			if bind_err := bind_variable(session, session.tree.assigned_name, val); bind_err != .None {
+			bind_variable(session, session.tree.assigned_name, val) or bind_err {
 				outcome.refusal = bind_err
 				outcome.failed_line = line_num
 				outcome.calls_made = session.step_calls_made

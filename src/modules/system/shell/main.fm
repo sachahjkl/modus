@@ -665,8 +665,7 @@ shell_handle_topic_message :: proc "contextless" (
 		if len(payload) < NOTIFY_TOPIC_HEADER_SIZE {
 			return .Truncated
 		}
-		urgency, u_ok := notif.urgency_of_word(u64(payload[0]))
-		if !u_ok {
+		urgency := notif.urgency_of_word(u64(payload[0])) or {
 			return .Invalid_Field
 		}
 		title_len := int(payload[1])
@@ -755,8 +754,7 @@ shell_sync_settings :: proc "contextless" (s: ^Shell_State, page: ^settings.Page
 	if s == nil || page == nil {
 		return false
 	}
-	choice, ok := settings.read(page)
-	if !ok {
+	choice := settings.read(page) or {
 		return false
 	}
 	return shell_apply_settings(s, choice)
@@ -1406,23 +1404,20 @@ shell_ipc_init :: proc "contextless" (ctx: ^system.Context) {
 shell_ipc_pump :: proc "contextless" () {
 	if shell_bus_open {
 		for {
-			rec, ok := system.receive(&shell_bus_ring.completions)
-			if !ok {
+			rec := system.receive(&shell_bus_ring.completions) or {
 				break
 			}
 			cmd, cmd_ok := bus.bus_command_from_word(rec.kind)
 			if !cmd_ok || cmd != .Publish {
 				continue
 			}
-			topic, t_ok := bus.topic_id_from_word(rec.tag)
-			if !t_ok {
+			topic := bus.topic_id_from_word(rec.tag) or {
 				continue
 			}
 			#partial switch topic {
 			case .Wm_State:
 				meta := rec.values[0]
-				mode, mode_ok := bus.wm_layout_mode_from_word(u8((meta >> 8) & 0xFF))
-				if !mode_ok {
+				mode := bus.wm_layout_mode_from_word(u8((meta >> 8) & 0xFF)) or {
 					continue
 				}
 				tlen := min(int((meta >> 40) & 0xFF), SHELL_WM_TITLE_PACK_MAX)
@@ -1455,8 +1450,7 @@ shell_ipc_pump :: proc "contextless" () {
 	}
 	// Forward queued shell dispatches to session_bus or wm.
 	for {
-		d, has := shell_pop_dispatch(&shell_state)
-		if !has {
+		d := shell_pop_dispatch(&shell_state) or {
 			break
 		}
 		switch d.kind {

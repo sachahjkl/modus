@@ -303,8 +303,7 @@ ast_add_unary :: proc "contextless" (cb: ^Codebase, op: Unary_Op, operand: Node_
 	if !node_valid(cb, operand) {
 		return NODE_NONE, false
 	}
-	id, ok := node_alloc(cb, Node{kind = .Unary, unary_op = op, child_a = operand})
-	if !ok {
+	id := node_alloc(cb, Node{kind = .Unary, unary_op = op, child_a = operand}) or {
 		return NODE_NONE, false
 	}
 	cb.nodes[operand - 1].parent = id
@@ -315,8 +314,7 @@ ast_add_binary :: proc "contextless" (cb: ^Codebase, op: Bin_Op, lhs: Node_Id, r
 	if !node_valid(cb, lhs) || !node_valid(cb, rhs) || lhs == rhs {
 		return NODE_NONE, false
 	}
-	id, ok := node_alloc(cb, Node{kind = .Binary, bin_op = op, child_a = lhs, child_b = rhs})
-	if !ok {
+	id := node_alloc(cb, Node{kind = .Binary, bin_op = op, child_a = lhs, child_b = rhs}) or {
 		return NODE_NONE, false
 	}
 	cb.nodes[lhs - 1].parent = id
@@ -331,12 +329,10 @@ ast_add_call :: proc "contextless" (cb: ^Codebase, callee: Node_Id, args: []Node
 	if len(args) > int(max(u16)) {
 		return NODE_NONE, false
 	}
-	start, list_ok := list_alloc(cb, args)
-	if !list_ok {
+	start := list_alloc(cb, args) or {
 		return NODE_NONE, false
 	}
-	id, ok := node_alloc(cb, Node{kind = .Call, child_a = callee, list_start = start, list_count = u16(len(args))})
-	if !ok {
+	id := node_alloc(cb, Node{kind = .Call, child_a = callee, list_start = start, list_count = u16(len(args))}) or {
 		cb.list_count -= u32(len(args))
 		return NODE_NONE, false
 	}
@@ -351,8 +347,7 @@ ast_add_if :: proc "contextless" (cb: ^Codebase, cond: Node_Id, then_branch: Nod
 	if !node_valid(cb, cond) || !node_valid(cb, then_branch) || !node_valid(cb, else_branch) {
 		return NODE_NONE, false
 	}
-	id, ok := node_alloc(cb, Node{kind = .If_Expr, child_a = cond, child_b = then_branch, child_c = else_branch})
-	if !ok {
+	id := node_alloc(cb, Node{kind = .If_Expr, child_a = cond, child_b = then_branch, child_c = else_branch}) or {
 		return NODE_NONE, false
 	}
 	cb.nodes[cond - 1].parent = id
@@ -370,8 +365,7 @@ ast_add_let :: proc "contextless" (cb: ^Codebase, var_slot: u16, name: string, v
 	}
 	node := Node{kind = .Let_Stmt, var_slot = var_slot, name_len = u8(len(name)), child_a = value, child_b = body}
 	copy(node.name[:len(name)], name)
-	id, ok := node_alloc(cb, node)
-	if !ok {
+	id := node_alloc(cb, node) or {
 		return NODE_NONE, false
 	}
 	cb.nodes[value - 1].parent = id
@@ -385,8 +379,7 @@ ast_add_return :: proc "contextless" (cb: ^Codebase, value: Node_Id) -> (Node_Id
 	if !node_valid(cb, value) {
 		return NODE_NONE, false
 	}
-	id, ok := node_alloc(cb, Node{kind = .Return_Stmt, child_a = value})
-	if !ok {
+	id := node_alloc(cb, Node{kind = .Return_Stmt, child_a = value}) or {
 		return NODE_NONE, false
 	}
 	cb.nodes[value - 1].parent = id
@@ -397,12 +390,10 @@ ast_add_block :: proc "contextless" (cb: ^Codebase, stmts: []Node_Id) -> (Node_I
 	if len(stmts) > int(max(u16)) {
 		return NODE_NONE, false
 	}
-	start, list_ok := list_alloc(cb, stmts)
-	if !list_ok {
+	start := list_alloc(cb, stmts) or {
 		return NODE_NONE, false
 	}
-	id, ok := node_alloc(cb, Node{kind = .Block, list_start = start, list_count = u16(len(stmts))})
-	if !ok {
+	id := node_alloc(cb, Node{kind = .Block, list_start = start, list_count = u16(len(stmts))}) or {
 		cb.list_count -= u32(len(stmts))
 		return NODE_NONE, false
 	}
@@ -512,8 +503,7 @@ codebase_rename_definition :: proc "contextless" (cb: ^Codebase, def_index: int,
 	if !ident_valid(new_name) {
 		return false
 	}
-	name_idx, found := codebase_find_name_for_def(cb, def_index)
-	if !found {
+	name_idx := codebase_find_name_for_def(cb, def_index) or {
 		return false
 	}
 	if existing, exists := codebase_find_name(cb, new_name); exists && existing != name_idx {
@@ -726,8 +716,7 @@ codebase_replace_child :: proc "contextless" (cb: ^Codebase, def_index: int, old
 // `square(x: Int) -> Int` and `main() -> Int` calling `square(7)`.
 codebase_seed_sample :: proc "contextless" (cb: ^Codebase) -> bool {
 	cb^ = {}
-	px, ok := param_make("x", .Int)
-	if !ok {
+	px := param_make("x", .Int) or {
 		return false
 	}
 	x1, ok1 := ast_add_var(cb, 0, "x")
@@ -735,22 +724,18 @@ codebase_seed_sample :: proc "contextless" (cb: ^Codebase) -> bool {
 	if !ok1 || !ok2 {
 		return false
 	}
-	mul_id, ok_mul := ast_add_binary(cb, .Mul, x1, x2)
-	if !ok_mul {
+	mul_id := ast_add_binary(cb, .Mul, x1, x2) or {
 		return false
 	}
-	ret_sq, ok_rsq := ast_add_return(cb, mul_id)
-	if !ok_rsq {
+	ret_sq := ast_add_return(cb, mul_id) or {
 		return false
 	}
 	sq_stmts := [1]Node_Id{ret_sq}
-	sq_body, ok_sqb := ast_add_block(cb, sq_stmts[:])
-	if !ok_sqb {
+	sq_body := ast_add_block(cb, sq_stmts[:]) or {
 		return false
 	}
 	sq_params := [1]Param{px}
-	sq_idx, ok_sq := codebase_add_definition(cb, "square", sq_params[:], .Int, sq_body)
-	if !ok_sq {
+	sq_idx := codebase_add_definition(cb, "square", sq_params[:], .Int, sq_body) or {
 		return false
 	}
 
@@ -760,12 +745,10 @@ codebase_seed_sample :: proc "contextless" (cb: ^Codebase) -> bool {
 		return false
 	}
 	call_args := [1]Node_Id{seven}
-	call_sq, ok_call := ast_add_call(cb, sq_ref, call_args[:])
-	if !ok_call {
+	call_sq := ast_add_call(cb, sq_ref, call_args[:]) or {
 		return false
 	}
-	let_n, ok_let := ast_add_let(cb, 0, "n", call_sq)
-	if !ok_let {
+	let_n := ast_add_let(cb, 0, "n", call_sq) or {
 		return false
 	}
 	var_n, ok_vn := ast_add_var(cb, 0, "n")
@@ -773,17 +756,14 @@ codebase_seed_sample :: proc "contextless" (cb: ^Codebase) -> bool {
 	if !ok_vn || !ok_1 {
 		return false
 	}
-	add_id, ok_add := ast_add_binary(cb, .Add, var_n, one)
-	if !ok_add {
+	add_id := ast_add_binary(cb, .Add, var_n, one) or {
 		return false
 	}
-	ret_main, ok_rm := ast_add_return(cb, add_id)
-	if !ok_rm {
+	ret_main := ast_add_return(cb, add_id) or {
 		return false
 	}
 	main_stmts := [2]Node_Id{let_n, ret_main}
-	main_body, ok_mb := ast_add_block(cb, main_stmts[:])
-	if !ok_mb {
+	main_body := ast_add_block(cb, main_stmts[:]) or {
 		return false
 	}
 	_, ok_main := codebase_add_definition(cb, "main", nil, .Int, main_body)

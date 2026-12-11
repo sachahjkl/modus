@@ -252,8 +252,7 @@ body_region_write :: proc "contextless" (
 	payload: []u8,
 	length_rule: Body_Length_Rule = .Non_Empty_Required,
 ) -> (ref: Body_Reference, fault: Body_Region_Fault) {
-	header, header_fault := body_region_header_read(region)
-	if header_fault != .None {
+	header := body_region_header_read(region) or header_fault {
 		return {}, header_fault
 	}
 	if len(payload) == 0 && length_rule == .Non_Empty_Required {
@@ -318,8 +317,7 @@ body_region_read :: proc "contextless" (
 	verify_serial: bool = false,
 	expected_serial: u32 = 0,
 ) -> (written: int, fault: Body_Region_Fault) {
-	header, header_fault := body_region_header_read(region)
-	if header_fault != .None {
+	header := body_region_header_read(region) or header_fault {
 		return 0, header_fault
 	}
 	ref_fault := body_region_reference_check(header, ref, length_rule, verify_serial, expected_serial)

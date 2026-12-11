@@ -303,8 +303,7 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, refusal: Refusa
 	prev_hash: blake3.Hash
 	for idx in 0 ..< int(header.object_count) {
 		off := int(table2_off) + idx * OBJECT_ENTRY_BYTES
-		kind, kind_ok := enum_word.member_of_word(Object_Kind, u64(bytes[off]))
-		if !kind_ok {
+		kind := enum_word.member_of_word(Object_Kind, u64(bytes[off])) or {
 			return {}, .Unknown_Object_Kind
 		}
 		if bytes[off + 1] != 0 || bytes[off + 2] != 0 || bytes[off + 3] != 0 || byte_order.read_u32_little_endian(bytes, off + 12) != 0 {
@@ -377,8 +376,7 @@ find_realisation :: proc "contextless" (bytes: []u8, recipe_hash: blake3.Hash) -
 	hi := int(hdr.realisation_count) - 1
 	for lo <= hi {
 		mid := lo + (hi - lo) / 2
-		entry, ok := realisation_at(bytes, mid)
-		if !ok {
+		entry := realisation_at(bytes, mid) or {
 			return {}, false
 		}
 		cmp := hash_compare(entry.recipe_hash, recipe_hash)
@@ -406,8 +404,7 @@ object_at :: proc "contextless" (bytes: []u8, index: int) -> (entry: Object_Entr
 	if off + OBJECT_ENTRY_BYTES > len(bytes) {
 		return {}, false
 	}
-	kind, kind_ok := enum_word.member_of_word(Object_Kind, u64(bytes[off]))
-	if !kind_ok {
+	kind := enum_word.member_of_word(Object_Kind, u64(bytes[off])) or {
 		return {}, false
 	}
 	data_off := byte_order.read_u32_little_endian(bytes, off + 4)
@@ -432,8 +429,7 @@ find_object :: proc "contextless" (bytes: []u8, kind: Object_Kind, hash: blake3.
 	hi := int(hdr.object_count) - 1
 	for lo <= hi {
 		mid := lo + (hi - lo) / 2
-		entry, ok := object_at(bytes, mid)
-		if !ok {
+		entry := object_at(bytes, mid) or {
 			return nil, false
 		}
 		cmp := object_key_compare(entry.kind, entry.hash, kind, hash)

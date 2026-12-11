@@ -534,8 +534,7 @@ interface_text_draw :: proc "contextless" (table: ^Draw_Table, fields: draw_reco
 	// The places from the font file, as the measure of the writer; the
 	// pixels from the private glyph cache of the process.
 	face := interface_face_of(font)
-	spacing, ok := interface_spacing_of(font)
-	if !ok {
+	spacing := interface_spacing_of(font) or {
 		return
 	}
 	placed: [INTERFACE_TEXT_LIMIT]text_rendering.Placed_Glyph

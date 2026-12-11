@@ -375,8 +375,7 @@ mock_pci_controlq_submit :: proc "contextless" (
 		m.recorded_count += 1
 	}
 
-	req_hdr, hdr_prob := vgpu.ctrl_header_decode(request_bytes)
-	if hdr_prob != .None {
+	req_hdr := vgpu.ctrl_header_decode(request_bytes) or {
 		return 0, false
 	}
 
@@ -397,8 +396,7 @@ mock_pci_controlq_submit :: proc "contextless" (
 	// Fault injection: return a Response_Err_* header.
 	if m.inject_error != vgpu.Command_Type(0) && (m.error_on_cmd == vgpu.Command_Type(0) || m.error_on_cmd == req_hdr.command_type) {
 		resp_hdr.command_type = m.inject_error
-		written, prob := vgpu.ctrl_header_encode(resp_hdr, response_buf)
-		if prob != .None {
+		written := vgpu.ctrl_header_encode(resp_hdr, response_buf) or {
 			return 0, false
 		}
 		return written, true
@@ -414,8 +412,7 @@ mock_pci_controlq_submit :: proc "contextless" (
 		}
 		info := m.capsets[req.capset_index]
 		info.header = resp_hdr
-		w, enc_prob := vgpu.capset_info_response_encode(info, response_buf)
-		if enc_prob != .None {
+		w := vgpu.capset_info_response_encode(info, response_buf) or {
 			return 0, false
 		}
 		return w, true
@@ -428,12 +425,10 @@ mock_pci_controlq_submit :: proc "contextless" (
 			return w, true
 		}
 		cfg_buf: [vgpu.VENUS_CAPSET_CONFIG_SIZE]u8
-		cfg_w, cfg_prob := vgpu.venus_capset_encode(m.venus_cfg, cfg_buf[:])
-		if cfg_prob != .None {
+		cfg_w := vgpu.venus_capset_encode(m.venus_cfg, cfg_buf[:]) or {
 			return 0, false
 		}
-		w, enc_prob := vgpu.capset_response_encode(resp_hdr, cfg_buf[:cfg_w], response_buf)
-		if enc_prob != .None {
+		w := vgpu.capset_response_encode(resp_hdr, cfg_buf[:cfg_w], response_buf) or {
 			return 0, false
 		}
 		return w, true
@@ -448,16 +443,14 @@ mock_pci_controlq_submit :: proc "contextless" (
 			header = resp_hdr,
 			cache  = m.map_cache,
 		}
-		w, enc_prob := vgpu.map_info_response_encode(info, response_buf)
-		if enc_prob != .None {
+		w := vgpu.map_info_response_encode(info, response_buf) or {
 			return 0, false
 		}
 		return w, true
 
 	case .Ctx_Create, .Ctx_Destroy, .Ctx_Attach_Resource, .Ctx_Detach_Resource, .Resource_Create_Blob, .Resource_Unref, .Resource_Unmap_Blob, .Submit_3D:
 		resp_hdr.command_type = .Response_Ok_Nodata
-		w, enc_prob := vgpu.ctrl_header_encode(resp_hdr, response_buf)
-		if enc_prob != .None {
+		w := vgpu.ctrl_header_encode(resp_hdr, response_buf) or {
 			return 0, false
 		}
 		return w, true
@@ -539,13 +532,11 @@ venus_pci_negotiation_and_capset_discovery :: proc() -> int {
 	if mock.recorded_count != 4 do return 122
 	expected_buf: [128]u8
 	for idx in u32(0) ..< u32(3) {
-		w, p := vgpu.get_capset_info_encode(idx, expected_buf[:])
-		if p != .None do return 123
+		w := vgpu.get_capset_info_encode(idx, expected_buf[:]) or { return 123 }
 		pkt := &mock.recorded[idx]
 		if !mock_pci_bytes_equal(pkt.bytes[:pkt.len], expected_buf[:w]) do return 124
 	}
-	w_cap, p_cap := vgpu.get_capset_encode(.Venus, 0, expected_buf[:])
-	if p_cap != .None do return 125
+	w_cap := vgpu.get_capset_encode(.Venus, 0, expected_buf[:]) or { return 125 }
 	if !mock_pci_bytes_equal(mock.recorded[3].bytes[:mock.recorded[3].len], expected_buf[:w_cap]) do return 126
 	return 0
 }

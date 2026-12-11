@@ -355,10 +355,8 @@ cache_serve_site_valid :: proc "contextless" (text: string) -> bool {
 
 // Reads a 64-hex-digit Ed25519 public key file (e.g. `resources/keys/cache_signing_key.public`).
 cache_serve_read_public_key_file :: proc(arena: ^memory.Arena, file_path: string) -> (public_key: [object_cache.PUBLIC_KEY_SIZE]u8, ok: bool) {
-	raw, rok := read_file_bytes(arena, file_path)
-	if !rok do return {}, false
-	decoded, dok := cache_serve_decode_hex_32(transmute(string)raw)
-	if !dok do return {}, false
+	raw := read_file_bytes(arena, file_path) or { return {}, false }
+	decoded := cache_serve_decode_hex_32(transmute(string)raw) or { return {}, false }
 	parsed: ed25519.Public_Key
 	if !ed25519.public_key_set_bytes(&parsed, decoded[:]) do return {}, false
 	return decoded, true
@@ -366,11 +364,9 @@ cache_serve_read_public_key_file :: proc(arena: ^memory.Arena, file_path: string
 
 // Reads a 64-hex-digit Ed25519 private seed file and validates it.
 cache_serve_read_private_key_file :: proc(arena: ^memory.Arena, file_path: string) -> (seed: [quic.ED25519_KEY_SIZE]u8, ok: bool) {
-	raw, rok := read_file_bytes(arena, file_path)
-	if !rok do return {}, false
+	raw := read_file_bytes(arena, file_path) or { return {}, false }
 	defer crypto_compat.zero_explicit(raw_data(raw), len(raw))
-	decoded, dok := cache_serve_decode_hex_32(transmute(string)raw)
-	if !dok do return {}, false
+	decoded := cache_serve_decode_hex_32(transmute(string)raw) or { return {}, false }
 	priv: ed25519.Private_Key
 	defer ed25519.private_key_clear(&priv)
 	if !ed25519.private_key_set_bytes(&priv, decoded[:]) {
@@ -382,8 +378,7 @@ cache_serve_read_private_key_file :: proc(arena: ^memory.Arena, file_path: strin
 
 // Reads a 64-hex-digit Ed25519 private seed file and derives its 32-byte public key.
 cache_serve_read_signer_public_from_private_file :: proc(arena: ^memory.Arena, file_path: string) -> (public_key: [object_cache.PUBLIC_KEY_SIZE]u8, ok: bool) {
-	seed, sok := cache_serve_read_private_key_file(arena, file_path)
-	if !sok do return {}, false
+	seed := cache_serve_read_private_key_file(arena, file_path) or { return {}, false }
 	defer crypto_compat.zero_explicit(&seed, size_of(seed))
 	priv: ed25519.Private_Key
 	defer ed25519.private_key_clear(&priv)
@@ -422,14 +417,12 @@ cache_serve_quic_load_or_create_key :: proc(root_directory: string, out: ^[quic.
 	defer memory.free_string(key_path, alloc)
 
 	if os.exists(key_path) {
-		raw, rerr := os.read_entire_file(key_path, alloc)
-		if rerr != .None do return false
+		raw := os.read_entire_file(key_path, alloc) or { return false }
 		defer {
 			crypto_compat.zero_explicit(raw_data(raw), len(raw))
 			memory.free_slice(raw, alloc)
 		}
-		decoded, dok := cache_serve_decode_hex_32(transmute(string)raw)
-		if !dok do return false
+		decoded := cache_serve_decode_hex_32(transmute(string)raw) or { return false }
 		priv: ed25519.Private_Key
 		defer ed25519.private_key_clear(&priv)
 		if !ed25519.private_key_set_bytes(&priv, decoded[:]) {
@@ -444,8 +437,7 @@ cache_serve_quic_load_or_create_key :: proc(root_directory: string, out: ^[quic.
 	hex_bytes := cache_serve_hash_to_hex(out^)
 	defer crypto_compat.zero_explicit(&hex_bytes, size_of(hex_bytes))
 
-	f, oerr := os.open(key_path, {.Write, .Create, .Trunc}, os.perm_number(0o600))
-	if oerr != .None {
+	f := os.open(key_path, {.Write, .Create, .Trunc}, os.perm_number(0o600)) or {
 		crypto_compat.zero_explicit(out, size_of(out^))
 		return false
 	}
@@ -542,8 +534,7 @@ cs_file_rename_durable :: proc(from_path: string, to_path: string) -> bool {
 @(private = "file")
 cs_store_temp_folder_empty :: proc(temp_folder: string) -> bool {
 	alloc := os.heap_allocator()
-	entries, err := os.read_directory(temp_folder, alloc)
-	if err != .None do return false
+	entries := os.read_directory(temp_folder, alloc) or { return false }
 	defer memory.free_slice(entries, alloc)
 	for entry in entries {
 		if entry.is_dir do continue
@@ -562,12 +553,10 @@ cs_store_read_by_hex :: proc(
 	allocator: Allocator,
 ) -> (data: []u8, found: bool, ok: bool) {
 	if server == nil do return nil, false, false
-	p, pok := cache_serve_store_path_for_hex(server.root_directory, dir, hex_name, allocator)
-	if !pok do return nil, false, false
+	p := cache_serve_store_path_for_hex(server.root_directory, dir, hex_name, allocator) or { return nil, false, false }
 	defer memory.free_string(p, allocator)
 	if !os.exists(p) do return nil, false, true
-	bytes, rerr := os.read_entire_file(p, allocator)
-	if rerr != .None do return nil, false, false
+	bytes := os.read_entire_file(p, allocator) or { return nil, false, false }
 	return bytes, true, true
 }
 
@@ -580,8 +569,7 @@ cs_store_write_atomic :: proc(
 ) -> (written: bool, added: bool) {
 	if server == nil do return false, false
 	alloc := os.heap_allocator()
-	final_path, fok := cache_serve_store_path_for_hex(server.root_directory, dir, hex_name, alloc)
-	if !fok do return false, false
+	final_path := cache_serve_store_path_for_hex(server.root_directory, dir, hex_name, alloc) or { return false, false }
 	defer memory.free_string(final_path, alloc)
 
 	added = !os.exists(final_path)
@@ -589,8 +577,7 @@ cs_store_write_atomic :: proc(
 	temp_path := format.to_string("{}/tmp/{}.{}.tmp", server.root_directory, hex_name, seq, allocator = alloc)
 	defer memory.free_string(temp_path, alloc)
 
-	temp_file, cerr := os.create(temp_path)
-	if cerr != .None do return false, false
+	temp_file := os.create(temp_path) or { return false, false }
 	if !cs_file_write_all(temp_file, content) || !cs_file_sync_and_close(temp_file) {
 		_ = os.remove(temp_path)
 		return false, false
@@ -623,12 +610,10 @@ cs_store_move_damaged :: proc(server: ^Cache_Serve_Server, hex_name: string, obj
 cs_recipe_object_index :: proc(server: ^Cache_Serve_Server, payload: []u8) {
 	if len(payload) == 0 || len(payload) > plans_recipes.MAX_RECIPE_OBJECT_BYTES do return
 	alloc := os.heap_allocator()
-	spec_bytes, aerr := memory.allocate_bytes(size_of(plans_recipes.Recipe_Spec), align_of(plans_recipes.Recipe_Spec), alloc)
-	if aerr != .None do return
+	spec_bytes := memory.allocate_bytes(size_of(plans_recipes.Recipe_Spec), align_of(plans_recipes.Recipe_Spec), alloc) or { return }
 	defer memory.free_slice(spec_bytes, alloc)
 	spec := (^plans_recipes.Recipe_Spec)(raw_data(spec_bytes))
-	recipe_digest, refusal := plans_recipes.recipe_object_decode(payload, spec)
-	if refusal != .None do return
+	recipe_digest := plans_recipes.recipe_object_decode(payload, spec) or { return }
 	recipe_hex := cache_serve_hash_to_hex(recipe_digest)
 	_, _ = cs_store_write_atomic(server, .Recipes, transmute(string)(recipe_hex[:]), payload)
 }
@@ -829,8 +814,7 @@ cs_status_scan :: proc(server: ^Cache_Serve_Server) -> bool {
 		defer memory.free_slice(entries, alloc)
 		for e in entries {
 			if e.is_dir || !cache_serve_hex_valid(e.name) do continue
-			h, hok := cache_serve_decode_hex_32(e.name)
-			if !hok do continue
+			h := cache_serve_decode_hex_32(e.name) or { continue }
 			sz := u64(e.size) if e.size > 0 else 0
 			server.status.counts.objects += 1
 			server.status.counts.object_bytes += sz
@@ -858,8 +842,7 @@ cs_status_scan :: proc(server: ^Cache_Serve_Server) -> bool {
 		defer memory.free_slice(entries, alloc)
 		for e in entries {
 			if e.is_dir || !cache_serve_hex_valid(e.name) do continue
-			h, hok := cache_serve_decode_hex_32(e.name)
-			if !hok do continue
+			h := cache_serve_decode_hex_32(e.name) or { continue }
 			server.status.counts.realisations += 1
 			sz := u64(e.size) if e.size > 0 else 0
 			server.status.counts.realisation_bytes += sz
@@ -1007,8 +990,7 @@ cache_serve_open :: proc(
 	memory.free_string(tmp_dir, alloc)
 	if !tmp_ok do return {}, false
 
-	root_clone, cerr := strings.clone(trimmed, alloc)
-	if cerr != .None do return {}, false
+	root_clone := strings.clone(trimmed, alloc) or { return {}, false }
 	server.root_directory = root_clone
 	server.outboard_build_frames_per_exchange = CACHE_SERVE_OUTBOARD_FRAMES_PER_STEP
 	server.authorized_signers = collections.array_make([object_cache.PUBLIC_KEY_SIZE]u8, len(authorized_signers), alloc)
@@ -1075,8 +1057,7 @@ cs_encode_response_into :: proc(
 	buffer: []u8,
 	response: ^object_cache.Cache_Response,
 ) -> (frame: []u8, status: object_cache.Cache_Response_Status) {
-	written, enc_refusal := object_cache.encode_response(response, buffer)
-	if enc_refusal != .None {
+	written := object_cache.encode_response(response, buffer) or {
 		fallback := object_cache.Cache_Response{
 			request_kind = .Has,
 			status       = .Refused,
@@ -1149,15 +1130,13 @@ cs_outboard_build_find :: proc(server: ^Cache_Serve_Server, object_hash: m_blake
 		}
 	}
 	cs_outboard_build_abort(oldest)
-	builder, start_ok := object_cache.frame_tree_builder_start(object_size)
-	if !start_ok do return nil
+	builder := object_cache.frame_tree_builder_start(object_size) or { return nil }
 
 	alloc := os.heap_allocator()
 	seq := server.temp_sequence.add(1, .Acq_Rel)
 	hex := cache_serve_hash_to_hex(object_hash)
 	temp_path := format.to_string("{}/tmp/{}.{}.outboard.tmp", server.root_directory, transmute(string)(hex[:]), seq, allocator = alloc)
-	temp_file, cerr := os.create(temp_path)
-	if cerr != .None {
+	temp_file := os.create(temp_path) or {
 		memory.free_string(temp_path, alloc)
 		return nil
 	}
@@ -1209,8 +1188,7 @@ cs_outboard_open_or_build :: proc(
 	for _ in u64(0) ..< frames_per_exchange {
 		if build.builder.finished do break
 		frame_index := build.builder.next_frame
-		frame_len, lok := object_cache.object_frame_length(object_size, frame_index)
-		if !lok {
+		frame_len := object_cache.object_frame_length(object_size, frame_index) or {
 			cs_outboard_build_abort(build)
 			return {}, .Refused, 0, 0
 		}
@@ -1220,8 +1198,7 @@ cs_outboard_open_or_build :: proc(
 			return {}, .Refused, 0, 0
 		}
 		parents: [object_cache.MAX_PROOF_DEPTH]object_cache.Frame_Parent
-		parent_count, add_ok := object_cache.frame_tree_builder_add(&build.builder, frame, &parents)
-		if !add_ok {
+		parent_count := object_cache.frame_tree_builder_add(&build.builder, frame, &parents) or {
 			cs_outboard_build_abort(build)
 			return {}, .Refused, 0, 0
 		}
@@ -1248,8 +1225,7 @@ cs_outboard_open_or_build :: proc(
 	}
 	memory.free_string(build.temp_path, alloc)
 	build^ = {}
-	reopened, rerr := os.open(outboard_path, {.Read})
-	if rerr != .None do return {}, .Refused, 0, 0
+	reopened := os.open(outboard_path, {.Read}) or { return {}, .Refused, 0, 0 }
 	return reopened, .Ready, 0, 0
 }
 
@@ -1285,13 +1261,11 @@ cs_object_already_present_verified :: proc(
 	frame_count: u64,
 ) -> bool {
 	alloc := os.heap_allocator()
-	obj_path, pok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
-	if !pok do return false
+	obj_path := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc) or { return false }
 	defer memory.free_string(obj_path, alloc)
 	if !os.exists(obj_path) do return false
 
-	obj_file, oerr := os.open(obj_path, {.Read})
-	if oerr != .None do return false
+	obj_file := os.open(obj_path, {.Read}) or { return false }
 	defer _ = os.close(obj_file)
 
 	raw_size, serr := os.file_size(obj_file)
@@ -1310,8 +1284,7 @@ cs_object_already_present_verified :: proc(
 		return false
 	}
 	defer memory.free_string(outboard_path, alloc)
-	outboard_file, ob_err := os.open(outboard_path, {.Read})
-	if ob_err != .None do return false
+	outboard_file := os.open(outboard_path, {.Read}) or { return false }
 	defer _ = os.close(outboard_file)
 	ob_size, obs_err := os.file_size(outboard_file)
 	if obs_err != .None || ob_size < 0 || u64(ob_size) != outboard_bytes do return false
@@ -1327,13 +1300,11 @@ cs_handle_get_object :: proc(
 	alloc := os.heap_allocator()
 	hex_bytes := cache_serve_hash_to_hex(request.object_hash)
 	hex_name := transmute(string)(hex_bytes[:])
-	obj_path, pok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
-	if !pok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	obj_path := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc) or { return cs_status_response(conn.response_buffer, .Get_Object, .Refused) }
 	defer memory.free_string(obj_path, alloc)
 
 	if !os.exists(obj_path) do return cs_status_response(conn.response_buffer, .Get_Object, .Not_Found)
-	obj_file, oerr := os.open(obj_path, {.Read})
-	if oerr != .None do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	obj_file := os.open(obj_path, {.Read}) or { return cs_status_response(conn.response_buffer, .Get_Object, .Refused) }
 	defer _ = os.close(obj_file)
 
 	raw_size, serr := os.file_size(obj_file)
@@ -1343,13 +1314,10 @@ cs_handle_get_object :: proc(
 	if request.object_kind == .Tree && object_size > u64(object_cache.MAX_TREE_PAYLOAD_BYTES) {
 		return cs_status_response(conn.response_buffer, .Get_Object, .Not_Found)
 	}
-	frame_index, idx_ok := object_cache.object_offset_to_frame_index(request.offset)
-	if !idx_ok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
-	frame_count, count_ok := object_cache.object_frame_count(object_size)
-	if !count_ok do return cs_status_response(conn.response_buffer, .Get_Object, .Bad_Hash)
+	frame_index := object_cache.object_offset_to_frame_index(request.offset) or { return cs_status_response(conn.response_buffer, .Get_Object, .Refused) }
+	frame_count := object_cache.object_frame_count(object_size) or { return cs_status_response(conn.response_buffer, .Get_Object, .Bad_Hash) }
 	if frame_index >= frame_count do return cs_status_response(conn.response_buffer, .Get_Object, .Out_Of_Range)
-	frame_len, len_ok := object_cache.object_frame_length(object_size, frame_index)
-	if !len_ok do return cs_status_response(conn.response_buffer, .Get_Object, .Out_Of_Range)
+	frame_len := object_cache.object_frame_length(object_size, frame_index) or { return cs_status_response(conn.response_buffer, .Get_Object, .Out_Of_Range) }
 
 	proof_start := object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_RESPONSE_HEADER_SIZE
 	if frame_count == 1 {
@@ -1378,8 +1346,7 @@ cs_handle_get_object :: proc(
 		return cs_encode_response_into(conn.response_buffer, &resp)
 	}
 
-	fpath, fpok := object_cache.object_frame_path(frame_count, frame_index)
-	if !fpok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+	fpath := object_cache.object_frame_path(frame_count, frame_index) or { return cs_status_response(conn.response_buffer, .Get_Object, .Refused) }
 	proof_len := fpath.depth * object_cache.PROOF_ENTRY_SIZE
 	proof_dst := conn.response_buffer[proof_start : proof_start + proof_len]
 	payload_start := proof_start + proof_len
@@ -1387,8 +1354,7 @@ cs_handle_get_object :: proc(
 
 	for attempt in 0 ..< 2 {
 		if attempt == 1 {
-			op, opok := cache_serve_store_path_for_hex(server.root_directory, .Outboards, hex_name, alloc)
-			if !opok do return cs_status_response(conn.response_buffer, .Get_Object, .Refused)
+			op := cache_serve_store_path_for_hex(server.root_directory, .Outboards, hex_name, alloc) or { return cs_status_response(conn.response_buffer, .Get_Object, .Refused) }
 			_ = os.remove(op)
 			memory.free_string(op, alloc)
 		}
@@ -1444,13 +1410,12 @@ cs_handle_put_object :: proc(
 	if !object_cache.signer_is_trusted(signers, request.uploader_public_key) {
 		return cs_status_response(conn.response_buffer, .Put_Object, .Unauthorized)
 	}
-	signing_bytes, sign_ok := object_cache.put_object_signing_bytes(
+	signing_bytes := object_cache.put_object_signing_bytes(
 		request.object_kind,
 		request.object_hash,
 		request.object_size,
 		request.uploader_public_key,
-	)
-	if !sign_ok do return cs_status_response(conn.response_buffer, .Put_Object, .Refused)
+	) or { return cs_status_response(conn.response_buffer, .Put_Object, .Refused) }
 	if !cache_serve_verify_ed25519(request.uploader_public_key, signing_bytes[:], request.uploader_signature) {
 		return cs_status_response(conn.response_buffer, .Put_Object, .Bad_Signature)
 	}
@@ -1475,14 +1440,12 @@ cs_handle_put_object :: proc(
 		return cs_encode_response_into(conn.response_buffer, &resp)
 	}
 
-	builder, builder_ok := object_cache.frame_tree_builder_start(request.object_size)
-	if !builder_ok do return cs_status_response(conn.response_buffer, .Put_Object, .Too_Large)
+	builder := object_cache.frame_tree_builder_start(request.object_size) or { return cs_status_response(conn.response_buffer, .Put_Object, .Too_Large) }
 
 	alloc := os.heap_allocator()
 	seq := server.temp_sequence.add(1, .Acq_Rel)
 	data_temp_path := format.to_string("{}/tmp/{}.{}.tmp", server.root_directory, hex_name, seq, allocator = alloc)
-	data_file, cerr := os.create(data_temp_path)
-	if cerr != .None {
+	data_file := os.create(data_temp_path) or {
 		memory.free_string(data_temp_path, alloc)
 		return cs_status_response(conn.response_buffer, .Put_Object, .Refused)
 	}
@@ -1566,8 +1529,7 @@ cs_handle_put_object_frame :: proc(
 			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
 		}
 		parents: [object_cache.MAX_PROOF_DEPTH]object_cache.Frame_Parent
-		parent_count, add_ok := object_cache.frame_tree_builder_add(&session.builder, request.payload, &parents)
-		if !add_ok {
+		parent_count := object_cache.frame_tree_builder_add(&session.builder, request.payload, &parents) or {
 			cache_serve_put_session_abort(session)
 			return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
 		}
@@ -1591,8 +1553,7 @@ cs_handle_put_object_frame :: proc(
 
 	alloc := os.heap_allocator()
 	hex_name := transmute(string)(session.hex_name[:])
-	final_obj_path, opok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
-	if !opok {
+	final_obj_path := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc) or {
 		cache_serve_put_session_abort(session)
 		return cs_status_response(conn.response_buffer, .Put_Object_Frame, .Refused)
 	}
@@ -1660,13 +1621,11 @@ cs_handle_get_references :: proc(
 	hex_name := transmute(string)(hex_bytes[:])
 	refs_start := object_cache.FRAME_HEADER_SIZE + object_cache.GET_REFERENCES_RESPONSE_HEADER_SIZE
 
-	obj_path, opok := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc)
-	if !opok do return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+	obj_path := cache_serve_store_path_for_hex(server.root_directory, .Objects, hex_name, alloc) or { return cs_status_response(conn.response_buffer, .Get_References, .Refused) }
 	defer memory.free_string(obj_path, alloc)
 
 	if os.exists(obj_path) {
-		obj_file, oerr := os.open(obj_path, {.Read})
-		if oerr != .None do return cs_status_response(conn.response_buffer, .Get_References, .Refused)
+		obj_file := os.open(obj_path, {.Read}) or { return cs_status_response(conn.response_buffer, .Get_References, .Refused) }
 		defer if obj_file.kind != .Closed do _ = os.close(obj_file)
 
 		raw_size, serr := os.file_size(obj_file)
@@ -1802,8 +1761,7 @@ cache_serve_handle_connection_frame :: proc(
 	if server != nil do sync.lock(&server.protocol_lock)
 	defer if server != nil do sync.unlock(&server.protocol_lock)
 
-	request, refusal := object_cache.decode_request(request_frame)
-	if refusal != .None {
+	request := object_cache.decode_request(request_frame) or refusal {
 		cache_serve_put_session_abort(&conn.put)
 		err_status: object_cache.Cache_Response_Status = .Too_Large if refusal == .Too_Large else .Refused
 		echo_kind := object_cache.Cache_Request_Kind.Has
@@ -1872,8 +1830,7 @@ cache_serve_handle_connection_frame :: proc(
 		if !object_cache.signer_is_trusted(signers, request.realisation.signer_public_key) {
 			return cs_status_response(conn.response_buffer, .Put_Realisation, .Unauthorized)
 		}
-		signing_bytes, sok := object_cache.realisation_signing_bytes(&request.realisation)
-		if !sok do return cs_status_response(conn.response_buffer, .Put_Realisation, .Refused)
+		signing_bytes := object_cache.realisation_signing_bytes(&request.realisation) or { return cs_status_response(conn.response_buffer, .Put_Realisation, .Refused) }
 		if !cache_serve_verify_ed25519(request.realisation.signer_public_key, signing_bytes[:], request.realisation.signature) {
 			return cs_status_response(conn.response_buffer, .Put_Realisation, .Bad_Signature)
 		}
@@ -1894,8 +1851,7 @@ cache_serve_handle_connection_frame :: proc(
 			resp.status = .Unauthorized
 			return cs_encode_response_into(conn.response_buffer, &resp)
 		}
-		signing_bytes, sok := object_cache.release_pointer_signing_bytes(&pointer)
-		if !sok {
+		signing_bytes := object_cache.release_pointer_signing_bytes(&pointer) or {
 			resp.status = .Refused
 			return cs_encode_response_into(conn.response_buffer, &resp)
 		}
@@ -1986,8 +1942,7 @@ cs_tcp_serve_connection :: proc(server: ^Cache_Serve_Server, stream: socket.Tcp_
 @(private = "file")
 cs_tcp_serve_loop :: proc(server: ^Cache_Serve_Server, listener: socket.Tcp_Listener) {
 	for server.stop_flag.load(.Acquire) == 0 {
-		ready, perr := socket.poll_readable_handle(listener.handle, 50 * temporal.Millisecond)
-		if perr != .None do break
+		ready := socket.poll_readable_handle(listener.handle, 50 * temporal.Millisecond) or { break }
 		if !ready do continue
 		stream, _, aerr := socket.tcp_accept(listener)
 		if aerr == .Timed_Out do continue
@@ -2274,8 +2229,7 @@ cs_quic_worker_loop :: proc(running: ^Cache_Serve_Quic_Running) {
 	alloc := os.heap_allocator()
 	receive_buffer: [quic.DATAGRAM_LIMIT]u8
 	answer_buffer: [quic.MAX_DATAGRAM_SIZE]u8
-	released, rerr := memory.make_slice(quic.Remote, running.max_connections, alloc)
-	if rerr != .None do return
+	released := memory.make_slice(quic.Remote, running.max_connections, alloc) or { return }
 	defer memory.free_slice(released, alloc)
 
 	for running.stop_flag.load(.Acquire) == 0 && running.server.stop_flag.load(.Acquire) == 0 {
@@ -2369,20 +2323,16 @@ cache_serve_quic_start :: proc(
 	if max_connections < 1 || max_connections > CACHE_SERVE_QUIC_MAX_CONNECTIONS {
 		return nil, "QUIC connection capacity is out of range"
 	}
-	public_key, pub_ok := cache_serve_quic_public_key_of_private(private_key)
-	if !pub_ok do return nil, "Ed25519 private key is not accepted"
+	public_key := cache_serve_quic_public_key_of_private(private_key) or { return nil, "Ed25519 private key is not accepted" }
 
-	udp_sock, berr := socket.udp_bind(bind_addr)
-	if berr != .None do return nil, "cannot bind UDP socket"
-	bound, aerr := socket.udp_local_address(udp_sock)
-	if aerr != .None {
+	udp_sock := socket.udp_bind(bind_addr) or { return nil, "cannot bind UDP socket" }
+	bound := socket.udp_local_address(udp_sock) or {
 		socket.udp_close(&udp_sock)
 		return nil, "cannot inspect bound UDP address"
 	}
 
 	alloc := os.heap_allocator()
-	raw_bytes, rerr := memory.allocate_bytes(size_of(Cache_Serve_Quic_Running), align_of(Cache_Serve_Quic_Running), alloc)
-	if rerr != .None {
+	raw_bytes := memory.allocate_bytes(size_of(Cache_Serve_Quic_Running), align_of(Cache_Serve_Quic_Running), alloc) or {
 		socket.udp_close(&udp_sock)
 		return nil, "cannot allocate QUIC server state"
 	}
@@ -2450,8 +2400,7 @@ cache_serve_quic_start :: proc(
 	}
 
 	if spawn_thread {
-		th, tok := threads.thread_spawn(cs_quic_worker_entry, rawptr(running))
-		if !tok {
+		th := threads.thread_spawn(cs_quic_worker_entry, rawptr(running)) or {
 			cs_quic_free_resources(running)
 			return nil, "cannot spawn QUIC worker thread"
 		}
@@ -2899,8 +2848,7 @@ cs_status_handle_connection :: proc(running: ^Cache_Serve_Status_Running, stream
 			return
 		}
 		defer memory.free_slice(data, alloc)
-		rec, rec_ref := object_cache.decode_realisation_record(data)
-		if rec_ref != .None {
+		rec := object_cache.decode_realisation_record(data) or {
 			cs_status_write_http(stream, arena, "404 Not Found", "", "", nil)
 			return
 		}
@@ -2916,14 +2864,12 @@ cs_status_handle_connection :: proc(running: ^Cache_Serve_Status_Running, stream
 
 @(private = "file")
 cs_status_worker_loop :: proc(running: ^Cache_Serve_Status_Running) {
-	slab, aok := os.memory_allocate(4 * 1024 * 1024)
-	if !aok do return
+	slab := os.memory_allocate(4 * 1024 * 1024) or { return }
 	defer _ = os.memory_free(slab)
 	arena := memory.arena_make(slab)
 
 	for running.stop_flag.load(.Acquire) == 0 && running.server.stop_flag.load(.Acquire) == 0 {
-		ready, perr := socket.poll_readable_handle(running.listener.handle, 50 * temporal.Millisecond)
-		if perr != .None do break
+		ready := socket.poll_readable_handle(running.listener.handle, 50 * temporal.Millisecond) or { break }
 		if !ready do continue
 		stream, _, aerr := socket.tcp_accept(running.listener)
 		if aerr == .Timed_Out do continue
@@ -2953,17 +2899,14 @@ cache_serve_status_start :: proc(
 	bind_addr: net.Socket_Address,
 	spawn_thread: bool = true,
 ) -> (running: ^Cache_Serve_Status_Running, err_text: string) {
-	listener, lerr := socket.tcp_listen(bind_addr, 64)
-	if lerr != .None do return nil, "cannot bind status HTTP listener"
-	bound, aerr := socket.tcp_local_address(listener)
-	if aerr != .None {
+	listener := socket.tcp_listen(bind_addr, 64) or { return nil, "cannot bind status HTTP listener" }
+	bound := socket.tcp_local_address(listener) or {
 		socket.listener_close(&listener)
 		return nil, "cannot query bound status address"
 	}
 
 	alloc := os.heap_allocator()
-	raw_bytes, rerr := memory.allocate_bytes(size_of(Cache_Serve_Status_Running), align_of(Cache_Serve_Status_Running), alloc)
-	if rerr != .None {
+	raw_bytes := memory.allocate_bytes(size_of(Cache_Serve_Status_Running), align_of(Cache_Serve_Status_Running), alloc) or {
 		socket.listener_close(&listener)
 		return nil, "cannot allocate status listener state"
 	}
@@ -2977,8 +2920,7 @@ cache_serve_status_start :: proc(
 	running.page = Cache_Serve_Page_Settings{endpoint = ep_clone, site_address = site_clone}
 
 	if spawn_thread {
-		th, tok := threads.thread_spawn(cs_status_worker_entry, rawptr(running))
-		if !tok {
+		th := threads.thread_spawn(cs_status_worker_entry, rawptr(running)) or {
 			socket.listener_close(&running.listener)
 			memory.free_string(running.page.endpoint, alloc)
 			memory.free_string(running.page.site_address, alloc)
@@ -3018,20 +2960,16 @@ cache_serve_start :: proc(
 ) -> (ok: bool, err_msg: string) {
 	running^ = {}
 	listen_text := options.listen_address if len(options.listen_address) > 0 else CACHE_SERVE_DEFAULT_LISTEN
-	bind_addr, perr := net.parse_socket_address(listen_text)
-	if perr != .None do return false, "invalid --listen address (expected host:port)"
+	bind_addr := net.parse_socket_address(listen_text) or { return false, "invalid --listen address (expected host:port)" }
 
-	srv, open_ok := cache_serve_open(options.directory, options.authorized_public_keys)
-	if !open_ok do return false, "cannot open cache store directory"
+	srv := cache_serve_open(options.directory, options.authorized_public_keys) or { return false, "cannot open cache store directory" }
 	running.server = srv
 
-	listener, lerr := socket.tcp_listen(bind_addr, 64)
-	if lerr != .None {
+	listener := socket.tcp_listen(bind_addr, 64) or {
 		cache_serve_destroy(&running.server)
 		return false, "cannot bind TCP listener"
 	}
-	bound, aerr := socket.tcp_local_address(listener)
-	if aerr != .None {
+	bound := socket.tcp_local_address(listener) or {
 		socket.listener_close(&listener)
 		cache_serve_destroy(&running.server)
 		return false, "cannot query bound TCP address"
@@ -3040,8 +2978,7 @@ cache_serve_start :: proc(
 	running.tcp_bound = bound
 
 	if len(options.status_listen_address) > 0 {
-		status_addr, sperr := net.parse_socket_address(options.status_listen_address)
-		if sperr != .None {
+		status_addr := net.parse_socket_address(options.status_listen_address) or {
 			cache_serve_stop(running)
 			return false, "invalid --status-listen address (expected host:port)"
 		}
@@ -3075,8 +3012,7 @@ cache_serve_start :: proc(
 	}
 
 	if background {
-		th, tok := threads.thread_spawn(cs_tcp_worker_entry, rawptr(running))
-		if !tok {
+		th := threads.thread_spawn(cs_tcp_worker_entry, rawptr(running)) or {
 			cache_serve_stop(running)
 			return false, "cannot spawn TCP accept thread"
 		}
@@ -3144,8 +3080,7 @@ cmd_cache_serve :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	has_quic_key := false
 	defer crypto_compat.zero_explicit(&quic_key, size_of(quic_key))
 	if len(opts.quic_key_path) > 0 {
-		k, kok := cache_serve_read_private_key_file(arena, opts.quic_key_path)
-		if !kok {
+		k := cache_serve_read_private_key_file(arena, opts.quic_key_path) or {
 			err_fmt(arena, "modustool: cache-serve: cannot load QUIC private key `{}`\n", opts.quic_key_path)
 			return EXIT_FAILURE
 		}
@@ -3155,16 +3090,14 @@ cmd_cache_serve :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	auth_arr := collections.array_make([object_cache.PUBLIC_KEY_SIZE]u8, len(opts.authorized_keys) + len(opts.signer_keys), memory.arena_allocator(arena))
 	for kp in opts.authorized_keys {
-		pub, pok := cache_serve_read_public_key_file(arena, kp)
-		if !pok {
+		pub := cache_serve_read_public_key_file(arena, kp) or {
 			err_fmt(arena, "modustool: cache-serve: cannot load authorized public key `{}`\n", kp)
 			return EXIT_FAILURE
 		}
 		_ = collections.append(&auth_arr, pub)
 	}
 	for kp in opts.signer_keys {
-		pub, pok := cache_serve_read_signer_public_from_private_file(arena, kp)
-		if !pok {
+		pub := cache_serve_read_signer_public_from_private_file(arena, kp) or {
 			err_fmt(arena, "modustool: cache-serve: cannot load signer private key `{}`\n", kp)
 			return EXIT_FAILURE
 		}
@@ -3215,8 +3148,7 @@ cmd_cache_serve :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 @(private = "file")
 cs_foreground_serve_loop :: proc(running: ^Cache_Serve_Running) {
 	alloc := os.heap_allocator()
-	status_slab, slab_ok := os.memory_allocate(4 * 1024 * 1024)
-	if !slab_ok do return
+	status_slab := os.memory_allocate(4 * 1024 * 1024) or { return }
 	defer _ = os.memory_free(status_slab)
 	status_arena := memory.arena_make(status_slab)
 

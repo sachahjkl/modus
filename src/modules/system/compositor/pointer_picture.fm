@@ -468,8 +468,7 @@ pointer_wake :: proc "contextless" () -> u64 {
 // process: the shape of its surface. A word that names no shape is
 // refused, with a line: the surface keeps its shape.
 pointer_shape_request :: proc "contextless" (client: ^Client, record: ring.Record) {
-	shape, shape_ok := enum_word.member_of_word(pointer_pictures.Pointer_Shape, record.values[0])
-	if !shape_ok {
+	shape := enum_word.member_of_word(pointer_pictures.Pointer_Shape, record.values[0]) or {
 		system.log_fact(.Warning, Pointer_Shape_Refused{window = window_field(client.title[:]), shape = record.values[0]})
 		return
 	}
@@ -488,12 +487,11 @@ pointer_draw :: proc "contextless" (canvas: graphics.Canvas, origin_x, origin_y:
 		sq := pointer_arrow_square_size()
 		for row, y in pointer_arrow_without_theme {
 			for column in 0 ..< len(row) {
-				color: graphics.Color
-				switch row[column] {
+				color: graphics.Color = switch row[column] {
 				case 'X':
-					color = graphics.COLOR_BLACK
+					graphics.COLOR_BLACK
 				case '.':
-					color = graphics.COLOR_WHITE
+					graphics.COLOR_WHITE
 				case:
 					continue
 				}

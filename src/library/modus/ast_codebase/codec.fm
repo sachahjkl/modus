@@ -472,8 +472,7 @@ codebase_decode :: proc "contextless" (data: []u8, cb: ^Codebase) -> Codec_Error
 				cb^ = {}
 				return .Truncated
 			}
-			p_type, p_ok := enum_word.member_of_word(Type_Kind, u64(data[pos + 0]))
-			if !p_ok {
+			p_type := enum_word.member_of_word(Type_Kind, u64(data[pos + 0])) or {
 				cb^ = {}
 				return .Unknown_Enum
 			}

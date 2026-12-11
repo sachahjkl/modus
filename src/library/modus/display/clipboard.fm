@@ -181,7 +181,7 @@ paste_copy :: proc "contextless" (window: ^Window, event: Event, room: []u8, for
 			facts.memory_bytes = pages * system.PAGE_SIZE
 		}
 	}
-	if refused := paste_problem(facts); refused != .None {
+	paste_problem(facts) or refused {
 		return 0, refused
 	}
 	address, map_status := system.memory_map(event.paste_handle, {}) // Read only.

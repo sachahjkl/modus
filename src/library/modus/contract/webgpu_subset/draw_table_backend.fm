@@ -240,7 +240,7 @@ sink_flush_batch :: proc "contextless" (sink: ^Translate_Sink) -> Draw_Table_Tra
 		}
 		if !sink.dry_run {
 			sc := sink.batch_scissor
-			if err := encode_set_scissor_rect(&sink.encoder, u32(sc.left), u32(sc.top), u32(sc.right - sc.left), u32(sc.bottom - sc.top)); err != .None {
+			encode_set_scissor_rect(&sink.encoder, u32(sc.left), u32(sc.top), u32(sc.right - sc.left), u32(sc.bottom - sc.top)) or {
 				return .Command_Buffer_Overflow
 			}
 		}
@@ -253,7 +253,7 @@ sink_flush_batch :: proc "contextless" (sink: ^Translate_Sink) -> Draw_Table_Tra
 		return .Command_Buffer_Overflow
 	}
 	if !sink.dry_run {
-		if err := encode_draw_indexed(&sink.encoder, batch_count, 1, sink.batch_first_index, 0, 0); err != .None {
+		encode_draw_indexed(&sink.encoder, batch_count, 1, sink.batch_first_index, 0, 0) or {
 			return .Command_Buffer_Overflow
 		}
 	}
@@ -267,7 +267,7 @@ sink_prepare_batch :: proc "contextless" (sink: ^Translate_Sink, scissor: Clip_B
 	if sink.has_batch && sink.batch_scissor == scissor {
 		return .None
 	}
-	if err := sink_flush_batch(sink); err != .None {
+	sink_flush_batch(sink) or err {
 		return err
 	}
 	sink.has_batch = true
@@ -278,28 +278,24 @@ sink_prepare_batch :: proc "contextless" (sink: ^Translate_Sink, scissor: Clip_B
 
 @(private = "file")
 sink_emit_quad :: proc "contextless" (sink: ^Translate_Sink, scissor: Clip_Box, v0, v1, v2, v3: Vertex_2D) -> Draw_Table_Translation_Problem {
-	if err := sink_prepare_batch(sink, scissor); err != .None {
+	sink_prepare_batch(sink, scissor) or err {
 		return err
 	}
-	i0, e0 := sink_write_vertex(sink, v0)
-	if e0 != .None {
+	i0 := sink_write_vertex(sink, v0) or e0 {
 		return e0
 	}
-	i1, e1 := sink_write_vertex(sink, v1)
-	if e1 != .None {
+	i1 := sink_write_vertex(sink, v1) or e1 {
 		return e1
 	}
-	i2, e2 := sink_write_vertex(sink, v2)
-	if e2 != .None {
+	i2 := sink_write_vertex(sink, v2) or e2 {
 		return e2
 	}
-	i3, e3 := sink_write_vertex(sink, v3)
-	if e3 != .None {
+	i3 := sink_write_vertex(sink, v3) or e3 {
 		return e3
 	}
 	indices := [6]u32{i0, i1, i2, i0, i2, i3}
 	for idx in indices {
-		if err := sink_write_index(sink, idx); err != .None {
+		sink_write_index(sink, idx) or err {
 			return err
 		}
 	}
@@ -310,28 +306,25 @@ sink_emit_quad :: proc "contextless" (sink: ^Translate_Sink, scissor: Clip_Box, 
 
 @(private = "file")
 sink_emit_triangle :: proc "contextless" (sink: ^Translate_Sink, scissor: Clip_Box, v0, v1, v2: Vertex_2D) -> Draw_Table_Translation_Problem {
-	if err := sink_prepare_batch(sink, scissor); err != .None {
+	sink_prepare_batch(sink, scissor) or err {
 		return err
 	}
-	i0, e0 := sink_write_vertex(sink, v0)
-	if e0 != .None {
+	i0 := sink_write_vertex(sink, v0) or e0 {
 		return e0
 	}
-	i1, e1 := sink_write_vertex(sink, v1)
-	if e1 != .None {
+	i1 := sink_write_vertex(sink, v1) or e1 {
 		return e1
 	}
-	i2, e2 := sink_write_vertex(sink, v2)
-	if e2 != .None {
+	i2 := sink_write_vertex(sink, v2) or e2 {
 		return e2
 	}
-	if err := sink_write_index(sink, i0); err != .None {
+	sink_write_index(sink, i0) or err {
 		return err
 	}
-	if err := sink_write_index(sink, i1); err != .None {
+	sink_write_index(sink, i1) or err {
 		return err
 	}
-	if err := sink_write_index(sink, i2); err != .None {
+	sink_write_index(sink, i2) or err {
 		return err
 	}
 	sink.triangle_count += 1
@@ -410,8 +403,7 @@ emit_path_primitive :: #force_no_inline proc "contextless" (
 		}
 	}
 	points: [draw_record.PATH_POINT_LIMIT]draw_record.Path_Point
-	read_count, path_problem := draw_record.path_points_read(raw_points[:point_count], points[:])
-	if path_problem != .None {
+	read_count := draw_record.path_points_read(raw_points[:point_count], points[:]) or {
 		return .Invalid_Path_Points
 	}
 	if culled || (path.fill_color == 0 && path.stroke_color == 0) {
@@ -451,13 +443,13 @@ emit_path_primitive :: #force_no_inline proc "contextless" (
 					for step in 1 ..= segs {
 						nx, ny := draw_record.curve_point(prev_x, prev_y, ctrl_x, ctrl_y, pt.x, pt.y, step, segs)
 						if seg_in_subpath >= 1 {
-							if err := sink_emit_triangle(
+							sink_emit_triangle(
 								sink,
 								scissor,
 								Vertex_2D{x = f32(start_x) / 64.0, y = f32(start_y) / 64.0, r = fill_r, g = fill_g, b = fill_b, a = fill_a},
 								Vertex_2D{x = f32(cur_x) / 64.0, y = f32(cur_y) / 64.0, r = fill_r, g = fill_g, b = fill_b, a = fill_a},
 								Vertex_2D{x = f32(nx) / 64.0, y = f32(ny) / 64.0, r = fill_r, g = fill_g, b = fill_b, a = fill_a},
-							); err != .None {
+							) or err {
 								return err
 							}
 						}
@@ -468,13 +460,13 @@ emit_path_primitive :: #force_no_inline proc "contextless" (
 					has_control = false
 				} else {
 					if seg_in_subpath >= 1 {
-						if err := sink_emit_triangle(
+						sink_emit_triangle(
 							sink,
 							scissor,
 							Vertex_2D{x = f32(start_x) / 64.0, y = f32(start_y) / 64.0, r = fill_r, g = fill_g, b = fill_b, a = fill_a},
 							Vertex_2D{x = f32(prev_x) / 64.0, y = f32(prev_y) / 64.0, r = fill_r, g = fill_g, b = fill_b, a = fill_a},
 							Vertex_2D{x = f32(pt.x) / 64.0, y = f32(pt.y) / 64.0, r = fill_r, g = fill_g, b = fill_b, a = fill_a},
-						); err != .None {
+						) or err {
 							return err
 						}
 					}
@@ -514,7 +506,7 @@ emit_path_primitive :: #force_no_inline proc "contextless" (
 					cur_x, cur_y := prev_x, prev_y
 					for step in 1 ..= segs {
 						nx, ny := draw_record.curve_point(prev_x, prev_y, ctrl_x, ctrl_y, pt.x, pt.y, step, segs)
-						if err := sink_emit_stroke_segment(sink, scissor, cur_x, cur_y, nx, ny, half_stroke_px, stroke_r, stroke_g, stroke_b, stroke_a); err != .None {
+						sink_emit_stroke_segment(sink, scissor, cur_x, cur_y, nx, ny, half_stroke_px, stroke_r, stroke_g, stroke_b, stroke_a) or err {
 							return err
 						}
 						cur_x, cur_y = nx, ny
@@ -522,13 +514,13 @@ emit_path_primitive :: #force_no_inline proc "contextless" (
 					prev_x, prev_y = pt.x, pt.y
 					has_control = false
 				} else {
-					if err := sink_emit_stroke_segment(sink, scissor, prev_x, prev_y, pt.x, pt.y, half_stroke_px, stroke_r, stroke_g, stroke_b, stroke_a); err != .None {
+					sink_emit_stroke_segment(sink, scissor, prev_x, prev_y, pt.x, pt.y, half_stroke_px, stroke_r, stroke_g, stroke_b, stroke_a) or err {
 						return err
 					}
 					prev_x, prev_y = pt.x, pt.y
 				}
 			case .Close:
-				if err := sink_emit_stroke_segment(sink, scissor, prev_x, prev_y, start_x, start_y, half_stroke_px, stroke_r, stroke_g, stroke_b, stroke_a); err != .None {
+				sink_emit_stroke_segment(sink, scissor, prev_x, prev_y, start_x, start_y, half_stroke_px, stroke_r, stroke_g, stroke_b, stroke_a) or err {
 					return err
 				}
 				prev_x, prev_y = start_x, start_y
@@ -554,8 +546,7 @@ translate_records_pass :: proc "contextless" (
 
 	for i in 0 ..< len(records) {
 		rec := draw_record.copy_once(&records[i])
-		primitive, read_problem := draw_record.read(rec)
-		if read_problem != .None {
+		primitive := draw_record.read(rec) or {
 			return .Invalid_Draw_Record
 		}
 
@@ -598,7 +589,7 @@ translate_records_pass :: proc "contextless" (
 			r, g, b, a := draw_color_to_linear_rgba(prim.color)
 			rep := prim.repetition
 			if rep == {} || (rep.cell_width == rep.step_x && rep.cell_height == rep.step_y) {
-				if err := sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, r, g, b, a); err != .None {
+				sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, r, g, b, a) or err {
 					return err
 				}
 			} else {
@@ -642,7 +633,7 @@ translate_records_pass :: proc "contextless" (
 						if clamped_x1 <= clamped_x0 {
 							continue
 						}
-						if err := sink_emit_solid_rect_units(sink, active_clip, i32(clamped_x0), i32(clamped_y0), i32(clamped_x1), i32(clamped_y1), r, g, b, a); err != .None {
+						sink_emit_solid_rect_units(sink, active_clip, i32(clamped_x0), i32(clamped_y0), i32(clamped_x1), i32(clamped_y1), r, g, b, a) or err {
 							return err
 						}
 					}
@@ -666,14 +657,14 @@ translate_records_pass :: proc "contextless" (
 			r1, g1, b1, a1 := gradient_color_at_point(prim, rec.right, rec.top)
 			r2, g2, b2, a2 := gradient_color_at_point(prim, rec.right, rec.bottom)
 			r3, g3, b3, a3 := gradient_color_at_point(prim, rec.left, rec.bottom)
-			if err := sink_emit_quad(
+			sink_emit_quad(
 				sink,
 				active_clip,
 				Vertex_2D{x = x0, y = y0, r = r0, g = g0, b = b0, a = a0, u = 0, v = 0},
 				Vertex_2D{x = x1, y = y0, r = r1, g = g1, b = b1, a = a1, u = 1, v = 0},
 				Vertex_2D{x = x1, y = y1, r = r2, g = g2, b = b2, a = a2, u = 1, v = 1},
 				Vertex_2D{x = x0, y = y1, r = r3, g = g3, b = b3, a = a3, u = 0, v = 1},
-			); err != .None {
+			) or err {
 				return err
 			}
 
@@ -690,7 +681,7 @@ translate_records_pass :: proc "contextless" (
 				continue
 			}
 			r, g, b, a := draw_color_to_linear_rgba(prim.color)
-			if err := sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, r, g, b, a); err != .None {
+			sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, r, g, b, a) or err {
 				return err
 			}
 
@@ -699,7 +690,7 @@ translate_records_pass :: proc "contextless" (
 				sink.culled_records += 1
 				continue
 			}
-			if err := sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, 1.0, 1.0, 1.0, 1.0); err != .None {
+			sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, 1.0, 1.0, 1.0, 1.0) or err {
 				return err
 			}
 
@@ -715,7 +706,7 @@ translate_records_pass :: proc "contextless" (
 				sink.culled_records += 1
 				continue
 			}
-			if err := sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, 1.0, 1.0, 1.0, 1.0); err != .None {
+			sink_emit_solid_rect_units(sink, active_clip, rec.left, rec.top, rec.right, rec.bottom, 1.0, 1.0, 1.0, 1.0) or err {
 				return err
 			}
 
@@ -723,13 +714,13 @@ translate_records_pass :: proc "contextless" (
 			if culled {
 				// Still validate path byte range and points even when culled so
 				// malformed tables are consistently refused.
-				if err := emit_path_primitive(sink, active_clip, prim, text_bytes, true); err != .None {
+				emit_path_primitive(sink, active_clip, prim, text_bytes, true) or err {
 					return err
 				}
 				sink.culled_records += 1
 				continue
 			}
-			if err := emit_path_primitive(sink, active_clip, prim, text_bytes, false); err != .None {
+			emit_path_primitive(sink, active_clip, prim, text_bytes, false) or err {
 				return err
 			}
 		}
@@ -799,7 +790,7 @@ draw_table_translate_to_webgpu :: proc "contextless" (
 		max_indices  = max_indices_in_buf,
 		max_commands = max_commands_in_buf,
 	}
-	if err := translate_records_pass(records, text_bytes, config, root_clip, &dry_sink); err != .None {
+	translate_records_pass(records, text_bytes, config, root_clip, &dry_sink) or err {
 		return {}, err
 	}
 
@@ -823,7 +814,7 @@ draw_table_translate_to_webgpu :: proc "contextless" (
 		index_storage  = index_storage,
 	}
 
-	if err := encode_begin_render_pass(&emit_sink.encoder, config.color_texture_id, 0, config.load_op, .Store, config.clear_color); err != .None {
+	encode_begin_render_pass(&emit_sink.encoder, config.color_texture_id, 0, config.load_op, .Store, config.clear_color) or {
 		return {}, .Command_Buffer_Overflow
 	}
 	emit_sink.command_count += 1
@@ -831,23 +822,23 @@ draw_table_translate_to_webgpu :: proc "contextless" (
 	if dry_sink.index_count > 0 {
 		vertex_bytes := u64(dry_sink.vertex_count) * u64(size_of(Vertex_2D))
 		index_bytes := u64(dry_sink.index_count) * u64(size_of(u32))
-		if err := encode_set_pipeline(&emit_sink.encoder, config.pipeline_id); err != .None {
+		encode_set_pipeline(&emit_sink.encoder, config.pipeline_id) or {
 			return {}, .Command_Buffer_Overflow
 		}
-		if err := encode_set_vertex_buffer(&emit_sink.encoder, 0, config.vertex_buffer_id, 0, vertex_bytes); err != .None {
+		encode_set_vertex_buffer(&emit_sink.encoder, 0, config.vertex_buffer_id, 0, vertex_bytes) or {
 			return {}, .Command_Buffer_Overflow
 		}
-		if err := encode_set_index_buffer(&emit_sink.encoder, config.index_buffer_id, .Uint32, 0, index_bytes); err != .None {
+		encode_set_index_buffer(&emit_sink.encoder, config.index_buffer_id, .Uint32, 0, index_bytes) or {
 			return {}, .Command_Buffer_Overflow
 		}
 		emit_sink.command_count += 3
 	}
 
-	if err := translate_records_pass(records, text_bytes, config, root_clip, &emit_sink); err != .None {
+	translate_records_pass(records, text_bytes, config, root_clip, &emit_sink) or err {
 		return {}, err
 	}
 
-	if err := encode_end_render_pass(&emit_sink.encoder); err != .None {
+	encode_end_render_pass(&emit_sink.encoder) or {
 		return {}, .Command_Buffer_Overflow
 	}
 	emit_sink.command_count += 1

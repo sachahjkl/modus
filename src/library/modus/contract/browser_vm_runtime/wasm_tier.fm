@@ -526,8 +526,7 @@ writer_sleb_i64 :: proc "contextless" (w: ^Wasm_Writer, value: i64) {
 
 @(private = "file")
 validate_memory_import :: proc "contextless" (mem: Wasm_Memory_Import) -> Wasm_Tier_Refusal {
-	kind, ok := enum_word.member_of_argument(mem.limits_kind)
-	if !ok {
+	kind := enum_word.member_of_argument(mem.limits_kind) or {
 		return .Invalid_Memory_Config
 	}
 	if mem.min_pages == 0 || mem.min_pages > WASM_MAX_MEMORY_PAGES {
@@ -548,8 +547,7 @@ validate_memory_import :: proc "contextless" (mem: Wasm_Memory_Import) -> Wasm_T
 
 @(private = "file")
 validate_block_op :: proc "contextless" (op: Wasm_Block_Op) -> Wasm_Tier_Refusal {
-	kind, ok := enum_word.member_of_argument(op.kind)
-	if !ok {
+	kind := enum_word.member_of_argument(op.kind) or {
 		return .Unknown_Op_Kind
 	}
 	switch kind {
@@ -606,11 +604,11 @@ wasm_block_spec_validate :: proc "contextless" (spec: Wasm_Block_Spec) -> Wasm_T
 	if len(spec.ops) > WASM_TIER_MAX_BLOCK_OPS {
 		return .Too_Many_Ops
 	}
-	if mem_refusal := validate_memory_import(spec.memory); mem_refusal != .None {
+	validate_memory_import(spec.memory) or mem_refusal {
 		return mem_refusal
 	}
 	for op in spec.ops {
-		if op_refusal := validate_block_op(op); op_refusal != .None {
+		validate_block_op(op) or op_refusal {
 			return op_refusal
 		}
 	}
@@ -891,7 +889,7 @@ emit_module :: proc "contextless" (w: ^Wasm_Writer, spec: Wasm_Block_Spec) {
 // wasm_compile_block validates `spec` and emits a complete WebAssembly 1.0 module
 // into `out`. Any refusal writes zero bytes to `out`.
 wasm_compile_block :: proc "contextless" (spec: Wasm_Block_Spec, out: []u8) -> (written: int, refusal: Wasm_Tier_Refusal) {
-	if check := wasm_block_spec_validate(spec); check != .None {
+	wasm_block_spec_validate(spec) or check {
 		return 0, check
 	}
 	counter := Wasm_Writer{counting_only = true}
@@ -958,8 +956,7 @@ wasm_module_verify_structure :: proc "contextless" (module_bytes: []u8) -> Wasm_
 			return .Malformed_Wasm_Module
 		}
 		last_section_id = section_id
-		section_len, len_ok := read_uleb128_u32(module_bytes, &pos)
-		if !len_ok {
+		section_len := read_uleb128_u32(module_bytes, &pos) or {
 			return .Malformed_Wasm_Module
 		}
 		if int(section_len) > len(module_bytes) - pos {

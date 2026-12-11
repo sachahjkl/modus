@@ -93,8 +93,7 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 			frame_texts_of(&texts, choice)
 			for width := LEAST_WIDTH; width <= LARGEST_WIDTH; width += 64 {
 				for height in heights {
-					boxes, ok := settings_layout(&table, &texts, width, height, 0, tokens, nil, category)
-					if !ok {
+					boxes := settings_layout(&table, &texts, width, height, 0, tokens, nil, category) or {
 						testing.expect(t, false, "size gave no layout")
 						return
 					}

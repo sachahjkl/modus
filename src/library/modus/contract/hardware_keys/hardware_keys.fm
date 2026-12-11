@@ -220,7 +220,7 @@ hardware_key_assertion_scope_set :: proc "contextless" (assertion: ^Hardware_Key
 		return .Bad_Wire_Length
 	}
 	bytes := transmute([]u8)scope
-	if check := scope_bytes_check(bytes); check != .None {
+	scope_bytes_check(bytes) or check {
 		return check
 	}
 	assertion.scope_bytes = {}
@@ -270,7 +270,7 @@ assertion_unsigned_check :: proc "contextless" (assertion: ^Hardware_Key_Asserti
 	if assertion.scope_length > HARDWARE_KEY_SCOPE_LIMIT {
 		return .Scope_Too_Long
 	}
-	if check := scope_bytes_check(assertion.scope_bytes[:assertion.scope_length]); check != .None {
+	scope_bytes_check(assertion.scope_bytes[:assertion.scope_length]) or check {
 		return check
 	}
 	return .None
@@ -309,7 +309,7 @@ hardware_key_signing_bytes :: proc "contextless" (
 	if out == nil {
 		return 0, .Bad_Wire_Length
 	}
-	if check := assertion_unsigned_check(assertion); check != .None {
+	assertion_unsigned_check(assertion) or check {
 		return 0, check
 	}
 	domain_len := len(HARDWARE_KEY_DOMAIN)
@@ -324,7 +324,7 @@ hardware_key_assertion_encode :: proc "contextless" (
 	assertion: ^Hardware_Key_Assertion,
 	out: []u8,
 ) -> (written: int, refusal: Hardware_Key_Refusal) {
-	if check := assertion_unsigned_check(assertion); check != .None {
+	assertion_unsigned_check(assertion) or check {
 		return 0, check
 	}
 	sig := assertion.signature
@@ -359,16 +359,13 @@ hardware_key_assertion_decode :: proc "contextless" (
 	}
 	version := format_header.identity(.Hardware_Key_Record).version
 	offset := format_header.HEADER_SIZE
-	protocol, proto_ok := hardware_key_protocol_from_word(u64(wire[offset]))
-	if !proto_ok {
+	protocol := hardware_key_protocol_from_word(u64(wire[offset])) or {
 		return {}, .Unknown_Protocol
 	}
-	purpose, purpose_ok := hardware_key_purpose_from_word(u64(wire[offset + 1]))
-	if !purpose_ok {
+	purpose := hardware_key_purpose_from_word(u64(wire[offset + 1])) or {
 		return {}, .Unknown_Purpose
 	}
-	flags, flags_ok := hardware_key_flags_from_word(wire[offset + 2])
-	if !flags_ok {
+	flags := hardware_key_flags_from_word(wire[offset + 2]) or {
 		return {}, .Unknown_Flags
 	}
 	if wire[offset + 3] != 0 {
@@ -404,7 +401,7 @@ hardware_key_assertion_decode :: proc "contextless" (
 	offset += int(scope_length)
 	copy(decoded.signature[:], wire[offset:][:HARDWARE_KEY_SIGNATURE_SIZE])
 
-	if check := assertion_unsigned_check(&decoded); check != .None {
+	assertion_unsigned_check(&decoded) or check {
 		return {}, check
 	}
 	if is_zero_bytes(decoded.signature[:]) {
@@ -441,7 +438,7 @@ hardware_key_assertion_verify :: proc "contextless" (
 		return .Zero_Challenge
 	}
 	exp_scope := transmute([]u8)challenge.scope
-	if scope_check := scope_bytes_check(exp_scope); scope_check != .None {
+	scope_bytes_check(exp_scope) or scope_check {
 		return scope_check
 	}
 	exp_key := expected_public_key
@@ -449,7 +446,7 @@ hardware_key_assertion_verify :: proc "contextless" (
 		return .Zero_Public_Key
 	}
 
-	if check := assertion_unsigned_check(assertion); check != .None {
+	assertion_unsigned_check(assertion) or check {
 		return check
 	}
 	sig := assertion.signature
@@ -482,8 +479,7 @@ hardware_key_assertion_verify :: proc "contextless" (
 	}
 
 	signing_buf: [HARDWARE_KEY_SIGNING_LIMIT]u8
-	written, build_ref := hardware_key_signing_bytes(assertion, &signing_buf)
-	if build_ref != .None {
+	written := hardware_key_signing_bytes(assertion, &signing_buf) or build_ref {
 		return build_ref
 	}
 	if !verify_sig(exp_key, signing_buf[:written], assertion.signature, user) {

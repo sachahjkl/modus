@@ -262,8 +262,7 @@ sim_deliver_rx :: proc(sim: ^Sim_Intel_Nic, length: u16, status: u8 = RX_STATUS_
 		return false
 	}
 	rx_phys := u64(sim.rdbal) | (u64(sim.rdbah) << 32)
-	virt, ok := driver_harness.dma_phys_to_virt(sim.dma, rx_phys, u64(RING_SIZE) * size_of(Rx_Descriptor))
-	if !ok {
+	virt := driver_harness.dma_phys_to_virt(sim.dma, rx_phys, u64(RING_SIZE) * size_of(Rx_Descriptor)) or {
 		return false
 	}
 	ring := ([^]Rx_Descriptor)(virt)

@@ -183,13 +183,11 @@ tree_failure_to_status :: proc "contextless" (failure: storage_tree.Failure) -> 
 // hash unless the backend has it, and gives the hash.
 @(private)
 node_write :: proc "contextless" (work: ^Freeze_Work, backend: ^Store_Backend, entries: []tree_hash.Tree_Entry) -> (hash: blake3.Hash, status: Tree_Store_Status) {
-	written, refusal := tree_hash.tree_encode(entries, work.encode_buffer[:])
-	if refusal != .None {
+	written := tree_hash.tree_encode(entries, work.encode_buffer[:]) or refusal {
 		return {}, refusal == .Too_Many_Entries ? .Too_Many_Entries : .Invalid_Name
 	}
 	encoded := work.encode_buffer[:written]
-	node_hash, hash_refusal := tree_hash.tree_hash(encoded)
-	if hash_refusal != .None {
+	node_hash := tree_hash.tree_hash(encoded) or {
 		return {}, .Corrupt_Tree
 	}
 	node_hex := hash_to_hex(node_hash)
@@ -314,8 +312,7 @@ freeze_tree :: proc "contextless" (
 			}
 			parent := &work.frames[frame_depth]
 			parent_name := format.name_of(&parent.pending_name)
-			tree_entry, make_refusal := tree_hash.tree_entry_make(.Tree, parent_name, node_hash)
-			if make_refusal != .None {
+			tree_entry := tree_hash.tree_entry_make(.Tree, parent_name, node_hash) or {
 				return {}, .Invalid_Name
 			}
 			entry_add(work, parent, backend, tree_entry) or_return
@@ -324,8 +321,7 @@ freeze_tree :: proc "contextless" (
 
 		frame.cursor = key
 		frame.has_cursor = true
-		entry_kind, kind_ok := format.entry_kind_of_word(entry.kind)
-		if !kind_ok {
+		entry_kind := format.entry_kind_of_word(entry.kind) or {
 			return {}, .Damaged
 		}
 		switch entry_kind {
@@ -355,8 +351,7 @@ freeze_tree :: proc "contextless" (
 				}
 			}
 			name_text := format.name_of(&key)
-			obj_entry, make_refusal := tree_hash.tree_entry_make(.Object, name_text, object_hash)
-			if make_refusal != .None {
+			obj_entry := tree_hash.tree_entry_make(.Object, name_text, object_hash) or {
 				return {}, .Invalid_Name
 			}
 			entry_add(work, frame, backend, obj_entry) or_return
@@ -403,7 +398,7 @@ tree_entry :: proc "contextless" (backend: ^Store_Backend, root_hash: blake3.Has
 	if !tree_hash.folder_shape_valid(shape) {
 		return {}, .Damaged
 	}
-	if name_refusal := tree_hash.tree_name_validate(transmute([]u8)name); name_refusal != .None {
+	tree_hash.tree_name_validate(transmute([]u8)name) or {
 		return {}, .Invalid_Name
 	}
 	canonical, read_status := tree_read(backend, root_hash, scratch)

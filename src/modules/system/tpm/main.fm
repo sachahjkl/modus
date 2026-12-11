@@ -286,8 +286,7 @@ flush :: proc "contextless" (handle: u32) {
 // at each command, from the fixed template.
 storage_key :: proc "contextless" () -> (handle: u32, failed: Outcome, ok: bool) {
 	count := tpm2.create_primary_command(command_bytes[:])
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		return 0, request_failed(.Callee_Unavailable, .Device, 0, i64(step)), false
 	}
 	code: u32
@@ -368,8 +367,7 @@ orderly_state_restore :: proc "contextless" () {
 	// deadline still ends with it.
 	request_deadline = system.time() + FLUSH_BOUND_MILLISECONDS
 	count := tpm2.shutdown_command(command_bytes[:])
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		system.log_fact(.Info, Shutdown_Interface_Failed{step = step_field(step)})
 		return
 	}
@@ -481,8 +479,7 @@ unseal :: proc "contextless" (public_count, private_count, creation_count, ticke
 	// values that they held when this TPM made it: an object that another
 	// system made with the policy of this system names the PCRs of that
 	// system in its creation data.
-	pcr_digest, creation_read := tpm2.creation_data_pcr_digest(creation_data[:creation_bytes])
-	if !creation_read {
+	pcr_digest := tpm2.creation_data_pcr_digest(creation_data[:creation_bytes]) or {
 		system.log_fact(.Info, Unseal_Creation_Data_Refused{})
 		return object_not_authentic(tpm_service.UNSEAL_CREATION_DATA_ARGUMENT, 0)
 	}
@@ -678,8 +675,7 @@ generator: random.Generator
 // of the log when the TPM does not give them.
 properties_read :: proc "contextless" (first: u32, values: []u32, what: string) -> bool {
 	count := tpm2.properties_command(command_bytes[:], first, u32(len(values)))
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		system.log_fact(.Warning, Capability_Interface_Failed{properties = properties_field(what), step = step_field(step)})
 		return false
 	}
@@ -762,8 +758,7 @@ lockout_authorization_check :: proc "contextless" (seeded: bool) -> (settled: bo
 		return true
 	}
 	count := tpm2.lockout_authorization_change_command(command_bytes[:], value[:])
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		system.log_fact(.Warning, Lockout_Change_Interface_Failed{step = step_field(step)})
 		return false
 	}

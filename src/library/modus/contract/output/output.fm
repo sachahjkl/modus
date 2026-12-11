@@ -179,8 +179,7 @@ record_of_compartment :: proc "contextless" (state: ^Read_State, compartment: []
 	}
 	word: Compartment_Word
 	intrinsics.mem_copy_non_overlapping(&word, raw_data(compartment), COMPARTMENT_WORD_SIZE)
-	kind, known := compartment_kind_of_word(word.kind)
-	if !known {
+	kind := compartment_kind_of_word(word.kind) or {
 		return {}, .Unknown_Kind, errors.error_make(.Bad_Value, .None, 0, i64(word.kind), i64(max(Compartment_Kind)), 0)
 	}
 	if state.ended {
@@ -243,8 +242,7 @@ record_of_compartment :: proc "contextless" (state: ^Read_State, compartment: []
 record_fields_check :: proc "contextless" (record: []u8, file: []u8, description: module.Record) -> (fault: Compartment_Fault, refusal: errors.Error_Record) {
 	for number in 0 ..< description.field_count {
 		part := i64(number) + 1
-		item, ok := module.field(file, description, number)
-		if !ok {
+		item := module.field(file, description, number) or {
 			return .Bad_Field, errors.error_make(.Bad_Value, .None, 0, 0, 0, part)
 		}
 		type, type_ok := module.field_type(item)
@@ -474,8 +472,7 @@ end_completion :: proc "contextless" (serial: u32) -> ring.Record {
 // kind, the serial, and the error record of a refusal. It refuses a kind
 // that names no member, and an End_Taken with values that are not 0.
 completion_of_record :: proc "contextless" (record: ring.Record) -> (kind: Completion_Kind, serial: u32, refusal: errors.Error_Record, ok: bool) {
-	member, known := enum_word.member_of_word(Completion_Kind, u64(record.kind))
-	if !known {
+	member := enum_word.member_of_word(Completion_Kind, u64(record.kind)) or {
 		return {}, 0, {}, false
 	}
 	if member == .End_Taken && (record.values != [7]u64{}) {

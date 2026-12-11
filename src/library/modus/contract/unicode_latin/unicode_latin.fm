@@ -203,8 +203,7 @@ normalize_nfc_latin :: proc "contextless" (text: string, out: []u8) -> (written:
 		if !has^ {
 			return true
 		}
-		n, enc_ok := utf8_encode_rune(r, out[w^:])
-		if !enc_ok {
+		n := utf8_encode_rune(r, out[w^:]) or {
 			return false
 		}
 		w^ += n

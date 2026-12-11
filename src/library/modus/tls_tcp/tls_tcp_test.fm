@@ -55,7 +55,7 @@ pump_stream :: proc(from: ^Tls_Session, to: ^Tls_Session, chunk_size: int) -> Tl
 	offset := 0
 	for offset < n {
 		end := min(offset + step, n)
-		if r := tls_feed_incoming(to, wire[offset:end]); r != .None {
+		tls_feed_incoming(to, wire[offset:end]) or r {
 			return r
 		}
 		offset = end

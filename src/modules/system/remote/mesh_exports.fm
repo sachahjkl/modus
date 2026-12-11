@@ -331,15 +331,13 @@ mesh_grant_export :: proc "c" (peer_key_hex: ^string, uses_word: i64, roles_mask
 	if uses_word < 0 || uses_word > i64(max(u32)) {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, uses_word)
 	}
-	uses, uses_ok := machine_wire.machine_uses_of_word(u32(uses_word))
-	if !uses_ok {
+	uses := machine_wire.machine_uses_of_word(u32(uses_word)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 2, uses_word)
 	}
 	if roles_mask < 0 {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 3, roles_mask)
 	}
-	roles, roles_ok := role_set_of_word(u64(roles_mask))
-	if !roles_ok {
+	roles := role_set_of_word(u64(roles_mask)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 3, roles_mask)
 	}
 	if !machine_wire.machine_grant_set(&mesh, identity, uses, roles) {
@@ -474,8 +472,7 @@ mesh_object_put_export :: proc "c" (kind_word: i64, payload: ^string, repeat_cou
 	if kind_word <= 0 {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, kind_word)
 	}
-	kind, kind_ok := object_cache.cache_object_kind_of_word(u64(kind_word))
-	if !kind_ok {
+	kind := object_cache.cache_object_kind_of_word(u64(kind_word)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, kind_word)
 	}
 	if payload == nil {
@@ -562,8 +559,7 @@ mesh_object_has_export :: proc "c" (hash_hex: ^string, error: ^errors.Error_Reco
 	if decode_outcome, ok := hex_decode_exact(hash_hex, hash[:], 1, error); !ok {
 		return decode_outcome, 0
 	}
-	bytes, found := mesh_object_lookup(hash)
-	if !found {
+	bytes := mesh_object_lookup(hash) or {
 		return .Succeeded, 0
 	}
 	return .Succeeded, i64(len(bytes))

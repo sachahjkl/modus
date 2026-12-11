@@ -117,8 +117,7 @@ files_palette_open :: proc "contextless" (h: int) {
 }
 
 files_menu_action_run :: proc "contextless" (action_word: u32, h: int) {
-	action, ok := enum_word.member_of_word(Files_Menu_Action, u64(action_word))
-	if !ok {
+	action := enum_word.member_of_word(Files_Menu_Action, u64(action_word)) or {
 		return
 	}
 	switch action {
@@ -181,8 +180,7 @@ action_select_entry :: proc "contextless" (index: int) {
 @(private = "file")
 action_activate_entry :: proc "contextless" (index: int) {
 	snap := &snapshots[active_snapshot]
-	entry, ok := core.snapshot_filtered_entry(snap, index)
-	if !ok {
+	entry := core.snapshot_filtered_entry(snap, index) or {
 		return
 	}
 	if entry.kind == .Tree {
@@ -666,8 +664,7 @@ draw_entries_list :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Win
 
 	end_row := min(list_first_row + visible + 1, snap.filtered_count)
 	for r in list_first_row ..< end_row {
-		entry, ok := core.snapshot_filtered_entry(snap, r)
-		if !ok {
+		entry := core.snapshot_filtered_entry(snap, r) or {
 			continue
 		}
 		y := int(body.y) + (r - list_first_row) * core.PANE_ROW_HEIGHT
@@ -863,8 +860,7 @@ draw_frame :: proc "contextless" (window: ^display.Window) {
 	right_text := core.format_usage_summary(snap.usage, session.read_only, right_buf[:])
 	right_width := i32(interface.text_measured_width(table, {}, right_text))
 	// Reclaim the removed bottom action bar row so content and status fill the window.
-	lay, solved := core.compute_layout(&box_tree, i32(window.width), i32(window.height) + i32(core.ACTION_BAR_HEIGHT), ratios, right_width, tokens.gap)
-	if !solved {
+	lay := core.compute_layout(&box_tree, i32(window.width), i32(window.height) + i32(core.ACTION_BAR_HEIGHT), ratios, right_width, tokens.gap) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return
 	}

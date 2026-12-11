@@ -130,8 +130,7 @@ pack_disk_image :: proc "contextless" (
 	frozen_epoch_seconds: u64,
 	disk_buffer: []u8,
 ) -> (written_bytes: int, refusal: Guest_Builder_Refusal) {
-	checked_role, role_ok := guest_disk_role_of_word(u64(role))
-	if !role_ok {
+	checked_role := guest_disk_role_of_word(u64(role)) or {
 		return 0, .Malformed_Disk_Image
 	}
 	if len(files) > MAX_DISK_ENTRIES {
@@ -242,8 +241,7 @@ validate_disk_image :: proc "contextless" (
 	expected_role: Guest_Disk_Role,
 	size_bound: u64,
 ) -> (header: Disk_Header, refusal: Guest_Builder_Refusal) {
-	checked_expected, expected_ok := guest_disk_role_of_word(u64(expected_role))
-	if !expected_ok {
+	checked_expected := guest_disk_role_of_word(u64(expected_role)) or {
 		return {}, .Malformed_Disk_Image
 	}
 	if len(image) < DISK_HEADER_SIZE {
@@ -474,8 +472,7 @@ build_tree_level :: proc "contextless" (
 			return 0, {}, .Output_Extraction_Failed
 		}
 		if !has_slash {
-			made, make_refusal := tree_hash.tree_entry_make(.Object, string(segment), entry_view.content_hash)
-			if make_refusal != .None {
+			made := tree_hash.tree_entry_make(.Object, string(segment), entry_view.content_hash) or {
 				return 0, {}, .Output_Extraction_Failed
 			}
 			level_entries[node_count] = made
@@ -512,8 +509,7 @@ build_tree_level :: proc "contextless" (
 			if child_refusal != .None {
 				return 0, {}, child_refusal
 			}
-			made, make_refusal := tree_hash.tree_entry_make(.Tree, string(segment), child_hash)
-			if make_refusal != .None {
+			made := tree_hash.tree_entry_make(.Tree, string(segment), child_hash) or {
 				return 0, {}, .Output_Extraction_Failed
 			}
 			level_entries[node_count] = made
@@ -539,12 +535,10 @@ build_tree_level :: proc "contextless" (
 		level_entries[j + 1] = current
 	}
 
-	encoded_length, encode_refusal := tree_hash.tree_encode(level_entries[:node_count], workspace.node_buffer[:])
-	if encode_refusal != .None {
+	encoded_length := tree_hash.tree_encode(level_entries[:node_count], workspace.node_buffer[:]) or {
 		return 0, {}, .Output_Extraction_Failed
 	}
-	computed_hash, hash_refusal := tree_hash.tree_hash(workspace.node_buffer[:encoded_length])
-	if hash_refusal != .None {
+	computed_hash := tree_hash.tree_hash(workspace.node_buffer[:encoded_length]) or {
 		return 0, {}, .Output_Extraction_Failed
 	}
 	if visitor.visit != nil && !visitor.visit(.Tree, computed_hash, workspace.node_buffer[:encoded_length], visitor.user_data) {
@@ -590,8 +584,7 @@ unpack_output_disk_visit :: proc "contextless" (
 	if output_size_bound == 0 || output_size_bound > MAX_OUTPUT_DISK_BYTES {
 		return 0, {}, .Output_Too_Large
 	}
-	header, validation_refusal := validate_disk_image(image, .Output_Writable, output_size_bound)
-	if validation_refusal != .None {
+	header := validate_disk_image(image, .Output_Writable, output_size_bound) or validation_refusal {
 		return 0, {}, validation_refusal
 	}
 	return build_tree_level(
@@ -632,8 +625,7 @@ disk_stream_begin :: proc "contextless" (
 		return .Malformed_Disk_Image
 	}
 	writer^ = {}
-	checked_role, role_ok := guest_disk_role_of_word(u64(role))
-	if !role_ok {
+	checked_role := guest_disk_role_of_word(u64(role)) or {
 		return .Malformed_Disk_Image
 	}
 	if expected_entries > MAX_DISK_ENTRIES {

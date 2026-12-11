@@ -65,8 +65,7 @@ site_comment_link_target :: proc(site: ^Site, target: string) -> (link: Site_Com
 		if hash := rt.str_index_byte(target, '#'); hash >= 0 {
 			path, anchor = target[:hash], target[hash + 1:]
 		}
-		page, is_page := rt.map_str_get(&site.documents, path)
-		if !is_page {
+		page := rt.map_str_get(&site.documents, path) or {
 			if site_is_working_record(path) {
 				return Site_Comment_Link{}, rt.fmt1("{} is a working record, not a page of the site", path)
 			}
@@ -104,8 +103,7 @@ site_comment_link_target :: proc(site: ^Site, target: string) -> (link: Site_Com
 			// declaration of the package.
 		}
 	}
-	span, is_name := build.declaration_span_read(target)
-	if !is_name {
+	span := build.declaration_span_read(target) or {
 		return Site_Comment_Link{}, "the target is not an address, a term (term:<name>), a guide (docs/<NAME>.md#<id>) or a name"
 	}
 	place, resolution := build.declaration_resolve(&site.declarations, span, nil)
@@ -199,8 +197,7 @@ site_comment_link_write :: proc(renderer: ^Site_Renderer, label, target: string)
 // as the site joins them.
 site_comment_link_problems :: proc(site: ^Site, file, content: string) -> []string {
 	problems := rt.arr_make(string)
-	syntax, known := foundation.comment_syntax_of(file)
-	if !known {
+	syntax := foundation.comment_syntax_of(file) or {
 		return rt.arr_slice(&problems)
 	}
 	for block in foundation.comment_blocks(content, syntax) {

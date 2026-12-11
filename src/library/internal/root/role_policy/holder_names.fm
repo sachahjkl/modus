@@ -83,7 +83,7 @@ target_resolve :: proc "contextless" (names: ^Holder_Names, name: string) -> (mo
 // module after a restart, get the store of the one before, so the choices of
 // the principal for the role stay.
 store_name_of_module :: proc "contextless" (names: ^Holder_Names, module_name: string) -> string {
-	if role := role_of_module(names, module_name); role != .None {
+	role_of_module(names, module_name) or role {
 		return role_contract.role_properties(role).name
 	}
 	// A module that holds no role and has the name of a role, as the

@@ -42,14 +42,12 @@ site_png_compress :: proc(data: []u8) -> (compressed: []u8, ok: bool) {
 			rgb[i * 3 + 1] = source.pixels[i * 4 + 1]
 			rgb[i * 3 + 2] = source.pixels[i * 4 + 2]
 		}
-		output, save_err := resources.png_encode(source.width, source.height, 3, rgb)
-		if save_err != .None {
+		output := resources.png_encode(source.width, source.height, 3, rgb) or {
 			return nil, false
 		}
 		return output, true
 	}
-	output, save_err := resources.png_encode(source.width, source.height, 4, source.pixels)
-	if save_err != .None {
+	output := resources.png_encode(source.width, source.height, 4, source.pixels) or {
 		return nil, false
 	}
 	return output, true

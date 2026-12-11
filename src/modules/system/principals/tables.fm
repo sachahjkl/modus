@@ -140,7 +140,7 @@ table_call :: proc "contextless" (command: ring.Record, write: bool) -> Table_An
 		return table_answer_failure(.Bad_Input)
 	}
 	intrinsics.mem_copy_non_overlapping(&copied_table_input, &service_region_base[offset], size_of(rd.Table_Call_Input))
-	if failure := rd.table_call_input_check(&copied_table_input, principals.PRINCIPAL_CAPACITY); failure != .None {
+	rd.table_call_input_check(&copied_table_input, principals.PRINCIPAL_CAPACITY) or failure {
 		table_handles_close(command.values)
 		return table_answer_failure(failure)
 	}

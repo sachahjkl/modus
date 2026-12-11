@@ -156,8 +156,7 @@ list_adapters :: proc "c" (result: ^[]Adapter_Row, error: ^errors.Error_Record) 
 @(export, link_name = "traffic_history")
 traffic_history :: proc "c" (adapter_id: i64, result: ^[]Traffic_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	samples: [network_mgmt.TRAFFIC_HISTORY_LEN]network_mgmt.Traffic_Sample
-	count, ok := network_mgmt.table_traffic_history(&adapter_table, adapter_id, samples[:])
-	if !ok {
+	count := network_mgmt.table_traffic_history(&adapter_table, adapter_id, samples[:]) or {
 		return mgmt_refused(error, .No_Such_Adapter, 1, adapter_id)
 	}
 	for i in 0 ..< count {

@@ -643,8 +643,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	// Each file here was validated (module_space_load, source_file); a
 	// header that is not valid still stops the load at once, before its
 	// size is used.
-	head, header_error := module.header(file)
-	if header_error != .None {
+	head := module.header(file) or header_error {
 		error.file_error = u32(header_error)
 		error.file_version = module.header_reading(file).found_version
 		return fail(space, error, .Read, importer, named, hash, replaces)
@@ -759,8 +758,7 @@ place_map :: proc "contextless" (space: ^Module_Space, item: ^Placed, head: modu
 	}
 	if status != .Succeeded {
 		place_unmap(space, item)
-		stage, stage_ok := module.load_stage_of_word(error.stage)
-		if !stage_ok {
+		stage := module.load_stage_of_word(error.stage) or {
 			error^ = {stage = u32(module.Load_Stage.Map), status = u32(status), module = named_of(space.source, item.hash)}
 			return false
 		}
@@ -915,7 +913,7 @@ module_prepare :: proc "contextless" (file: []u8, hash: [32]u8, part: Module_Par
 // of error: Read for a rebase and for the place, Check or Bind for an import slot.
 @(private)
 code_ready :: proc "contextless" (file: []u8, hash: [32]u8, view: []u8, base: u64, imports: []module.Bound_Import, error: ^module.Load_Error, first, end: u64) -> bool {
-	if rebased := module.rebase_range(file, view, uintptr(base), first, end); rebased != .None {
+	module.rebase_range(file, view, uintptr(base), first, end) or rebased {
 		error.stage, error.file_error = u32(module.Load_Stage.Read), u32(rebased)
 		return false
 	}
@@ -1184,8 +1182,7 @@ process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTE
 		return 0, .Argument_Refused
 	}
 	head, _ := module.header(file)
-	entry, has_entry := module.export_address(file, op.PROCESS_BASE, head.entry_export)
-	if !has_entry {
+	entry := module.export_address(file, op.PROCESS_BASE, head.entry_export) or {
 		return 0, .Argument_Refused
 	}
 
@@ -1342,8 +1339,7 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 	described :: proc "contextless" (writer: ^Writer, value: ^module.Described) {
 		// The record can come from another process: a byte that names no
 		// type is written as "?", never as a type.
-		type, type_ok := module.type_of_word(value.type)
-		if !type_ok {
+		type := module.type_of_word(value.type) or {
 			write_part(writer, "?")
 			return
 		}
@@ -1385,8 +1381,7 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 	}
 	// The module that the stage concerns: the import, or the module itself.
 	subject := error.imported.hash != {} ? &error.imported : &error.module
-	stage, stage_ok := module.load_stage_of_word(error.stage)
-	if !stage_ok {
+	stage := module.load_stage_of_word(error.stage) or {
 		write_part(writer, "load failed at stage ")
 		write_part(writer, u64(error.stage))
 		write_part(writer, ", which this process does not know\n")

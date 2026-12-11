@@ -78,8 +78,7 @@ test_grown :: proc(old: []$T, wanted: int) -> (grown: []T, ok: bool) {
 	}
 	base := raw_data(old)
 	if base == nil {
-		raw, allocated := os.memory_allocate(TEST_RESERVE_BYTES)
-		if !allocated {
+		raw := os.memory_allocate(TEST_RESERVE_BYTES) or {
 			return old, false
 		}
 		base = raw_data(([^]T)(raw_data(raw))[:reserve])

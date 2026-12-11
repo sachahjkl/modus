@@ -487,8 +487,7 @@ list_collect :: proc "contextless" (list: ^List, uses: Uses, process_names: []st
 		destroys := .Destroys in flags && .Needs_Arguments not_in flags
 		// snapshot_take refused each kind that names no member, and the copy
 		// does not change: the border here refuses nothing that it took.
-		given_kind, given_kind_ok := palette_table.entry_kind_of_word(u64(given.kind))
-		if !given_kind_ok {
+		given_kind := palette_table.entry_kind_of_word(u64(given.kind)) or {
 			given_index += 1
 			continue
 		}

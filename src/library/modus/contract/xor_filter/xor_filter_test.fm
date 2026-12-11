@@ -33,8 +33,7 @@ allocate_test_buffers :: proc(key_count: int) -> (buffers: Test_Buffers, layout:
 	array_len := int(layout.array_length)
 	rev_len := max(key_count, 1)
 	total := array_len * (1 + 1 + 8 + 4) + rev_len * (8 + 1) + 4096
-	backing, alloc_ok := os.memory_allocate(total)
-	if !alloc_ok {
+	backing := os.memory_allocate(total) or {
 		return {}, {}, false
 	}
 	arena := memory.arena_make(backing)

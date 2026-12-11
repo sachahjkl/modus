@@ -252,8 +252,7 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 			if .Id in seen {
 				bad_field = true
 			}
-			n, sok := session_lex_read_string_into(r, entry.id[:])
-			if !sok {
+			n := session_lex_read_string_into(r, entry.id[:]) or {
 				return {}, false, false
 			}
 			entry.id_len = n
@@ -265,8 +264,7 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 			if .Label in seen {
 				bad_field = true
 			}
-			n, sok := session_lex_read_string_into(r, entry.label[:])
-			if !sok {
+			n := session_lex_read_string_into(r, entry.label[:]) or {
 				return {}, false, false
 			}
 			entry.label_len = n
@@ -278,8 +276,7 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 			if .Compositor in seen {
 				bad_field = true
 			}
-			n, sok := session_lex_read_string_into(r, entry.compositor[:])
-			if !sok {
+			n := session_lex_read_string_into(r, entry.compositor[:]) or {
 				return {}, false, false
 			}
 			entry.compositor_len = n
@@ -291,8 +288,7 @@ session_lex_read_record :: proc "contextless" (r: ^Session_Lex_Reader) -> (entry
 			if .Mode in seen {
 				bad_field = true
 			}
-			n, sok := session_lex_read_string_into(r, mode_buf[:])
-			if !sok {
+			n := session_lex_read_string_into(r, mode_buf[:]) or {
 				return {}, false, false
 			}
 			mode, mode_ok := session_mode_parse(mode_buf[:n])

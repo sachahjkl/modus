@@ -211,8 +211,7 @@ gpu_find_resource :: proc "contextless" (dev: ^Linux_Virtio_Gpu, resource_id: u3
 }
 
 gpu_parse_pixel_format :: proc "contextless" (word: u32) -> (format: vgpu.Pixel_Format, ok: bool) {
-	f, valid := vgpu.pixel_format_of_word(word)
-	if !valid {
+	f := vgpu.pixel_format_of_word(word) or {
 		return {}, false
 	}
 	switch f {
@@ -286,8 +285,7 @@ gpu_read_backing_cursor :: proc "contextless" (
 		start_in_entry := (byte_offset + written) - c.entry_offset
 		avail := elen - start_in_entry
 		take := min(avail, remaining)
-		src, ok := guest_os.guest_memory_range(memory, entry.addr + start_in_entry, take)
-		if !ok {
+		src := guest_os.guest_memory_range(memory, entry.addr + start_in_entry, take) or {
 			return false
 		}
 		copy(dst[written:written + take], src)

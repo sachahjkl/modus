@@ -117,14 +117,13 @@ bidi_levels :: proc "contextless" (text: []u8, placed: []Placed_Glyph, levels: [
 	links: [BIDI_GLYPH_LIMIT]u8
 	for index in 0 ..< count {
 		character, valid, mark := placed_character(text, placed[index])
-		class := Bidi_Class.ON
-		switch {
+		class: Bidi_Class = switch {
 		case mark:
-			class = .NSM
+			.NSM
 		case !valid || placed[index].glyph == FALLBACK_GLYPH_FIRST + u32(DOTTED_CIRCLE) && is_mark(character):
-			class = .ON
+			.ON
 		case:
-			class = bidi_class_of(character)
+			bidi_class_of(character)
 		}
 		switch class {
 		case .LRE, .LRO, .RLE, .RLO, .PDF:

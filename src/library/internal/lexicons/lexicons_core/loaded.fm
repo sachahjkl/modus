@@ -68,8 +68,7 @@ lexicon_persist :: proc "contextless" (table: ^Loaded_Lexicons, principal: u64, 
 	if pins_problem.refusal != .None {
 		return .Pins_Refused
 	}
-	written, ok := pr.encode_lexicon_object(name, evaluation, table.pins_output[:pins_written], table.object_bytes[:])
-	if !ok {
+	written := pr.encode_lexicon_object(name, evaluation, table.pins_output[:pins_written], table.object_bytes[:]) or {
 		return .Buffer_Too_Small
 	}
 	object_name := pr.lexicon_object_name(principal, name)
@@ -235,8 +234,7 @@ update_pin :: proc "contextless" (
 	old_text: []u8,
 	new_text: []u8,
 ) -> (outcome: Pin_Update_Outcome, refusal: pr.Lexicon_Refusal) {
-	lexicon, lexicon_refusal := lexicon_of(table, state, principal, name)
-	if lexicon_refusal != .None {
+	lexicon := lexicon_of(table, state, principal, name) or lexicon_refusal {
 		state.counters.total_refusals += 1
 		return {}, lexicon_refusal
 	}
@@ -299,8 +297,7 @@ update_pin :: proc "contextless" (
 // zero.
 inputs_recipe :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_State, principal: u64, name: []u8, spec: ^pr.Recipe_Spec) -> (refusal: pr.Lexicon_Refusal) {
 	spec^ = {}
-	lexicon, lexicon_refusal := lexicon_of(table, state, principal, name)
-	if lexicon_refusal != .None {
+	lexicon := lexicon_of(table, state, principal, name) or lexicon_refusal {
 		state.counters.total_refusals += 1
 		return lexicon_refusal
 	}
@@ -312,8 +309,7 @@ inputs_recipe :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_S
 	spec.output_kind = .Tree
 	for index in 0 ..< lexicon.pin_count {
 		pin := &lexicon.pins[index]
-		input, input_refusal := pr.recipe_input_make(lexicon_pins.pin_name(pin), .Tree, pin.tree)
-		if input_refusal != .None {
+		input := pr.recipe_input_make(lexicon_pins.pin_name(pin), .Tree, pin.tree) or {
 			state.counters.total_refusals += 1
 			spec^ = {}
 			return .Invalid_Pin_Name

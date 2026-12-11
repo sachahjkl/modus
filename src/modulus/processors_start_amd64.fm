@@ -34,8 +34,7 @@ first_cr4: u64
 processors_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	direct_map_size = boot.direct_map_size
 	ids: [PROCESSOR_CAPACITY]u32
-	count, absence := processors_find(boot.acpi_root, ids[:])
-	if absence != .None {
+	count := processors_find(boot.acpi_root, ids[:]) or absence {
 		log("kernel: ", acpi_processors.TABLE_ABSENCE_TEXTS[absence], ": one processor")
 		return
 	}

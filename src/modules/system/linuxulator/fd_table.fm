@@ -380,14 +380,12 @@ fd_dup_full :: proc "contextless" (
 	cloexec: bool = false,
 	portals: ^Capture_Portal_Pool = nil,
 ) -> i64 {
-	src, ok := fd_get(table, old_fd)
-	if !ok {
+	src := fd_get(table, old_fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	copied := src^
 	nb := table.nonblock[int(old_fd)]
-	new_fd, alloc_ok := fd_alloc_from(table, min_fd, copied, cloexec, nb)
-	if !alloc_ok {
+	new_fd := fd_alloc_from(table, min_fd, copied, cloexec, nb) or {
 		return i64(linux_elf.Linux_Errno.EMFILE)
 	}
 	fd_retain_resources(pipes, epolls, sockets, portals, copied)
@@ -410,8 +408,7 @@ fd_dup3_full :: proc "contextless" (
 	portals: ^Capture_Portal_Pool = nil,
 	capture: ^Capture_Portal_Ops = nil,
 ) -> i64 {
-	src, ok := fd_get(table, old_fd)
-	if !ok {
+	src := fd_get(table, old_fd) or {
 		return i64(linux_elf.Linux_Errno.EBADF)
 	}
 	if new_fd < 0 || new_fd >= FD_TABLE_CAPACITY {

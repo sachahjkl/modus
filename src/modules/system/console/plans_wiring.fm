@@ -153,8 +153,7 @@ plans_rows_from_argument :: proc "contextless" (argument: Value) -> (rows_bytes:
 // show trailing zero rows.
 @(private = "file")
 plans_poll_until_decided :: proc "contextless" (command_name: string, sandbox_number: int, plans_file: []u8, poll_export: string, ticket: i64) -> Value {
-	poll_cmd, poll_ok := plans_export_command(sandbox_number, plans_file, poll_export, command_name)
-	if !poll_ok {
+	poll_cmd := plans_export_command(sandbox_number, plans_file, poll_export, command_name) or {
 		return {}
 	}
 	call_stoppable_enter()
@@ -199,8 +198,7 @@ plans_apply_command :: proc "contextless" (arguments: []Value) -> Value {
 	if !plans_validate_name(plan_name) {
 		return {}
 	}
-	rows_bytes, rows_ok := plans_rows_from_argument(arguments[1])
-	if !rows_ok {
+	rows_bytes := plans_rows_from_argument(arguments[1]) or {
 		return {}
 	}
 	expected_bytes: [size_of(pr.Plan_Expected)]u8
@@ -214,8 +212,7 @@ plans_apply_command :: proc "contextless" (arguments: []Value) -> Value {
 	if !connected {
 		return {}
 	}
-	apply_cmd, apply_ok := plans_export_command(sandbox_number, plans_file, "apply", "plans.apply")
-	if !apply_ok {
+	apply_cmd := plans_export_command(sandbox_number, plans_file, "apply", "plans.apply") or {
 		return {}
 	}
 	apply_args := [3]Value{
@@ -252,15 +249,13 @@ plans_rollback_command :: proc "contextless" (arguments: []Value) -> Value {
 	}
 	ticket_val: Value
 	if has_target {
-		rb_cmd, rb_ok := plans_export_command(sandbox_number, plans_file, "rollback_to", "plans.rollback")
-		if !rb_ok {
+		rb_cmd := plans_export_command(sandbox_number, plans_file, "rollback_to", "plans.rollback") or {
 			return {}
 		}
 		rb_args := [1]Value{{kind = .Integer, integer = target_generation}}
 		ticket_val = call_isolated(&rb_cmd, rb_args[:])
 	} else {
-		rb_cmd, rb_ok := plans_export_command(sandbox_number, plans_file, "rollback", "plans.rollback")
-		if !rb_ok {
+		rb_cmd := plans_export_command(sandbox_number, plans_file, "rollback", "plans.rollback") or {
 			return {}
 		}
 		ticket_val = call_isolated(&rb_cmd, nil)

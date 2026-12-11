@@ -15,8 +15,7 @@
 // COORDINATE_LIMIT, stays as it is with ok false: the move never makes a
 // record that the border refuses from one that it took.
 record_moved :: proc "contextless" (record: Draw_Record, step_x, step_y: i32) -> (moved: Draw_Record, ok: bool) {
-	primitive, problem := read(record)
-	if problem != .None {
+	primitive := read(record) or {
 		return record, false
 	}
 	left, left_ok := place_moved(record.left, step_x)
@@ -49,8 +48,7 @@ record_moved :: proc "contextless" (record: Draw_Record, step_x, step_y: i32) ->
 		}
 		value.start_x, value.start_y, value.end_x, value.end_y = start_x, start_y, end_x, end_y
 	case Draw_Text:
-		origin_x, origin_ok := place_moved(value.origin_x, step_x)
-		if !origin_ok {
+		origin_x := place_moved(value.origin_x, step_x) or {
 			return record, false
 		}
 		value.origin_x = origin_x
@@ -66,8 +64,7 @@ record_moved :: proc "contextless" (record: Draw_Record, step_x, step_y: i32) ->
 // empty box hides the records under it. A record that read refuses stays as
 // it is: the border refused it before the move the same way.
 record_hidden :: proc "contextless" (record: Draw_Record) -> Draw_Record {
-	primitive, problem := read(record)
-	if problem != .None {
+	primitive := read(record) or {
 		return record
 	}
 	switch _ in primitive {

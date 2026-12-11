@@ -74,8 +74,7 @@ store_ref_make :: proc "contextless" (eval: ^Evaluation, arguments: []Host_Value
 	case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Described:
 		return {}, .Rights_Not_A_Set
 	}
-	name_vm, nok := host_to_value(eval, arguments[0])
-	if !nok {
+	name_vm := host_to_value(eval, arguments[0]) or {
 		return {}, .Pool_Full
 	}
 	sidx := eval.store_count
@@ -684,8 +683,7 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 	// line_force_value compiles the root into the next chunk.
 	decl_chunk_set(ws, ws.evaluation.chunk_count, 0)
 	ws.declarations[0].text_chunk = u16(ws.evaluation.chunk_count)
-	root_val, root_ok := line_force_value(&ws.evaluation)
-	if !root_ok {
+	root_val := line_force_value(&ws.evaluation) or {
 		return decl_result_from_refusal(ws)
 	}
 	ws.declarations[0].lexicon = root_val
@@ -695,8 +693,7 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 		return {ok = true, value = root_val, steps_taken = ws.evaluation.steps, traced = ws.evaluation.traced}
 	}
 
-	selected, sel_ok := declaration_force_path(ws, root_val, field_path)
-	if !sel_ok {
+	selected := declaration_force_path(ws, root_val, field_path) or {
 		return decl_result_from_refusal(ws)
 	}
 	return {ok = true, value = selected, steps_taken = ws.evaluation.steps, traced = ws.evaluation.traced}
@@ -806,8 +803,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		declaration_eval.output_write_text(writer, txt)
 		return .None
 	case .Hash:
-		h, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		h := hash_of(&ws.evaluation, value) or {
 			return .Unserializable_Value
 		}
 		declaration_eval.output_write_hash(writer, h)
@@ -816,22 +812,19 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		declaration_eval.output_write_member(writer, member_name_of(&ws.evaluation, value))
 		return .None
 	case .Module_Ref:
-		h, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		h := hash_of(&ws.evaluation, value) or {
 			return .Unserializable_Value
 		}
 		declaration_eval.output_write_module_ref(writer, h)
 		return .None
 	case .Tree_Ref:
-		h, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		h := hash_of(&ws.evaluation, value) or {
 			return .Unserializable_Value
 		}
 		declaration_eval.output_write_tree(writer, h)
 		return .None
 	case .Follow_Ref:
-		h, hok := hash_of(&ws.evaluation, value)
-		if !hok {
+		h := hash_of(&ws.evaluation, value) or {
 			return .Unserializable_Value
 		}
 		fname := value_follow_name(&ws.evaluation, value)
@@ -875,7 +868,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.List))
 		declaration_eval.output_write_u32(writer, u32(len(items)))
 		for item in items {
-			if err := serialize_value_into(ws, writer, item, depth + 1, strip_descriptions); err != .None {
+			serialize_value_into(ws, writer, item, depth + 1, strip_descriptions) or err {
 				return err
 			}
 		}
@@ -888,8 +881,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		}
 		// Record_Shape fields are ALREADY sorted in strict ascending UTF-8 byte
 		// order: zero runtime sorting, zero static field-count cap!
-		shape_id, shape_ok := lazy_record_base_shape(&ws.evaluation, value)
-		if !shape_ok {
+		shape_id := lazy_record_base_shape(&ws.evaluation, value) or {
 			return .Unserializable_Value
 		}
 		record_shape_dep(&ws.evaluation, value, shape_id)
@@ -901,15 +893,13 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			sym := ws.evaluation.shape_fields[int(shape.fields_off) + i]
 			fname := lex_parser.sym_text(&ws.evaluation.interner, sym)
 			declaration_eval.output_write_string(writer, fname)
-			tref, found := lazy_record_lookup_thunk(&ws.evaluation, value, sym)
-			if !found {
+			tref := lazy_record_lookup_thunk(&ws.evaluation, value, sym) or {
 				return .Field_Unknown
 			}
-			fval, fok := vm_force_thunk(&ws.evaluation, tref, 0, lex_parser.NO_NODE)
-			if !fok {
+			fval := vm_force_thunk(&ws.evaluation, tref, 0, lex_parser.NO_NODE) or {
 				return decl_result_from_refusal(ws).failure_kind
 			}
-			if err := serialize_value_into(ws, writer, fval, depth + 1, strip_descriptions); err != .None {
+			serialize_value_into(ws, writer, fval, depth + 1, strip_descriptions) or err {
 				return err
 			}
 		}
@@ -941,7 +931,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			return serialize_value_into(ws, writer, entry.inner, depth, true)
 		}
 		declaration_eval.output_write_described_head(writer)
-		if err := serialize_value_into(ws, writer, entry.inner, depth + 1, false); err != .None {
+		serialize_value_into(ws, writer, entry.inner, depth + 1, false) or err {
 			return err
 		}
 		return serialize_value_into(ws, writer, entry.description, depth + 1, false)
@@ -1373,8 +1363,7 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 		}
 		if known {
 			ws.evaluation.host_chunk = asking_chunk
-			hv, hok := decl_host_name_value(data, name)
-			if !hok {
+			hv := decl_host_name_value(data, name) or {
 				return {}, false
 			}
 			fn_val := unwrap_described(&ws.evaluation, hv.vm_value)
@@ -1475,8 +1464,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Unknown_Name, "here", {})
 			return {}, false
 		}
-		idx, iok := hash_intern(&ws.evaluation, ws.declarations[declaration].tree)
-		if !iok {
+		idx := hash_intern(&ws.evaluation, ws.declarations[declaration].tree) or {
 			decl_host_fail(ws, .Pool_Exhausted, "here", {})
 			return {}, false
 		}
@@ -1562,8 +1550,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		builder_entry: string
 		switch builder_vm.kind {
 		case .Module_Ref:
-			hash, hash_ok := hash_of(&ws.evaluation, builder_vm)
-			if !hash_ok {
+			hash := hash_of(&ws.evaluation, builder_vm) or {
 				decl_host_fail(ws, .Type_Error, "recipe", {})
 				return {}, false
 			}
@@ -1598,8 +1585,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "subtree", {})
 			return {}, false
 		}
-		tree, tree_ok := hash_of(&ws.evaluation, arguments[0].vm_value)
-		if !tree_ok {
+		tree := hash_of(&ws.evaluation, arguments[0].vm_value) or {
 			decl_host_fail(ws, .Type_Error, "subtree", {})
 			return {}, false
 		}
@@ -1618,8 +1604,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, arguments[1].text, {})
 			return {}, false
 		}
-		idx, iok := hash_intern(&ws.evaluation, found.hash)
-		if !iok {
+		idx := hash_intern(&ws.evaluation, found.hash) or {
 			decl_host_fail(ws, .Pool_Exhausted, "subtree", {})
 			return {}, false
 		}
@@ -1630,8 +1615,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "entries", {})
 			return {}, false
 		}
-		tree, tree_ok := hash_of(&ws.evaluation, arguments[0].vm_value)
-		if !tree_ok {
+		tree := hash_of(&ws.evaluation, arguments[0].vm_value) or {
 			decl_host_fail(ws, .Type_Error, "entries", {})
 			return {}, false
 		}
@@ -1689,8 +1673,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "declaration", {})
 			return {}, false
 		}
-		target_hash, hash_ok := hash_of(&ws.evaluation, arguments[0].vm_value)
-		if !hash_ok {
+		target_hash := hash_of(&ws.evaluation, arguments[0].vm_value) or {
 			decl_host_fail(ws, .Type_Error, "declaration", {})
 			return {}, false
 		}
@@ -1732,8 +1715,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		// value, so .None at this border always means omitted.
 		given: [lex_parser.ARGUMENT_CAPACITY]bool
 		for i in 0 ..< len(arguments) {
-			v, vok := host_to_value(&ws.evaluation, arguments[i])
-			if !vok {
+			v := host_to_value(&ws.evaluation, arguments[i]) or {
 				decl_host_fail(ws, .Pool_Exhausted, name, {})
 				return {}, false
 			}
@@ -1764,8 +1746,7 @@ decl_recipe_make :: proc "contextless" (ws: ^Declaration_Workspace, name: string
 		decl_host_fail(ws, .Pool_Exhausted, name, {})
 		return {}, false
 	}
-	args_vm, aok := host_to_value(&ws.evaluation, arguments)
-	if !aok {
+	args_vm := host_to_value(&ws.evaluation, arguments) or {
 		decl_host_fail(ws, .Pool_Exhausted, name, {})
 		return {}, false
 	}
@@ -1790,12 +1771,11 @@ decl_recipe_make :: proc "contextless" (ws: ^Declaration_Workspace, name: string
 		decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[.Arguments_Too_Large], {})
 		return {}, false
 	}
-	if refusal := plans_recipes.recipe_spec_of_arguments(builder_hash, builder_entry, ws.recipe_arguments[:a_writer.written], &ws.recipe_spec); refusal != .None {
+	plans_recipes.recipe_spec_of_arguments(builder_hash, builder_entry, ws.recipe_arguments[:a_writer.written], &ws.recipe_spec) or refusal {
 		decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[refusal], {})
 		return {}, false
 	}
-	recipe_hash, hash_refusal := plans_recipes.recipe_hash(&ws.recipe_spec)
-	if hash_refusal != .None {
+	recipe_hash := plans_recipes.recipe_hash(&ws.recipe_spec) or hash_refusal {
 		decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[hash_refusal], {})
 		return {}, false
 	}
@@ -1862,15 +1842,13 @@ decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value_in: Va
 	if !is_lazy_record(value.kind) || decl_reference_of_value(ws, value) >= 0 {
 		return true
 	}
-	shape_id, shape_ok := lazy_record_base_shape(eval, value)
-	if !shape_ok {
+	shape_id := lazy_record_base_shape(eval, value) or {
 		return true
 	}
 	shape := &eval.shapes[shape_id]
 	for index in 0 ..< int(shape.field_count) {
 		sym := eval.shape_fields[int(shape.fields_off) + index]
-		tref, found := lazy_record_lookup_thunk(eval, value, sym)
-		if !found {
+		tref := lazy_record_lookup_thunk(eval, value, sym) or {
 			continue
 		}
 		field := vm_force_thunk(eval, tref, 0, lex_parser.NO_NODE) or_return
@@ -1898,8 +1876,7 @@ decl_entry_make :: proc "contextless" (ws: ^Declaration_Workspace, recipe: int, 
 		decl_host_fail(ws, .Pool_Exhausted, name, {})
 		return {}, false
 	}
-	kept, kept_ok := text_arena_alloc(&ws.evaluation, name)
-	if !kept_ok {
+	kept := text_arena_alloc(&ws.evaluation, name) or {
 		ws.exhausted = .Text
 		decl_host_fail(ws, .Pool_Exhausted, name, {})
 		return {}, false
@@ -1928,8 +1905,7 @@ decl_entries_list :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake
 			visit.full = true
 			return false
 		}
-		item, kept := text_arena_alloc(eval, name)
-		if !kept {
+		item := text_arena_alloc(eval, name) or {
 			visit.full = true
 			return false
 		}
@@ -2001,8 +1977,7 @@ decl_load_source_into_chunk :: proc "contextless" (ws: ^Declaration_Workspace, s
 	ws.extra_used += tree.extra_count
 	ws.int_consts_used += tree.int_const_count
 
-	cid, comp_ok := compile_tree(&ws.evaluation, tree)
-	if !comp_ok {
+	cid := compile_tree(&ws.evaluation, tree) or {
 		ws.exhausted = .Nodes
 		decl_host_fail(ws, .Pool_Exhausted, "bytecode", {})
 		return {}, false

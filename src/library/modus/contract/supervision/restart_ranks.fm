@@ -146,8 +146,7 @@ role_rank_has_cycle :: proc "contextless" (
 					continue
 				}
 				stack_next_role[top] = bit + 1
-				dep_role, dep_ok := role_contract.role_from_word(bit)
-				if !dep_ok {
+				dep_role := role_contract.role_from_word(bit) or {
 					continue
 				}
 				dep_index := role_rank_entry_index(roles[:count], dep_role)
@@ -195,8 +194,7 @@ role_rank_table_validate :: proc "contextless" (entries: []Role_Rank_Entry) -> (
 	present_mask: u64 = 0
 
 	for entry, index in entries {
-		role, role_ok := role_contract.role_from_word(entry.role_word)
-		if !role_ok {
+		role := role_contract.role_from_word(entry.role_word) or {
 			return .Unknown_Role, u32(index)
 		}
 		bit := role_rank_bit(role)
@@ -268,8 +266,7 @@ restart_group_collect :: proc "contextless" (
 	process_ring_deps: []Process_Ring_Dependency,
 	out_group: []Restart_Group_Member,
 ) -> (count: int, refusal: Restart_Rank_Refusal) {
-	valid_stopped, stopped_ok := role_contract.role_from_word(u64(stopped_role))
-	if !stopped_ok {
+	valid_stopped := role_contract.role_from_word(u64(stopped_role)) or {
 		return 0, .Unknown_Role
 	}
 	if len(process_ring_deps) > MAX_PROCESS_RING_DEPS {
@@ -298,8 +295,7 @@ restart_group_collect :: proc "contextless" (
 			return 0, .Unknown_Dependency_Bit
 		}
 		if dep.role_word != 0 {
-			parsed_role, role_ok := role_contract.role_from_word(dep.role_word)
-			if !role_ok {
+			parsed_role := role_contract.role_from_word(dep.role_word) or {
 				return 0, .Unknown_Role
 			}
 			if (dep.context_ring_roles & role_rank_bit(parsed_role)) != 0 {

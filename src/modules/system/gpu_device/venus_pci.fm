@@ -124,7 +124,7 @@ venus_pci_submit_nodata :: proc "contextless" (b: ^Venus_Pci_Backend, request_le
 		}
 		return venus_pci_fail(b, .Decode_Failed)
 	}
-	if fence_err := venus_pci_check_fence(b, header, expected_fence); fence_err != .None {
+	venus_pci_check_fence(b, header, expected_fence) or fence_err {
 		return fence_err
 	}
 	b.commands_submitted += 1
@@ -169,8 +169,7 @@ venus_pci_backend_init :: proc "contextless" (
 	limit := min(num_capsets, VENUS_PCI_MAX_CAPSETS_PROBED)
 	venus_found := false
 	for idx in u32(0) ..< limit {
-		written, enc_prob := vgpu.get_capset_info_encode(idx, b.tx_buf[:])
-		if enc_prob != .None {
+		written := vgpu.get_capset_info_encode(idx, b.tx_buf[:]) or {
 			return venus_pci_fail(b, .Encode_Failed)
 		}
 		received, ok := b.submit_controlq(b.transport_data, b.tx_buf[:written], b.rx_buf[:vgpu.RESP_CAPSET_INFO_SIZE])
@@ -199,8 +198,7 @@ venus_pci_backend_init :: proc "contextless" (
 		return .Venus_Capset_Not_Found
 	}
 
-	written, enc_prob := vgpu.get_capset_encode(.Venus, b.venus_max_version, b.tx_buf[:])
-	if enc_prob != .None {
+	written := vgpu.get_capset_encode(.Venus, b.venus_max_version, b.tx_buf[:]) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	max_data := u32(VENUS_PCI_RX_BUF_BYTES - vgpu.CTRL_HEADER_SIZE)
@@ -248,8 +246,7 @@ venus_pci_ctx_create :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.ctx_create_encode(ctx_id, capset, name, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.ctx_create_encode(ctx_id, capset, name, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)
@@ -268,8 +265,7 @@ venus_pci_ctx_destroy :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.ctx_destroy_encode(ctx_id, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.ctx_destroy_encode(ctx_id, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)
@@ -289,8 +285,7 @@ venus_pci_ctx_attach_resource :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.ctx_attach_resource_encode(ctx_id, res_id, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.ctx_attach_resource_encode(ctx_id, res_id, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)
@@ -310,8 +305,7 @@ venus_pci_ctx_detach_resource :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.ctx_detach_resource_encode(ctx_id, res_id, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.ctx_detach_resource_encode(ctx_id, res_id, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)
@@ -335,8 +329,7 @@ venus_pci_blob_create :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.resource_create_blob_encode(ctx_id, res_id, blob_mem, blob_flags, 0, blob_id, size, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.resource_create_blob_encode(ctx_id, res_id, blob_mem, blob_flags, 0, blob_id, size, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)
@@ -355,8 +348,7 @@ venus_pci_blob_destroy :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.resource_unref_encode(res_id, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.resource_unref_encode(res_id, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)
@@ -377,8 +369,7 @@ venus_pci_map_blob :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .None, .Not_Ready
 	}
-	written, enc_prob := vgpu.resource_map_blob_encode(res_id, offset, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.resource_map_blob_encode(res_id, offset, b.tx_buf[:], fence_id) or {
 		return .None, venus_pci_fail(b, .Encode_Failed)
 	}
 	if fence_id != 0 {
@@ -396,7 +387,7 @@ venus_pci_map_blob :: proc "contextless" (
 		}
 		return .None, venus_pci_fail(b, .Decode_Failed)
 	}
-	if fence_err := venus_pci_check_fence(b, info.header, fence_id); fence_err != .None {
+	venus_pci_check_fence(b, info.header, fence_id) or fence_err {
 		return .None, fence_err
 	}
 	b.commands_submitted += 1
@@ -417,8 +408,7 @@ venus_pci_unmap_blob :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.resource_unmap_blob_encode(res_id, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.resource_unmap_blob_encode(res_id, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)
@@ -438,8 +428,7 @@ venus_pci_submit_3d :: proc "contextless" (
 		b.last_error = .Not_Ready
 		return .Not_Ready
 	}
-	written, enc_prob := vgpu.submit_3d_encode(ctx_id, cmd_bytes, b.tx_buf[:], fence_id)
-	if enc_prob != .None {
+	written := vgpu.submit_3d_encode(ctx_id, cmd_bytes, b.tx_buf[:], fence_id) or {
 		return venus_pci_fail(b, .Encode_Failed)
 	}
 	return venus_pci_submit_nodata(b, written, fence_id)

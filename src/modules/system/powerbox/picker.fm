@@ -215,8 +215,7 @@ stores_connection_take :: proc "contextless" (command: ring.Record) {
 		return
 	}
 	service := system.Handle(command.values[0])
-	client, opened := storage.open_handles(system.Handle(command.values[1]), system.Handle(command.values[2]), service, file)
-	if !opened {
+	client := storage.open_handles(system.Handle(command.values[1]), system.Handle(command.values[2]), service, file) or {
 		for index in 0 ..< 3 {
 			system.close(system.Handle(command.values[index]))
 		}
@@ -292,8 +291,7 @@ stores_call_step :: proc "contextless" (now_ms: u64) -> (answered: bool) {
 	store_id: u64 = 0
 	whole := true
 	for {
-		name, more := powerbox.stores_text_next_name(stores_text[:count], &place)
-		if !more {
+		name := powerbox.stores_text_next_name(stores_text[:count], &place) or {
 			break
 		}
 		// A line that names no store is no candidate. A store that no row
@@ -321,8 +319,7 @@ stores_call_step :: proc "contextless" (now_ms: u64) -> (answered: bool) {
 		picker_answer(tag, .List_Not_Whole, {0 = u64(powerbox.Picker_List_Cause.Table_Full)})
 		return true
 	}
-	serial, refusal := powerbox_core.picker_dialog_open(&service_state, principal, now_ms)
-	if refusal != .None {
+	serial := powerbox_core.picker_dialog_open(&service_state, principal, now_ms) or refusal {
 		picker_answer(tag, .Refused, {0 = u64(refusal)})
 		return true
 	}

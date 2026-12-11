@@ -112,12 +112,10 @@ connection_page_validate_copy :: proc "contextless" (copied: Connection_Page) ->
 	if copied.holder_generation == 0 {
 		return {}, .Zero_Holder_Generation
 	}
-	role, role_ok := role_contract.role_from_word(copied.role_word)
-	if !role_ok {
+	role := role_contract.role_from_word(copied.role_word) or {
 		return {}, .Invalid_Role
 	}
-	state, state_ok := connection_state_from_word(u64(copied.state_word))
-	if !state_ok {
+	state := connection_state_from_word(u64(copied.state_word)) or {
 		return {}, .Invalid_State
 	}
 
@@ -234,8 +232,7 @@ connection_page_initialize :: proc "contextless" (
 	if initial_holder_generation == 0 {
 		return .Zero_Holder_Generation
 	}
-	valid_role, role_ok := role_contract.role_from_word(u64(role))
-	if !role_ok {
+	valid_role := role_contract.role_from_word(u64(role)) or {
 		return .Invalid_Role
 	}
 
@@ -265,8 +262,7 @@ connection_page_mark_holder_stopped :: proc "contextless" (
 	stop_cause: op.Stop_Cause,
 	stop_outcome: op.Stop_Outcome,
 ) -> Connection_Page_Refusal {
-	current, refusal := connection_page_read(page)
-	if refusal != .None {
+	current := connection_page_read(page) or refusal {
 		return refusal
 	}
 	if !connection_state_transition_allowed(current.state, .Holder_Stopped) {
@@ -292,8 +288,7 @@ connection_page_mark_holder_stopped :: proc "contextless" (
 // while the root service hands the existing call ring and region to the new
 // holder.
 connection_page_begin_reconnect :: proc "contextless" (page: ^Connection_Page) -> Connection_Page_Refusal {
-	current, refusal := connection_page_read(page)
-	if refusal != .None {
+	current := connection_page_read(page) or refusal {
 		return refusal
 	}
 	if !connection_state_transition_allowed(current.state, .Reconnecting) {
@@ -318,8 +313,7 @@ connection_page_complete_reconnect :: proc "contextless" (
 	page: ^Connection_Page,
 	new_holder_generation: u64,
 ) -> Connection_Page_Refusal {
-	current, refusal := connection_page_read(page)
-	if refusal != .None {
+	current := connection_page_read(page) or refusal {
 		return refusal
 	}
 	if !connection_state_transition_allowed(current.state, .Connected) {
@@ -348,8 +342,7 @@ connection_page_close :: proc "contextless" (
 	stop_cause: op.Stop_Cause = .None,
 	stop_outcome: op.Stop_Outcome = .None,
 ) -> Connection_Page_Refusal {
-	current, refusal := connection_page_read(page)
-	if refusal != .None {
+	current := connection_page_read(page) or refusal {
 		return refusal
 	}
 	if !connection_state_transition_allowed(current.state, .Closed) {
@@ -385,8 +378,7 @@ connection_page_record_commit :: proc "contextless" (
 	committed_request_serial: u64,
 	pending_call_count: u32,
 ) -> Connection_Page_Refusal {
-	current, refusal := connection_page_read(page)
-	if refusal != .None {
+	current := connection_page_read(page) or refusal {
 		return refusal
 	}
 	if current.state != .Connected {
@@ -413,8 +405,7 @@ connection_page_set_pending_calls :: proc "contextless" (
 	page: ^Connection_Page,
 	pending_call_count: u32,
 ) -> Connection_Page_Refusal {
-	current, refusal := connection_page_read(page)
-	if refusal != .None {
+	current := connection_page_read(page) or refusal {
 		return refusal
 	}
 	if current.state == .Closed {

@@ -59,8 +59,7 @@ Load_Room_Failed :: distinct module.Load_Room_Fields
 // load_error_log writes the fact of a load error by its stage. A stage None
 // is no error: it writes nothing.
 load_error_log :: proc "contextless" (level: op.Log_Level, error: ^module.Load_Error) {
-	stage, stage_ok := module.load_stage_of_word(error.stage)
-	if !stage_ok {
+	stage := module.load_stage_of_word(error.stage) or {
 		return
 	}
 	switch stage {

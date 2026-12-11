@@ -1534,8 +1534,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 		return .Bad_Magic
 	}
 	r := Bin_Reader{buf = data, pos = 8}
-	ver, ver_ok := br_u32(&r)
-	if !ver_ok {
+	ver := br_u32(&r) or {
 		return .Truncated
 	}
 	if ver != FORMULA_CODEC_VERSION {
@@ -1549,8 +1548,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 	if flags != 0 || int(decl_count) > MAX_DECLS {
 		return .Bad_Data
 	}
-	mname, mn_ok := br_str(&r, IDENT_LIMIT)
-	if !mn_ok {
+	mname := br_str(&r, IDENT_LIMIT) or {
 		return .Truncated
 	}
 	if !ident_valid(mname) {
@@ -1563,17 +1561,14 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 
 	for i in 0 ..< int(decl_count) {
 		d := &out.decls[i]
-		kb, kb_ok := br_u8(&r)
-		if !kb_ok {
+		kb := br_u8(&r) or {
 			return .Truncated
 		}
-		kind, kind_ok := decl_kind_from_byte(kb)
-		if !kind_ok {
+		kind := decl_kind_from_byte(kb) or {
 			return .Bad_Data
 		}
 		d.kind = kind
-		dname, dn_ok := br_str(&r, IDENT_LIMIT)
-		if !dn_ok {
+		dname := br_str(&r, IDENT_LIMIT) or {
 			return .Truncated
 		}
 		if !ident_valid(dname) {
@@ -1583,8 +1578,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 
 		switch kind {
 		case .Proc:
-			pc, pc_ok := br_u8(&r)
-			if !pc_ok {
+			pc := br_u8(&r) or {
 				return .Truncated
 			}
 			if int(pc) > MAX_PARAMS {
@@ -1603,16 +1597,14 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				copy_ident(&d.params[p].name, &d.params[p].name_len, pn)
 				copy_type(&d.params[p].type_text, &d.params[p].type_len, pt)
 			}
-			rt, rt_ok := br_str(&r, TYPE_LIMIT)
-			if !rt_ok {
+			rt := br_str(&r, TYPE_LIMIT) or {
 				return .Truncated
 			}
 			if !type_text_valid(rt, true) {
 				return .Bad_Data
 			}
 			copy_type(&d.return_type, &d.return_type_len, rt)
-			sc, sc_ok := br_u16(&r)
-			if !sc_ok {
+			sc := br_u16(&r) or {
 				return .Truncated
 			}
 			if int(sc) > MAX_STMTS {
@@ -1620,12 +1612,10 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 			}
 			d.stmt_count = sc
 			for s_idx in 0 ..< int(sc) {
-				sb, sb_ok := br_u8(&r)
-				if !sb_ok {
+				sb := br_u8(&r) or {
 					return .Truncated
 				}
-				sk, sk_ok := stmt_kind_from_byte(sb)
-				if !sk_ok {
+				sk := stmt_kind_from_byte(sb) or {
 					return .Bad_Data
 				}
 				st, st_ok := br_str(&r, IDENT_LIMIT)
@@ -1646,8 +1636,7 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				copy_expr(&s.body_expr, &s.body_expr_len, sbo)
 			}
 		case .Struct:
-			fc, fc_ok := br_u8(&r)
-			if !fc_ok {
+			fc := br_u8(&r) or {
 				return .Truncated
 			}
 			if int(fc) > MAX_FIELDS {
@@ -1667,16 +1656,14 @@ formula_decode :: proc "contextless" (data: []u8, out: ^Formula_Module) -> Codec
 				copy_type(&d.fields[f].type_text, &d.fields[f].type_len, ft)
 			}
 		case .Enum:
-			bt, bt_ok := br_str(&r, TYPE_LIMIT)
-			if !bt_ok {
+			bt := br_str(&r, TYPE_LIMIT) or {
 				return .Truncated
 			}
 			if !type_text_valid(bt, true) {
 				return .Bad_Data
 			}
 			copy_type(&d.backing_type, &d.backing_type_len, bt)
-			vc, vc_ok := br_u8(&r)
-			if !vc_ok {
+			vc := br_u8(&r) or {
 				return .Truncated
 			}
 			if int(vc) > MAX_VARIANTS {

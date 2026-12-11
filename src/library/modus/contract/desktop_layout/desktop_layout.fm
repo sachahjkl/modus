@@ -362,8 +362,7 @@ window_snap_apply :: proc "contextless" (state: ^Window_Snap_State, area: Work_A
 		state.zone = .Minimized
 		return true
 	case .Left_Half, .Right_Half, .Top_Half, .Bottom_Half, .Maximized:
-		target_rect, ok := snap_zone_rect(area, target_zone)
-		if !ok {
+		target_rect := snap_zone_rect(area, target_zone) or {
 			return false
 		}
 		if state.zone == .Floating {

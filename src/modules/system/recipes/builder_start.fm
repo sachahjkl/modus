@@ -100,8 +100,7 @@ builder_boot_image_realise :: proc "contextless" (recipe_hash: blake3.Hash, _: r
 	if len(builder_modus_source) == 0 {
 		return {}, false
 	}
-	candidate_hash, has_entry := modus_source.find_realisation(builder_modus_source, recipe_hash)
-	if !has_entry {
+	candidate_hash := modus_source.find_realisation(builder_modus_source, recipe_hash) or {
 		return {}, false
 	}
 	if _, in_image := boot_image_module_of_hash(candidate_hash); !in_image {
@@ -117,15 +116,13 @@ builder_boot_image_realise :: proc "contextless" (recipe_hash: blake3.Hash, _: r
 builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, staging: []u8, user_data: rawptr) -> (payload: []u8, ok: bool) {
 	start := (^recipes_core.Builder_Start)(user_data)
 	if sandbox.builder_hash == pr.stage_builder_hash() {
-		output, stage_refusal := stage_builder_invoke(sandbox)
-		if stage_refusal != .None {
+		output := stage_builder_invoke(sandbox) or stage_refusal {
 			start.refusal = stage_refusal
 			return nil, false
 		}
 		return output, true
 	}
-	length, refusal := build_run(sandbox, staging)
-	if refusal != .None {
+	length := build_run(sandbox, staging) or refusal {
 		start.refusal = refusal
 		return nil, false
 	}
@@ -171,8 +168,7 @@ build_run :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, out_payload:
 	if refusal = recipes_core.input_closure_take(&builder_walk, sandbox.inputs[:sandbox.input_count], objects_tree_read, objects_take, &places); refusal != .None {
 		return 0, refusal
 	}
-	result, call_refusal := builder_call(sandbox, file, export, &places)
-	if call_refusal != .None {
+	result := builder_call(sandbox, file, export, &places) or call_refusal {
 		return 0, call_refusal
 	}
 	if result != 1 {
@@ -498,8 +494,7 @@ output_freeze :: proc "contextless" (places: ^Build_Places, out_payload: []u8) -
 	}
 	hash: blake3.Hash
 	copy(hash[:], hash_bytes)
-	bytes, read_refusal := objects_tree_read(hash, out_payload, places)
-	if read_refusal != .None {
+	bytes := objects_tree_read(hash, out_payload, places) or {
 		return 0, .Store_Failed
 	}
 	if checked, tree_refusal := tree_hash.tree_hash(bytes); tree_refusal != .None || checked != hash {

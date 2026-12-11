@@ -386,8 +386,7 @@ elf_to_v9_kernel_module :: proc(arena: ^memory.Arena, elf: []u8) -> (out_module:
 		if start < memory_size do return nil, "overlapping PT_LOAD pages"
 		memory_size = end
 		data_len := (p_vaddr - start) + p_filesz
-		buf, alloc_ok := memory.arena_allocate_bytes(arena, int(data_len), 8)
-		if !alloc_ok do return nil, "arena exhausted allocating segment"
+		buf := memory.arena_allocate_bytes(arena, int(data_len), 8) or { return nil, "arena exhausted allocating segment" }
 		flags: u32 = 0
 		if (p_flags & ELF_PF_R) != 0 do flags |= SEG_FLAG_READ
 		if (p_flags & ELF_PF_W) != 0 do flags |= SEG_FLAG_WRITE
@@ -539,8 +538,7 @@ elf_to_v9_kernel_module :: proc(arena: ^memory.Arena, elf: []u8) -> (out_module:
 	}
 
 	// Trim trailing zero bytes from each segment's stored file data.
-	trimmed_lens, tl_ok := memory.arena_allocate_slice(arena, u64, len(seg_slice))
-	if !tl_ok do return nil, "arena exhausted"
+	trimmed_lens := memory.arena_allocate_slice(arena, u64, len(seg_slice)) or { return nil, "arena exhausted" }
 	for i in 0 ..< len(seg_slice) {
 		end := len(seg_slice[i].data)
 		for end > 0 && seg_slice[i].data[end - 1] == 0 {
@@ -578,16 +576,14 @@ elf_to_v9_kernel_module :: proc(arena: ^memory.Arena, elf: []u8) -> (out_module:
 	str_table_cnt := u32(len(str_table_bytes))
 	cursor += u64(str_table_cnt)
 
-	seg_file_offs, fo_ok := memory.arena_allocate_slice(arena, u64, len(seg_slice))
-	if !fo_ok do return nil, "arena exhausted"
+	seg_file_offs := memory.arena_allocate_slice(arena, u64, len(seg_slice)) or { return nil, "arena exhausted" }
 	for i in 0 ..< len(seg_slice) {
 		cursor = align_up_u64(cursor, MODULE_PAGE_SIZE)
 		seg_file_offs[i] = cursor
 		cursor += trimmed_lens[i]
 	}
 
-	out, out_ok := memory.arena_allocate_bytes(arena, int(cursor), 8)
-	if !out_ok do return nil, "arena exhausted allocating kernel.module"
+	out := memory.arena_allocate_bytes(arena, int(cursor), 8) or { return nil, "arena exhausted allocating kernel.module" }
 
 	// Write Header (48 bytes).
 	magic_bytes := transmute([]u8)string(MODULE_MAGIC)
@@ -973,8 +969,7 @@ elf_to_c_part :: proc(arena: ^memory.Arena, elf: []u8, entries: []string) -> (pa
 	}
 	if span == 0 do return {}, "ELF has no PT_LOAD segment"
 
-	image, image_ok := memory.arena_allocate_bytes(arena, int(image_len), 8)
-	if !image_ok do return {}, "arena exhausted allocating the C image"
+	image := memory.arena_allocate_bytes(arena, int(image_len), 8) or { return {}, "arena exhausted allocating the C image" }
 	segs := collections.array_make(C_Part_Segment, 0, memory.arena_allocator(arena))
 	covered: u64 = 0
 	for i in u64(0) ..< e_phnum {

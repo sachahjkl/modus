@@ -98,8 +98,7 @@ stolen_time_charged :: proc "contextless" (cpu: ^Processor, run_cycles: u64) -> 
 	if !cpu.stolen_time_registered {
 		return run_cycles
 	}
-	steal, whole := stolen_time.read_steal(&cpu.stolen_time_record, stolen_time_record_load)
-	if !whole {
+	steal := stolen_time.read_steal(&cpu.stolen_time_record, stolen_time_record_load) or {
 		return run_cycles
 	}
 	charged, next_counted, _ := stolen_time.charge_without_stolen(run_cycles, cpu.stolen_counted, steal, cycle_frequency)

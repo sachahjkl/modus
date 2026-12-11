@@ -146,8 +146,7 @@ probe_simd_two_byte :: proc "contextless" (c: ^Probe_Cursor, prefixes: Decoded_P
 		return .Supported, false
 	}
 	prefix := probe_simd_prefix(prefixes)
-	modrm, ok := probe_modrm(c)
-	if !ok {
+	modrm := probe_modrm(c) or {
 		return c.status, true
 	}
 	switch opcode2 {
@@ -334,8 +333,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 	opcode: u8
 
 	prefix_loop: for {
-		b, ok := probe_u8(&c)
-		if !ok {
+		b := probe_u8(&c) or {
 			return {status = c.status, length = c.offset}
 		}
 		switch b {
@@ -390,8 +388,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 
 	if opcode == 0x0F {
 		result.two_byte = true
-		op2, ok := probe_u8(&c)
-		if !ok {
+		op2 := probe_u8(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result
@@ -421,15 +418,13 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 			result.length = c.offset
 			return result
 		case 0x38:
-			op3, op3_ok := probe_u8(&c)
-			if !op3_ok {
+			op3 := probe_u8(&c) or {
 				result.status = c.status
 				result.length = c.offset
 				return result
 			}
 			if (op3 == 0xF0 || op3 == 0xF1) && !prefixes.has_rep && !prefixes.has_repne {
-				modrm, m_ok := probe_modrm(&c)
-				if !m_ok {
+				modrm := probe_modrm(&c) or {
 					result.status = c.status
 					result.length = c.offset
 					return result
@@ -442,8 +437,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 			result.length = c.offset
 			return result
 		case 0xC3:
-			modrm, m_ok := probe_modrm(&c)
-			if !m_ok {
+			modrm := probe_modrm(&c) or {
 				result.status = c.status
 				result.length = c.offset
 				return result
@@ -460,8 +454,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 			// Group 9: rdrand (0F C7 /6, mod=3) and rdseed (0F C7 /7, mod=3)
 			// are emitted in modus:random behind a CPUID feature check that
 			// identification_read reports absent.
-			modrm, m_ok := probe_modrm(&c)
-			if !m_ok {
+			modrm := probe_modrm(&c) or {
 				result.status = c.status
 				result.length = c.offset
 				return result
@@ -498,8 +491,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 			result.length = c.offset
 			return result
 		case 0xBA:
-			modrm, m_ok := probe_modrm(&c)
-			if !m_ok {
+			modrm := probe_modrm(&c) or {
 				result.status = c.status
 				result.length = c.offset
 				return result
@@ -626,8 +618,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 		result.length = c.offset
 		return result
 	case 0x8D:
-		modrm, ok := probe_modrm(&c)
-		if !ok {
+		modrm := probe_modrm(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result
@@ -636,8 +627,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 		result.length = c.offset
 		return result
 	case 0x8F:
-		modrm, ok := probe_modrm(&c)
-		if !ok {
+		modrm := probe_modrm(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result
@@ -676,8 +666,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 		result.length = c.offset
 		return result
 	case 0xC0, 0xC1, 0xD0 ..= 0xD3:
-		modrm, ok := probe_modrm(&c)
-		if !ok {
+		modrm := probe_modrm(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result
@@ -698,8 +687,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 		result.length = c.offset
 		return result
 	case 0xC6, 0xC7:
-		modrm, ok := probe_modrm(&c)
-		if !ok {
+		modrm := probe_modrm(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result
@@ -719,8 +707,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 		result.length = c.offset
 		return result
 	case 0xF6, 0xF7:
-		modrm, ok := probe_modrm(&c)
-		if !ok {
+		modrm := probe_modrm(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result
@@ -737,8 +724,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 		result.length = c.offset
 		return result
 	case 0xFE:
-		modrm, ok := probe_modrm(&c)
-		if !ok {
+		modrm := probe_modrm(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result
@@ -747,8 +733,7 @@ instruction_probe :: proc "contextless" (bytes: []u8) -> (result: Instruction_Pr
 		result.length = c.offset
 		return result
 	case 0xFF:
-		modrm, ok := probe_modrm(&c)
-		if !ok {
+		modrm := probe_modrm(&c) or {
 			result.status = c.status
 			result.length = c.offset
 			return result

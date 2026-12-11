@@ -29,8 +29,7 @@ run_logo :: proc(args: []string) -> int {
 		return foundation.EXIT_FAILURE
 	}
 	for picture in mark_uses_pictures(.Repository, .Picture) {
-		file, ok := mark_picture_png(picture)
-		if !ok {
+		file := mark_picture_png(picture) or {
 			return foundation.EXIT_FAILURE
 		}
 		if !rt.write_file(picture.file_name, file) {
@@ -108,8 +107,7 @@ run_logo :: proc(args: []string) -> int {
 logo_check :: proc() -> bool {
 	for picture in mark_uses_pictures(.Repository, .Picture) {
 		still := mark.still_cells(picture.drawn_mark)
-		data, read_ok := rt.read_file(picture.file_name)
-		if !read_ok {
+		data := rt.read_file(picture.file_name) or {
 			rt.err_str(rt.fmt1("modustool: test failed: cannot read {}: run modustool logo\n", picture.file_name))
 			return false
 		}

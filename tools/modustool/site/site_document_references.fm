@@ -294,8 +294,7 @@ site_heading_plain :: proc(text: string) -> string {
 // of its section: "K1. Handle table" gives "Handle table", "12.4 The glyph
 // cache" gives "The glyph cache". A label means nothing on another page.
 site_heading_without_label :: proc(text: string) -> string {
-	end, found := checks.label_token_end(text, 0, false)
-	if !found {
+	end := checks.label_token_end(text, 0, false) or {
 		return text
 	}
 	rest := text[end:]
@@ -488,8 +487,7 @@ site_document_targets :: proc(site: ^Site, doc_path: string, labels: []string) -
 // or the one title that starts with them ("The zero of Paper Mono: the
 // slashed zero").
 site_bold_title_find :: proc(outline: Site_Document_Outline, low, high: int, label: string) -> int {
-	key, quoted := site_label_key(label)
-	if !quoted {
+	key := site_label_key(label) or {
 		return -1
 	}
 	wanted := foundation.text_slug(key)
@@ -855,8 +853,7 @@ site_pointer_problem :: proc(site: ^Site, file: string, line: int, doc_path: str
 // them, and each pointer of the text names the line where it starts.
 site_comment_pointer_problems :: proc(site: ^Site, file, content: string) -> []string {
 	problems := rt.arr_make(string)
-	syntax, known := foundation.comment_syntax_of(file)
-	if !known {
+	syntax := foundation.comment_syntax_of(file) or {
 		return rt.arr_slice(&problems)
 	}
 	for block in foundation.comment_blocks(content, syntax) {
@@ -899,8 +896,7 @@ site_guide_pointer_problems :: proc(site: ^Site, file, content: string) -> []str
 			}
 			code := line[open + 1:open + 1 + closing]
 			position = open + 1 + closing + 1
-			doc_path, names_document := site_document_of_code_span(site, code)
-			if !names_document {
+			doc_path := site_document_of_code_span(site, code) or {
 				continue
 			}
 			labels, _ := checks.pointer_labels(line, position)
@@ -927,8 +923,7 @@ site_document_pointer_problems :: proc(site: ^Site) -> []string {
 		build.odin_files_under(folder, &files)
 	}
 	for file in rt.arr_slice(&files) {
-		content, read_ok := foundation.read_text_file_quiet(file)
-		if !read_ok {
+		content := foundation.read_text_file_quiet(file) or {
 			continue
 		}
 		rt.arr_push_slice(&problems, site_comment_pointer_problems(site, file, content))
@@ -946,8 +941,7 @@ site_document_pointer_problems :: proc(site: ^Site) -> []string {
 		rt.arr_push_slice(&documents, news_files)
 	}
 	for document in rt.arr_slice(&documents) {
-		content, read_ok := foundation.read_text_file_quiet(document)
-		if !read_ok {
+		content := foundation.read_text_file_quiet(document) or {
 			continue
 		}
 		rt.arr_push_slice(&problems, site_guide_pointer_problems(site, document, content))

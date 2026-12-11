@@ -39,8 +39,7 @@ locale_command :: proc "contextless" (arguments: []Value) -> Value {
 // scope, trust path, and multi-holder rules from role_contract.
 roles_command :: proc "contextless" (arguments: []Value) -> Value {
 	columns := [2]Column{text_column("role", 32), text_column("multi_holder", 16)}
-	table, made := made_table("Role", columns[:])
-	if !made {
+	table := made_table("Role", columns[:]) or {
 		return fail("roles: the line has no room for the description")
 	}
 	for role in role_contract.Role {
@@ -63,8 +62,7 @@ roles_command :: proc "contextless" (arguments: []Value) -> Value {
 // devices, settings) as a typed table.
 delegated_services_command :: proc "contextless" (arguments: []Value) -> Value {
 	columns := [2]Column{text_column("role", 24), text_column("module", 24)}
-	table, made := made_table("Delegated_Service", columns[:])
-	if !made {
+	table := made_table("Delegated_Service", columns[:]) or {
 		return fail("delegated_services: the line has no room for the description")
 	}
 	DELEGATED :: [8]role_contract.Role{.Disk_Processes, .Principals, .Devices, .Settings, .Powerbox, .Plans, .Recipes, .Lexicons}
@@ -86,18 +84,15 @@ tree_hash_command :: proc "contextless" (arguments: []Value) -> Value {
 	name := arguments[0].text
 	content := arguments[1].text
 	content_hash := blake3.hash(transmute([]u8)content)
-	entry, r1 := tree_hash.tree_entry_make(.Object, name, content_hash)
-	if r1 != .None {
+	entry := tree_hash.tree_entry_make(.Object, name, content_hash) or {
 		return fail("tree_hash: the entry name is empty, too long, or holds a byte it must not have")
 	}
 	entries := [1]tree_hash.Tree_Entry{entry}
 	encoded: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
-	written, r2 := tree_hash.tree_encode(entries[:], encoded[:])
-	if r2 != .None {
+	written := tree_hash.tree_encode(entries[:], encoded[:]) or {
 		return fail("tree_hash: cannot encode canonical tree")
 	}
-	digest, r3 := tree_hash.tree_hash(encoded[:written])
-	if r3 != .None {
+	digest := tree_hash.tree_hash(encoded[:written]) or {
 		return fail("tree_hash: cannot hash canonical tree")
 	}
 	hex := "0123456789abcdef"
@@ -123,8 +118,7 @@ compile_c_command :: proc "contextless" (arguments: []Value) -> Value {
 	if len(mod_name.text) == 0 || len(c_source.text) == 0 {
 		return fail("compile_c: expected a module name and C source text")
 	}
-	binding, ok := handle_binding_check("compile_c", mod_name.text)
-	if !ok {
+	binding := handle_binding_check("compile_c", mod_name.text) or {
 		return {}
 	}
 	line_binding_target = ""

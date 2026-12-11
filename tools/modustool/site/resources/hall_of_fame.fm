@@ -104,8 +104,7 @@ hall_of_fame_name_valid :: proc(name: string) -> bool {
 
 // hall_of_fame_credits_read reads and parses the credits file.
 hall_of_fame_credits_read :: proc() -> (credits: []Hall_Of_Fame_Credit, problem: string) {
-	data, ok := rt.read_text(HALL_OF_FAME_CREDITS_FILE)
-	if !ok {
+	data := rt.read_text(HALL_OF_FAME_CREDITS_FILE) or {
 		return nil, rt.fmt1("cannot read {}", HALL_OF_FAME_CREDITS_FILE)
 	}
 	return hall_of_fame_credits_parse(data)
@@ -133,17 +132,14 @@ run_portraits :: proc(args: []string) -> int {
 	}
 	for credit in credits {
 		source_path := foundation.join(HALL_OF_FAME_RESOURCE_FOLDER, "/", credit.file)
-		source, ok := foundation.read_file(source_path)
-		if !ok {
+		source := foundation.read_file(source_path) or {
 			return foundation.EXIT_FAILURE
 		}
-		header, hdr_err := png.decode_header(source)
-		if hdr_err != .None {
+		header := png.decode_header(source) or {
 			rt.err_str(foundation.join("modustool: cannot decode ", source_path, "\n"))
 			return foundation.EXIT_FAILURE
 		}
-		picture, dec_ok := rt.png_decode(source)
-		if !dec_ok {
+		picture := rt.png_decode(source) or {
 			rt.err_str(foundation.join("modustool: cannot decode ", source_path, "\n"))
 			return foundation.EXIT_FAILURE
 		}

@@ -1979,8 +1979,7 @@ window_frame_end_shows_each_frame_whole :: proc(t: ^testing.T) {
 		late := chance == 0 && waits
 		if !late {
 			for {
-				record, popped := ring.pop(&window.ring.commands)
-				if !popped do break
+				record := ring.pop(&window.ring.commands) or { break }
 				if display.Command(record.kind) != .Present {
 					continue
 				}

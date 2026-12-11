@@ -154,8 +154,7 @@ next_below :: proc(generator: ^Generator, bound: u64) -> u64 {
 // ============================================================================
 
 make_test_arena :: proc(size: int) -> (arena: memory.Arena, backing: []u8, ok: bool) {
-	buf, alloc_ok := os.memory_allocate(size)
-	if !alloc_ok do return {}, nil, false
+	buf := os.memory_allocate(size) or { return {}, nil, false }
 	return memory.arena_make(buf), buf, true
 }
 
@@ -1050,8 +1049,7 @@ c_header_folders :: proc() -> C_Header_Folders {
 		header_folders_shared.c_programs_dir = string_concat(&arena, c_dir_parts[:])
 
 		manifest_parts := [2]string{header_folders_shared.c_programs_dir, "/c_programs.manifest"}
-		manifest_bytes, m_err := os.read_entire_file(string_concat(&arena, manifest_parts[:]), memory.arena_allocator(&arena))
-		if m_err != .None {
+		manifest_bytes := os.read_entire_file(string_concat(&arena, manifest_parts[:]), memory.arena_allocator(&arena)) or {
 			header_folders_shared.problem = "cannot read src/outside/c_programs/c_programs.manifest"
 			return header_folders_shared
 		}
@@ -1085,8 +1083,7 @@ manifest_text_shared :: proc() -> string {
 @(private = "file")
 parse_manifest_export_names :: proc(arena: ^memory.Arena, manifest_text: string) -> []string {
 	names := collections.array_make(string, 0, memory.arena_allocator(arena))
-	lines, split_err := strings.split(manifest_text, "\n", memory.arena_allocator(arena))
-	if split_err != .None do return nil
+	lines := strings.split(manifest_text, "\n", memory.arena_allocator(arena)) or { return nil }
 	for raw_line in lines {
 		line := strings.trim_space(raw_line)
 		if strings.has_prefix(line, "export ") {
@@ -1229,8 +1226,7 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 		if start < memory_size do return nil, "overlapping PT_LOAD pages"
 		memory_size = end
 		seg_mem_size := end - start
-		buf, alloc_ok := memory.arena_allocate_bytes(arena, int(seg_mem_size), 8)
-		if !alloc_ok do return nil, "arena exhausted allocating segment"
+		buf := memory.arena_allocate_bytes(arena, int(seg_mem_size), 8) or { return nil, "arena exhausted allocating segment" }
 		flags: module_file_writer.Segment_Flags = {}
 		if (p_flags & ELF_PF_R) != 0 do flags |= {.Read}
 		if (p_flags & ELF_PF_W) != 0 do flags |= {.Write}
@@ -1390,8 +1386,7 @@ elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: [
 	if size_refusal.refusal != .None {
 		return nil, "module_file_writer.file_size_needed refused the module"
 	}
-	out_buf, out_ok := memory.arena_allocate_bytes(arena, int(needed), 8)
-	if !out_ok do return nil, "arena exhausted allocating module file"
+	out_buf := memory.arena_allocate_bytes(arena, int(needed), 8) or { return nil, "arena exhausted allocating module file" }
 	written, write_refusal := module_file_writer.write(parts, out_buf)
 	if write_refusal.refusal != .None {
 		return nil, "module_file_writer.write refused the module"
@@ -1460,8 +1455,7 @@ build_module_into :: proc() -> (built: Built_Module) {
 	dependencies := collections.array_make(string, 0, memory.arena_allocator(&work_arena))
 
 	run_in_dir :: proc(arena: ^memory.Arena, exe: string, args: []string, working_dir: string) -> (os.Process_Output, bool) {
-		cmd, cmd_ok := memory.arena_allocate_slice(arena, string, 1 + len(args))
-		if !cmd_ok do return os.Process_Output{}, false
+		cmd := memory.arena_allocate_slice(arena, string, 1 + len(args)) or { return os.Process_Output{}, false }
 		cmd[0] = exe
 		for i in 0 ..< len(args) {
 			cmd[i + 1] = args[i]
@@ -1513,8 +1507,7 @@ build_module_into :: proc() -> (built: Built_Module) {
 	allowed_folders := [3]string{folders.c_programs_dir, folders.glue, folders.contract_headers}
 	outside := collections.array_make(string, 0, memory.arena_allocator(&result_arena))
 	for dep_path in collections.to_slice(&dependencies) {
-		dep_bytes, read_err := os.read_entire_file(dep_path, memory.arena_allocator(&work_arena))
-		if read_err != .None {
+		dep_bytes := os.read_entire_file(dep_path, memory.arena_allocator(&work_arena)) or {
 			built.problem = "cannot read dependency file"
 			return
 		}
@@ -1673,8 +1666,7 @@ build_module_into :: proc() -> (built: Built_Module) {
 		return
 	}
 
-	elf_bytes, elf_read_err := os.read_entire_file(linked_elf, memory.arena_allocator(&work_arena))
-	if elf_read_err != .None {
+	elf_bytes := os.read_entire_file(linked_elf, memory.arena_allocator(&work_arena)) or {
 		built.problem = "cannot read linked.elf"
 		return
 	}
@@ -2035,8 +2027,7 @@ host_oracle_ensure :: proc() -> (bin_path: string, ok: bool) {
 }
 
 host_oracle_run :: proc(arena: ^memory.Arena, request: []u8) -> (response: []u8, ok: bool) {
-	bin, ready := host_oracle_ensure()
-	if !ready {
+	bin := host_oracle_ensure() or {
 		print_fail_msg(host_oracle_problem)
 		return nil, false
 	}
@@ -2057,8 +2048,7 @@ host_oracle_run :: proc(arena: ^memory.Arena, request: []u8) -> (response: []u8,
 	defer _ = os.remove(out_path)
 
 	cmd := [3]string{bin, in_path, out_path}
-	handle, start_err := os.process_start(os.Process_Desc{command = cmd[:]})
-	if start_err != .None do return nil, false
+	handle := os.process_start(os.Process_Desc{command = cmd[:]}) or { return nil, false }
 	state, wait_err := os.process_wait(&handle)
 	_ = os.process_close(&handle)
 	if wait_err != .None || state.exit_code != 0 {
@@ -2117,8 +2107,7 @@ c_programs_build_is_deterministic :: proc(t: ^testing.T) {
 
 @(test)
 c_programs_manifest_names_each_export_once :: proc(t: ^testing.T) {
-	loaded, ok := load_module(t)
-	if !ok {
+	loaded := load_module(t) or {
 		return
 	}
 	defer unload_module(loaded)

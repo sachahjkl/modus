@@ -172,8 +172,7 @@ action_browse_table :: proc "contextless" (table_index: int) {
 	}
 	name := core.snapshot_table_name(snap, table_index)
 	sql_buf: [core.SQL_IDENTIFIER_MAX_BYTES * 2 + 40]u8
-	sql, ok := core.format_browse_table_sql(name, sql_buf[:])
-	if !ok {
+	sql := core.format_browse_table_sql(name, sql_buf[:]) or {
 		return
 	}
 	editor_set_sql(sql)
@@ -212,8 +211,7 @@ action_open_versions :: proc "contextless" () {
 
 @(private = "file")
 action_preview_version :: proc "contextless" (index: int) {
-	gen, ok := core.session_choose_version(&session, index)
-	if !ok {
+	gen := core.session_choose_version(&session, index) or {
 		return
 	}
 	ui_request = {kind = .Preview_Version, generation = gen}
@@ -920,8 +918,7 @@ draw_frame :: proc "contextless" (window: ^display.Window) -> interface.Action_B
 		session.read_only,
 	)
 	right_width := i32(interface.text_measured_width(table, {}, metrics))
-	lay, solved := core.compute_layout(&box_tree, i32(window.width), i32(window.height), ratios, right_width, tokens.gap)
-	if !solved {
+	lay := core.compute_layout(&box_tree, i32(window.width), i32(window.height), ratios, right_width, tokens.gap) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return {}
 	}

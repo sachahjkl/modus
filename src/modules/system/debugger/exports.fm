@@ -247,8 +247,7 @@ attach :: proc "c" (process: ^string, result: ^[]Attached, error: ^errors.Error_
 	if session.attached {
 		return call_outcome.fail(error, .Callee_Busy, .Full, .Debugged_Processes, 0, 0, 1)
 	}
-	completion, answered := root_debug(name, caller.ring_memory)
-	if !answered {
+	completion := root_debug(name, caller.ring_memory) or {
 		// The request stays: when its completion comes, the handle is
 		// closed and the root service is told (root_completion_take).
 		return call_outcome.fail(error, .Callee_Unavailable, .No_Answer, .Milliseconds, 0, 0, ROOT_ANSWER_MILLISECONDS)
@@ -353,8 +352,7 @@ processes :: proc "c" (result: ^[]Process_Row, error: ^errors.Error_Record) -> (
 	total: i64
 	place: u64
 	for {
-		completion, answered := root_debuggable(caller.ring_memory, place, limit)
-		if !answered {
+		completion := root_debuggable(caller.ring_memory, place, limit) or {
 			return call_outcome.fail(error, .Callee_Unavailable, .No_Answer, .Milliseconds, 0, 0, PROCESSES_LIST_MILLISECONDS)
 		}
 		if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
@@ -940,8 +938,7 @@ value :: proc "c" (thread: i64, frame: i64, path: ^string, result: ^[]Value_Row,
 		return failure, 0
 	}
 	buffer: [TEXT_ARGUMENT_LIMIT]u8
-	text, fits := text_copy(buffer[:], path)
-	if !fits {
+	text := text_copy(buffer[:], path) or {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 3, i64(len(path^)), TEXT_ARGUMENT_LIMIT)
 	}
 	named, failure := path_value(thread, frame, text, 3, error)
@@ -1002,8 +999,7 @@ source :: proc "c" (thread: i64, frame: i64, result: ^[]Source_Row, error: ^erro
 	if failure != .Succeeded {
 		return failure, 0
 	}
-	line, has := debug_object.source_line_of(place.found.object, place.found.offset)
-	if !has {
+	line := debug_object.source_line_of(place.found.object, place.found.offset) or {
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Source_Places, 2)
 	}
 	if len(result^) > 0 {
@@ -1097,8 +1093,7 @@ break_at :: proc "c" (place: ^string, result: ^[]Break_Row, error: ^errors.Error
 		return failure, 0
 	}
 	buffer: [TEXT_ARGUMENT_LIMIT]u8
-	text, fits := text_copy(buffer[:], place)
-	if !fits {
+	text := text_copy(buffer[:], place) or {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(len(place^)), TEXT_ARGUMENT_LIMIT)
 	}
 	kind, name, line, parsed := debugging.place_parse(text)
@@ -1173,8 +1168,7 @@ watch :: proc "c" (place: ^string, length: value_kinds.Size_In_Bytes, result: ^[
 		return failure, 0
 	}
 	buffer: [TEXT_ARGUMENT_LIMIT]u8
-	text, fits := text_copy(buffer[:], place)
-	if !fits {
+	text := text_copy(buffer[:], place) or {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(len(place^)), TEXT_ARGUMENT_LIMIT)
 	}
 	if length != 1 && length != 2 && length != 4 && length != 8 {
@@ -1263,8 +1257,7 @@ step_one :: proc "contextless" (number: u64, deadline: u64) -> (stepped: bool, a
 		return false, false, status
 	}
 	for {
-		record, came := system.fault_record_next(deadline)
-		if !came {
+		record := system.fault_record_next(deadline) or {
 			return false, false, .Succeeded
 		}
 		record_keep(record, record.thread == number)
@@ -1455,8 +1448,7 @@ call_run_to_return :: proc "contextless" (number: u64, return_address: u64, stac
 			return false, false, status
 		}
 		for {
-			record, came := system.fault_record_next(deadline)
-			if !came {
+			record := system.fault_record_next(deadline) or {
 				return false, false, .Succeeded
 			}
 			record_keep(record, false, record.thread == number ? session.step_over.place : -1)
@@ -1621,8 +1613,7 @@ memory :: proc "c" (place: ^string, count: value_kinds.Size_In_Bytes, result: ^[
 		return failure, 0
 	}
 	buffer: [TEXT_ARGUMENT_LIMIT]u8
-	text, fits := text_copy(buffer[:], place)
-	if !fits {
+	text := text_copy(buffer[:], place) or {
 		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(len(place^)), TEXT_ARGUMENT_LIMIT)
 	}
 	if count < 1 || count > MEMORY_COUNT_LIMIT {

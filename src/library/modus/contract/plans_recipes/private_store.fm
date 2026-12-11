@@ -722,8 +722,7 @@ encode_plan_generation :: proc "contextless" (record: ^Applied_Plan_Record, plan
 	if plan.entry_count == 0 {
 		return 0, .Empty_Plan
 	}
-	digest, hash_refusal := plan_hash(plan)
-	if hash_refusal != .None {
+	digest := plan_hash(plan) or hash_refusal {
 		return 0, hash_refusal
 	}
 	if digest != record.plan_hash {

@@ -48,14 +48,13 @@ expected_width :: proc(item: Action_Bar_Item) -> int {
 		if index > 0 {
 			width += 2 * ACTION_BAR_JOIN_GAP + len(ACTION_BAR_JOIN_TEXT) * CHARACTER
 		}
-		inner := 0
-		switch face {
+		inner := switch face {
 		case "Up", "Down", "Left", "Right":
-			inner = ACTION_BAR_ARROW_WIDTH
+			ACTION_BAR_ARROW_WIDTH
 		case "Page Up", "Page Down":
-			inner = len("Page") * CHARACTER + ACTION_BAR_ARROW_GAP + ACTION_BAR_ARROW_WIDTH
+			len("Page") * CHARACTER + ACTION_BAR_ARROW_GAP + ACTION_BAR_ARROW_WIDTH
 		case:
-			inner = len(face) * CHARACTER
+			len(face) * CHARACTER
 		}
 		width += max(inner + 2 * ACTION_BAR_KEYCAP_PADDING, ACTION_BAR_KEYCAP_LEAST_WIDTH)
 	}

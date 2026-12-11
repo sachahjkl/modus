@@ -164,8 +164,7 @@ release_number_less :: proc "contextless" (a: Release_Number, b: Release_Number)
 }
 
 release_number_text :: proc(arena: ^memory.Arena, num: Release_Number) -> string {
-	s, ok := fmt_arena(arena, "{}.{}.{}", num.major, num.minor, num.patch)
-	if !ok do return "0.0.0"
+	s := fmt_arena(arena, "{}.{}.{}", num.major, num.minor, num.patch) or { return "0.0.0" }
 	return s
 }
 
@@ -235,8 +234,7 @@ parse_changelog_fragment :: proc(arena: ^memory.Arena, file_name: string, conten
 		}
 	}
 
-	lines, split_ok := split_by_byte(arena, content, '\n')
-	if !split_ok {
+	lines := split_by_byte(arena, content, '\n') or {
 		_ = collections.append(&probs, "failed to split fragment lines")
 		return frag, collections.to_slice(&probs)
 	}
@@ -298,8 +296,7 @@ parse_release_heading :: proc "contextless" (line: string) -> (num: Release_Numb
 	rest := line[4:]
 	end := strings.index_string(rest, "] - ")
 	if end < 0 do return {}, "", "", false
-	parsed, num_ok := release_number_parse(rest[:end])
-	if !num_ok do return {}, "", "", false
+	parsed := release_number_parse(rest[:end]) or { return {}, "", "", false }
 	moment := rest[end + 4:]
 	if len(moment) == 10 {
 		if !date_text_valid(moment) do return {}, "", "", false
@@ -578,8 +575,7 @@ parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Pars
 
 // Reads `RELEASE_NUMBER :: "<ver>"` from `src/library/modus/contract/release/release.fm`.
 read_release_number_source :: proc(arena: ^memory.Arena) -> (ver: string, ok: bool) {
-	text, read_ok := read_text_file(arena, RELEASE_NUMBER_FILE)
-	if !read_ok do return "", false
+	text := read_text_file(arena, RELEASE_NUMBER_FILE) or { return "", false }
 	idx := strings.index_string(text, "RELEASE_NUMBER :: \"")
 	if idx < 0 do return "", false
 	rest := text[idx + len("RELEASE_NUMBER :: \""):]
@@ -620,8 +616,7 @@ roadmap_date_in_text :: proc(arena: ^memory.Arena, text: string) -> string {
 			if !before && !after do return w
 		}
 	}
-	lower, lower_err := strings.to_lower(text, memory.arena_allocator(arena))
-	if lower_err != .None do return ""
+	lower := strings.to_lower(text, memory.arena_allocator(arena)) or { return "" }
 	months := [12]string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
 	for month in months {
 		search := 0
@@ -666,8 +661,7 @@ roadmap_html_in_text :: proc "contextless" (text: string) -> bool {
 }
 
 roadmap_word_in_text :: proc(arena: ^memory.Arena, text: string, word: string) -> bool {
-	lower, lower_err := strings.to_lower(text, memory.arena_allocator(arena))
-	if lower_err != .None do return false
+	lower := strings.to_lower(text, memory.arena_allocator(arena)) or { return false }
 	search := 0
 	for search < len(lower) {
 		found := strings.index_string(lower[search:], word)
@@ -1069,8 +1063,7 @@ check_document_source_paths :: proc(
 			span := line[open + 1 : open + 1 + close]
 			col = open + 1 + close + 1
 
-			ref_path, is_src := source_path_of_span(span, starts)
-			if !is_src do continue
+			ref_path := source_path_of_span(span, starts) or { continue }
 			span_count += 1
 			if len(ref_path) > 0 && exists_fn(ref_path) do continue
 
@@ -1084,12 +1077,10 @@ check_document_source_paths :: proc(
 
 @(private)
 collect_md_files :: proc(arena: ^memory.Arena, dir: string, recursive: bool, out: ^collections.Array(string)) {
-	entries, ok := list_dir(arena, dir)
-	if !ok do return
+	entries := list_dir(arena, dir) or { return }
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
-		child, join_ok := join_path(arena, dir, entry.name)
-		if !join_ok do continue
+		child := join_path(arena, dir, entry.name) or { continue }
 		if entry.is_dir {
 			if recursive {
 				collect_md_files(arena, child, true, out)
@@ -1102,14 +1093,12 @@ collect_md_files :: proc(arena: ^memory.Arena, dir: string, recursive: bool, out
 
 @(private)
 scan_inventory_dir :: proc(arena: ^memory.Arena, dir: string, in_tools: bool, inv: ^Source_Inventory) {
-	entries, ok := list_dir(arena, dir)
-	if !ok do return
+	entries := list_dir(arena, dir) or { return }
 	has_fm := false
 	has_odin := false
 	for entry in entries {
 		if strings.has_prefix(entry.name, ".") do continue
-		child, join_ok := join_path(arena, dir, entry.name)
-		if !join_ok do continue
+		child := join_path(arena, dir, entry.name) or { continue }
 		if entry.is_dir {
 			if dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
 			scan_inventory_dir(arena, child, in_tools, inv)
@@ -1141,8 +1130,7 @@ scan_inventory_dir :: proc(arena: ^memory.Arena, dir: string, in_tools: bool, in
 
 run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	content, read_ok := read_text_file(arena, CHANGELOG_FILE)
-	if !read_ok {
+	content := read_text_file(arena, CHANGELOG_FILE) or {
 		err_str("modustool: cannot read CHANGELOG.md\n")
 		return false
 	}
@@ -1183,8 +1171,7 @@ run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
 				}
 				frag_count += 1
 				fpath, _ := join_path(arena, FRAGMENT_FOLDER, entry.name)
-				fcontent, fok := read_text_file(arena, fpath)
-				if !fok {
+				fcontent := read_text_file(arena, fpath) or {
 					_ = collections.append(&all_probs, "cannot read changelog fragment")
 					continue
 				}
@@ -1223,8 +1210,7 @@ run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
 
 run_check_roadmap :: proc(arena: ^memory.Arena) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	content, read_ok := read_text_file(arena, ROADMAP_FILE)
-	if !read_ok {
+	content := read_text_file(arena, ROADMAP_FILE) or {
 		err_str("modustool: cannot read ROADMAP.md\n")
 		return false
 	}
@@ -1305,8 +1291,7 @@ run_check_source_paths :: proc(arena: ^memory.Arena) -> bool {
 	total_spans := 0
 	doc_slice := collections.to_slice(&docs)
 	for doc in doc_slice {
-		content, ok := read_text_file(arena, doc)
-		if !ok {
+		content := read_text_file(arena, doc) or {
 			if msg, fok := fmt_arena(arena, "cannot read {}", doc); fok {
 				_ = collections.append(&all_probs, msg)
 			}
@@ -1340,14 +1325,12 @@ run_check_source_paths :: proc(arena: ^memory.Arena) -> bool {
 
 @(private)
 collect_odin_files_walk :: proc(arena: ^memory.Arena, dir: string, out: ^collections.Array(string)) {
-	entries, ok := list_dir(arena, dir)
-	if !ok do return
+	entries := list_dir(arena, dir) or { return }
 	for entry in entries {
 		if entry.name == ".git" || entry.name == "build" || strings.has_prefix(entry.name, ".") do continue
 		child := entry.name
 		if dir != "." {
-			joined, jok := join_path(arena, dir, entry.name)
-			if !jok do continue
+			joined := join_path(arena, dir, entry.name) or { continue }
 			child = joined
 		}
 		if entry.is_dir {

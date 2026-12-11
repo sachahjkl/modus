@@ -94,8 +94,7 @@ address_space_init :: proc "contextless" (space: ^Linuxulator_Address_Space, ram
 	space.tlb_generation = 1
 	// Keep frame 0 unused so 0 unambiguously means absent.
 	space.next_frame = sm.PAGE_SIZE
-	cr3, ok := address_space_alloc_frame(space)
-	if !ok {
+	cr3 := address_space_alloc_frame(space) or {
 		return false
 	}
 	space.cr3 = cr3
@@ -170,8 +169,7 @@ address_space_map_4k :: proc "contextless" (
 		entry_off := int(table + idx * 8)
 		entry := byte_order.read_u64_little_endian(space.ram, entry_off)
 		if (entry & sm.PAGE_PRESENT) == 0 {
-			child, ok := address_space_alloc_frame(space)
-			if !ok {
+			child := address_space_alloc_frame(space) or {
 				return false
 			}
 			byte_order.write_u64_little_endian(space.ram, entry_off, child | upper_flags)
@@ -352,8 +350,7 @@ address_space_read_bytes :: proc "contextless" (
 	done := u64(0)
 	for done < total {
 		cur := vaddr + done
-		frame, ok := address_space_lookup_page(space, cur >> 12, false, need_user)
-		if !ok {
+		frame := address_space_lookup_page(space, cur >> 12, false, need_user) or {
 			return false
 		}
 		page_off := cur & sm.PAGE_OFFSET_MASK
@@ -388,8 +385,7 @@ address_space_write_bytes :: proc "contextless" (
 	// Fast path: single-page write needs only one TLB lookup.
 	page_off := vaddr & sm.PAGE_OFFSET_MASK
 	if page_off + total <= sm.PAGE_SIZE {
-		frame, ok := address_space_lookup_page(space, vaddr >> 12, need_write, need_user)
-		if !ok {
+		frame := address_space_lookup_page(space, vaddr >> 12, need_write, need_user) or {
 			return false
 		}
 		intrinsics.mem_copy(&space.ram[int(frame + page_off)], raw_data(src), int(total))
@@ -417,8 +413,7 @@ address_space_write_bytes :: proc "contextless" (
 	done := u64(0)
 	for done < total {
 		cur := vaddr + done
-		frame, ok := address_space_lookup_page(space, cur >> 12, need_write, need_user)
-		if !ok {
+		frame := address_space_lookup_page(space, cur >> 12, need_write, need_user) or {
 			return false
 		}
 		cur_off := cur & sm.PAGE_OFFSET_MASK

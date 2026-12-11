@@ -205,8 +205,7 @@ assistant_palette_open :: proc "contextless" (win_h: int, running: bool) {
 
 @(private = "file")
 assistant_run_menu_action :: proc "contextless" (action_word: u32, win_h: int, running: bool, visible_rows: int) {
-	action, ok := code_mode_action_of_word(action_word)
-	if !ok {
+	action := code_mode_action_of_word(action_word) or {
 		return
 	}
 	wants_stop, wants_palette := code_mode_apply_action(&code_mode, &talk, action, visible_rows)
@@ -472,8 +471,7 @@ draw_code_steps_panel :: proc "contextless" (
 draw :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
 	table := frame.table
-	tokens, tokens_ok := box_layout.tokens_for(graphics.appearance, .Standard)
-	if !tokens_ok {
+	tokens := box_layout.tokens_for(graphics.appearance, .Standard) or {
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
 		return
 	}

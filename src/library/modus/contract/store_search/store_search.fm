@@ -335,8 +335,7 @@ index_search_content :: proc "contextless" (
 	if len(file_contents) < count {
 		return 0, 0, .Content_Count_Mismatch
 	}
-	candidates, mask_refusal := index_candidate_mask(index, query)
-	if mask_refusal != .None {
+	candidates := index_candidate_mask(index, query) or mask_refusal {
 		return 0, 0, mask_refusal
 	}
 	for word_index in 0 ..< FILE_MASK_WORDS {

@@ -120,8 +120,7 @@ run_vector_fonts :: proc(args: []string) -> int {
 			rt.err_str(rt.fmt2("modustool: {} has no {}\n", VECTOR_FONT_SOURCES_VARIABLE, candidate.name))
 			return foundation.EXIT_FAILURE
 		}
-		source, read := foundation.read_file(p)
-		if !read {
+		source := foundation.read_file(p) or {
 			return foundation.EXIT_FAILURE
 		}
 		subset, report, ok := font_subset(source, candidate, request.proportional)
@@ -283,8 +282,7 @@ font_subset :: proc(source: []u8, candidate: Vector_Font_Candidate, proportional
 			report.problem = vector_font.font_problem_names[problem]
 			return nil, report, false
 		}
-		pair_table, pair_problem := vector_font.pair_table_open(&font)
-		if pair_problem != .None {
+		pair_table := vector_font.pair_table_open(&font) or pair_problem {
 			report.problem = rt.fmt1("the table kern: {}", vector_font.font_problem_names[pair_problem])
 			return nil, report, false
 		}

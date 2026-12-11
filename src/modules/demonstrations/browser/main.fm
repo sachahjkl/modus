@@ -246,8 +246,7 @@ page_forms_keep :: proc "contextless" (kind: Origin_Request_Kind) {
 // entry after the page shown, and drops the entries after that one. false:
 // the browser refuses the address, and the page shown stays.
 page_load :: proc "contextless" (text: string, history_push: bool) -> bool {
-	address, problem := address_parse(text)
-	if problem != .None {
+	address := address_parse(text) or problem {
 		status_set(true, "refused: ", ADDRESS_PROBLEM_SENTENCES[problem])
 		system.log_fact(.Info, Address_Refused{}, ADDRESS_PROBLEM_SENTENCES[problem], text)
 		return false
@@ -354,8 +353,7 @@ form_send :: proc "contextless" (form: u32) {
 		}
 	}
 	encoded: [ADDRESS_CAPACITY]u8
-	encoded_len, encode_ref := browser_form_encode_fields(form_pairs[:fields], encoded[:])
-	if encode_ref != .None {
+	encoded_len := browser_form_encode_fields(form_pairs[:fields], encoded[:]) or {
 		status_set(true, "refused: the values of the form are longer than an address holds")
 		return
 	}

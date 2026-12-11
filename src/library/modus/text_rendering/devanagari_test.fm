@@ -84,8 +84,7 @@ devanagari_words_shape_as_harfbuzz :: proc(t: ^testing.T) {
 		place := 0
 		budget := vector_font.layout_budget_of_text(len(text))
 		for {
-			syllable, read := indic_syllable_read(text, place)
-			if !read {
+			syllable := indic_syllable_read(text, place) or {
 				break
 			}
 			buffer: vector_font.Engine_Buffer
@@ -164,8 +163,7 @@ devanagari_syllables_are_bounded :: proc(t: ^testing.T) {
 	long := transmute([]u8)strings.to_string(&b)
 	place, syllables := 0, 0
 	for {
-		syllable, read := indic_syllable_read(long, place)
-		if !read {
+		syllable := indic_syllable_read(long, place) or {
 			break
 		}
 		testing.expect(t, syllable.count >= 1 && syllable.count <= INDIC_SYLLABLE_LIMIT && syllable.end > place)

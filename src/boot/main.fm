@@ -399,8 +399,7 @@ read_memory_map :: proc "contextless" (firmware_map: ^Firmware_Map, ranges: [^]i
 // such memory, so it is reserved, as each type that the kernel must not
 // take.
 memory_kind_of :: proc "contextless" (descriptor: ^Efi_Memory_Descriptor) -> info.Memory_Kind {
-	type, known := enum_word.member_of_word(Efi_Memory_Type, u64(descriptor.type))
-	if !known {
+	type := enum_word.member_of_word(Efi_Memory_Type, u64(descriptor.type)) or {
 		return .Reserved
 	}
 	switch type {
@@ -510,8 +509,7 @@ framebuffer :: proc "contextless" () -> (result: info.Framebuffer) {
 	}
 	// The firmware writes the format: a word that names no format gives no
 	// display, as a format with no pixels in memory does.
-	format, format_ok := enum_word.member_of_word(Efi_Pixel_Format, u64(mode_info.format))
-	if !format_ok {
+	format := enum_word.member_of_word(Efi_Pixel_Format, u64(mode_info.format)) or {
 		return {}
 	}
 	switch format {
@@ -530,8 +528,7 @@ framebuffer :: proc "contextless" () -> (result: info.Framebuffer) {
 // firmware writes the format word, so it becomes its enum here, at one
 // place, and a word that names no format is refused.
 pixel_format_drawable :: proc "contextless" (format_word: Efi_Pixel_Format) -> bool {
-	format, known := enum_word.member_of_word(Efi_Pixel_Format, u64(transmute(u32)format_word))
-	if !known {
+	format := enum_word.member_of_word(Efi_Pixel_Format, u64(transmute(u32)format_word)) or {
 		return false
 	}
 	switch format {

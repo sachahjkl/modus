@@ -294,8 +294,7 @@ script_font_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Scrip
 	at := PACK_MANIFEST_HEADER_SIZE
 	for i in u32(0) ..< count {
 		entry: Script_Font_Entry
-		script_member, script_ok := script_code_of_word(u64(bytes[at + 0]))
-		if !script_ok {
+		script_member := script_code_of_word(u64(bytes[at + 0])) or {
 			return .Unknown_Enum_Word
 		}
 		entry.script = script_member
@@ -358,7 +357,7 @@ plan_fetch_hashes_collect :: proc "contextless" (
 		found := false
 		for i in u32(0) ..< lang_manifest.entry_count {
 			if lang_manifest.entries[i].tag == wanted {
-				if err := append_unique(out_hashes, &used, lang_manifest.entries[i].object_hash); err != .None {
+				append_unique(out_hashes, &used, lang_manifest.entries[i].object_hash) or err {
 					return 0, err
 				}
 				found = true
@@ -376,7 +375,7 @@ plan_fetch_hashes_collect :: proc "contextless" (
 		found := false
 		for i in u32(0) ..< font_manifest.entry_count {
 			if font_manifest.entries[i].script == wanted {
-				if err := append_unique(out_hashes, &used, font_manifest.entries[i].object_hash); err != .None {
+				append_unique(out_hashes, &used, font_manifest.entries[i].object_hash) or err {
 					return 0, err
 				}
 				found = true

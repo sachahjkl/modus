@@ -68,7 +68,7 @@ result_lines_of :: proc "contextless" (entry: ^conversation.Entry, table: ^conve
 // value kind, as in the console; a label and a note dim; a failure in the
 // color of a failure.
 result_part_color :: proc "contextless" (part: console_results.Part) -> graphics.Color {
-	if kind := console_results.part_value_kind(part); kind != .None {
+	console_results.part_value_kind(part) or kind {
 		return graphics.value_kind_color(kind, graphics.appearance, graphics.colors.text)
 	}
 	switch part {

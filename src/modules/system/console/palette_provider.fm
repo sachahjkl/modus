@@ -413,8 +413,7 @@ palette_getter_value :: proc "contextless" (refresh: ^Palette_Getters, item: ^Co
 	for {
 		wait := system.wait_begin()
 		for _ in 0 ..< ring.CAPACITY {
-			completion, has_completion := system.receive(&sandbox.ring.completions)
-			if !has_completion {
+			completion := system.receive(&sandbox.ring.completions) or {
 				break
 			}
 			if completion.tag != sandbox.calls {
@@ -581,8 +580,7 @@ palette_integer_getter_value :: proc "contextless" (refresh: ^Palette_Getters, i
 	for {
 		wait := system.wait_begin()
 		for _ in 0 ..< ring.CAPACITY {
-			completion, has_completion := system.receive(&sandbox.ring.completions)
-			if !has_completion {
+			completion := system.receive(&sandbox.ring.completions) or {
 				break
 			}
 			if completion.tag != sandbox.calls {
@@ -644,8 +642,7 @@ palette_choices_call :: proc "contextless" (item: ^Command, choices_export: u32,
 	label_field: module.Field
 	has_label := false
 	for field_idx in 0 ..< rec.field_count {
-		f, f_ok := module.field(found.file, rec, field_idx)
-		if !f_ok {
+		f := module.field(found.file, rec, field_idx) or {
 			continue
 		}
 		if !has_id && f.type == u8(module.Type.Integer) {
@@ -674,8 +671,7 @@ palette_choices_call :: proc "contextless" (item: ^Command, choices_export: u32,
 	for {
 		wait := system.wait_begin()
 		for _ in 0 ..< ring.CAPACITY {
-			completion, has_completion := system.receive(&sandbox.ring.completions)
-			if !has_completion {
+			completion := system.receive(&sandbox.ring.completions) or {
 				break
 			}
 			if completion.tag != sandbox.calls {
@@ -748,8 +744,7 @@ palette_setting_rows_write :: proc "contextless" (start: int, refresh: ^Palette_
 			if item.parameters[parameter] != .Integer {
 				continue
 			}
-			setting, has_setting := module.parameter_setting(item.file, item.export, parameter)
-			if !has_setting {
+			setting := module.parameter_setting(item.file, item.export, parameter) or {
 				continue
 			}
 			parameter_name := item.parameter_names[parameter]
@@ -983,8 +978,7 @@ palette_table_write :: proc "contextless" (call_getters := false) {
 	// Setting rows for ranged Integer parameters (module.range_stops) and
 	// choices_export parameters from module.Parameter_Settings.
 	count = palette_setting_rows_write(count, call_getters ? &refresh : nil)
-	expected_bytes, bytes_ok := palette_table.table_bytes_for(u64(count))
-	if !bytes_ok {
+	expected_bytes := palette_table.table_bytes_for(u64(count)) or {
 		return
 	}
 	size := count * size_of(palette_table.Entry)
@@ -1130,14 +1124,12 @@ palette_turn :: proc "contextless" () {
 	// The typed values of a choice come before it, with its tag: they are
 	// taken with it.
 	for {
-		record, received := system.receive(&palette_ring.commands)
-		if !received {
+		record := system.receive(&palette_ring.commands) or {
 			return
 		}
 		// The compositor writes the word: a word that names no command, and
 		// None, are refused with a line, and the next record is read.
-		palette_command, palette_command_ok := palette_table.command_of_ring_word(record.kind)
-		if !palette_command_ok {
+		palette_command := palette_table.command_of_ring_word(record.kind) or {
 			system.log_fact(.Info, Palette_Command_Refused{command_word = u64(record.kind)})
 			continue
 		}

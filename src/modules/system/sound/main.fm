@@ -500,8 +500,7 @@ play :: proc "contextless" (command: ring.Record) -> (status: timed_stream.Statu
 	if !started {
 		return .Not_Started, errors.ring_fail(PLAY, .State, .None, 0), false
 	}
-	record, refusal := timed_stream.play_of_record(command.values)
-	if refusal != .None {
+	record := timed_stream.play_of_record(command.values) or refusal {
 		return .Bad_Command, timed_stream.play_refusal_values(refusal, command.values), false
 	}
 	if !timed_stream.play_in_region(record, region_size) {
@@ -686,8 +685,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		for room() {
 			command := system.receive(&clients.commands) or_break
 			answered = true
-			member, known := timed_stream.command_of_ring_word(command.kind)
-			if !known {
+			member := timed_stream.command_of_ring_word(command.kind) or {
 				ring.push(&clients.completions, ring.Record{kind = u32(timed_stream.Status.Bad_Command), tag = command.tag, values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))})
 				continue
 			}

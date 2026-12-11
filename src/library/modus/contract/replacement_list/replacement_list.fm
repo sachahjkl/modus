@@ -151,8 +151,7 @@ rows :: proc "contextless" (list: []u8) -> (result: []Row, problem: List_Problem
 	for &row, index in result {
 		// A word of the file can name no scope: only the two known scopes
 		// pass.
-		scope, scope_ok := scope_of_word(row.scope)
-		if !scope_ok {
+		scope := scope_of_word(row.scope) or {
 			return nil, .Scope
 		}
 		switch scope {

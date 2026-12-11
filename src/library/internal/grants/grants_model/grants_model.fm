@@ -300,8 +300,7 @@ snapshot_add_device_grant_completion :: proc "contextless" (snap: ^Snapshot, val
 	if !rd.pci_id_valid(vendor, device) {
 		return total, false
 	}
-	role, role_ok := rd.device_class_role_from_word(values[1] >> 32)
-	if !role_ok {
+	role := rd.device_class_role_from_word(values[1] >> 32) or {
 		return total, false
 	}
 	flags_byte := u8(values[2] & 0xFF)

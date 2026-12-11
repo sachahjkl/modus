@@ -560,8 +560,7 @@ wide_grant_create_send :: proc "contextless" (now_ms: u64) -> bool {
 	}
 	request: wide_grants.Create_Grant_Request
 	request.terms = flow.terms
-	proof, refusal := wide_grants.authority_mint_proof(&wide_grant_principal_authorities[flow.principal], &request.terms, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, now_ms)
-	if refusal != .None {
+	proof := wide_grants.authority_mint_proof(&wide_grant_principal_authorities[flow.principal], &request.terms, .Passphrase_Verified, .Local_Unlock_Dialog, verifier, now_ms) or refusal {
 		system.log_fact(.Warning, Wide_Grant_Proof_Refused{principal = flow.principal, refusal_code = u64(refusal)})
 		return false
 	}
@@ -579,8 +578,7 @@ wide_grant_create_send :: proc "contextless" (now_ms: u64) -> bool {
 // grant to prove starts `unlock` for the principal.
 wide_grant_screen_answered :: proc "contextless" (values: [7]u64) {
 	flow := &wide_grant_flow_state
-	decision, refusal := wide_grant_flow.flow_screen_answer(flow, values, system.time())
-	if refusal != .None {
+	decision := wide_grant_flow.flow_screen_answer(flow, values, system.time()) or refusal {
 		system.log_fact(.Warning, Wide_Grant_Screen_Refused{refusal_code = u64(refusal)})
 		return
 	}
@@ -783,8 +781,7 @@ WIDE_GRANT_RETRY_MILLISECONDS :: u64(50)
 @(private = "file")
 wide_grant_collector_answer :: proc "contextless" (record: ring.Record) {
 	flow := &wide_grant_flow_state
-	status, known := enum_word.member_of_word(wide_grants.Collector_Ring_Status, u64(record.kind))
-	if !known {
+	status := enum_word.member_of_word(wide_grants.Collector_Ring_Status, u64(record.kind)) or {
 		system.log_fact(.Warning, Wide_Grant_Collector_Refused{status_word = u64(record.kind), refusal_code = record.values[0]})
 		return
 	}

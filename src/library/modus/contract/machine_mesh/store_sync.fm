@@ -238,8 +238,7 @@ validate_sync_frame :: proc "contextless" (frame: ^Sync_Frame) -> (checked_kind:
 	if frame == nil {
 		return {}, 0, .Bad_Frame_Kind
 	}
-	kind, kind_ok := sync_frame_kind_of_word(u64(frame.kind))
-	if !kind_ok {
+	kind := sync_frame_kind_of_word(u64(frame.kind)) or {
 		return {}, 0, .Bad_Frame_Kind
 	}
 	if key_is_zero(frame.store_id) {
@@ -289,8 +288,7 @@ validate_sync_frame :: proc "contextless" (frame: ^Sync_Frame) -> (checked_kind:
 		if key_is_zero(frame.object_hash) {
 			return {}, 0, .Zero_Hash
 		}
-		obj_kind, obj_ok := sync_object_kind_of_word(u64(frame.object_kind))
-		if !obj_ok {
+		obj_kind := sync_object_kind_of_word(u64(frame.object_kind)) or {
 			return {}, 0, .Bad_Object_Kind
 		}
 		if len(frame.payload) > SYNC_CHUNK_BYTES || frame.object_total_bytes > sync_object_payload_bound(obj_kind) {
@@ -396,8 +394,7 @@ sync_frame_inspect_header :: proc "contextless" (header: []u8) -> (kind: Sync_Fr
 	case .Other_Version:
 		return {}, 0, .Unsupported_Version
 	}
-	checked_kind, kind_ok := sync_frame_kind_of_word(u64(header[12]))
-	if !kind_ok {
+	checked_kind := sync_frame_kind_of_word(u64(header[12])) or {
 		return {}, 0, .Bad_Frame_Kind
 	}
 	if header[13] != 0 || header[14] != 0 || header[15] != 0 {
@@ -518,8 +515,7 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 		if key_is_zero(frame.object_hash) {
 			return {}, .Zero_Hash
 		}
-		obj_kind, obj_ok := sync_object_kind_of_word(u64(body[64]))
-		if !obj_ok {
+		obj_kind := sync_object_kind_of_word(u64(body[64])) or {
 			return {}, .Bad_Object_Kind
 		}
 		if body[65] != 0 || body[66] != 0 || body[67] != 0 {
@@ -564,8 +560,7 @@ sync_frame_decode :: proc "contextless" (input: []u8) -> (frame: Sync_Frame, ref
 		if len(body) > SYNC_REFUSAL_BODY_SIZE {
 			return {}, .Trailing_Bytes
 		}
-		reason, reason_ok := sync_refusal_reason_of_word(u64(body[32]))
-		if !reason_ok {
+		reason := sync_refusal_reason_of_word(u64(body[32])) or {
 			return {}, .Bad_Refusal_Reason
 		}
 		if body[33] != 0 || body[34] != 0 || body[35] != 0 {
@@ -757,8 +752,7 @@ sync_object_verify :: proc "contextless" (
 	if key_is_zero(expected_hash) {
 		return false
 	}
-	checked_kind, kind_ok := sync_object_kind_of_word(u64(object_kind))
-	if !kind_ok {
+	checked_kind := sync_object_kind_of_word(u64(object_kind)) or {
 		return false
 	}
 	if u64(len(payload)) > sync_object_payload_bound(checked_kind) {
@@ -769,8 +763,7 @@ sync_object_verify :: proc "contextless" (
 		computed := blake3.hash(payload)
 		return keys_equal_constant_time(computed, expected_hash)
 	case .Tree:
-		computed, refusal := tree_hash.tree_hash(payload)
-		if refusal != .None {
+		computed := tree_hash.tree_hash(payload) or {
 			return false
 		}
 		return keys_equal_constant_time(computed, expected_hash)
@@ -857,8 +850,7 @@ sync_session_receive_object :: proc "contextless" (
 	if !keys_equal_constant_time(frame.store_id, session.store_id) {
 		return .Unknown_Store, false
 	}
-	checked_kind, kind_ok := sync_object_kind_of_word(u64(frame.object_kind))
-	if !kind_ok {
+	checked_kind := sync_object_kind_of_word(u64(frame.object_kind)) or {
 		return .Protocol_Error, false
 	}
 	slot := -1

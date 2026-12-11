@@ -244,8 +244,7 @@ status_restore :: proc "contextless" (view: ^Debugger_View, kept: ^Status_Kept) 
 // processes_read reads the list of the processes that this window can
 // debug.
 processes_read :: proc "contextless" (view: ^Debugger_View) {
-	count, ok := call(view, .Processes, nil, bytes_of(view.process_rows[:]))
-	if !ok {
+	count := call(view, .Processes, nil, bytes_of(view.process_rows[:])) or {
 		view.process_count = 0
 		return
 	}
@@ -265,8 +264,7 @@ tables_read :: proc "contextless" (view: ^Debugger_View) {
 	// The stops since the last read: the service keeps them until a
 	// caller takes them, and the rows of the threads show their result.
 	call(view, .Events, nil, bytes_of(event_rows[:]))
-	count, ok := call(view, .Threads, nil, bytes_of(view.thread_rows[:]))
-	if !ok {
+	count := call(view, .Threads, nil, bytes_of(view.thread_rows[:])) or {
 		view.thread_count = 0
 		return
 	}
@@ -316,8 +314,7 @@ memory_read :: proc "contextless" (view: ^Debugger_View) -> bool {
 	}
 	place := string(view.memory_place[:view.memory_place_count])
 	arguments := [2]isolated.Argument{{text = transmute([]u8)place}, {integer = MEMORY_BYTES}}
-	count, ok := call(view, .Memory, arguments[:], bytes_of(view.memory_rows[:]))
-	if !ok {
+	count := call(view, .Memory, arguments[:], bytes_of(view.memory_rows[:])) or {
 		return false
 	}
 	view.memory_count = clamp(count, 0, MEMORY_ROWS)
@@ -421,8 +418,7 @@ thread_act :: proc "contextless" (view: ^Debugger_View, export: Export, words: s
 	}
 	number := thread_number(view)
 	arguments := [1]isolated.Argument{{integer = u64(number)}}
-	count, ok := call(view, export, export == .Continue_All ? nil : arguments[:], bytes_of(scratch_rows[:]))
-	if !ok {
+	count := call(view, export, export == .Continue_All ? nil : arguments[:], bytes_of(scratch_rows[:])) or {
 		tables_read(view)
 		return
 	}

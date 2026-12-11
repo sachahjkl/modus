@@ -140,8 +140,7 @@ given_end_of_record :: proc "contextless" (record: ring.Record) -> (end: Given_E
 	end = {command = command, tag = record.tag, ring = op.Handle(values[WIRING_VALUE_RING]), index = u32(values[WIRING_VALUE_INDEX]), end_words = op.Handle(values[WIRING_VALUE_END_WORDS])}
 	switch command {
 	case .Writer_End:
-		pace, pace_known := enum_word.member_of_word(Wiring_Pace, values[WIRING_VALUE_PACE])
-		if !pace_known {
+		pace := enum_word.member_of_word(Wiring_Pace, values[WIRING_VALUE_PACE]) or {
 			return {}, word_refusal(WIRING_VALUE_PACE + 1, values[WIRING_VALUE_PACE], u64(max(Wiring_Pace))), false
 		}
 		// The word of the terms is the page of the condition of the
@@ -175,8 +174,7 @@ given_end_of_record :: proc "contextless" (record: ring.Record) -> (end: Given_E
 			return {}, word_refusal(WIRING_VALUE_DESCRIPTION + 1, values[WIRING_VALUE_DESCRIPTION], u64(max(u32))), false
 		}
 		end.description = op.Handle(values[WIRING_VALUE_DESCRIPTION])
-		filter, filter_known := enum_word.member_of_word(Reader_Filter, values[WIRING_VALUE_FILTER])
-		if !filter_known {
+		filter := enum_word.member_of_word(Reader_Filter, values[WIRING_VALUE_FILTER]) or {
 			return {}, word_refusal(WIRING_VALUE_FILTER + 1, values[WIRING_VALUE_FILTER], u64(max(Reader_Filter))), false
 		}
 		end.filter = filter
@@ -255,15 +253,13 @@ wiring_closed_completion :: proc "contextless" (tag: u32) -> ring.Record {
 // service takes one answer and one Closed for each end it gave, and drops
 // each later word.
 wiring_completion_of_record :: proc "contextless" (record: ring.Record) -> (outcome: call_outcome.Call_Outcome, tag: u32, answer: Wiring_Answer, refusal: errors.Error_Record, ok: bool) {
-	member, known := enum_word.member_of_word(call_outcome.Call_Outcome, u64(record.kind))
-	if !known {
+	member := enum_word.member_of_word(call_outcome.Call_Outcome, u64(record.kind)) or {
 		return {}, 0, {}, {}, false
 	}
 	if member != .Succeeded {
 		return member, record.tag, .Taken, errors.completion_record(record.values), true
 	}
-	answer_word, answer_known := enum_word.member_of_word(Wiring_Answer, record.values[WIRING_ANSWER_VALUE])
-	if !answer_known {
+	answer_word := enum_word.member_of_word(Wiring_Answer, record.values[WIRING_ANSWER_VALUE]) or {
 		return {}, 0, {}, {}, false
 	}
 	for index in WIRING_ANSWER_VALUE + 1 ..< len(record.values) {

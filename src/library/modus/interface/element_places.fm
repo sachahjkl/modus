@@ -40,8 +40,7 @@ element_place_name :: proc "contextless" (place: ^Element_Place) -> string {
 // of a frame with a name keeps it: a second one with the same name has no
 // element line.
 element_name :: proc "contextless" (frame: ^Frame, area: Area, name: string) {
-	clipped, visible := draw_table_clip_area(frame.table, area)
-	if !visible {
+	clipped := draw_table_clip_area(frame.table, area) or {
 		return
 	}
 	element_places_add(&frame.element_places, clipped, name)
@@ -50,8 +49,7 @@ element_name :: proc "contextless" (frame: ^Frame, area: Area, name: string) {
 // element_name_joined is element_name with a name in two parts, with a
 // space between them: "scroll bar" and "arrow up".
 element_name_joined :: proc "contextless" (frame: ^Frame, area: Area, first, second: string) {
-	clipped, visible := draw_table_clip_area(frame.table, area)
-	if !visible {
+	clipped := draw_table_clip_area(frame.table, area) or {
 		return
 	}
 	buffer: [ELEMENT_NAME_CAPACITY]u8

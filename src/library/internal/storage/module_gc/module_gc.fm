@@ -282,8 +282,7 @@ has_tree_magic :: proc "contextless" (bytes: []u8) -> bool {
 
 @(private)
 mark_object_and_queue_refs :: proc "contextless" (state: ^Collector_State, reader: ^Object_Reader, hash: blake3.Hash) -> Collect_Status {
-	added, ok := hash_set_insert(&state.marked, hash)
-	if !ok {
+	added := hash_set_insert(&state.marked, hash) or {
 		return .Mark_Capacity_Exceeded
 	}
 	if added && reader.read_references != nil {
@@ -429,8 +428,7 @@ traverse_tree_iterative :: proc "contextless" (
 			return .Corrupt_Tree
 		}
 		canonical := state.read_buffer[:length]
-		entry_count, val_refusal := tree_hash.tree_validate(canonical)
-		if val_refusal != .None {
+		entry_count := tree_hash.tree_validate(canonical) or {
 			failing^ = item.hash
 			return .Corrupt_Tree
 		}
@@ -626,8 +624,7 @@ collect :: proc "contextless" (
 		if hash_set_contains(&state.marked, stored_hash) {
 			continue
 		}
-		added, set_ok := hash_set_insert(&state.swept, stored_hash)
-		if !set_ok {
+		added := hash_set_insert(&state.swept, stored_hash) or {
 			result.status = .Sweep_Capacity_Exceeded
 			result.failing_hash = stored_hash
 			result.sweep_count = 0

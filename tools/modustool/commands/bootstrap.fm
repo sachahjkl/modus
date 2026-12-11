@@ -65,16 +65,14 @@ decode_hex0_bytes :: proc(arena: ^memory.Arena, source: string) -> (data: []u8, 
 @(private)
 file_blake3_full :: proc(arena: ^memory.Arena, file_path: string) -> (hex: string, size: int, ok: bool) {
 	mark := memory.arena_mark(arena)
-	bytes, rok := read_file_bytes(arena, file_path)
-	if !rok {
+	bytes := read_file_bytes(arena, file_path) or {
 		memory.arena_reset(arena, mark)
 		return "", 0, false
 	}
 	digest := blake3.hash(bytes)
 	sz := len(bytes)
 	memory.arena_reset(arena, mark)
-	h, hok := blake3_hex(arena, digest)
-	if !hok do return "", 0, false
+	h := blake3_hex(arena, digest) or { return "", 0, false }
 	return h, sz, true
 }
 
@@ -101,8 +99,7 @@ verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: st
 	}
 
 	// 1. Decode Modus's own `src/bootstrap/hex0/hex0.hex0` -> v9-validated `hex0.module`.
-	modus_hex0_src, mh_ok := read_text_file(arena, "src/bootstrap/hex0/hex0.hex0")
-	if !mh_ok {
+	modus_hex0_src := read_text_file(arena, "src/bootstrap/hex0/hex0.hex0") or {
 		err_str("modustool: [BOOTSTRAP FAIL] cannot read src/bootstrap/hex0/hex0.hex0\n")
 		return false
 	}
@@ -287,8 +284,7 @@ compute_lex_cache_key :: proc(
 	stamp_append_field(&b, "library_tree", lib_tree_hash)
 	stamp_append_field(&b, "compiler", compiler_hash)
 	hash_dir_files_into(arena, &b, module_dir, "mod", false)
-	hex, ok := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b)))
-	if !ok do return ""
+	hex := blake3_hex(arena, blake3.hash(transmute([]u8)strings.to_string(&b))) or { return "" }
 	return hex
 }
 
@@ -378,8 +374,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			_ = sb_append_str(&built_b, tgt.name)
 			_ = sb_append_str(&built_b, ".module")
 			built_path := strings.to_string(&built_b)
-			bytes, rok := read_file_bytes(arena, built_path)
-			if !rok do return false
+			bytes := read_file_bytes(arena, built_path) or { return false }
 			if _, verr := validate_v9_module(bytes); verr != .None do return false
 			if os.write_entire_file(cache_obj, bytes) != .None do return false
 			h, _ := blake3_hex(arena, blake3.hash(bytes))
@@ -411,8 +406,7 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 			return false
 		}
 		warm_hits += 1
-		bytes, rok := read_file_bytes(arena, cache_obj)
-		if !rok do return false
+		bytes := read_file_bytes(arena, cache_obj) or { return false }
 		if _, verr := validate_v9_module(bytes); verr != .None do return false
 		warm_h, _ := blake3_hex(arena, blake3.hash(bytes))
 		if warm_h != cold_hashes[idx] {
@@ -567,8 +561,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 	bmods := [2]Boot_Image_File{{name = "root", data = rbytes}, {name = "math", data = mbytes}}
-	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, bmods[:], nil, seed)
-	if !sign_ok do return EXIT_FAILURE
+	signed_img := signed_boot_image_encode(arena, kbytes, bmods[:], nil, seed) or { return EXIT_FAILURE }
 	boot_img_path, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "bootstrap_boot.image")
 	if os.write_entire_file(boot_img_path, signed_img) != .None do return EXIT_FAILURE
 
@@ -594,16 +587,13 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if !verify_lex_and_cache(arena, tc_chibicc, WORK_BOOTSTRAP_DIR, lib_hash, h_s3) do return EXIT_FAILURE
 
 	out_str("modustool: === Phase D: Live Headless QEMU/OVMF Boot of chibicc-Formula Modus Image ===\n")
-	efi_bytes, eok := read_file_bytes(arena, b_ch.efi_path)
-	if !eok do return EXIT_FAILURE
+	efi_bytes := read_file_bytes(arena, b_ch.efi_path) or { return EXIT_FAILURE }
 	vol_files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vol_files[:])
-	vol_slab, vol_alloc := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024)
-	if !vol_alloc do return EXIT_FAILURE
+	vol_slab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return EXIT_FAILURE }
 	defer _ = os.memory_free(vol_slab)
 	vol_arena := memory.arena_make(vol_slab)
-	vol_bytes, vol_ok := volume_encode(&vol_arena, vol_files[:])
-	if !vol_ok do return EXIT_FAILURE
+	vol_bytes := volume_encode(&vol_arena, vol_files[:]) or { return EXIT_FAILURE }
 	vol_path, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "bootstrap_volume.img")
 	if os.write_entire_file(vol_path, vol_bytes) != .None do return EXIT_FAILURE
 

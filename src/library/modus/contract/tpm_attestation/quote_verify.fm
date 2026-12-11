@@ -347,8 +347,7 @@ verify_attestation_quote :: proc "contextless" (
 	if len(signature) == 0 {
 		return {}, .Signature_Invalid
 	}
-	parsed, parse_refusal := parse_tpms_attest_quote(attest_bytes, expected_nonce)
-	if parse_refusal != .None {
+	parsed := parse_tpms_attest_quote(attest_bytes, expected_nonce) or parse_refusal {
 		return {}, parse_refusal
 	}
 	expected_digest := compute_expected_pcr_digest(expected_pcrs)

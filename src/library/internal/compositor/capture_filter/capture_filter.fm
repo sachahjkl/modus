@@ -64,8 +64,7 @@ mask_excluded_regions :: proc "contextless" (
 	}
 	masked := 0
 	for region in excluded {
-		hit, overlaps := rect_intersection(captured, region)
-		if !overlaps {
+		hit := rect_intersection(captured, region) or {
 			continue
 		}
 		masked += 1

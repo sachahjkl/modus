@@ -24,7 +24,7 @@ update_policy_bundle_copy :: proc "contextless" (
 	require_approval: bool,
 ) -> (bundle: tpm_service.Update_Policy_Bundle, failed: Outcome, ok: bool) {
 	intrinsics.mem_copy_non_overlapping(&bundle, &region[tpm_service.REGION_UPDATE_POLICY], size_of(tpm_service.Update_Policy_Bundle))
-	if refusal := tpm_service.update_policy_bundle_check(&bundle, require_approval); refusal != .None {
+	tpm_service.update_policy_bundle_check(&bundle, require_approval) or refusal {
 		return {}, {outcome = .Argument_Refused, values = errors.completion_values(errors.error_make(.Bad_Value, .None, 0, i64(refusal)))}, false
 	}
 	return bundle, {}, true
@@ -36,8 +36,7 @@ update_policy_bundle_copy :: proc "contextless" (
 // absent, falls back to creating the transient owner primary storage key.
 persistent_or_primary_storage_key :: proc "contextless" () -> (handle: u32, must_flush: bool, failed: Outcome, ok: bool) {
 	count := tpm2.read_public_command(command_bytes[:], tpm2.PERSISTENT_STORAGE_KEY_HANDLE)
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		return 0, false, request_failed(.Callee_Unavailable, .Device, 0, i64(step)), false
 	}
 	code, problem := tpm2.status_answer(answer)
@@ -73,12 +72,10 @@ seal_authorized :: proc "contextless" (authorization_kind: tpm_service.Authoriza
 	if !bundle_ok {
 		return bundle_failed
 	}
-	key_name, name_ok := tpm2.ecdsa_p256_key_name(&bundle.publisher_x, &bundle.publisher_y)
-	if !name_ok {
+	key_name := tpm2.ecdsa_p256_key_name(&bundle.publisher_x, &bundle.publisher_y) or {
 		return request_failed(.Argument_Refused, .Bad_Value)
 	}
-	policy, policy_ok := tpm2.authorized_sealed_object_policy(key_name[:], bundle.policy_ref[:], authorized)
-	if !policy_ok {
+	policy := tpm2.authorized_sealed_object_policy(key_name[:], bundle.policy_ref[:], authorized) or {
 		return request_failed(.Argument_Refused, .Bad_Value)
 	}
 	parent, must_flush, parent_failed, parent_ok := persistent_or_primary_storage_key()
@@ -89,8 +86,7 @@ seal_authorized :: proc "contextless" (authorization_kind: tpm_service.Authoriza
 		flush(parent)
 	}
 	count := tpm2.create_sealed_command(command_bytes[:], parent, &secret, &policy, authorization_bytes)
-	answer, step := transact(count)
-	if step != .None {
+	answer := transact(count) or step {
 		return request_failed(.Callee_Unavailable, .Device, 0, i64(step))
 	}
 	created, code, problem := tpm2.create_answer(answer)
@@ -130,8 +126,7 @@ unseal_authorized :: proc "contextless" (
 	if !bundle_ok {
 		return bundle_failed
 	}
-	key_name, name_ok := tpm2.ecdsa_p256_key_name(&bundle.publisher_x, &bundle.publisher_y)
-	if !name_ok {
+	key_name := tpm2.ecdsa_p256_key_name(&bundle.publisher_x, &bundle.publisher_y) or {
 		return request_failed(.Argument_Refused, .Bad_Value)
 	}
 
@@ -323,12 +318,10 @@ owner_protect :: proc "contextless" (seeded: bool) -> Outcome {
 	if !random.fill_for_a_key(&generator, owner_auth[:], .Processor, &key_error) {
 		return request_failed(.Wrong_State, .State)
 	}
-	key_name, name_ok := tpm2.ecdsa_p256_key_name(&bundle.publisher_x, &bundle.publisher_y)
-	if !name_ok {
+	key_name := tpm2.ecdsa_p256_key_name(&bundle.publisher_x, &bundle.publisher_y) or {
 		return request_failed(.Argument_Refused, .Bad_Value)
 	}
-	policy, policy_ok := tpm2.authorized_sealed_object_policy(key_name[:], bundle.policy_ref[:], false)
-	if !policy_ok {
+	policy := tpm2.authorized_sealed_object_policy(key_name[:], bundle.policy_ref[:], false) or {
 		return request_failed(.Argument_Refused, .Bad_Value)
 	}
 

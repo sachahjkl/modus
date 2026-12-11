@@ -23,8 +23,7 @@ the_anchors_and_the_sequences_of_arabic :: proc(t: ^testing.T) {
 	test_budget := Layout_Budget{limit = LAYOUT_WORK_CAP}
 	bytes := script_font_bytes(t, "noto_sans_arabic")
 	defer if bytes != nil do _rt.heap_free(raw_data(bytes))
-	font, ok := script_font_open(t, bytes)
-	if !ok {
+	font := script_font_open(t, bytes) or {
 		return
 	}
 	testing.expect(t, font.gpos.length > 0)
@@ -79,8 +78,7 @@ hostile_layout_tables :: proc(t: ^testing.T) {
 	for name in ([?]string{"noto_sans_arabic", "noto_sans_hebrew"}) {
 		original := script_font_bytes(t, name)
 		defer if original != nil do _rt.heap_free(raw_data(original))
-		font, ok := script_font_open(t, original)
-		if !ok {
+		font := script_font_open(t, original) or {
 			continue
 		}
 		bytes := ([^]u8)(_rt.heap_alloc(len(original)))[:len(original)]

@@ -37,8 +37,7 @@ pointer_lock_modal_open :: proc "contextless" () -> bool {
 // pointer_lock_command handles Command.Pointer_Lock from client index.
 pointer_lock_command :: proc "contextless" (index: int, record: ring.Record) {
 	client := &clients[index]
-	mode, ok := display.pointer_lock_command_of_values(record.values)
-	if !ok {
+	mode := display.pointer_lock_command_of_values(record.values) or {
 		if client.commands_refused == 0 {
 			system.log_fact(.Info, Window_Word_Refused{word = u64(record.kind)})
 		}
@@ -72,8 +71,7 @@ pointer_lock_command :: proc "contextless" (index: int, record: ring.Record) {
 // pointer_lock_release releases any active pointer lock and notifies its
 // holder with reason.
 pointer_lock_release :: proc "contextless" (reason: display.Pointer_Lock_Reason) {
-	client_index, released := bar.pointer_lock_release(&pointer_lock_state)
-	if !released {
+	client_index := bar.pointer_lock_release(&pointer_lock_state) or {
 		return
 	}
 	key_path.window_queue_drop_pending_move(&window_queues[client_index], u32(display.Event_Kind.Pointer_Delta))

@@ -20,8 +20,7 @@ pr :: #import "modus:contract/plans_recipes"
 // Full). Each other kind, and a word that names no kind, is a fault of the
 // stores of the service.
 freeze_refusal :: proc "contextless" (kind_word: i64) -> pr.Recipe_Refusal {
-	kind, known := errors.kind_of_word(kind_word)
-	if !known {
+	kind := errors.kind_of_word(kind_word) or {
 		return .Store_Failed
 	}
 	if kind == .Too_Long {
@@ -99,11 +98,11 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 	for &input in inputs {
 		switch input.kind {
 		case .Blob:
-			if refusal := closure_take_once(walk, input.hash, take_object, data); refusal != .None {
+			closure_take_once(walk, input.hash, take_object, data) or refusal {
 				return refusal
 			}
 		case .Tree:
-			if refusal := closure_tree_add(walk, input.hash, 0); refusal != .None {
+			closure_tree_add(walk, input.hash, 0) or refusal {
 				return refusal
 			}
 		}
@@ -114,30 +113,28 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 		if closure_taken(walk, next.hash) {
 			continue
 		}
-		bytes, read_refusal := read_tree(next.hash, walk.tree[:], data)
-		if read_refusal != .None {
+		bytes := read_tree(next.hash, walk.tree[:], data) or read_refusal {
 			return read_refusal
 		}
 		hash, tree_refusal := tree_hash.tree_hash(bytes)
 		if tree_refusal != .None || hash != next.hash {
 			return .Store_Damaged
 		}
-		if refusal := closure_take_once(walk, next.hash, take_object, data); refusal != .None {
+		closure_take_once(walk, next.hash, take_object, data) or refusal {
 			return refusal
 		}
 		count, _ := tree_hash.tree_validate(bytes)
 		for index in 0 ..< count {
-			entry, ok := tree_hash.tree_entry_at(bytes, index)
-			if !ok {
+			entry := tree_hash.tree_entry_at(bytes, index) or {
 				return .Store_Damaged
 			}
 			switch entry.kind {
 			case .Object:
-				if refusal := closure_take_once(walk, entry.hash, take_object, data); refusal != .None {
+				closure_take_once(walk, entry.hash, take_object, data) or refusal {
 					return refusal
 				}
 			case .Tree, .Part: // A part is a node of the same tree, walked as a tree.
-				if refusal := closure_tree_add(walk, entry.hash, next.depth + 1); refusal != .None {
+				closure_tree_add(walk, entry.hash, next.depth + 1) or refusal {
 					return refusal
 				}
 			}
@@ -197,7 +194,7 @@ closure_take_once :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash
 	if seen == nil {
 		return .Input_Too_Large
 	}
-	if refusal := take_object(hash, data); refusal != .None {
+	take_object(hash, data) or refusal {
 		return refusal
 	}
 	seen.taken = true

@@ -608,8 +608,7 @@ tpm_faces := [2]role_contract.Required_Face {
 // role_contract_by_role returns the canonical Role_Contract for every member of
 // role_contract.Role except .None. Unknown roles are refused.
 role_contract_by_role :: proc "contextless" (role: role_contract.Role) -> (contract: role_contract.Role_Contract, ok: bool) {
-	validated, valid := role_contract.role_from_word(u64(role))
-	if !valid {
+	validated := role_contract.role_from_word(u64(role)) or {
 		return {}, false
 	}
 	switch validated {

@@ -413,8 +413,7 @@ gpt_plan_layout :: proc "contextless" (
 			name_len    = name_len,
 		}
 		if i + 1 < len(specs) {
-			next_cursor, align_ok := align_up_u64(last_lba + 1, GPT_ALIGN_SECTORS)
-			if !align_ok do return Gpt_Layout{}, .Disk_Too_Small
+			next_cursor := align_up_u64(last_lba + 1, GPT_ALIGN_SECTORS) or { return Gpt_Layout{}, .Disk_Too_Small }
 			cursor = next_cursor
 		}
 	}
@@ -462,7 +461,7 @@ gpt_plan_layout :: proc "contextless" (
 		}
 	}
 
-	if p := validate_layout_invariants(layout); p != .None {
+	validate_layout_invariants(layout) or p {
 		return Gpt_Layout{}, p
 	}
 	return layout, .None
@@ -535,7 +534,7 @@ gpt_write_table_regions :: proc "contextless" (head: []u8, tail: []u8, layout: G
 	if len(head) < GPT_HEAD_BYTES || len(tail) < GPT_TAIL_BYTES {
 		return .Buffer_Too_Small
 	}
-	if p := validate_layout_invariants(layout); p != .None {
+	validate_layout_invariants(layout) or p {
 		return p
 	}
 
@@ -694,12 +693,11 @@ gpt_validate_regions :: proc "contextless" (
 	}
 
 	// 2. Validate Primary GPT Header (LBA 1) & Array (LBAs 2..33).
-	primary, p_err := parse_and_check_header(
+	primary := parse_and_check_header(
 		head[GPT_SECTOR_SIZE : 2 * GPT_SECTOR_SIZE],
 		.Invalid_Primary_Header,
 		.Primary_Header_Crc_Mismatch,
-	)
-	if p_err != .None do return layout, p_err
+	) or p_err { return layout, p_err }
 
 	expected_last_usable := total_sectors - GPT_TAIL_SECTORS - 1
 	if primary.my_lba != 1 ||
@@ -717,12 +715,11 @@ gpt_validate_regions :: proc "contextless" (
 	}
 
 	// 3. Validate Backup GPT Header (last LBA) & Array (last 33..2 LBAs).
-	backup, b_err := parse_and_check_header(
+	backup := parse_and_check_header(
 		tail[GPT_ARRAY_BYTES:GPT_TAIL_BYTES],
 		.Invalid_Backup_Header,
 		.Backup_Header_Crc_Mismatch,
-	)
-	if b_err != .None do return layout, b_err
+	) or b_err { return layout, b_err }
 
 	if backup.my_lba != total_sectors - 1 ||
 	   backup.alternate_lba != 1 ||
@@ -786,7 +783,7 @@ gpt_validate_regions :: proc "contextless" (
 		layout.partition_count += 1
 	}
 
-	if p := validate_layout_invariants(layout); p != .None {
+	validate_layout_invariants(layout) or p {
 		return Gpt_Layout{}, p
 	}
 	return layout, .None

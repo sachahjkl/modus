@@ -867,12 +867,10 @@ wrap_with_binary :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, op: Bin_
 	if target.kind == .Block || target.kind == .Let_Stmt || target.kind == .Return_Stmt {
 		return false
 	}
-	rhs_hole, ok_hole := ast_add_hole(cb, target.type_hint)
-	if !ok_hole {
+	rhs_hole := ast_add_hole(cb, target.type_hint) or {
 		return false
 	}
-	bin_id, ok_bin := node_alloc(cb, Node{kind = .Binary, bin_op = op, child_a = ed.selected_node, child_b = rhs_hole})
-	if !ok_bin {
+	bin_id := node_alloc(cb, Node{kind = .Binary, bin_op = op, child_a = ed.selected_node, child_b = rhs_hole}) or {
 		return false
 	}
 	if !codebase_replace_child(cb, ed.active_def, ed.selected_node, bin_id) {
@@ -899,12 +897,10 @@ wrap_with_unary :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase, op: Unary
 	if target == nil {
 		return false
 	}
-	inner, ok_hole := ast_add_hole(cb, op == .Not ? .Bool : .Int)
-	if !ok_hole {
+	inner := ast_add_hole(cb, op == .Not ? .Bool : .Int) or {
 		return false
 	}
-	unary_id, ok_un := node_alloc(cb, Node{kind = .Unary, unary_op = op, child_a = inner})
-	if !ok_un {
+	unary_id := node_alloc(cb, Node{kind = .Unary, unary_op = op, child_a = inner}) or {
 		return false
 	}
 	if !codebase_replace_child(cb, ed.active_def, ed.selected_node, unary_id) {
@@ -941,18 +937,15 @@ wrap_with_call :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase) -> bool {
 	}
 	args: [MAX_PARAMS]Node_Id
 	for i in 0 ..< arg_count {
-		h, ok_h := ast_add_hole(cb, arg_types[i])
-		if !ok_h {
+		h := ast_add_hole(cb, arg_types[i]) or {
 			return false
 		}
 		args[i] = h
 	}
-	start, ok_list := list_alloc(cb, args[:arg_count])
-	if !ok_list {
+	start := list_alloc(cb, args[:arg_count]) or {
 		return false
 	}
-	call_id, ok_call := node_alloc(cb, Node{kind = .Call, child_a = ed.selected_node, list_start = start, list_count = u16(arg_count)})
-	if !ok_call {
+	call_id := node_alloc(cb, Node{kind = .Call, child_a = ed.selected_node, list_start = start, list_count = u16(arg_count)}) or {
 		return false
 	}
 	if !codebase_replace_child(cb, ed.active_def, ed.selected_node, call_id) {
@@ -1024,8 +1017,7 @@ insert_statement_in_block :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase)
 	}
 
 	// Build a fresh Let_Stmt with a unique default name and `?` value hole.
-	val_hole, ok_h := ast_add_hole(cb, .Int)
-	if !ok_h {
+	val_hole := ast_add_hole(cb, .Int) or {
 		return false
 	}
 	slot := next_free_var_slot(cb, ed.active_def)
@@ -1033,8 +1025,7 @@ insert_statement_in_block :: proc "contextless" (ed: ^Ast_Editor, cb: ^Codebase)
 	name_buf[0] = 'v'
 	digits := format_i64(name_buf[1:], i64(slot))
 	let_name := string(name_buf[:1 + len(digits)])
-	new_stmt, ok_let := ast_add_let(cb, slot, let_name, val_hole)
-	if !ok_let {
+	new_stmt := ast_add_let(cb, slot, let_name, val_hole) or {
 		return false
 	}
 

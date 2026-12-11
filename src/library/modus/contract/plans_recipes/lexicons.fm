@@ -340,8 +340,7 @@ source_resolver_request_validate :: proc "contextless" (request: ^Source_Resolve
 	if request == nil {
 		return .Bad_Resolver_Action
 	}
-	action, action_ok := source_resolver_action_of_word(request.action_word)
-	if !action_ok {
+	action := source_resolver_action_of_word(request.action_word) or {
 		return .Bad_Resolver_Action
 	}
 	if int(request.input_name_length) == 0 || int(request.input_name_length) > MAX_ENTRY_NAME_BYTES || !lex_field_name_valid(request.input_name_bytes[:request.input_name_length]) {
@@ -364,8 +363,7 @@ source_resolver_request_validate :: proc "contextless" (request: ^Source_Resolve
 	if !powerbox.host_name_valid(allowed_host) {
 		return .Host_Mismatch
 	}
-	address_host, host_ok := extract_address_host(address)
-	if !host_ok {
+	address_host := extract_address_host(address) or {
 		return .Invalid_Address
 	}
 	if !hosts_equal_case_insensitive(address_host, allowed_host) {
@@ -394,14 +392,13 @@ source_resolver_response_validate :: proc "contextless" (
 	request: ^Source_Resolver_Request,
 	response: ^Source_Resolver_Response,
 ) -> Lexicon_Refusal {
-	if req_refusal := source_resolver_request_validate(request); req_refusal != .None {
+	source_resolver_request_validate(request) or req_refusal {
 		return req_refusal
 	}
 	if response == nil {
 		return .Bad_Resolver_Status
 	}
-	status, status_ok := source_resolver_status_of_word(response.status_word)
-	if !status_ok {
+	status := source_resolver_status_of_word(response.status_word) or {
 		return .Bad_Resolver_Status
 	}
 	if response.source_module_hash != request.source_module_hash {
@@ -648,8 +645,7 @@ lexicon_development_grant_diff :: proc "contextless" (
 	session_stores: []Lexicon_Development_Store,
 	session_modules: []Lexicon_Development_Module,
 ) -> (diff: Lexicon_Development_Grant_Diff, refusal: Lexicon_Refusal) {
-	spec_hash, hash_ref := lexicon_development_spec_hash(spec)
-	if hash_ref != .None {
+	spec_hash := lexicon_development_spec_hash(spec) or hash_ref {
 		return {}, hash_ref
 	}
 	diff.spec_hash = spec_hash

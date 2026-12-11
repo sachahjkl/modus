@@ -795,7 +795,7 @@ text_area_init :: proc "contextless" (state: ^Text_Area_State, text_grow: text_m
 // control character but the line end and the tab) are refused, and so is a
 // text past the capacity: the text then stays as it was.
 text_area_set :: proc "contextless" (state: ^Text_Area_State, bytes: []u8) -> text_model.Edit_Problem {
-	if problem := text_model.text_replace_whole(&state.text, bytes); problem != .None {
+	text_model.text_replace_whole(&state.text, bytes) or problem {
 		return problem
 	}
 	end := text_model.text_length(&state.text)
@@ -905,8 +905,7 @@ Text_Area_Paste :: struct {
 text_area_paste_read :: proc "contextless" (user_data: rawptr, room: []u8) -> int {
 	paste := (^Text_Area_Paste)(user_data)
 	paste.read = true
-	count, problem := display.paste_read(paste.window, paste.event, room, .Multi_Line)
-	if problem != .None {
+	count := display.paste_read(paste.window, paste.event, room, .Multi_Line) or {
 		return 0
 	}
 	return count

@@ -63,8 +63,7 @@ wide_grant_trusted_surface_open :: proc "contextless" () -> bool {
 // wide_grant_screen_show takes Wide_Grant_Screen_Show of the root service.
 // Over another trusted dialog it waits for that dialog to close.
 wide_grant_screen_show :: proc "contextless" (values: [7]u64) {
-	show, ok := wide_grants.screen_show_of_values(values)
-	if !ok {
+	show := wide_grants.screen_show_of_values(values) or {
 		system.log_fact(.Info, Wide_Grant_Screen_Word_Refused{})
 		return
 	}
@@ -132,8 +131,7 @@ wide_grant_window_closed :: proc "contextless" (client: ^Client) {
 // keeps the screen open, so the principal presses again.
 @(private = "file")
 wide_grant_screen_answer :: proc "contextless" (give: bool) {
-	answer, sendable := wide_grant_view.screen_answer(&wide_grant_screen, give)
-	if !sendable {
+	answer := wide_grant_view.screen_answer(&wide_grant_screen, give) or {
 		return
 	}
 	if !system.send(&control.completions, ring.Record{kind = u32(display.Control.Wide_Grant_Screen_Answer), values = wide_grants.screen_answer_values(answer)}) {
@@ -152,8 +150,7 @@ wide_grant_mark_take :: proc "contextless" (values: [7]u64) {
 	if values[0] == 0 {
 		wide_grant_counts_write()
 	}
-	started, ok := wide_grant_view.display_mark_take(&wide_grant_display, &wide_grant_screen, values)
-	if !ok {
+	started := wide_grant_view.display_mark_take(&wide_grant_display, &wide_grant_screen, values) or {
 		system.log_fact(.Info, Wide_Grant_Screen_Word_Refused{})
 		return
 	}

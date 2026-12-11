@@ -321,8 +321,7 @@ display_reset_export :: proc "c" (setting: display_choices.Setting, error: ^erro
 	if !acts_for_principal() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
-	member, ok := display_choices.setting_of_word(u64(setting))
-	if !ok {
+	member := display_choices.setting_of_word(u64(setting)) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1, i64(setting))
 	}
 	switch member {
@@ -671,8 +670,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		_ = system.wait_end(&wait, system.WAIT_FOREVER)
 
 		for record in system.receive(&control.commands) {
-			kind, kind_ok := display.control_of_ring_word(record.kind)
-			if !kind_ok {
+			kind := display.control_of_ring_word(record.kind) or {
 				system.log_fact(.Info, Control_Word_Refused{word = u64(record.kind)})
 				continue
 			}
@@ -686,8 +684,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 
 		for record in system.receive(&input.commands) {
-			kind, kind_ok := display.input_of_ring_word(record.kind)
-			if !kind_ok {
+			kind := display.input_of_ring_word(record.kind) or {
 				system.log_fact(.Info, Input_Word_Refused{word = u64(record.kind)})
 				continue
 			}
@@ -737,8 +734,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			for _ in 0 ..< system.records_of_turn(&client.ring.commands) {
 				record := system.receive(&client.ring.commands) or_break
 				taken = true
-				command, command_ok := display.command_of_ring_word(record.kind)
-				if !command_ok {
+				command := display.command_of_ring_word(record.kind) or {
 					if client.commands_refused == 0 {
 						system.log_fact(.Info, Window_Word_Refused{word = u64(record.kind)})
 					}

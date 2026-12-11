@@ -486,8 +486,7 @@ child_end :: proc "contextless" (child: Started_Child) {
 // cases_of_one_child runs the cases 1 to 14 on one child that runs three
 // rounds of its loop.
 cases_of_one_child :: proc "contextless" () {
-	started, made := child_with_page(.Child, u64(Child_Mode.Rounds), true)
-	if !made {
+	started := child_with_page(.Child, u64(Child_Mode.Rounds), true) or {
 		return
 	}
 	defer child_end(started)
@@ -627,8 +626,7 @@ cases_of_one_child :: proc "contextless" () {
 // debugger, or the parent, did. revoke: the parent revokes the handle of
 // the debugger when the thread of the child waits for it.
 second_debugger_case :: proc "contextless" (child: Started_Child, mode: Debugger_Mode, revoke: bool) -> bool {
-	debugger, made := child_with_page(.Second_Debugger, u64(mode), true, child.process, child.shared.target)
-	if !made {
+	debugger := child_with_page(.Second_Debugger, u64(mode), true, child.process, child.shared.target) or {
 		return false
 	}
 	defer child_end(debugger)
@@ -655,8 +653,7 @@ second_debugger_case :: proc "contextless" (child: Started_Child, mode: Debugger
 // cases_of_the_end runs the cases 15 to 18 on one child whose loop has no
 // end: what a debugger held comes back when the debugging ends.
 cases_of_the_end :: proc "contextless" () {
-	child, made := child_with_page(.Child, u64(Child_Mode.Forever), true)
-	if !made {
+	child := child_with_page(.Child, u64(Child_Mode.Forever), true) or {
 		return
 	}
 	defer child_end(child)
@@ -683,13 +680,11 @@ cases_of_the_end :: proc "contextless" () {
 // stop itself: a trap flag that stayed would stop it with the cause Fault
 // of a debug exception.
 case_of_the_step_then_the_end :: proc "contextless" () {
-	child, made := child_with_page(.Child, u64(Child_Mode.Rounds), true)
-	if !made {
+	child := child_with_page(.Child, u64(Child_Mode.Rounds), true) or {
 		return
 	}
 	defer child_end(child)
-	debugger, debugger_made := child_with_page(.Second_Debugger, u64(Debugger_Mode.Steps_Then_Ends), true, child.process, child.shared.target)
-	if !debugger_made {
+	debugger := child_with_page(.Second_Debugger, u64(Debugger_Mode.Steps_Then_Ends), true, child.process, child.shared.target) or {
 		return
 	}
 	defer child_end(debugger)
@@ -703,8 +698,7 @@ case_of_the_step_then_the_end :: proc "contextless" () {
 // cases_of_two_threads runs the cases 20 and 21 on a child with two
 // threads that run the same procedure.
 cases_of_two_threads :: proc "contextless" () {
-	started, made := child_with_page(.Child, u64(Child_Mode.With_Worker), true)
-	if !made {
+	started := child_with_page(.Child, u64(Child_Mode.With_Worker), true) or {
 		return
 	}
 	defer child_end(started)
@@ -748,8 +742,7 @@ cases_of_two_threads :: proc "contextless" () {
 // cases_of_the_kernel_copy runs the cases 22 and 23: data breakpoints of
 // the child on memory that the kernel reads for it.
 cases_of_the_kernel_copy :: proc "contextless" () {
-	started, made := child_with_page(.Child, u64(Child_Mode.Kernel_Copy), true)
-	if !made {
+	started := child_with_page(.Child, u64(Child_Mode.Kernel_Copy), true) or {
 		return
 	}
 	defer child_end(started)
@@ -814,8 +807,7 @@ cases_of_the_kernel_copy :: proc "contextless" () {
 // child then goes on through its breakpoint with no record; when the
 // debugger says that it read the records, the next one comes.
 case_of_the_full_ring :: proc "contextless" () {
-	started, made := child_with_page(.Child, u64(Child_Mode.Forever), true)
-	if !made {
+	started := child_with_page(.Child, u64(Child_Mode.Forever), true) or {
 		return
 	}
 	defer child_end(started)

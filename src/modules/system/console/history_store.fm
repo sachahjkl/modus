@@ -60,8 +60,7 @@ history_copy: line_editor.History
 // the storage service, with its descriptions, is the file of the boot image
 // with the hash that the root service names.
 history_store_open :: proc "contextless" () -> (opened: bool) {
-	completion, answered := request_record(.Connect_History, "storage", 0, HISTORY_CONNECT_TIME)
-	if !answered {
+	completion := request_record(.Connect_History, "storage", 0, HISTORY_CONNECT_TIME) or {
 		system.log_fact(.Info, History_Root_Silent{})
 		return false
 	}

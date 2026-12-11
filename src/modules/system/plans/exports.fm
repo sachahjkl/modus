@@ -150,7 +150,7 @@ plan_of_table :: proc "contextless" (rows: ^system.Table_To_Read(pr.Plan_Entry_R
 	export_plan.principal = principal
 	for index in 0 ..< int(count) {
 		row := intrinsics.volatile_load(&rows.records[index])
-		if row_refusal := pr.plan_row_add(&export_plan, &row); row_refusal != .None {
+		pr.plan_row_add(&export_plan, &row) or row_refusal {
 			pr.plan_clear(&export_plan)
 			system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(row_refusal)})
 			failure, _ = plan_refusal_fail(error, row_refusal, u32(index))
@@ -197,7 +197,7 @@ difference :: proc "c" (rows: ^system.Table_To_Read(pr.Plan_Entry_Row), summary:
 	if plan_failure, ok := plan_of_table(rows, principal, error); !ok {
 		return plan_failure, 0
 	}
-	if refusal := plans_core.compute_difference(&service_state, &export_plan, &export_difference); refusal != .None {
+	plans_core.compute_difference(&service_state, &export_plan, &export_difference) or refusal {
 		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
@@ -254,8 +254,7 @@ apply :: proc "c" (plan_name: ^string, rows: ^system.Table_To_Read(pr.Plan_Entry
 	if plan_failure, ok := plan_of_table(rows, principal, error); !ok {
 		return plan_failure, 0
 	}
-	ticket, refusal := plans_core.apply_request(&service_state, &service_display, string(copied_plan_name[:len(name)]), &export_plan, blake3.Hash(copied_expected.current_plan_hash), &export_difference, &export_lists)
-	if refusal != .None {
+	ticket := plans_core.apply_request(&service_state, &service_display, string(copied_plan_name[:len(name)]), &export_plan, blake3.Hash(copied_expected.current_plan_hash), &export_difference, &export_lists) or refusal {
 		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
@@ -321,8 +320,7 @@ rollback :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Cal
 	if !allowed {
 		return failure, 0
 	}
-	ticket, refusal := plans_core.rollback_request(&service_state, &service_display, principal, &export_difference, &export_lists)
-	if refusal != .None {
+	ticket := plans_core.rollback_request(&service_state, &service_display, principal, &export_difference, &export_lists) or refusal {
 		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}
@@ -347,8 +345,7 @@ rollback_to :: proc "c" (generation: i64, error: ^errors.Error_Record) -> (outco
 	if generation < 1 {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Versions, 1, generation, max(i64), i64(pr.Plan_Refusal.Unknown_Generation))
 	}
-	ticket, refusal := plans_core.rollback_request(&service_state, &service_display, principal, &export_difference, &export_lists, u64(generation), true)
-	if refusal != .None {
+	ticket := plans_core.rollback_request(&service_state, &service_display, principal, &export_difference, &export_lists, u64(generation), true) or refusal {
 		system.log_fact(.Warning, Plan_Command_Refused{principal = principal, refusal_code = u64(refusal)})
 		return plan_refusal_fail(error, refusal)
 	}

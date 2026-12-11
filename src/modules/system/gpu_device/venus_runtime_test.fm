@@ -72,8 +72,7 @@ venus_runtime_ring_init_client_submit_notify_and_reply_exchange :: proc() -> int
 	if venus_vulkan.encode_queue_wait_idle(&client_enc, 1, {}) != .None do return 19
 	client_bytes := venus_vulkan.encoder_bytes(&client_enc)
 
-	reader, reader_prob := venus_vulkan.ring_reader_init(blob[:venus_vulkan.ring_shared_bytes(VENUS_RING_BUFFER_BYTES, 0)], VENUS_RING_BUFFER_BYTES)
-	if reader_prob != .None do return 20
+	reader := venus_vulkan.ring_reader_init(blob[:venus_vulkan.ring_shared_bytes(VENUS_RING_BUFFER_BYTES, 0)], VENUS_RING_BUFFER_BYTES) or { return 20 }
 
 	venus_vulkan.ring_reader_set_status(&reader, {.Idle, .Alive})
 	seqno: u32
@@ -184,8 +183,7 @@ venus_shm_window_and_corrupt_ring_fail_closed :: proc() -> int {
 	venus_test_blob = {}
 	_, init_prob = venus_runtime_init(&rt, blob, 3, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
 	if init_prob != .None do return 58
-	reader, rprob := venus_vulkan.ring_reader_init(blob[:venus_vulkan.ring_shared_bytes(VENUS_RING_BUFFER_BYTES, 0)], VENUS_RING_BUFFER_BYTES)
-	if rprob != .None do return 59
+	reader := venus_vulkan.ring_reader_init(blob[:venus_vulkan.ring_shared_bytes(VENUS_RING_BUFFER_BYTES, 0)], VENUS_RING_BUFFER_BYTES) or { return 59 }
 	venus_vulkan.ring_reader_set_status(&reader, {.Idle, .Alive})
 
 	res, _, _, prob = venus_runtime_submit_client(&rt, client_bytes, notify_cmd[:4])

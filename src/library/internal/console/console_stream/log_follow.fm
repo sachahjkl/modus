@@ -335,7 +335,7 @@ wire_descriptor_lower :: proc "contextless" (
 		built.space_kind = .Audit
 		built.space_block_limit = u64(AUDIT_BLOCK_LIMIT_DEFAULT)
 	}
-	if row_ref := short_form_row_validate(built); row_ref != .None {
+	short_form_row_validate(built) or row_ref {
 		return {}, row_ref
 	}
 	return built, .None
@@ -411,17 +411,14 @@ follow_condition_compile :: proc "contextless" (
 	refusal: Log_Follow_Refusal,
 ) {
 	slice := text[cond_start:cond_end]
-	head, head_ref := console_condition.head_read(slice, 0)
-	if head_ref != .None {
+	head := console_condition.head_read(slice, 0) or {
 		return {}, {}, {}, .Bad_Condition_Syntax
 	}
 
-	item, field_found := console_condition.field_find(desc_file, described, head.field)
-	if !field_found {
+	item := console_condition.field_find(desc_file, described, head.field) or {
 		return {}, {}, {}, .Unknown_Field
 	}
-	canonical_field, canonical_ok := canonical_follow_field_name(head.field)
-	if !canonical_ok {
+	canonical_field := canonical_follow_field_name(head.field) or {
 		return {}, {}, {}, .Unknown_Field
 	}
 
@@ -490,8 +487,7 @@ follow_condition_compile :: proc "contextless" (
 		if trailing.kind != .None {
 			return {}, {}, {}, .Trailing_Tokens
 		}
-		parsed_val, fits := console_language.number_value(slice, num_tok.start, num_tok.end)
-		if !fits {
+		parsed_val := console_language.number_value(slice, num_tok.start, num_tok.end) or {
 			return {}, {}, {}, .Out_Of_Range
 		}
 		if negative {
@@ -661,13 +657,11 @@ log_follow_lower :: proc "contextless" (
 	}
 
 	desc_buf: [FOLLOW_ROW_DESCRIPTION_CAPACITY]u8
-	desc_size, desc_ok := follow_row_description_write(desc_buf[:])
-	if !desc_ok {
+	desc_size := follow_row_description_write(desc_buf[:]) or {
 		return {}, .Bad_Condition_Syntax
 	}
 	desc_file := desc_buf[:desc_size]
-	described, rec_ok := module.record_type(desc_file, output.DESCRIPTION_RECORD_INDEX)
-	if !rec_ok {
+	described := module.record_type(desc_file, output.DESCRIPTION_RECORD_INDEX) or {
 		return {}, .Bad_Condition_Syntax
 	}
 

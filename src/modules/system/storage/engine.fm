@@ -293,8 +293,7 @@ transfer :: proc "contextless" (command: block.Command, requests: []Request) -> 
 			system.wake_reader(&blocks.commands)
 			completed := false
 			for {
-				completion, ok := system.receive(&blocks.completions)
-				if !ok {
+				completion := system.receive(&blocks.completions) or {
 					break
 				}
 				done += 1
@@ -363,8 +362,7 @@ command :: proc "contextless" (kind: block.Command, values: [7]u64 = {}) -> ring
 	for {
 		wait := system.wait_begin()
 		for {
-			completion, ok := system.receive(&blocks.completions)
-			if !ok {
+			completion := system.receive(&blocks.completions) or {
 				break
 			}
 			if completion.tag == tag {
@@ -1609,8 +1607,7 @@ plan_write_tree_node :: proc "contextless" (bytes: ^Block) -> Pointer {
 	if number == 0 {
 		return {}
 	}
-	check, ok := store_encryption.tree_node_seal(&plan.store_keys, number, bytes)
-	if !ok {
+	check := store_encryption.tree_node_seal(&plan.store_keys, number, bytes) or {
 		plan.tree_damaged = true
 		return {}
 	}
@@ -1631,8 +1628,7 @@ plan_write_object_node :: proc "contextless" (bytes: ^Block) -> Pointer {
 	if number == 0 {
 		return {}
 	}
-	check, ok := store_encryption.object_node_seal(&plan.store_keys, number, (^Object_Node)(bytes))
-	if !ok {
+	check := store_encryption.object_node_seal(&plan.store_keys, number, (^Object_Node)(bytes)) or {
 		plan.tree_damaged = true
 		return {}
 	}
@@ -1675,8 +1671,7 @@ plan_write_version_leaf :: proc "contextless" (leaf: ^Version_Leaf) -> Pointer {
 	if number == 0 {
 		return {}
 	}
-	check, ok := store_encryption.version_leaf_seal(&plan.store_keys, number, leaf)
-	if !ok {
+	check := store_encryption.version_leaf_seal(&plan.store_keys, number, leaf) or {
 		plan.tree_damaged = true
 		return {}
 	}
@@ -1697,8 +1692,7 @@ plan_write_version_index :: proc "contextless" (bytes: ^Block) -> Pointer {
 	if number == 0 {
 		return {}
 	}
-	check, ok := store_encryption.version_index_seal(&plan.store_keys, number, (^Version_Index)(bytes))
-	if !ok {
+	check := store_encryption.version_index_seal(&plan.store_keys, number, (^Version_Index)(bytes)) or {
 		plan.tree_damaged = true
 		return {}
 	}
@@ -1719,8 +1713,7 @@ plan_write_release_list :: proc "contextless" (list: ^format.Release_List) -> Po
 	if number == 0 {
 		return {}
 	}
-	check, ok := store_encryption.release_list_seal(&plan.store_keys, number, list)
-	if !ok {
+	check := store_encryption.release_list_seal(&plan.store_keys, number, list) or {
 		plan.tree_damaged = true
 		return {}
 	}
@@ -1744,8 +1737,7 @@ plan_write_store_block :: proc "contextless" (bytes: ^Block) -> Pointer {
 	sb := (^Store_Block)(bytes)
 	sb.store_generation = root.generation + 1
 	plan.store_block.store_generation = sb.store_generation
-	check, ok := store_encryption.store_block_seal(&plan.store_keys, number, sb)
-	if !ok {
+	check := store_encryption.store_block_seal(&plan.store_keys, number, sb) or {
 		plan.tree_damaged = true
 		return {}
 	}
@@ -2148,8 +2140,7 @@ version_first :: proc "contextless" (entry_index: int) -> (leaf: ^Leaf_Work, fou
 
 // version_remove_first thins the oldest version of an object.
 version_remove_first :: proc "contextless" (entry_index: int) {
-	leaf, found := version_first(entry_index)
-	if !found {
+	leaf := version_first(entry_index) or {
 		return
 	}
 	entry := leaf.leaf.entries[0]

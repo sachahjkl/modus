@@ -499,8 +499,7 @@ path_has_parent_part :: proc "contextless" (path: string) -> bool {
 // over each table. A reader checks an object once, before its first
 // lookup: the debug image is read-only memory.
 check :: proc "contextless" (object: []u8) -> Fault {
-	parts, fault := tables(object)
-	if fault != .None {
+	parts := tables(object) or fault {
 		return fault
 	}
 	end_of_last := u64(0)
@@ -686,8 +685,7 @@ Place :: struct {
 // with an object that did not, the reads stay inside the object and the
 // answer can be wrong.
 place_of :: proc "contextless" (object: []u8, offset: u64) -> (place: Place) {
-	parts, fault := tables(object)
-	if fault != .None {
+	parts := tables(object) or {
 		return {}
 	}
 	// The last procedure that starts at or before the offset.
@@ -756,8 +754,7 @@ Source_Line :: struct {
 // with BLAKE3 and compares: with another hash it shows the path and the
 // line number only, and says that the source changed since the build.
 source_line_of :: proc "contextless" (object: []u8, offset: u64) -> (source: Source_Line, found: bool) {
-	parts, fault := tables(object)
-	if fault != .None {
+	parts := tables(object) or {
 		return {}, false
 	}
 	low, high := 0, len(parts.lines)
@@ -970,12 +967,10 @@ start_of_variable :: proc "contextless" (parts: Tables, index: int) -> u64 {
 // procedure: a reader takes those that are visible at its instruction
 // with variable_at. The cost is three binary searches.
 variable_range_of_offset :: proc "contextless" (object: []u8, offset: u64) -> (first: u32, count: u32) {
-	parts, fault := tables(object)
-	if fault != .None {
+	parts := tables(object) or {
 		return 0, 0
 	}
-	procedure_index, found := procedure_index_of(parts, offset)
-	if !found {
+	procedure_index := procedure_index_of(parts, offset) or {
 		return 0, 0
 	}
 	procedure := parts.procedures[procedure_index]
@@ -1050,8 +1045,7 @@ variable_range_count :: proc "contextless" (object: []u8, index: u32) -> u32 {
 // variable, with the name, the role and the type of the variable. The
 // ranges of a variable are in the order of their starts.
 variable_range_by_index :: proc "contextless" (object: []u8, index: u32, number: u32) -> (description: Variable_Description, found: bool) {
-	parts, fault := tables(object)
-	if fault != .None {
+	parts := tables(object) or {
 		return {}, false
 	}
 	ranges := ranges_of_variable(parts, index)

@@ -78,8 +78,7 @@ code_runs_read :: proc "contextless" (first, second: []u8) -> (read: Code_Runs, 
 // EDIT_CODE_RUN_LIMIT, give false: the runs that came before stay, and
 // the check at the Edit record refuses nothing that it did not see.
 edit_code_runs_add :: proc "contextless" (pending: ^Edit_Code_Runs, first, second: []u8) -> bool {
-	read, ok := code_runs_read(first, second)
-	if !ok {
+	read := code_runs_read(first, second) or {
 		return false
 	}
 	pending.count = clamp(pending.count, 0, EDIT_CODE_RUN_LIMIT)

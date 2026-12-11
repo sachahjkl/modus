@@ -512,8 +512,7 @@ lex_parse_record :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 			p.error = "unterminated record"
 			return nil, false
 		}
-		name, name_ok := lex_read_ident(p)
-		if !name_ok {
+		name := lex_read_ident(p) or {
 			p.error = "expected field name in record"
 			return nil, false
 		}
@@ -522,8 +521,7 @@ lex_parse_record :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 			return nil, false
 		}
 		p.pos += 1
-		val, val_ok := lex_parse_expr(p)
-		if !val_ok {
+		val := lex_parse_expr(p) or {
 			return nil, false
 		}
 		rt.arr_push(&entries, Lex_Record_Entry{name = name, value = val})
@@ -551,8 +549,7 @@ lex_parse_list :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 			p.error = "unterminated list"
 			return nil, false
 		}
-		item, item_ok := lex_parse_expr(p)
-		if !item_ok {
+		item := lex_parse_expr(p) or {
 			return nil, false
 		}
 		rt.arr_push(&items, item)
@@ -576,16 +573,14 @@ lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 		return lex_parse_list(p)
 	}
 	if ch == '"' {
-		text, ok := lex_read_string(p)
-		if !ok {
+		text := lex_read_string(p) or {
 			return nil, false
 		}
 		return lex_alloc_value(Lex_Value{kind = .Text, text = text}), true
 	}
 	if ch == '.' {
 		p.pos += 1
-		member, ok := lex_read_ident(p)
-		if !ok {
+		member := lex_read_ident(p) or {
 			p.error = "expected member name after '.'"
 			return nil, false
 		}
@@ -605,8 +600,7 @@ lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 			return nil, false
 		}
 		clean := rt.str_remove_all(p.source[start:p.pos], "_")
-		val, ok := rt.parse_i64(clean)
-		if !ok {
+		val := rt.parse_i64(clean) or {
 			p.error = "invalid integer literal"
 			return nil, false
 		}
@@ -614,8 +608,7 @@ lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 	}
 	if ch == '(' {
 		p.pos += 1
-		val, ok := lex_parse_expr(p)
-		if !ok {
+		val := lex_parse_expr(p) or {
 			return nil, false
 		}
 		if lex_peek(p) != ')' {
@@ -625,8 +618,7 @@ lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 		p.pos += 1
 		return val, true
 	}
-	ident, ok := lex_read_ident(p)
-	if !ok {
+	ident := lex_read_ident(p) or {
 		p.error = "unexpected token in declaration"
 		return nil, false
 	}
@@ -643,8 +635,7 @@ lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 			rt.arr_push(&binds, b)
 		}
 		for {
-			bname, bok := lex_read_ident(p)
-			if !bok {
+			bname := lex_read_ident(p) or {
 				p.error = "expected binding name after 'let'"
 				return nil, false
 			}
@@ -654,8 +645,7 @@ lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 			}
 			p.pos += 1
 			p.bindings = rt.arr_slice(&binds)
-			bval, vok := lex_parse_expr(p)
-			if !vok {
+			bval := lex_parse_expr(p) or {
 				return nil, false
 			}
 			rt.arr_push(&binds, Lex_Binding{name = bname, value = bval})
@@ -689,8 +679,7 @@ lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 
 @(private = "file")
 lex_parse_expr :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
-	val, ok := lex_parse_primary(p)
-	if !ok {
+	val := lex_parse_primary(p) or {
 		return nil, false
 	}
 	for {
@@ -701,8 +690,7 @@ lex_parse_expr :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
 				p.error = "'with' applies to a record"
 				return nil, false
 			}
-			overlay, ov_ok := lex_parse_record(p)
-			if !ov_ok {
+			overlay := lex_parse_record(p) or {
 				return nil, false
 			}
 			val = lex_record_merge(val, overlay)
@@ -825,8 +813,7 @@ read_subjects_value :: proc(folder, field: string, v: ^Lex_Value) -> (subjects: 
 		if item.kind != .Member {
 			return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = field, detail = lex_value_kind_words(item.kind)}
 		}
-		subj, ok := parse_subject(item.text)
-		if !ok {
+		subj := parse_subject(item.text) or {
 			return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = field, detail = item.text}
 		}
 		if subj in subjects {
@@ -878,8 +865,7 @@ read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description:
 	for entry in rec.fields {
 		name := entry.name
 		val := entry.value
-		field, known := description_field_of_name(name)
-		if !known {
+		field := description_field_of_name(name) or {
 			return {}, Module_Description_Problem{refusal = .Unknown_Field, folder = folder, field = name}
 		}
 		written[field] = true
@@ -897,15 +883,14 @@ read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description:
 				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
 			}
 			description.about = val.text
-			if refusal := about_refusal(description.about); refusal != .None {
+			about_refusal(description.about) or refusal {
 				return {}, Module_Description_Problem{refusal = refusal, folder = folder, field = name}
 			}
 		case .Form:
 			if val.kind != .Member {
 				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
 			}
-			form, ok := parse_module_form(val.text)
-			if !ok {
+			form := parse_module_form(val.text) or {
 				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
 			}
 			description.form = form
@@ -952,8 +937,7 @@ read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description:
 			if val.kind != .Member {
 				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
 			}
-			t, ok := parse_module_target(val.text)
-			if !ok {
+			t := parse_module_target(val.text) or {
 				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
 			}
 			description.target = t
@@ -961,8 +945,7 @@ read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description:
 			if val.kind != .Member {
 				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
 			}
-			pl, ok := parse_module_placement(val.text)
-			if !ok {
+			pl := parse_module_placement(val.text) or {
 				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
 			}
 			description.placement = pl
@@ -997,8 +980,7 @@ read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description:
 			if val.kind != .Member {
 				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
 			}
-			m, ok := parse_menu_presence(val.text)
-			if !ok {
+			m := parse_menu_presence(val.text) or {
 				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
 			}
 			description.menu = m
@@ -1006,8 +988,7 @@ read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description:
 			if val.kind != .Member {
 				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
 			}
-			pr, ok := parse_module_processes(val.text)
-			if !ok {
+			pr := parse_module_processes(val.text) or {
 				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
 			}
 			description.processes = pr
@@ -1059,8 +1040,7 @@ read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description:
 // module_descriptions_of_text evaluates the text of one module.lex of the folder and reads it.
 module_descriptions_of_text :: proc(text: string, folder: string) -> (descriptions: []Module_Description, problem: Module_Description_Problem) {
 	parser := Lex_Parser{source = text, pos = 0}
-	root, ok := lex_parse_expr(&parser)
-	if !ok {
+	root := lex_parse_expr(&parser) or {
 		return nil, Module_Description_Problem{
 			refusal = .Not_Evaluated,
 			folder  = folder,
@@ -1239,8 +1219,7 @@ module_description_folders :: proc() -> (folders: []string, ok: bool) {
 	for group in Module_Group {
 		start := starts[group]
 		group_folder := rt.str_trim_suffix(start, "/")
-		entries, listed := rt.list_dir(group_folder)
-		if !listed {
+		entries := rt.list_dir(group_folder) or {
 			rt.err_str(join("modustool: cannot read the folder ", group_folder, "\n"))
 			return nil, false
 		}
@@ -1262,8 +1241,7 @@ module_descriptions_of_folder :: proc(folder: string) -> (descriptions: []Module
 		return nil, Module_Description_Problem{refusal = .Module_Text_File, folder = folder}
 	}
 	p := join(folder, "/", MODULE_DESCRIPTION_FILE_NAME)
-	text, read_ok := rt.read_text(p)
-	if !read_ok {
+	text := rt.read_text(p) or {
 		if !rt.file_exists(p) {
 			return nil, Module_Description_Problem{refusal = .No_Description_File, folder = folder}
 		}
@@ -1275,8 +1253,7 @@ module_descriptions_of_folder :: proc(folder: string) -> (descriptions: []Module
 // module_descriptions_read reads the description of each module of the system,
 // and gives them in the order of the build.
 module_descriptions_read :: proc() -> (descriptions: []Module_Description, problem: Module_Description_Problem) {
-	folders, listed := module_description_folders()
-	if !listed {
+	folders := module_description_folders() or {
 		return nil, Module_Description_Problem{refusal = .Not_Evaluated, folder = SOURCE_FOLDER_MODULES, detail = "the folders of the modules were not listed"}
 	}
 	all := rt.arr_make(Module_Description)
@@ -1321,8 +1298,7 @@ module_descriptions_check :: proc() -> bool {
 		return false
 	}
 	folders := rt.arr_make(string)
-	kinds, kinds_ok := rt.list_dir(SOURCE_FOLDER_OUTSIDE)
-	if !kinds_ok {
+	kinds := rt.list_dir(SOURCE_FOLDER_OUTSIDE) or {
 		rt.err_str(join("modustool: cannot read the folder ", SOURCE_FOLDER_OUTSIDE, "\n"))
 		return false
 	}
@@ -1331,8 +1307,7 @@ module_descriptions_check :: proc() -> bool {
 			continue
 		}
 		kind_path := join(SOURCE_FOLDER_OUTSIDE, "/", kind.name)
-		entries, entries_ok := rt.list_dir(kind_path)
-		if !entries_ok {
+		entries := rt.list_dir(kind_path) or {
 			rt.err_str(join("modustool: cannot read the folder ", kind_path, "\n"))
 			return false
 		}

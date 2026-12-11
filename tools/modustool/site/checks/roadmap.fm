@@ -517,8 +517,7 @@ roadmap_file_exists :: proc(p: string) -> bool {
 
 // roadmap_read reads ROADMAP.md, and checks its form and its design links.
 roadmap_read :: proc(problems: ^collections.Array(string)) -> (roadmap: Roadmap, ok: bool) {
-	content, read_ok := rt.read_text(ROADMAP_FILE)
-	if !read_ok {
+	content := rt.read_text(ROADMAP_FILE) or {
 		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ": cannot read"))
 		return Roadmap{}, false
 	}

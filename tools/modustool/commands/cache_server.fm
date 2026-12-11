@@ -110,8 +110,7 @@ send_http_reply :: proc(
 	head_only: bool = false,
 ) {
 	out_cap := 4096 + (0 if head_only else len(body))
-	out_buf, aok := memory.arena_allocate_bytes(arena, out_cap, 8)
-	if !aok do return
+	out_buf := memory.arena_allocate_bytes(arena, out_cap, 8) or { return }
 	if head_only {
 		// Write response headers with explicit Content-Length and empty body.
 		written, err := http.write_response(out_buf, status, headers, nil)
@@ -128,8 +127,7 @@ send_http_reply :: proc(
 
 @(private = "file")
 count_stored_objects :: proc(arena: ^memory.Arena, objects_dir: string) -> int {
-	entries, ok := list_dir(arena, objects_dir)
-	if !ok do return 0
+	entries := list_dir(arena, objects_dir) or { return 0 }
 	count := 0
 	for e in entries {
 		if !e.is_dir && is_valid_blake3_hex(e.name) do count += 1
@@ -141,8 +139,7 @@ count_stored_objects :: proc(arena: ^memory.Arena, objects_dir: string) -> int {
 handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp_Stream, io_buf: []u8, req_arena: ^memory.Arena) {
 	_ = socket.tcp_set_timeout(stream, 5000 * temporal.Millisecond)
 	headers_buf: [64]http.Header
-	req, parsed := read_full_http_request(stream, io_buf, headers_buf[:])
-	if !parsed {
+	req := read_full_http_request(stream, io_buf, headers_buf[:]) or {
 		h := [1]http.Header{{name = "Connection", value = "close"}}
 		send_http_reply(stream, req_arena, .Bad_Request, h[:], transmute([]u8)string("malformed HTTP request\n"))
 		return
@@ -178,8 +175,7 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 		return
 	}
 
-	obj_path, jok := join_path(req_arena, server.objects_dir, hash_hex)
-	if !jok {
+	obj_path := join_path(req_arena, server.objects_dir, hash_hex) or {
 		h := [1]http.Header{{name = "Connection", value = "close"}}
 		send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], nil)
 		return
@@ -231,8 +227,7 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 			send_http_reply(stream, req_arena, .Not_Found, h[:], nil, req.method == .Head)
 			return
 		}
-		data, rok := read_file_bytes(req_arena, obj_path)
-		if !rok {
+		data := read_file_bytes(req_arena, obj_path) or {
 			h := [1]http.Header{{name = "Connection", value = "close"}}
 			send_http_reply(stream, req_arena, .Internal_Server_Error, h[:], nil, req.method == .Head)
 			return
@@ -261,18 +256,15 @@ handle_cache_connection :: proc(server: ^Cache_Server_Handle, stream: socket.Tcp
 
 @(private = "file")
 cache_server_loop :: proc(server: ^Cache_Server_Handle) {
-	io_buf, io_ok := os.memory_allocate(CACHE_IO_BUFFER_SIZE)
-	if !io_ok do return
+	io_buf := os.memory_allocate(CACHE_IO_BUFFER_SIZE) or { return }
 	defer _ = os.memory_free(io_buf)
 
-	req_slab, req_ok := os.memory_allocate(CACHE_MAX_BODY_BYTES + 4 * 1024 * 1024)
-	if !req_ok do return
+	req_slab := os.memory_allocate(CACHE_MAX_BODY_BYTES + 4 * 1024 * 1024) or { return }
 	defer _ = os.memory_free(req_slab)
 	req_arena := memory.arena_make(req_slab)
 
 	for server.stop_flag.load(.Acquire) == 0 {
-		ready, perr := socket.poll_readable_handle(server.listener.handle, 50 * temporal.Millisecond)
-		if perr != .None do break
+		ready := socket.poll_readable_handle(server.listener.handle, 50 * temporal.Millisecond) or { break }
 		if !ready do continue
 
 		stream, _, aerr := socket.tcp_accept(server.listener)
@@ -319,12 +311,10 @@ cache_server_start :: proc(
 		return false, "cannot create cache storage directories"
 	}
 
-	listener, lerr := socket.tcp_listen(bind_addr, 64)
-	if lerr != .None {
+	listener := socket.tcp_listen(bind_addr, 64) or {
 		return false, "cannot bind/listen TCP socket"
 	}
-	actual_addr, aerr := socket.tcp_local_address(listener)
-	if aerr != .None {
+	actual_addr := socket.tcp_local_address(listener) or {
 		socket.listener_close(&listener)
 		return false, "cannot query bound socket address"
 	}
@@ -339,8 +329,7 @@ cache_server_start :: proc(
 	}
 
 	if background {
-		th, tok := threads.thread_spawn(cache_server_thread_entry, rawptr(handle))
-		if !tok {
+		th := threads.thread_spawn(cache_server_thread_entry, rawptr(handle)) or {
 			socket.listener_close(&handle.listener)
 			return false, "cannot spawn cache server background thread"
 		}
@@ -373,24 +362,20 @@ cache_client_exchange :: proc(
 	body: []u8,
 ) -> Cache_Http_Response {
 	res: Cache_Http_Response
-	stream, cerr := socket.tcp_connect(addr)
-	if cerr != .None do return res
+	stream := socket.tcp_connect(addr) or { return res }
 	defer socket.tcp_close(&stream)
 	_ = socket.tcp_set_timeout(stream, 5000 * temporal.Millisecond)
 
-	req_buf, rok := memory.arena_allocate_bytes(arena, len(body) + 4096, 8)
-	if !rok do return res
+	req_buf := memory.arena_allocate_bytes(arena, len(body) + 4096, 8) or { return res }
 	req_hdrs := [2]http.Header{
 		{name = "Host", value = "127.0.0.1"},
 		{name = "Connection", value = "close"},
 	}
-	wire, werr := http.write_request(req_buf, method, target, req_hdrs[:], body)
-	if werr != .None do return res
+	wire := http.write_request(req_buf, method, target, req_hdrs[:], body) or { return res }
 	if socket.tcp_write_all(stream, wire) != .None do return res
 
 	resp_cap := CACHE_MAX_BODY_BYTES + 16 * 1024
-	resp_slab, aok := os.memory_allocate(resp_cap)
-	if !aok do return res
+	resp_slab := os.memory_allocate(resp_cap) or { return res }
 	defer _ = os.memory_free(resp_slab)
 
 	received := 0
@@ -422,8 +407,7 @@ cache_client_exchange :: proc(
 		status_line := trim_right_bytes(lines[0], "\r")
 		sp1 := strings.index_byte(status_line, ' ')
 		if sp1 <= 0 || sp1 + 4 > len(status_line) do return res
-		code_v, cok := strconv.parse_i64(status_line[sp1 + 1 : sp1 + 4], 10)
-		if !cok do return res
+		code_v := strconv.parse_i64(status_line[sp1 + 1 : sp1 + 4], 10) or { return res }
 		res.status = http.Status(u16(code_v))
 		for li in 1 ..< len(lines) {
 			hl := trim_right_bytes(lines[li], "\r")
@@ -451,8 +435,7 @@ cache_client_exchange :: proc(
 		res.blake3_header, _ = memory.arena_clone_string(arena, b3)
 	}
 	if len(parsed.body) > 0 {
-		copied, cok := memory.arena_allocate_bytes(arena, len(parsed.body), 8)
-		if !cok do return res
+		copied := memory.arena_allocate_bytes(arena, len(parsed.body), 8) or { return res }
 		_ = memory.bytes_copy(copied, parsed.body)
 		res.body = copied
 	}
@@ -497,8 +480,7 @@ cmd_cache_server :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	listen_str := opts.listen_addr if len(opts.listen_addr) > 0 else CACHE_DEFAULT_LISTEN
 	dir_str := opts.cache_dir if len(opts.cache_dir) > 0 else CACHE_DEFAULT_DIR
 
-	addr, aerr := net.parse_socket_address(listen_str)
-	if aerr != .None {
+	addr := net.parse_socket_address(listen_str) or {
 		err_fmt(arena, "modustool: cache-server: invalid `--listen` address `{}` (expected host:port)\n", listen_str)
 		return EXIT_USAGE
 	}

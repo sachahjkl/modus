@@ -251,8 +251,7 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T) {
 
 	for path in guide_paths {
 		file_mark := memory.arena_mark(&arena)
-		data, read_err := os.read_entire_file(path, memory.arena_allocator(&arena))
-		if read_err != .None {
+		data := os.read_entire_file(path, memory.arena_allocator(&arena)) or {
 			memory.arena_reset(&arena, file_mark)
 			continue
 		}

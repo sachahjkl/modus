@@ -56,8 +56,7 @@ format_browse_table_sql :: proc "contextless" (table_name: string, out: []u8) ->
 		return "", false
 	}
 	pos := copy(out, prefix)
-	escaped_len, escaped_ok := escape_sql_identifier(table_name, out[pos:len(out) - len(suffix)])
-	if !escaped_ok {
+	escaped_len := escape_sql_identifier(table_name, out[pos:len(out) - len(suffix)]) or {
 		return "", false
 	}
 	pos += escaped_len
@@ -73,8 +72,7 @@ format_table_info_sql :: proc "contextless" (table_name: string, out: []u8) -> (
 		return "", false
 	}
 	pos := copy(out, prefix)
-	escaped_len, escaped_ok := escape_sql_identifier(table_name, out[pos:len(out) - len(suffix)])
-	if !escaped_ok {
+	escaped_len := escape_sql_identifier(table_name, out[pos:len(out) - len(suffix)]) or {
 		return "", false
 	}
 	pos += escaped_len

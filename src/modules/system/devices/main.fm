@@ -84,8 +84,7 @@ reply_bad_command :: proc "contextless" (command: ring.Record, kind: errors.Kind
 
 @(private = "file")
 handle_command :: proc "contextless" (command: ring.Record) {
-	parsed, ok := rd.devices_ring_command_from_word(command.kind)
-	if !ok {
+	parsed := rd.devices_ring_command_from_word(command.kind) or {
 		reply_bad_command(command, .Unsupported, 0, i64(command.kind))
 		return
 	}
@@ -199,8 +198,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 				return
 			}
 		}
-		entry, refusal := dc.lookup_identity(&service_state, u16(command.values[0]), u16(command.values[1]))
-		if refusal != .None {
+		entry := dc.lookup_identity(&service_state, u16(command.values[0]), u16(command.values[1])) or refusal {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -227,8 +225,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			reply_bad_command(command, .Out_Of_Range, 4, i64(out_offset), i64(service_region_bytes))
 			return
 		}
-		binding, found := dc.find_binding(&service_state, loc)
-		if !found {
+		binding := dc.find_binding(&service_state, loc) or {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{

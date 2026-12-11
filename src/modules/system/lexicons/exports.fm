@@ -156,8 +156,7 @@ load :: proc "c" (tree_name: ^string, lexicon_evaluation: ^system.Bytes_To_Read,
 	if !pins_ok {
 		return pins_failure, 0
 	}
-	pin_count, refusal := lexicons_core.load_lexicon(&loaded_lexicons, &service_state, principal, name, evaluation, pins_output)
-	if refusal != .None {
+	pin_count := lexicons_core.load_lexicon(&loaded_lexicons, &service_state, principal, name, evaluation, pins_output) or refusal {
 		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 		argument := i64(2)
 		if refusal == .Pins_Refused {
@@ -201,8 +200,7 @@ new_lexicon :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> 
 		return refusal.kind == i64(errors.Kind.Exists) ? .Name_Already_Taken : .Argument_Refused, 0
 	}
 	evaluation: [pr.LEXICON_NEW_EVALUATION_BYTES]u8
-	written, written_ok := pr.lexicon_new_evaluation(string(name), evaluation[:])
-	if !written_ok {
+	written := pr.lexicon_new_evaluation(string(name), evaluation[:]) or {
 		return lexicon_refusal_fail(error, .Bad_Evaluation, 1)
 	}
 	if _, refusal := lexicons_core.load_lexicon(&loaded_lexicons, &service_state, principal, name, evaluation[:written], nil); refusal != .None {
@@ -255,8 +253,7 @@ update :: proc "c" (
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 3)
 	}
 	copied_target = intrinsics.volatile_load(target)
-	update, refusal := lexicons_core.update_pin(&loaded_lexicons, &service_state, principal, name, input, blake3.Hash(copied_target.tree_hash), old_pins_text[:], new_pins_text[:])
-	if refusal != .None {
+	update := lexicons_core.update_pin(&loaded_lexicons, &service_state, principal, name, input, blake3.Hash(copied_target.tree_hash), old_pins_text[:], new_pins_text[:]) or refusal {
 		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 		argument := i64(1)
 		if refusal == .Pin_Not_Found || refusal == .Invalid_Pin_Name {
@@ -315,8 +312,7 @@ pins :: proc "c" (lexicon_name: ^string, result: ^[]pr.Pin_Row, error: ^errors.E
 	if !name_ok {
 		return name_failure, 0
 	}
-	lexicon, refusal := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name)
-	if refusal != .None {
+	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
 	for index in 0 ..< lexicon.pin_count {
@@ -359,8 +355,7 @@ inputs :: proc "c" (
 	if !name_ok {
 		return name_failure, 0
 	}
-	lexicon, refusal := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name)
-	if refusal != .None {
+	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
 	lex_about := lexicon_metadata.metadata_about(&lexicon.declaration.metadata)

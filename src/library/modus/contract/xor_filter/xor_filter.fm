@@ -299,8 +299,7 @@ filter_build :: proc "contextless" (
 	scratch: Build_Scratch,
 	initial_seed: u64 = DEFAULT_INITIAL_SEED,
 ) -> (filter: Filter, refusal: Refusal) {
-	layout, layout_refusal := layout_for_key_count(len(keys))
-	if layout_refusal != .None {
+	layout := layout_for_key_count(len(keys)) or layout_refusal {
 		return {}, layout_refusal
 	}
 	array_len := int(layout.array_length)
@@ -540,7 +539,7 @@ validate_filter_fields :: proc "contextless" (filter: ^Filter) -> Refusal {
 // filter_encoded_size returns the exact wire byte size of filter, or 0 with
 // the refusal when filter is invalid.
 filter_encoded_size :: proc "contextless" (filter: ^Filter) -> (size: int, refusal: Refusal) {
-	if check := validate_filter_fields(filter); check != .None {
+	validate_filter_fields(filter) or check {
 		return 0, check
 	}
 	return HEADER_SIZE + int(filter.array_length), .None
@@ -549,8 +548,7 @@ filter_encoded_size :: proc "contextless" (filter: ^Filter) -> (size: int, refus
 // filter_encode validates filter and writes its canonical binary encoding into
 // output. Refused calls leave output untouched.
 filter_encode :: proc "contextless" (filter: ^Filter, output: []u8) -> (written: int, refusal: Refusal) {
-	total_size, check := filter_encoded_size(filter)
-	if check != .None {
+	total_size := filter_encoded_size(filter) or check {
 		return 0, check
 	}
 	if len(output) < total_size {

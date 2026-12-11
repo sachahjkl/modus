@@ -597,8 +597,7 @@ math_place: int
 math_load :: proc "contextless" () -> bool {
 	math_space = {source = {image = image}, next = op.MODULE_BASE + 0x1_0000_0000}
 	error: module.Load_Error
-	place, loaded := system.module_space_load(&math_space, system.image_find(image, "math"), &error)
-	if !loaded {
+	place := system.module_space_load(&math_space, system.image_find(image, "math"), &error) or {
 		return false
 	}
 	math_place = place
@@ -622,15 +621,13 @@ tally_place: int
 tally_load :: proc "contextless" () -> bool {
 	tally_space = {source = {image = image}, next = op.MODULE_BASE + 0x2_0000_0000}
 	error: module.Load_Error
-	place, loaded := system.module_space_load(&tally_space, system.image_find(image, "tally"), &error)
-	if !loaded {
+	place := system.module_space_load(&tally_space, system.image_find(image, "tally"), &error) or {
 		return false
 	}
 	tally_place = place
 	item := &tally_space.modules[place]
 	tally_add_export = module.export_find(item.file, "add")
-	address, found := module.export_address(item.file, uintptr(item.base), tally_add_export)
-	if !found {
+	address := module.export_address(item.file, uintptr(item.base), tally_add_export) or {
 		return false
 	}
 	tally_add = cast(proc "c" (amount: i64, note: ^string, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64))rawptr(address)
@@ -683,8 +680,7 @@ case_terminal_open :: proc "contextless" (writer: ^system.Writer) -> bool {
 // case_root_connect asks the root service for a connection that the grant
 // Connect of this process does not give: the completion holds the record.
 case_root_connect :: proc "contextless" (writer: ^system.Writer) -> bool {
-	completion, answered := root_connect("storage")
-	if !answered {
+	completion := root_connect("storage") or {
 		system.write_part(writer, "the root service did not answer")
 		return false
 	}
@@ -1132,8 +1128,7 @@ contention: Contention
 // the contract states it.
 explains :: proc "contextless" (record: ^errors.Error_Record, status: call_outcome.Call_Outcome) -> bool {
 	// A kind word that names no kind explains nothing.
-	kind, kind_ok := errors.kind_of_word(record.kind)
-	if !kind_ok {
+	kind := errors.kind_of_word(record.kind) or {
 		return false
 	}
 	if kind == .Refused {

@@ -521,8 +521,7 @@ private_glyph :: proc "contextless" (face: Face, font: Outline_Font, glyph_index
 	if cache_state.frame_full && drawn && count > 0 {
 		return not_kept_glyph(box)
 	}
-	index, taken := entry_take(cache, state.frame)
-	if !taken {
+	index := entry_take(cache, state.frame) or {
 		if !drawn {
 			cache_state.counts.refused += 1
 			return {}, nil, .Missing

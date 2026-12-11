@@ -25,8 +25,7 @@ vt_arena_bytes :: proc "c" (cols: i64, rows: i64, scrollback: i64, error: ^error
 		rows                 = u16(rows),
 		max_scrollback_bytes = u64(scrollback),
 	}
-	required, ref := ghostty_vt.vt_required_arena_bytes(opts)
-	if ref != .None {
+	required := ghostty_vt.vt_required_arena_bytes(opts) or {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Counts, 1)
 	}
 	return .Succeeded, i64(required)

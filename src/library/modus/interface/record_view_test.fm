@@ -49,8 +49,7 @@ record_view :: proc(record: Draw_Record) -> Record_View {
 	view: Record_View
 	place := record_rectangle(record)
 	view.x, view.y, view.width, view.height = place.left, place.top, place.right - place.left, place.bottom - place.top
-	primitive, problem := draw_record.read(record)
-	if problem != .None {
+	primitive := draw_record.read(record) or {
 		return view
 	}
 	view.read = true

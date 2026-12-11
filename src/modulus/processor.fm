@@ -296,8 +296,7 @@ processor_create :: proc "contextless" (index: u32, apic_id: u32) -> ^Processor 
 	if address == 0 {
 		return nil
 	}
-	tops, ok := stacks_create(index)
-	if !ok {
+	tops := stacks_create(index) or {
 		frames_free(address, (size_of(Processor) + PAGE_SIZE - 1) / PAGE_SIZE)
 		return nil
 	}

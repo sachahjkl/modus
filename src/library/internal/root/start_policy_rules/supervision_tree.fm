@@ -153,8 +153,7 @@ node_reaches_target :: proc "contextless" (tree: ^Supervision_Tree, start_id: u3
 	stack: [SUPERVISION_NODE_CAPACITY]int
 	stack_len := 0
 
-	start_idx, start_ok := tree_find_node(tree, start_id)
-	if !start_ok {
+	start_idx := tree_find_node(tree, start_id) or {
 		return false
 	}
 	visited[start_idx] = true
@@ -199,8 +198,7 @@ supervision_tree_init :: proc "contextless" (tree: ^Supervision_Tree, root_strat
 	if tree == nil {
 		return .Null_Tree
 	}
-	valid_strategy, ok := supervision.restart_strategy_from_word(u64(root_strategy))
-	if !ok {
+	valid_strategy := supervision.restart_strategy_from_word(u64(root_strategy)) or {
 		return .Invalid_Strategy
 	}
 	tree^ = {
@@ -223,8 +221,7 @@ supervision_tree_add_child :: proc "contextless" (tree: ^Supervision_Tree, confi
 	if config.child_id == 0 {
 		return .Zero_Child_Id
 	}
-	valid_strategy, strategy_ok := supervision.restart_strategy_from_word(u64(config.child_strategy))
-	if !strategy_ok {
+	valid_strategy := supervision.restart_strategy_from_word(u64(config.child_strategy)) or {
 		return .Invalid_Strategy
 	}
 	if config.max_restarts > start_list.RESTART_LIMIT {
@@ -237,16 +234,14 @@ supervision_tree_add_child :: proc "contextless" (tree: ^Supervision_Tree, confi
 		return .Duplicate_Child
 	}
 	if config.parent_id != 0 {
-		parent_idx, parent_ok := tree_find_node(tree, config.parent_id)
-		if !parent_ok {
+		parent_idx := tree_find_node(tree, config.parent_id) or {
 			return .Unknown_Parent
 		}
 		if tree.nodes[parent_idx].permanently_stopped {
 			return .Child_Permanently_Stopped
 		}
 	}
-	free_slot, has_room := tree_find_free_slot(tree)
-	if !has_room {
+	free_slot := tree_find_free_slot(tree) or {
 		return .Tree_Full
 	}
 
@@ -288,8 +283,7 @@ supervision_tree_add_dependency :: proc "contextless" (
 	if dependent_id == provider_id {
 		return .Dependency_Cycle
 	}
-	dep_idx, dep_ok := tree_find_node(tree, dependent_id)
-	if !dep_ok {
+	dep_idx := tree_find_node(tree, dependent_id) or {
 		return .Unknown_Child
 	}
 	if _, prov_ok := tree_find_node(tree, provider_id); !prov_ok {
@@ -602,8 +596,7 @@ supervision_tree_record_stop :: proc "contextless" (
 	if child_id == 0 {
 		return {refusal = .Zero_Child_Id}
 	}
-	child_idx, found := tree_find_node(tree, child_id)
-	if !found {
+	child_idx := tree_find_node(tree, child_id) or {
 		return {refusal = .Unknown_Child}
 	}
 	if tree.nodes[child_idx].permanently_stopped {
@@ -640,8 +633,7 @@ supervision_tree_record_stop :: proc "contextless" (
 			if tree.nodes[walk_idx].parent_id == 0 {
 				break
 			}
-			p_idx, p_ok := tree_find_node(tree, tree.nodes[walk_idx].parent_id)
-			if !p_ok {
+			p_idx := tree_find_node(tree, tree.nodes[walk_idx].parent_id) or {
 				break
 			}
 			if !restart_window_check_monotonic(&tree.nodes[p_idx], now_milliseconds) {
@@ -690,8 +682,7 @@ supervision_tree_record_stop :: proc "contextless" (
 				restarts_in_window = count,
 			}
 		}
-		parent_idx, parent_ok := tree_find_node(tree, parent_id)
-		if !parent_ok {
+		parent_idx := tree_find_node(tree, parent_id) or {
 			mark_subtree_permanently_stopped(tree, cur_idx)
 			return {
 				refusal            = .None,

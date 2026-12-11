@@ -103,8 +103,7 @@ quality_window_started :: proc "contextless" (memory: system.Handle, started_at:
 	for &client, index in clients {
 		handles[index] = u64(client.ring_memory)
 	}
-	window, found := quality.window_of_handle(handles[:], u64(memory))
-	if !found {
+	window := quality.window_of_handle(handles[:], u64(memory)) or {
 		return
 	}
 	client := &clients[window]

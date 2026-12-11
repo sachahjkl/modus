@@ -472,8 +472,7 @@ run_linux_execute :: proc(arena: ^memory.Arena, opts: Run_Linux_Options) -> Run_
 	summary: Run_Linux_Summary
 
 	t_load_start := os.monotonic_nanoseconds()
-	elf_bytes, read_ok := read_file_bytes(arena, opts.elf_path)
-	if !read_ok {
+	elf_bytes := read_file_bytes(arena, opts.elf_path) or {
 		summary.error_message = "cannot read ELF file"
 		return summary
 	}
@@ -492,8 +491,7 @@ run_linux_execute :: proc(arena: ^memory.Arena, opts: Run_Linux_Options) -> Run_
 	if ram_bytes < 4 * 1024 * 1024 {
 		ram_bytes = 4 * 1024 * 1024
 	}
-	ram_slab, ram_ok := os.memory_allocate(ram_bytes)
-	if !ram_ok {
+	ram_slab := os.memory_allocate(ram_bytes) or {
 		summary.error_message = "cannot allocate guest RAM"
 		return summary
 	}
@@ -535,8 +533,7 @@ run_linux_execute :: proc(arena: ^memory.Arena, opts: Run_Linux_Options) -> Run_
 		host_fs.root_dir = opts.root_dir
 		rt.fs = host_workspace_fs_ops(&host_fs)
 	} else {
-		mfs_bytes, mfs_ok := memory.arena_allocate_bytes(arena, size_of(linuxulator.Memory_Workspace_Fs), align_of(linuxulator.Memory_Workspace_Fs))
-		if !mfs_ok {
+		mfs_bytes := memory.arena_allocate_bytes(arena, size_of(linuxulator.Memory_Workspace_Fs), align_of(linuxulator.Memory_Workspace_Fs)) or {
 			summary.error_message = "cannot allocate in-memory workspace"
 			return summary
 		}

@@ -154,8 +154,7 @@ collection_face_offset :: proc "contextless" (bytes: []u8, face: int) -> (offset
 		if face < 0 || face >= count {
 			return 0, .No_Face
 		}
-		place, ok := read_u32(bytes, 12 + 4 * face)
-		if !ok {
+		place := read_u32(bytes, 12 + 4 * face) or {
 			return 0, .Too_Short
 		}
 		return place, .None
@@ -167,8 +166,7 @@ collection_face_offset :: proc "contextless" (bytes: []u8, face: int) -> (offset
 // table directory: 0, or the place of a face of a collection.
 font_open :: proc "contextless" (bytes: []u8, directory: int = 0) -> (font: Font_File, problem: Font_Problem) {
 	font.bytes = bytes
-	count, ok := read_u16(bytes, directory + 4)
-	if !ok {
+	count := read_u16(bytes, directory + 4) or {
 		return font, .Too_Short
 	}
 	for index in 0 ..< count {
@@ -307,8 +305,7 @@ LONG_MAP_GROUP_SIZE :: 12
 // after the one before it, so glyph_of finds a group by halves.
 @(private)
 long_map_groups_check :: proc "contextless" (table: []u8) -> (groups: int, problem: Font_Problem) {
-	count, read := read_u32(table, 12)
-	if !read {
+	count := read_u32(table, 12) or {
 		return 0, .Too_Short
 	}
 	if count > (len(table) - LONG_MAP_HEADER_SIZE) / LONG_MAP_GROUP_SIZE {
@@ -346,8 +343,7 @@ CHARACTER_MAP_FIXED_SIZE :: 16
 // here, not searched in a line of up to 32 767 segments at each character.
 @(private)
 character_map_segments_check :: proc "contextless" (table: []u8) -> (segments: int, problem: Font_Problem) {
-	doubled, read := read_u16(table, CHARACTER_MAP_SEGMENT_COUNT_PLACE)
-	if !read {
+	doubled := read_u16(table, CHARACTER_MAP_SEGMENT_COUNT_PLACE) or {
 		return 0, .Too_Short
 	}
 	if doubled % 2 != 0 {
@@ -402,8 +398,7 @@ glyph_of :: proc "contextless" (font: ^Font_File, character: rune) -> (glyph: in
 		if range_offset == 0 {
 			glyph = (code + delta) & 0xFFFF
 		} else {
-			value, ok := read_u16(table, range_place + range_offset + 2 * (code - start))
-			if !ok {
+			value := read_u16(table, range_place + range_offset + 2 * (code - start)) or {
 				return 0, .Too_Short
 			}
 			if value == 0 {
@@ -615,8 +610,7 @@ simple_glyph_add :: proc "contextless" (data: []u8, contours: int, outline: ^Out
 	}
 	points := 0
 	for contour in 0 ..< contours {
-		last, read := read_u16(data, 10 + 2 * contour)
-		if !read {
+		last := read_u16(data, 10 + 2 * contour) or {
 			return .Too_Short
 		}
 		if last + 1 <= points {
@@ -631,8 +625,7 @@ simple_glyph_add :: proc "contextless" (data: []u8, contours: int, outline: ^Out
 		last, _ := read_u16(data, 10 + 2 * contour)
 		outline.contour_ends[outline.contour_count + contour] = first_point + last + 1
 	}
-	instructions, read := read_u16(data, 10 + 2 * contours)
-	if !read {
+	instructions := read_u16(data, 10 + 2 * contours) or {
 		return .Too_Short
 	}
 	at := 12 + 2 * contours + instructions
@@ -678,8 +671,7 @@ simple_glyph_add :: proc "contextless" (data: []u8, contours: int, outline: ^Out
 				at += 1
 				value += flag & same_bit != 0 ? step : -step
 			case flag & same_bit == 0:
-				step, step_read := read_i16(data, at)
-				if !step_read {
+				step := read_i16(data, at) or {
 					return .Too_Short
 				}
 				at += 2

@@ -262,8 +262,7 @@ mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_ru
 		}
 		x := 0
 		for x < width {
-			c, covered := mark_pixel_color(pixels, channels, y * width + x)
-			if !covered {
+			c := mark_pixel_color(pixels, channels, y * width + x) or {
 				x += 1
 				continue
 			}

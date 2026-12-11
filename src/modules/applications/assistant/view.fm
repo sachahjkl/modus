@@ -283,14 +283,13 @@ paint_entry :: proc "contextless" (frame: ^interface.Frame, area: interface.Area
 	}
 	if layout.more_button {
 		hidden := u64(int(layout.word_total) - int(layout.word_count))
-		more_label: string
-		switch {
+		more_label: string = switch {
 		case !entry.expanded:
-			more_label = system.format(button_buffer[:], "Show ", hidden, hidden == 1 ? " more line" : " more lines")
+			system.format(button_buffer[:], "Show ", hidden, hidden == 1 ? " more line" : " more lines")
 		case hidden > 0:
-			more_label = system.format(button_buffer[:], "Show fewer lines; ", hidden, hidden == 1 ? " line past the bound is not shown" : " lines past the bound are not shown")
+			system.format(button_buffer[:], "Show fewer lines; ", hidden, hidden == 1 ? " line past the bound is not shown" : " lines past the bound are not shown")
 		case:
-			more_label = "Show fewer lines"
+			"Show fewer lines"
 		}
 		if view_button(frame, area, x, y, metrics.fold_height, interface.identity_with(interface.identity("entry_more"), int(entry.number)), more_label) {
 			conversation.entry_expand_toggle(&talk, entry)

@@ -516,8 +516,7 @@ clock_drift_observe :: proc "contextless" (tracker: ^Clock_Drift_Tracker, frame_
 	step_frames := frame_count - tracker.last_frame
 	step_ns := monotonic_ns - tracker.last_time_ns
 
-	step_ppm, step_ok := compute_raw_drift_ppm(step_frames, step_ns)
-	if !step_ok {
+	step_ppm := compute_raw_drift_ppm(step_frames, step_ns) or {
 		return .Invalid_Clock_Sample
 	}
 	if step_ppm > DRIFT_OUTLIER_PPM_LIMIT || step_ppm < -DRIFT_OUTLIER_PPM_LIMIT {
@@ -538,8 +537,7 @@ clock_drift_observe :: proc "contextless" (tracker: ^Clock_Drift_Tracker, frame_
 	tracker.last_time_ns = monotonic_ns
 	tracker.sample_count += 1
 
-	cumulative_ppm, cumulative_ok := compute_raw_drift_ppm(tracker.total_good_frames, tracker.total_good_ns)
-	if !cumulative_ok {
+	cumulative_ppm := compute_raw_drift_ppm(tracker.total_good_frames, tracker.total_good_ns) or {
 		return .Invalid_Clock_Sample
 	}
 	tracker.drift_ppm = clamp_drift_ppm(cumulative_ppm)

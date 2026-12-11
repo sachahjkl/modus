@@ -493,8 +493,7 @@ wizard_set_linuxator :: proc "contextless" (s: ^Wizard_State, enabled: bool) {
 // Largest Linuxator size: the disk minus overhead, the ESP and the Modus Store reserve.
 // Never below the Linuxator minimum, so the range stays valid on a small disk.
 wizard_linux_max_mib :: proc "contextless" (s: ^Wizard_State) -> u64 {
-	disk, ok := wizard_selected_disk(s)
-	if !ok {
+	disk := wizard_selected_disk(s) or {
 		return LINUXATOR_MIN_MIB
 	}
 	total_mib := disk.total_sectors / SECTORS_PER_MIB
@@ -833,14 +832,12 @@ wizard_step_install :: proc "contextless" (s: ^Wizard_State, ws: ^Install_Worksp
 		s.install_stage = .Verifying_Crc32
 		return true
 	case .Verifying_Crc32:
-		disk, ok := wizard_selected_disk(s)
-		if !ok {
+		disk := wizard_selected_disk(s) or {
 			s.install_problem = .Disk_Too_Small
 			s.install_stage = .Failed
 			return false
 		}
-		verified, vprob := gpt_disk.gpt_validate_regions(ws.head[:], ws.tail[:], disk.total_sectors)
-		if vprob != .None {
+		verified := gpt_disk.gpt_validate_regions(ws.head[:], ws.tail[:], disk.total_sectors) or vprob {
 			s.install_problem = vprob
 			s.install_stage = .Failed
 			return false

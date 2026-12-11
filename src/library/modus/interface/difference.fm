@@ -161,8 +161,7 @@ element_push_payload_equal :: proc "contextless" (before: ^Draw_Table, old_field
 // so a change to them damages zero pixels.
 @(private)
 record_draws :: proc "contextless" (record: Draw_Record) -> bool {
-	kind, known := draw_record.draw_kind_of_word(record.kind)
-	if !known {
+	kind := draw_record.draw_kind_of_word(record.kind) or {
 		return true
 	}
 	return kind != .Element_Push && kind != .Element_Pop

@@ -59,8 +59,7 @@ spleen_form_of :: proc "contextless" (cell_width: int) -> (form: Spleen_Form, ok
 // draw the replacement glyph that fills the cell.
 @(private)
 spleen_text_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, characters: string, color: graphics.Color, cell_width: int) {
-	form, ok := spleen_form_of(cell_width)
-	if !ok {
+	form := spleen_form_of(cell_width) or {
 		return
 	}
 	bytes := transmute([]u8)characters
@@ -78,8 +77,7 @@ spleen_text_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, char
 // spleen_character_draw draws one character in the cell at (x, y).
 @(private)
 spleen_character_draw :: proc "contextless" (canvas: graphics.Canvas, x, y: int, character: rune, color: graphics.Color, form: Spleen_Form) {
-	index, found := font_characters.character_index(character)
-	if !found {
+	index := font_characters.character_index(character) or {
 		// The box of the replacement glyph is drawn on the grid of 8x16.
 		graphics.character_replacement(canvas, x, y, color, spleen_size_widths[form.size] / graphics.CELL_WIDTH * form.factor)
 		return

@@ -158,8 +158,7 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 	case:
 		return {font}
 	}
-	slot, has_room := font_slot(state_set(), font)
-	if !has_room {
+	slot := font_slot(state_set(), font) or {
 		return {font}
 	}
 	slot^ = {held = true, opened = true}
@@ -326,8 +325,7 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 			return .None, 0
 		}
 		word := found >> 16
-		outline_font, font_ok := outline_font_of_word(u64(word))
-		if !font_ok {
+		outline_font := outline_font_of_word(u64(word)) or {
 			return .None, 0
 		}
 		return outline_font, int(found & 0xFFFF)
