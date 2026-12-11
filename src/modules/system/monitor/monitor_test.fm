@@ -370,6 +370,73 @@ process_table_search_and_pid_sort :: proc(t: ^testing.T) {
 	testing.expect_value(t, process_table_visible_count(&tbl), 3)
 }
 
+@(private = "file")
+process_tree_collapse_subtree_and_guards :: proc(t: ^testing.T) {
+	tbl: Process_Table
+	r1 := Process_Row{slot = 1, process_serial = 1, parent_slot = 0, parent_serial = 0, cpu_share = 5}
+	r1.name_len = copy(r1.name[:], "root")
+	r2 := Process_Row{slot = 9, process_serial = 1, parent_slot = 1, parent_serial = 1, cpu_share = 20}
+	r2.name_len = copy(r2.name[:], "compositor")
+	r3 := Process_Row{slot = 15, process_serial = 1, parent_slot = 1, parent_serial = 1, cpu_share = 2}
+	r3.name_len = copy(r3.name[:], "console")
+	r4 := Process_Row{slot = 22, process_serial = 1, parent_slot = 15, parent_serial = 1, cpu_share = 10}
+	r4.name_len = copy(r4.name[:], "clock")
+	process_table_add(&tbl, r1)
+	process_table_add(&tbl, r2)
+	process_table_add(&tbl, r3)
+	process_table_add(&tbl, r4)
+	tbl.view_mode = .Tree
+	process_table_rebuild_view(&tbl)
+
+	// Root at depth 0, compositor & console at depth 1, clock at depth 2 under console.
+	testing.expect_value(t, tbl.visible_count, 4)
+	testing.expect_value(t, tbl.rows[tbl.visible[0].row_index].slot, u64(1))
+	testing.expect_value(t, tbl.visible[0].depth, 0)
+	testing.expect_value(t, tbl.visible[0].has_children, true)
+
+	// Collapse console (#15): hides clock (#22).
+	process_table_toggle_collapse(&tbl, 15, 1)
+	process_table_rebuild_view(&tbl)
+	testing.expect_value(t, tbl.visible_count, 3)
+
+	// Expand all restores all 4.
+	process_table_expand_all(&tbl)
+	process_table_rebuild_view(&tbl)
+	testing.expect_value(t, tbl.visible_count, 4)
+
+	// Subtree filter to console (#15) shows console + clock only.
+	process_table_set_subtree_filter(&tbl, 15, 1)
+	process_table_rebuild_view(&tbl)
+	testing.expect_value(t, tbl.visible_count, 2)
+	testing.expect_value(t, tbl.rows[tbl.visible[0].row_index].slot, u64(15))
+	testing.expect_value(t, tbl.rows[tbl.visible[1].row_index].slot, u64(22))
+
+	process_table_clear_subtree_filter(&tbl)
+	process_table_rebuild_view(&tbl)
+	testing.expect_value(t, tbl.visible_count, 4)
+
+	// Protected core services cannot be stopped; user apps can.
+	testing.expect_value(t, process_is_protected("root"), true)
+	testing.expect_value(t, process_is_protected("compositor"), true)
+	testing.expect_value(t, process_is_protected("clock"), false)
+	testing.expect_value(t, process_service_category("root"), Service_Category.Core_System)
+	testing.expect_value(t, process_service_category("compositor"), Service_Category.Desktop_Shell)
+	testing.expect_value(t, process_service_category("gpu_device"), Service_Category.Device_Drivers)
+	testing.expect_value(t, process_service_category("clock"), Service_Category.Applications)
+
+	// Per-process CPU history ring tracks samples cleanly.
+	hist: Process_History_Table
+	process_history_push(&hist, 22, 1, 14)
+	process_history_push(&hist, 22, 1, 35)
+	entry := process_history_find(&hist, 22, 1)
+	testing.expect(t, entry != nil)
+	if entry != nil {
+		testing.expect_value(t, entry.count, 2)
+		testing.expect_value(t, entry.samples[0], u8(14))
+		testing.expect_value(t, entry.samples[1], u8(35))
+	}
+}
+
 run_monitor_tests :: proc() -> int {
 	t: testing.T
 	monitor_layout_refuses_each_size_out_of_bounds(&t)
@@ -381,5 +448,6 @@ run_monitor_tests :: proc() -> int {
 	process_header_column_at_hit_tests_each_column(&t)
 	monitor_layout_clean_at_784x624_and_1920x1050(&t)
 	process_table_search_and_pid_sort(&t)
+	process_tree_collapse_subtree_and_guards(&t)
 	return t.failed
 }

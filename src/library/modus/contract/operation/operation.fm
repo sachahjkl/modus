@@ -3604,6 +3604,9 @@ Process_Report :: struct {
 	// Largest page demand (`own + child_charge`) observed on the process budget
 	// since that budget was created.
 	budget_peak_pages: u64,
+	// Kernel parent lineage recorded at Process_Create (0, 0 for root).
+	parent_slot:       u32,
+	parent_serial:     u64,
 }
 
 // The context: the one record that a process receives when it starts, in

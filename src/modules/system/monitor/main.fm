@@ -269,6 +269,7 @@ monitor_layout :: proc "contextless" (width, height: int, tokens: layout.Element
 		return {}, false
 	}
 	builder := Layout_Builder{tree = tree}
+	_ = builder_add(&builder, {size = {.X = layout.fill(), .Y = layout.px(max(TAB_BAR_HEIGHT - EDGE, 0))}})
 	builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .X, gap = EDGE})
 	metric_cards: [Metric]layout.Box_Index
 	metric_lines: [Metric][Metric_Line]layout.Box_Index
@@ -913,14 +914,27 @@ sample_collect :: proc "contextless" () {
 		core_loads[core_idx] = min(core_loads[core_idx] + share, 100)
 
 		row_entry := Process_Row {
-			slot           = slot,
-			process_serial = process.process_serial,
-			state          = process.state,
-			resident_pages = process.present_pages,
-			mapped_pages   = process.mapped_pages,
-			cpu_share      = share,
-			threads        = process.thread_count,
+			slot               = slot,
+			process_serial     = process.process_serial,
+			parent_slot        = process.parent_slot,
+			parent_serial      = process.parent_serial,
+			state              = process.state,
+			resident_pages     = process.present_pages,
+			mapped_pages       = process.mapped_pages,
+			budget_pages       = process.budget.pages,
+			budget_limit_pages = process.budget.limit_pages,
+			budget_peak_pages  = process.budget_peak_pages,
+			handle_count       = process.handle_count,
+			handles_peak       = process.handles_peak,
+			mapping_count      = process.mapping_count,
+			mappings_peak      = process.mappings_peak,
+			entries            = process.entries,
+			run_time_ms        = process.run_time,
+			start_time_us      = process.start_time,
+			cpu_share          = share,
+			threads            = process.thread_count,
 		}
+		process_history_push(&process_histories, slot, process.process_serial, share)
 		name := system.name_of(process.name[:])
 		if disk_row, from_disk := process_page.row_find(disk_processes, slot, process.process_serial); from_disk {
 			nickname := process_page.nickname_of(disk_row.nickname)
@@ -933,6 +947,7 @@ sample_collect :: proc "contextless" () {
 		process_table_add(&process_table, row_entry)
 	}
 	process_table_sort(&process_table)
+	process_table_rebuild_view(&process_table)
 	last_process_count = process_count
 
 	entries := report.entries - min(previous_entries, report.entries)
@@ -986,6 +1001,36 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
 	table := frame.table
 	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
+	tab_bar_draw(table, window.width, tokens)
+	switch active_tab {
+	case .Processes:
+		processes_tab_draw(table, window.width, window.height, tokens)
+		context_menu_draw(table, window.width, window.height, tokens)
+		stop_confirm_draw(table, window.width, window.height, tokens)
+		interface.window_frame_end(&window_memory.drawing, &frame, window)
+		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		last_frame_time_us = draw_elapsed_ms * 1000
+		pictures += 1
+		return
+	case .Resources:
+		resources_tab_draw(table, window.width, window.height, tokens)
+		interface.window_frame_end(&window_memory.drawing, &frame, window)
+		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		last_frame_time_us = draw_elapsed_ms * 1000
+		pictures += 1
+		return
+	case .Services:
+		services_tab_draw(table, window.width, window.height, tokens)
+		context_menu_draw(table, window.width, window.height, tokens)
+		stop_confirm_draw(table, window.width, window.height, tokens)
+		interface.window_frame_end(&window_memory.drawing, &frame, window)
+		draw_elapsed_ms := system.time() - min(draw_start, system.time())
+		last_frame_time_us = draw_elapsed_ms * 1000
+		pictures += 1
+		return
+	case .Overview:
+		proc_hits = {}
+	}
 	if laid_out, laid_out_ok := monitor_layout(window.width, window.height, tokens); laid_out_ok {
 		places = laid_out
 	}
@@ -1038,6 +1083,10 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 			}
 			if shown % 2 == 1 {
 				interface.draw_rectangle_with_alpha(table, band_x, y, band_width, row_height, draw_record.with_alpha(tokens.surface_recess, ZEBRA_ALPHA))
+			}
+			if proc_hits.row_count < len(proc_hits.rows) {
+				proc_hits.rows[proc_hits.row_count] = {rect = {band_x, y, band_width, row_height}, row_index = idx}
+				proc_hits.row_count += 1
 			}
 			shown += 1
 			text_y := y + (LINE - graphics.LINE_HEIGHT) / 2
@@ -1122,44 +1171,286 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 			graph_draw(table, graph, places.graph_headers[graph], places.graph_subbars[graph], tokens)
 		}
 	}
+	context_menu_draw(table, window.width, window.height, tokens)
+	stop_confirm_draw(table, window.width, window.height, tokens)
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 	draw_elapsed_ms := system.time() - min(draw_start, system.time())
 	last_frame_time_us = draw_elapsed_ms * 1000
 	pictures += 1
 }
 
-// monitor_handle_event handles search box focus/typing, column-header clicks,
-// and sort hotkeys (p/n/m/c, / to search), returning true when the display must
-// redraw immediately.
+// monitor_handle_event handles tabs, flat/tree toggle, row selection, inspector
+// drawer, right-click process context menu, stop confirmation modal, search box,
+// column-header clicks, and hotkeys.
 monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 	if event.kind == .Pointer {
+		pointer_x = event.x
+		pointer_y = event.y
 		left_now := event.buttons & display.BUTTON_LEFT != 0
-		pressed := left_now && !pointer_left_down
+		right_now := event.buttons & display.BUTTON_RIGHT != 0
+		left_pressed := left_now && !pointer_left_down
+		right_pressed := right_now && !pointer_right_down
 		pointer_left_down = left_now
-		if pressed {
-			if search_box_hit(&places, event.x, event.y) {
-				process_table.search_focused = true
+		pointer_right_down = right_now
+
+		// Wheel scrolling on Processes and Services tabs.
+		if event.wheel != 0 && !ctx_menu.open && !stop_confirm.open {
+			step := event.wheel > 0 ? -3 : 3
+			if active_tab == .Processes {
+				process_table.scroll_offset = max(process_table.scroll_offset + step, 0)
 				return true
 			}
-			changed := false
+			if active_tab == .Services {
+				services_scroll = max(services_scroll + step, 0)
+				return true
+			}
+		}
+
+		// Stop confirmation modal captures clicks first.
+		if stop_confirm.open {
+			if left_pressed {
+				if event.x >= stop_confirm.confirm_btn.x && event.x < stop_confirm.confirm_btn.x + stop_confirm.confirm_btn.width &&
+				   event.y >= stop_confirm.confirm_btn.y && event.y < stop_confirm.confirm_btn.y + stop_confirm.confirm_btn.height {
+					name := string(stop_confirm.name[:stop_confirm.name_len])
+					if monitor_send_stop(name) {
+						toast_show("Stop requested")
+					} else {
+						toast_show("Stop refused")
+					}
+					stop_confirm.open = false
+					return true
+				}
+				if event.x >= stop_confirm.cancel_btn.x && event.x < stop_confirm.cancel_btn.x + stop_confirm.cancel_btn.width &&
+				   event.y >= stop_confirm.cancel_btn.y && event.y < stop_confirm.cancel_btn.y + stop_confirm.cancel_btn.height {
+					stop_confirm.open = false
+					return true
+				}
+				stop_confirm.open = false
+				return true
+			}
+			return false
+		}
+
+		// Right-click opens process context menu over any process row.
+		if right_pressed {
+			for i in 0 ..< proc_hits.row_count {
+				r := proc_hits.rows[i].rect
+				if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
+					row := &process_table.rows[proc_hits.rows[i].row_index]
+					process_table.selected_slot = row.slot
+					process_table.selected_serial = row.process_serial
+					ctx_menu.open = true
+					ctx_menu.x = event.x
+					ctx_menu.y = event.y
+					ctx_menu.slot = row.slot
+					ctx_menu.serial = row.process_serial
+					return true
+				}
+			}
+			if ctx_menu.open {
+				ctx_menu.open = false
+				return true
+			}
+			return false
+		}
+
+		if left_pressed {
+			// Context menu click handling.
+			if ctx_menu.open {
+				for i in 0 ..< ctx_menu.item_count {
+					it := ctx_menu.items[i]
+					if !it.disabled && event.x >= it.rect.x && event.x < it.rect.x + it.rect.width && event.y >= it.rect.y && event.y < it.rect.y + it.rect.height {
+						ctx_menu.open = false
+						idx := process_table_find_row(&process_table, ctx_menu.slot, ctx_menu.serial)
+						if idx >= 0 {
+							row := &process_table.rows[idx]
+							switch it.action {
+							case .None:
+							case .Inspect:
+								active_tab = .Processes
+								process_table.selected_slot = row.slot
+								process_table.selected_serial = row.process_serial
+								process_table.inspector_open = true
+							case .Copy_Pid_Name:
+								toast_show("Copied PID & name")
+							case .Filter_Subtree:
+								active_tab = .Processes
+								process_table.view_mode = .Tree
+								if process_table.subtree_slot == row.slot {
+									process_table_clear_subtree_filter(&process_table)
+								} else {
+									process_table_set_subtree_filter(&process_table, row.slot, row.process_serial)
+								}
+								process_table_rebuild_view(&process_table)
+							case .Toggle_Expand:
+								process_table_toggle_collapse(&process_table, row.slot, row.process_serial)
+								process_table_rebuild_view(&process_table)
+							case .Stop_Process:
+								name := process_row_name(row)
+								if !process_is_protected(name) {
+									stop_confirm.open = true
+									stop_confirm.slot = row.slot
+									stop_confirm.serial = row.process_serial
+									stop_confirm.name_len = copy(stop_confirm.name[:], name)
+								}
+							}
+						}
+						return true
+					}
+				}
+				ctx_menu.open = false
+				return true
+			}
+
+			// Top tab bar clicks.
+			for idx in 0 ..< 4 {
+				r := tab_bar_hits.tabs[idx]
+				if event.x >= r.x && event.x < r.x + r.width && event.y >= r.y && event.y < r.y + r.height {
+					active_tab = Monitor_Tab(idx)
+					process_table.search_focused = false
+					return true
+				}
+			}
+
+			if active_tab == .Processes {
+				if proc_hits.flat_btn.width > 0 && event.x >= proc_hits.flat_btn.x && event.x < proc_hits.flat_btn.x + proc_hits.flat_btn.width && event.y >= proc_hits.flat_btn.y && event.y < proc_hits.flat_btn.y + proc_hits.flat_btn.height {
+					process_table.view_mode = .Flat
+					process_table_rebuild_view(&process_table)
+					return true
+				}
+				if proc_hits.tree_btn.width > 0 && event.x >= proc_hits.tree_btn.x && event.x < proc_hits.tree_btn.x + proc_hits.tree_btn.width && event.y >= proc_hits.tree_btn.y && event.y < proc_hits.tree_btn.y + proc_hits.tree_btn.height {
+					process_table.view_mode = .Tree
+					process_table_rebuild_view(&process_table)
+					return true
+				}
+				if proc_hits.expand_btn.width > 0 && event.x >= proc_hits.expand_btn.x && event.x < proc_hits.expand_btn.x + proc_hits.expand_btn.width && event.y >= proc_hits.expand_btn.y && event.y < proc_hits.expand_btn.y + proc_hits.expand_btn.height {
+					process_table_expand_all(&process_table)
+					process_table_rebuild_view(&process_table)
+					return true
+				}
+				if proc_hits.collapse_btn.width > 0 && event.x >= proc_hits.collapse_btn.x && event.x < proc_hits.collapse_btn.x + proc_hits.collapse_btn.width && event.y >= proc_hits.collapse_btn.y && event.y < proc_hits.collapse_btn.y + proc_hits.collapse_btn.height {
+					process_table_collapse_all(&process_table)
+					process_table_rebuild_view(&process_table)
+					return true
+				}
+				if proc_hits.subtree_clear.width > 0 && event.x >= proc_hits.subtree_clear.x && event.x < proc_hits.subtree_clear.x + proc_hits.subtree_clear.width && event.y >= proc_hits.subtree_clear.y && event.y < proc_hits.subtree_clear.y + proc_hits.subtree_clear.height {
+					process_table_clear_subtree_filter(&process_table)
+					process_table_rebuild_view(&process_table)
+					return true
+				}
+				if proc_hits.search_box.width > 0 && event.x >= proc_hits.search_box.x && event.x < proc_hits.search_box.x + proc_hits.search_box.width && event.y >= proc_hits.search_box.y && event.y < proc_hits.search_box.y + proc_hits.search_box.height {
+					process_table.search_focused = true
+					return true
+				}
+				if proc_hits.inspector_close.width > 0 && event.x >= proc_hits.inspector_close.x && event.x < proc_hits.inspector_close.x + proc_hits.inspector_close.width && event.y >= proc_hits.inspector_close.y && event.y < proc_hits.inspector_close.y + proc_hits.inspector_close.height {
+					process_table.inspector_open = false
+					return true
+				}
+				if proc_hits.parent_link.width > 0 && event.x >= proc_hits.parent_link.x && event.x < proc_hits.parent_link.x + proc_hits.parent_link.width && event.y >= proc_hits.parent_link.y && event.y < proc_hits.parent_link.y + proc_hits.parent_link.height {
+					process_table.selected_slot = proc_hits.parent_slot
+					process_table.selected_serial = proc_hits.parent_serial
+					return true
+				}
+				// Sort headers in Processes tab.
+				if event.y >= proc_hits.header_rect.y && event.y < proc_hits.header_rect.y + proc_hits.header_rect.height {
+					if event.x >= proc_hits.header_pid.x && event.x < proc_hits.header_pid.x + proc_hits.header_pid.width {
+						process_table_toggle_sort(&process_table, .Pid)
+						process_table_sort(&process_table)
+						process_table_rebuild_view(&process_table)
+						return true
+					}
+					if event.x >= proc_hits.header_name.x && event.x < proc_hits.header_name.x + proc_hits.header_name.width {
+						process_table_toggle_sort(&process_table, .Name)
+						process_table_sort(&process_table)
+						process_table_rebuild_view(&process_table)
+						return true
+					}
+					if event.x >= proc_hits.header_mem.x && event.x < proc_hits.header_mem.x + proc_hits.header_mem.width {
+						process_table_toggle_sort(&process_table, .Memory)
+						process_table_sort(&process_table)
+						process_table_rebuild_view(&process_table)
+						return true
+					}
+					if event.x >= proc_hits.header_cpu.x && event.x < proc_hits.header_cpu.x + proc_hits.header_cpu.width {
+						process_table_toggle_sort(&process_table, .Cpu)
+						process_table_sort(&process_table)
+						process_table_rebuild_view(&process_table)
+						return true
+					}
+				}
+			}
+
+			// Row clicks (Overview, Processes, Services).
+			for i in 0 ..< proc_hits.row_count {
+				hit := proc_hits.rows[i]
+				if event.x >= hit.rect.x && event.x < hit.rect.x + hit.rect.width && event.y >= hit.rect.y && event.y < hit.rect.y + hit.rect.height {
+					row := &process_table.rows[hit.row_index]
+					if hit.has_children && hit.chevron_rect.width > 0 && event.x >= hit.chevron_rect.x && event.x < hit.chevron_rect.x + hit.chevron_rect.width {
+						process_table_toggle_collapse(&process_table, row.slot, row.process_serial)
+						process_table_rebuild_view(&process_table)
+						return true
+					}
+					process_table.selected_slot = row.slot
+					process_table.selected_serial = row.process_serial
+					process_table.inspector_open = true
+					active_tab = .Processes
+					process_table.search_focused = false
+					return true
+				}
+			}
+
+			if active_tab == .Overview {
+				if search_box_hit(&places, event.x, event.y) {
+					process_table.search_focused = true
+					return true
+				}
+				if col, hit := process_header_column_at(&places, event.x, event.y); hit {
+					process_table_toggle_sort(&process_table, col)
+					process_table_sort(&process_table)
+					process_table_rebuild_view(&process_table)
+					return true
+				}
+			}
+
 			if process_table.search_focused {
 				process_table.search_focused = false
-				changed = true
-			}
-			if col, hit := process_header_column_at(&places, event.x, event.y); hit {
-				process_table_toggle_sort(&process_table, col)
-				process_table_sort(&process_table)
 				return true
 			}
-			return changed
+			return false
 		}
 		return false
 	}
 	if event.kind == .Key && event.pressed {
+		if stop_confirm.open {
+			if event.code == display.KEY_ESCAPE || event.character == 0x1B {
+				stop_confirm.open = false
+				return true
+			}
+			if event.code == display.KEY_ENTER || event.character == '\r' || event.character == '\n' {
+				name := string(stop_confirm.name[:stop_confirm.name_len])
+				if monitor_send_stop(name) {
+					toast_show("Stop requested")
+				} else {
+					toast_show("Stop refused")
+				}
+				stop_confirm.open = false
+				return true
+			}
+			return true
+		}
+		if ctx_menu.open {
+			if event.code == display.KEY_ESCAPE || event.character == 0x1B {
+				ctx_menu.open = false
+				return true
+			}
+			ctx_menu.open = false
+			return true
+		}
 		if process_table.search_focused {
 			if event.code == display.KEY_ESCAPE || event.character == 0x1B {
 				process_table_search_clear(&process_table)
 				process_table.search_focused = false
+				process_table_rebuild_view(&process_table)
 				return true
 			}
 			if event.code == display.KEY_ENTER || event.character == '\r' || event.character == '\n' {
@@ -1167,39 +1458,88 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 				return true
 			}
 			if event.code == display.KEY_BACKSPACE || event.character == 0x08 || event.character == 0x7F {
-				return process_table_search_backspace(&process_table)
+				changed := process_table_search_backspace(&process_table)
+				if changed {
+					process_table_rebuild_view(&process_table)
+				}
+				return changed
 			}
 			if event.character >= 0x20 && event.character <= 0x7E {
-				return process_table_search_push_char(&process_table, u8(event.character))
+				changed := process_table_search_push_char(&process_table, u8(event.character))
+				if changed {
+					process_table_rebuild_view(&process_table)
+				}
+				return changed
 			}
 			return false
 		}
 		if event.code == display.KEY_ESCAPE || event.character == 0x1B {
+			if process_table.inspector_open {
+				process_table.inspector_open = false
+				return true
+			}
+			if process_table.subtree_slot != 0 {
+				process_table_clear_subtree_filter(&process_table)
+				process_table_rebuild_view(&process_table)
+				return true
+			}
 			if process_table.search_len > 0 {
 				process_table_search_clear(&process_table)
+				process_table_rebuild_view(&process_table)
 				return true
 			}
 			return false
 		}
+		if event.code == display.KEY_TAB && (event.modifiers & display.MODIFIER_CONTROL) != 0 {
+			active_tab = Monitor_Tab((int(active_tab) + 1) % 4)
+			return true
+		}
+		if event.code == display.KEY_ENTER || event.character == '\r' || event.character == '\n' {
+			if active_tab == .Processes && process_table.selected_slot != 0 {
+				process_table.inspector_open = !process_table.inspector_open
+				return true
+			}
+		}
 		switch event.character {
+		case '1':
+			active_tab = .Overview
+			return true
+		case '2':
+			active_tab = .Processes
+			return true
+		case '3':
+			active_tab = .Resources
+			return true
+		case '4':
+			active_tab = .Services
+			return true
+		case 't', 'T':
+			active_tab = .Processes
+			process_table.view_mode = process_table.view_mode == .Flat ? .Tree : .Flat
+			process_table_rebuild_view(&process_table)
+			return true
 		case '/':
 			process_table.search_focused = true
 			return true
 		case 'c', 'C':
 			process_table_toggle_sort(&process_table, .Cpu)
 			process_table_sort(&process_table)
+			process_table_rebuild_view(&process_table)
 			return true
 		case 'm', 'M':
 			process_table_toggle_sort(&process_table, .Memory)
 			process_table_sort(&process_table)
+			process_table_rebuild_view(&process_table)
 			return true
 		case 'n', 'N':
 			process_table_toggle_sort(&process_table, .Name)
 			process_table_sort(&process_table)
+			process_table_rebuild_view(&process_table)
 			return true
 		case 'p', 'P':
 			process_table_toggle_sort(&process_table, .Pid)
 			process_table_sort(&process_table)
+			process_table_rebuild_view(&process_table)
 			return true
 		}
 	}
@@ -1223,6 +1563,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		sample_history.sample_history_start(&graphs[graph], graph_scale(graph), places.graph_boxes[graph])
 	}
 	machine = ctx.handles[system.GRANT_MACHINE]
+	if rr := ctx.handles[system.GRANT_ROOT]; rr != 0 {
+		if opened, rr_status := system.ring_open(rr); rr_status == .Succeeded {
+			monitor_root_ring = opened
+			monitor_root_ring_open = true
+		}
+	}
 	tables_take()
 	disk_processes = process_page.page_of(ctx)
 	service, _ = system.service_open(ctx)

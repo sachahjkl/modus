@@ -150,8 +150,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// processes needs no start of its own, in each start policy, the rescue
 	// included.
 	// Its private store (Store) keeps the settings that the principal
-	// chose.
-	{name = "monitor", scope = .Session, grants = {.Inspect, .Serve, .Store}, terms = {on_demand = true}},
+	// chose. Root_Ring enables confirmed stop/restart actions from the
+	// Processes context menu.
+	{name = "monitor", scope = .Session, grants = {.Inspect, .Serve, .Store, .Root_Ring}, terms = {on_demand = true}},
 	// The typed desktop session bus (modus.bus.v1): pub/sub topics, action
 	// registry, and launcher dispatch (src/md/features/desktop_architecture.md).
 	// Started on desktop boot with dedicated IPC rings to compositor, wm, and shell.

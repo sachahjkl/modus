@@ -508,7 +508,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		// Process_Flag.No_Clock is inherited: a child of a clockless process
 		// cannot regain a clock by omitting the flag.
 		no_clock := process.no_clock || .No_Clock in transmute(op.Process_Flags)v[3]
-		created := process_create(budget.object, name[:v[2]], no_clock = no_clock) or_return
+		created := process_create(budget.object, name[:v[2]], no_clock = no_clock, parent_slot = process_index, parent_serial = u64(process.serial)) or_return
 		#if KERNEL_EDGE_COUNTERS {
 			edge_counted_mark(created, process_index, name[:v[2]])
 		}
@@ -1067,6 +1067,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 						entries           = about.entries,
 						budget            = budget_report,
 						budget_peak_pages = page_node.peak_used,
+						parent_slot       = about.parent_slot,
+						parent_serial     = about.parent_serial,
 					}
 				}
 			}

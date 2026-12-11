@@ -281,28 +281,110 @@ Sort_Direction :: enum u8 {
 
 // One live process row collected during a sample tick.
 Process_Row :: struct {
-	slot:             u64,
-	process_serial:   u64,
-	state:            op.Process_State,
-	name:             [32]u8,
-	name_len:         int,
-	resident_pages:   u64,
-	mapped_pages:     u64,
-	cpu_share:        u64, // 0..100
-	threads:          u64,
-	from_disk:        bool,
-	disk_hash_prefix: [process_page.HASH_PREFIX_DIGITS]u8,
+	slot:               u64,
+	process_serial:     u64,
+	parent_slot:        u32,
+	parent_serial:      u64,
+	state:              op.Process_State,
+	name:               [32]u8,
+	name_len:           int,
+	resident_pages:     u64,
+	mapped_pages:       u64,
+	budget_pages:       u64,
+	budget_limit_pages: u64,
+	budget_peak_pages:  u64,
+	handle_count:       u64,
+	handles_peak:       u64,
+	mapping_count:      u64,
+	mappings_peak:      u64,
+	entries:            u64,
+	run_time_ms:        u64,
+	start_time_us:      u64,
+	cpu_share:          u64, // 0..100
+	threads:            u64,
+	from_disk:          bool,
+	disk_hash_prefix:   [process_page.HASH_PREFIX_DIGITS]u8,
 }
 
-// Bounded live process table with active sort and search filter state.
+Monitor_Tab :: enum u8 {
+	Overview  = 0,
+	Processes = 1,
+	Resources = 2,
+	Services  = 3,
+}
+
+Process_View_Mode :: enum u8 {
+	Flat = 0,
+	Tree = 1,
+}
+
+Service_Category :: enum u8 {
+	Core_System    = 0,
+	Desktop_Shell  = 1,
+	Device_Drivers = 2,
+	Applications   = 3,
+}
+
+// One precomputed visible row in either Flat or Tree mode.
+Process_Tree_Entry :: struct {
+	row_index:       int,
+	depth:           int,
+	has_children:    bool,
+	collapsed:       bool,
+	is_last_sibling: bool,
+	ancestor_mask:   u32, // bit d is 1 when ancestor at depth d has more siblings below
+}
+
+COLLAPSED_CAPACITY :: 64
+
+Collapsed_Node :: struct {
+	slot:   u64,
+	serial: u64,
+}
+
+// Per-process rolling 60-sample CPU% ring for the Inspector Drawer sparkline.
+Process_History_Entry :: struct {
+	used:    bool,
+	slot:    u64,
+	serial:  u64,
+	samples: [LIVE_HISTORY_CAPACITY]u8,
+	head:    int,
+	count:   int,
+}
+
+Process_History_Table :: struct {
+	entries: [PROCESS_TABLE_CAPACITY]Process_History_Entry,
+}
+
+Context_Menu_Action :: enum u8 {
+	None           = 0,
+	Inspect        = 1,
+	Copy_Pid_Name  = 2,
+	Filter_Subtree = 3,
+	Toggle_Expand  = 4,
+	Stop_Process   = 5,
+}
+
+// Bounded live process table with active sort, search, tree, and selection state.
 Process_Table :: struct {
-	rows:           [PROCESS_TABLE_CAPACITY]Process_Row,
-	count:          int,
-	sort_column:    Process_Sort_Column,
-	sort_direction: Sort_Direction,
-	search_buf:     [SEARCH_QUERY_CAPACITY]u8,
-	search_len:     int,
-	search_focused: bool,
+	rows:            [PROCESS_TABLE_CAPACITY]Process_Row,
+	count:           int,
+	visible:         [PROCESS_TABLE_CAPACITY]Process_Tree_Entry,
+	visible_count:   int,
+	sort_column:     Process_Sort_Column,
+	sort_direction:  Sort_Direction,
+	view_mode:       Process_View_Mode,
+	search_buf:      [SEARCH_QUERY_CAPACITY]u8,
+	search_len:      int,
+	search_focused:  bool,
+	collapsed:       [COLLAPSED_CAPACITY]Collapsed_Node,
+	collapsed_count: int,
+	subtree_slot:    u64,
+	subtree_serial:  u64,
+	selected_slot:   u64,
+	selected_serial: u64,
+	inspector_open:  bool,
+	scroll_offset:   int,
 }
 
 process_row_name :: proc "contextless" (row: ^Process_Row) -> string {
@@ -537,4 +619,271 @@ process_header_column_at :: proc "contextless" (p: ^Monitor_Places, x, y: int) -
 search_box_hit :: proc "contextless" (p: ^Monitor_Places, x, y: int) -> bool {
 	box := p.table_search
 	return box.width > 0 && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height
+}
+
+// process_is_protected reports whether stopping the named process would tear
+// down essential machine or desktop infrastructure.
+process_is_protected :: proc "contextless" (name: string) -> bool {
+	switch name {
+	case "root", "compositor", "storage", "devices", "principals", "input", "terminal", "start_policy", "powerbox":
+		return true
+	}
+	return false
+}
+
+// process_service_category classifies a process for the Services tab.
+process_service_category :: proc "contextless" (name: string) -> Service_Category {
+	switch name {
+	case "root", "storage", "devices", "principals", "powerbox", "start_policy", "date", "log", "scheduler", "unlock", "tpm", "disk_processes":
+		return .Core_System
+	case "compositor", "wm", "shell", "session_bus", "notifications", "terminal", "settings", "monitor":
+		return .Desktop_Shell
+	case "block", "frame", "gpu_device", "input", "sound", "network", "usb_xhci", "usb_hid", "entropy":
+		return .Device_Drivers
+	}
+	return .Applications
+}
+
+process_table_find_row :: proc "contextless" (table: ^Process_Table, slot, serial: u64) -> int {
+	for i in 0 ..< table.count {
+		if table.rows[i].slot == slot && (serial == 0 || table.rows[i].process_serial == serial) {
+			return i
+		}
+	}
+	return -1
+}
+
+process_table_is_collapsed :: proc "contextless" (table: ^Process_Table, slot, serial: u64) -> bool {
+	for i in 0 ..< table.collapsed_count {
+		if table.collapsed[i].slot == slot && table.collapsed[i].serial == serial {
+			return true
+		}
+	}
+	return false
+}
+
+process_table_toggle_collapse :: proc "contextless" (table: ^Process_Table, slot, serial: u64) {
+	for i in 0 ..< table.collapsed_count {
+		if table.collapsed[i].slot == slot && table.collapsed[i].serial == serial {
+			table.collapsed[i] = table.collapsed[table.collapsed_count - 1]
+			table.collapsed_count -= 1
+			return
+		}
+	}
+	if table.collapsed_count < COLLAPSED_CAPACITY {
+		table.collapsed[table.collapsed_count] = {slot = slot, serial = serial}
+		table.collapsed_count += 1
+	}
+}
+
+process_table_expand_all :: proc "contextless" (table: ^Process_Table) {
+	table.collapsed_count = 0
+}
+
+process_table_collapse_all :: proc "contextless" (table: ^Process_Table) {
+	table.collapsed_count = 0
+	for i in 0 ..< table.count {
+		// Check if row i has any live child.
+		has_child := false
+		for j in 0 ..< table.count {
+			if j != i && u64(table.rows[j].parent_slot) == table.rows[i].slot &&
+			   (table.rows[j].parent_serial == 0 || table.rows[j].parent_serial == table.rows[i].process_serial) {
+				has_child = true
+				break
+			}
+		}
+		if has_child && table.collapsed_count < COLLAPSED_CAPACITY {
+			table.collapsed[table.collapsed_count] = {slot = table.rows[i].slot, serial = table.rows[i].process_serial}
+			table.collapsed_count += 1
+		}
+	}
+}
+
+process_table_set_subtree_filter :: proc "contextless" (table: ^Process_Table, slot, serial: u64) {
+	table.subtree_slot = slot
+	table.subtree_serial = serial
+	table.scroll_offset = 0
+}
+
+process_table_clear_subtree_filter :: proc "contextless" (table: ^Process_Table) {
+	table.subtree_slot = 0
+	table.subtree_serial = 0
+	table.scroll_offset = 0
+}
+
+@(private = "file")
+process_parent_index :: proc "contextless" (table: ^Process_Table, idx: int) -> int {
+	p_slot := u64(table.rows[idx].parent_slot)
+	p_serial := table.rows[idx].parent_serial
+	if p_slot == 0 {
+		return -1
+	}
+	for i in 0 ..< table.count {
+		if i != idx && table.rows[i].slot == p_slot && (p_serial == 0 || table.rows[i].process_serial == p_serial) {
+			return i
+		}
+	}
+	return -1
+}
+
+// process_table_rebuild_view computes table.visible[:visible_count] from the
+// sorted rows, applying search filter, subtree filter, and either Flat or real
+// kernel parent-child Tree order. Call only when data or view state changes.
+process_table_rebuild_view :: proc "contextless" (table: ^Process_Table) {
+	table.visible_count = 0
+	query := process_table_search_text(table)
+
+	if table.view_mode == .Flat && table.subtree_slot == 0 {
+		for i in 0 ..< table.count {
+			if !process_row_matches_search(&table.rows[i], query) {
+				continue
+			}
+			if table.visible_count < PROCESS_TABLE_CAPACITY {
+				table.visible[table.visible_count] = {row_index = i}
+				table.visible_count += 1
+			}
+		}
+		return
+	}
+
+	parent_of: [PROCESS_TABLE_CAPACITY]int
+	has_children: [PROCESS_TABLE_CAPACITY]bool
+	for i in 0 ..< table.count {
+		parent_of[i] = process_parent_index(table, i)
+	}
+	for i in 0 ..< table.count {
+		if parent_of[i] >= 0 {
+			has_children[parent_of[i]] = true
+		}
+	}
+
+	// Mark nodes included under search query (keep ancestors of matching rows).
+	include: [PROCESS_TABLE_CAPACITY]bool
+	for i in 0 ..< table.count {
+		if process_row_matches_search(&table.rows[i], query) {
+			cur := i
+			for step in 0 ..< 16 {
+				if cur < 0 || include[cur] {
+					break
+				}
+				include[cur] = true
+				cur = parent_of[cur]
+				_ = step
+			}
+		}
+	}
+
+	// Optional subtree scoping.
+	subtree_root := -1
+	if table.subtree_slot != 0 {
+		subtree_root = process_table_find_row(table, table.subtree_slot, table.subtree_serial)
+		if subtree_root < 0 {
+			table.subtree_slot = 0
+			table.subtree_serial = 0
+		}
+	}
+
+	// Iterative DFS using fixed stack (zero recursion / bounded stack).
+	Frame :: struct {
+		idx:       int,
+		depth:     int,
+		last:      bool,
+		anc_mask:  u32,
+	}
+	stack: [PROCESS_TABLE_CAPACITY]Frame
+	sp := 0
+	visited: [PROCESS_TABLE_CAPACITY]bool
+
+	if subtree_root >= 0 {
+		if include[subtree_root] {
+			stack[sp] = {idx = subtree_root, depth = 0, last = true, anc_mask = 0}
+			sp += 1
+		}
+	} else {
+		// Collect roots in reverse sorted order so stack pops them in sorted order.
+		roots: [PROCESS_TABLE_CAPACITY]int
+		rc := 0
+		for i in 0 ..< table.count {
+			if parent_of[i] < 0 && include[i] {
+				roots[rc] = i
+				rc += 1
+			}
+		}
+		for k := rc - 1; k >= 0; k -= 1 {
+			stack[sp] = {idx = roots[k], depth = 0, last = (k == rc - 1), anc_mask = 0}
+			sp += 1
+		}
+	}
+
+	for sp > 0 && table.visible_count < PROCESS_TABLE_CAPACITY {
+		sp -= 1
+		f := stack[sp]
+		if visited[f.idx] {
+			continue
+		}
+		visited[f.idx] = true
+		row := &table.rows[f.idx]
+		// Count included children so we know has_children and last-sibling status.
+		children: [PROCESS_TABLE_CAPACITY]int
+		cc := 0
+		for j in 0 ..< table.count {
+			if parent_of[j] == f.idx && include[j] && !visited[j] {
+				children[cc] = j
+				cc += 1
+			}
+		}
+		collapsed := cc > 0 && len(query) == 0 && process_table_is_collapsed(table, row.slot, row.process_serial)
+		table.visible[table.visible_count] = {
+			row_index       = f.idx,
+			depth           = min(f.depth, 10),
+			has_children    = cc > 0,
+			collapsed       = collapsed,
+			is_last_sibling = f.last,
+			ancestor_mask   = f.anc_mask,
+		}
+		table.visible_count += 1
+		if !collapsed && cc > 0 {
+			child_mask := f.anc_mask
+			if f.depth < 16 && !f.last {
+				child_mask |= u32(1) << u32(f.depth)
+			}
+			for k := cc - 1; k >= 0 && sp < PROCESS_TABLE_CAPACITY; k -= 1 {
+				stack[sp] = {idx = children[k], depth = f.depth + 1, last = (k == cc - 1), anc_mask = child_mask}
+				sp += 1
+			}
+		}
+	}
+}
+
+process_history_push :: proc "contextless" (hist: ^Process_History_Table, slot, serial: u64, cpu_percent: u64) {
+	val := u8(min(cpu_percent, 100))
+	free_idx := -1
+	for i in 0 ..< len(hist.entries) {
+		e := &hist.entries[i]
+		if e.used && e.slot == slot && e.serial == serial {
+			e.samples[e.head] = val
+			e.head = (e.head + 1) % LIVE_HISTORY_CAPACITY
+			if e.count < LIVE_HISTORY_CAPACITY {
+				e.count += 1
+			}
+			return
+		}
+		if !e.used && free_idx < 0 {
+			free_idx = i
+		}
+	}
+	target := free_idx >= 0 ? free_idx : int(slot % u64(len(hist.entries)))
+	e := &hist.entries[target]
+	e^ = {used = true, slot = slot, serial = serial, head = 1, count = 1}
+	e.samples[0] = val
+}
+
+process_history_find :: proc "contextless" (hist: ^Process_History_Table, slot, serial: u64) -> ^Process_History_Entry {
+	for i in 0 ..< len(hist.entries) {
+		e := &hist.entries[i]
+		if e.used && e.slot == slot && e.serial == serial {
+			return e
+		}
+	}
+	return nil
 }

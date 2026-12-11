@@ -514,6 +514,8 @@ Process :: struct {
 	ports_serial: u64, // Changes with each Ports handle of the process. It stays when the slot serves a new process.
 	cleaned:      bool, // process_cleanup ran: the slot can be free when no handle names it. Control lock.
 	serial:       u32, // Changes for each new process in the slot. It stays when the slot serves a new process.
+	parent_slot:  u32, // Process slot of the creator (0 for root).
+	parent_serial: u64, // Serial of the creator when this process was created (0 for root).
 	// The log records of this process: the count of its next record, whose
 	// low 32 bits are its own number (op.Log_Record.own_number). Log lock;
 	// process_create sets it to 0, when no thread of the slot runs.
@@ -2059,7 +2061,7 @@ process_reset :: proc "contextless" (process: ^Process, ports_serial: u64, seria
 
 // process_create makes a process with no memory. The budget pays for the
 // slot and for the page tables. The caller holds the control lock.
-process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = false) -> (index: u32, status: Operation_Outcome) {
+process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = false, parent_slot: u32 = 0, parent_serial: u64 = 0) -> (index: u32, status: Operation_Outcome) {
 	if !budgets[budget].live || budgets[budget].amounts.processes == 0 {
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
@@ -2096,6 +2098,8 @@ process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = 
 			}
 		}
 		process.state = .Created
+		process.parent_slot = parent_slot
+		process.parent_serial = parent_serial
 		process.start_time = microseconds(cycles_now())
 		return index, .Succeeded
 	}
