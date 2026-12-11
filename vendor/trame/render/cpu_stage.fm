@@ -380,21 +380,36 @@ cpu_encode_bgra :: proc(r: ^Renderer) {
 	#if CPU_FIRST {
 		n := r.cpu.frame.count
 		_ = collections.resize(&r.cpu.bgra, n * 4)
-		out := collections.to_slice(&r.cpu.bgra)
+		if n == 0 { return }
+		out32 := ([^]u32)(r.cpu.bgra.data)[:n]
+		frame := collections.to_slice(&r.cpu.frame)
+		pack :: #force_inline proc "contextless" (b, g, r, a: u8) -> u32 {
+			return u32(b) | (u32(g) << 8) | (u32(r) << 16) | (u32(a) << 24)
+		}
 		if r.space == .Srgb {
-			for p, i in collections.to_slice(&r.cpu.frame) {
-				out[i * 4 + 0] = cpu_unorm8(p.b)
-				out[i * 4 + 1] = cpu_unorm8(p.g)
-				out[i * 4 + 2] = cpu_unorm8(p.r)
-				out[i * 4 + 3] = cpu_unorm8(p.a)
+			prev_p := frame[0]
+			prev_u := pack(cpu_unorm8(prev_p.b), cpu_unorm8(prev_p.g), cpu_unorm8(prev_p.r), cpu_unorm8(prev_p.a))
+			out32[0] = prev_u
+			for i in 1 ..< n {
+				p := frame[i]
+				if p != prev_p {
+					prev_p = p
+					prev_u = pack(cpu_unorm8(p.b), cpu_unorm8(p.g), cpu_unorm8(p.r), cpu_unorm8(p.a))
+				}
+				out32[i] = prev_u
 			}
 		} else {
 			enc := cpu_encode_table()
-			for p, i in collections.to_slice(&r.cpu.frame) {
-				out[i * 4 + 0] = enc[cpu_encode_index(p.b)]
-				out[i * 4 + 1] = enc[cpu_encode_index(p.g)]
-				out[i * 4 + 2] = enc[cpu_encode_index(p.r)]
-				out[i * 4 + 3] = cpu_unorm8(p.a)
+			prev_p := frame[0]
+			prev_u := pack(enc[cpu_encode_index(prev_p.b)], enc[cpu_encode_index(prev_p.g)], enc[cpu_encode_index(prev_p.r)], cpu_unorm8(prev_p.a))
+			out32[0] = prev_u
+			for i in 1 ..< n {
+				p := frame[i]
+				if p != prev_p {
+					prev_p = p
+					prev_u = pack(enc[cpu_encode_index(p.b)], enc[cpu_encode_index(p.g)], enc[cpu_encode_index(p.r)], cpu_unorm8(p.a))
+				}
+				out32[i] = prev_u
 			}
 		}
 	}

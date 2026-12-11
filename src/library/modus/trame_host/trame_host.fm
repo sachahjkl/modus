@@ -138,14 +138,15 @@ translate_key :: proc(code: u32, ch: rune) -> platform.Key {
 @(private = "file")
 drain_events :: proc(w: ^platform.Window, st: ^Modus_Window_State) -> bool {
 	got_any := false
+	pending_resize_w, pending_resize_h := 0, 0
 	for ev in display.next_event(&st.win) {
 		got_any = true
 		switch ev.kind {
 		case .Resized:
 			if ev.width > 0 && ev.height > 0 {
-				_ = display.surface_resize(&st.win, ev.width, ev.height)
-				sync_window_size(w, st)
-				w.paint_requested = true
+				// Coalesce burst of drag-resize events into one surface_resize below.
+				pending_resize_w = ev.width
+				pending_resize_h = ev.height
 			}
 		case .Surface_Answer:
 			sync_window_size(w, st)
@@ -217,6 +218,11 @@ drain_events :: proc(w: ^platform.Window, st: ^Modus_Window_State) -> bool {
 			}
 		case .None, .Pointer_Delta, .Pointer_Lock_Changed, .Presentation, .Go_To, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Work_Area, .Capture_Opened:
 		}
+	}
+	if pending_resize_w > 0 && pending_resize_h > 0 {
+		_ = display.surface_resize(&st.win, pending_resize_w, pending_resize_h)
+		sync_window_size(w, st)
+		w.paint_requested = true
 	}
 	return got_any
 }

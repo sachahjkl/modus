@@ -192,8 +192,9 @@ Setting :: enum u32 {
 
 // The values of each setting. 0 is the default.
 Font :: enum u32 {
-	Vector = 0, // The vector fonts of the font outlines, through their faces.
-	Spleen = 1, // The bitmap font Spleen 8x16: the fallback, and a choice of the owner.
+	Vector     = 0, // B612 Sans: default vector interface font.
+	Spleen     = 1, // Spleen 8x16: bitmap fallback and owner choice.
+	Paper_Mono = 2, // Paper Mono: vector monospace font for UI and cells.
 }
 
 // The order of the color stripes of the pixels of the screen, from the left.
@@ -415,7 +416,7 @@ Description :: struct {
 // of its range, from 1 to 2; the border takes each of them
 // (scale_factor.scale_of_word).
 descriptions := [Setting]Description {
-	.Font             = {"font", "font", {0 = "vector", 1 = "spleen"}, len(Font), 0},
+	.Font             = {"font", "font", {0 = "vector", 1 = "spleen", 2 = "paper_mono"}, len(Font), 0},
 	.Subpixel_Order   = {"subpixel_order", "subpixel order", {0 = "rgb", 1 = "bgr", 2 = "none"}, len(Subpixel_Order), 0},
 	.Pointer_Theme    = {"pointer_theme", "pointer theme", {0 = "owner", 1 = "system"}, len(Pointer_Theme), 0},
 	.Grid_Fit         = {"grid_fit", "grid fit", {0 = "on", 1 = "off"}, len(Grid_Fit), 0},

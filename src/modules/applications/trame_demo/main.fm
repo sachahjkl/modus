@@ -14,7 +14,7 @@ WINDOW_LARGEST_WIDTH  :: 2560
 WINDOW_LARGEST_HEIGHT :: 1440
 
 MODULE_BUDGET :: system.Stated_Budget{
-	threads       = 2,
+	threads       = 8,
 	window_width  = WINDOW_LARGEST_WIDTH,
 	window_height = WINDOW_LARGEST_HEIGHT,
 	extra_pages   = 16384, // 64 MiB for Trame heap, font atlas, and BGRA CPU stage

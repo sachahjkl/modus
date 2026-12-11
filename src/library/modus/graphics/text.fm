@@ -21,8 +21,9 @@
 
 // The fonts of the setting "font". Zero is the default (ZII): the vector font.
 Text_Font :: enum u8 {
-	Vector, // The vector font of the system, from the font outlines.
-	Spleen, // Spleen 8x16, a bitmap font in the library itself.
+	Vector,     // B612 Sans vector UI font + Paper Mono cells.
+	Spleen,     // Spleen 8x16 bitmap font.
+	Paper_Mono, // Paper Mono vector monospace font for UI and cells.
 }
 
 // The order of the color stripes of the pixels of the screen: the setting
@@ -239,7 +240,7 @@ text_choice_set :: proc "contextless" (font: Text_Font, order: Subpixel_Order) {
 
 // text_vector_drawn says if text is drawn with the vector font now.
 text_vector_drawn :: #force_inline proc "contextless" () -> bool {
-	return text_state.font == .Vector && text_state.cell_face != .None
+	return text_state.font != .Spleen && text_state.cell_face != .None
 }
 
 // text draws characters from (x, y), the top left corner of the first cell,

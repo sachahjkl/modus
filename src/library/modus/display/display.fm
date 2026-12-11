@@ -2332,7 +2332,15 @@ text_settings_apply :: proc "contextless" () -> (changed: bool) {
 	state := &graphics.text_state
 	font_before, order_before, cells_before, bold_before := state.font, state.order, state.cell_face, state.bold_face
 	changed = appearance_of_choice_use(choice)
-	font := choice.font == .Spleen ? graphics.Text_Font.Spleen : graphics.Text_Font.Vector
+	font: graphics.Text_Font
+	switch choice.font {
+	case .Vector:
+		font = .Vector
+	case .Spleen:
+		font = .Spleen
+	case .Paper_Mono:
+		font = .Paper_Mono
+	}
 	graphics.text_faces_use(cell_faces[choice.grid_fit], .Cells_Bold)
 	order: graphics.Subpixel_Order
 	switch choice.subpixel_order {

@@ -1274,7 +1274,7 @@ Setting_Text :: struct {
 
 @(rodata)
 setting_texts := [settings.Setting]Setting_Text {
-	.Font             = {"Font", "The font of the text of every window.", {0 = "Vector", 1 = "Spleen 8x16"}},
+	.Font             = {"Font", "The font of the text of every window.", {0 = "B612 Sans", 1 = "Spleen 8x16", 2 = "Paper Mono"}},
 	.Subpixel_Order   = {"Color stripes", "The order of the color stripes of the screen: text is sharper when it matches.", {0 = "RGB", 1 = "BGR", 2 = "None (gray)"}},
 	.Pointer_Theme    = {"Pointer theme", "Posy when the boot image holds it; without it, both are the theme of the system.", {0 = "Posy", 1 = "System"}},
 	.Grid_Fit         = {"Grid fit", "Puts the stems of the glyphs on whole pixels: sharper, and a little less exact.", {0 = "On", 1 = "Off"}},
@@ -1299,7 +1299,7 @@ setting_texts := [settings.Setting]Setting_Text {
 // retains full distinct labels for accessibility and tests.
 @(rodata)
 segmented_short_labels := [settings.Setting][5]string {
-	.Font             = {0 = "Vector", 1 = "Spleen 8x16"},
+	.Font             = {0 = "B612 Sans", 1 = "Spleen 8x16", 2 = "Paper Mono"},
 	.Subpixel_Order   = {0 = "RGB", 1 = "BGR", 2 = "None"},
 	.Pointer_Theme    = {0 = "Posy", 1 = "System"},
 	.Grid_Fit         = {0 = "On", 1 = "Off"},
@@ -2050,6 +2050,8 @@ setting_row_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Setting
 	} else if setting == .Font {
 		picker_h := room >= interface.FONT_PICKER_SPLIT_MIN_WIDTH ? FONT_PICKER_SPLIT_HEIGHT : FONT_PICKER_STACKED_HEIGHT
 		setting_boxes.control = builder_add(builder, line_box(picker_h))
+	} else if setting == .Pointer_Theme {
+		setting_boxes.control = builder_add(builder, line_box(CURSOR_PICKER_HEIGHT))
 	} else if setting == .Window_Gap {
 		setting_boxes.control = builder_open(builder, {size = {.X = layout.fill(), .Y = layout.px(SLIDER_HEIGHT)}, child_axis = .X, gap = i32(gap)})
 		boxes.window_gap_slider = builder_add(builder, line_box(SLIDER_HEIGHT))
@@ -2622,32 +2624,162 @@ volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, 
 }
 
 // System font catalog for the reusable Display Font Picker & Specimen Viewer.
-FONT_ENTRY_SPLEEN_ID :: u32(3)
+// Every entry maps 1:1 to a real settings.Font value rendered live across all windows.
+FONT_ENTRY_SPLEEN_ID :: u32(1)
+FONT_ENTRY_PAPER_MONO_ID :: u32(2)
 @(rodata)
 system_font_entries := [?]interface.Font_Entry {
-	{name = "B612 Sans", subtitle = "Default vector interface font", badge = "Vector · UI", is_mono = false, is_vector = true, id = 0},
-	{name = "Paper Mono", subtitle = "Vector monospace code & terminal font", badge = "Vector · Mono", is_mono = true, is_vector = true, id = 1},
-	{name = "Noto Sans", subtitle = "Vector multilingual fallback font", badge = "Vector · UI", is_mono = false, is_vector = true, id = 2},
+	{name = "B612 Sans", subtitle = "Proportional vector interface font", badge = "Vector · UI", is_mono = false, is_vector = true, id = 0},
+	{name = "Paper Mono", subtitle = "Vector monospace font for UI & code", badge = "Vector · Mono", is_mono = true, is_vector = true, id = FONT_ENTRY_PAPER_MONO_ID},
 	{name = "Spleen 8x16", subtitle = "Crisp fixed-grid bitmap font", badge = "Bitmap · Mono", is_mono = true, is_vector = false, id = FONT_ENTRY_SPLEEN_ID},
 }
 
 font_picker_active_id :: proc "contextless" (font: settings.Font) -> u32 {
-	if font == .Spleen {
+	switch font {
+	case .Vector:
+		return 0
+	case .Spleen:
 		return FONT_ENTRY_SPLEEN_ID
-	}
-	if font_picker_selected_id < FONT_ENTRY_SPLEEN_ID {
-		return font_picker_selected_id
+	case .Paper_Mono:
+		return FONT_ENTRY_PAPER_MONO_ID
 	}
 	return 0
 }
 
 font_picker_font_of_id :: proc "contextless" (id: u32) -> settings.Font {
-	for entry in system_font_entries {
-		if entry.id == id {
-			return entry.is_vector ? .Vector : .Spleen
-		}
+	switch id {
+	case FONT_ENTRY_SPLEEN_ID:
+		return .Spleen
+	case FONT_ENTRY_PAPER_MONO_ID:
+		return .Paper_Mono
 	}
 	return .Vector
+}
+
+CURSOR_PICKER_HEIGHT :: 116
+
+// Draws a geometric cursor arrow preview scaled by pointer_size_px (16..36).
+cursor_preview_arrow_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, size_px: int, fill, outline: graphics.Color) {
+	h := clamp(size_px, 14, 36)
+	for row in 0 ..< h {
+		span := (row * 10) / 14 + 1
+		if row > (h * 7) / 10 {
+			span = max((h - row) * 2, 2)
+		}
+		if span > 1 {
+			interface.draw_rectangle(table, x, y + row, span + 1, 1, outline)
+			if row > 1 && row < h - 2 && span > 2 {
+				interface.draw_rectangle(table, x + 1, y + row, span - 1, 1, fill)
+			}
+		} else {
+			interface.draw_rectangle(table, x, y + row, 2, 1, outline)
+		}
+	}
+}
+
+// Draws a geometric text I-beam preview scaled by pointer_size_px.
+cursor_preview_ibeam_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, size_px: int, color: graphics.Color) {
+	h := clamp(size_px, 14, 34)
+	cap_w := max(h / 3, 6)
+	mid_x := x + cap_w / 2
+	interface.draw_rectangle(table, x, y, cap_w, 2, color)
+	interface.draw_rectangle(table, mid_x, y + 2, 2, max(h - 4, 2), color)
+	interface.draw_rectangle(table, x, y + h - 2, cap_w, 2, color)
+}
+
+// Dedicated Cursor Theme picker with live scaled cursor previews.
+cursor_picker_draw :: proc "contextless" (
+	frame: ^interface.Frame,
+	area: interface.Area,
+	choice: settings.Choice,
+	locked: bool,
+	focus_area: ^interface.Area,
+) -> (draw_again: bool) {
+	if area.width <= 0 || area.height <= 0 {
+		return false
+	}
+	tokens := interface.theme_tokens()
+	table := frame.table
+	gap := 10
+	card_w := max((area.width - gap) / 2, 120)
+	size_px := 18
+	switch choice.pointer_size {
+	case .Small:
+		size_px = 16
+	case .Medium:
+		size_px = 22
+	case .Large:
+		size_px = 28
+	case .Extra_Large:
+		size_px = 34
+	}
+
+	Theme_Card :: struct {
+		theme:    settings.Pointer_Theme,
+		title:    string,
+		subtitle: string,
+		fill:     graphics.Color,
+		outline:  graphics.Color,
+		id_name:  string,
+	}
+	cards := [2]Theme_Card{
+		{.Of_The_Owner, "Posy", "High-contrast ergonomic cursors", graphics.Color(0xFFFFFFFF), graphics.Color(0xFF111318), "cursor_theme_posy"},
+		{.Of_The_System, "System", "Classic crisp dark-fill pointers", graphics.Color(0xFF181B22), graphics.Color(0xFFFFFFFF), "cursor_theme_system"},
+	}
+
+	for card, idx in cards {
+		cx := area.x + idx * (card_w + gap)
+		cw := idx == 1 ? max(area.width - (card_w + gap), 100) : card_w
+		card_area := interface.Area{cx, area.y, cw, area.height}
+		selected := choice.pointer_theme == card.theme
+		res := interface.element_interact(frame, interface.identity(card.id_name), card_area, .Button)
+		interface.element_name(frame, card_area, card.title)
+		if res.focused {
+			focus_area^ = card_area
+		}
+
+		bg := selected ? tokens.accent_subtle : (res.under_pointer ? tokens.surface_hover : tokens.surface_card)
+		border := selected ? tokens.accent : tokens.border
+		interface.draw_bordered_box(table, card_area.x, card_area.y, card_area.width, card_area.height, bg, border)
+		if res.focus_ring_shown {
+			interface.draw_focus_ring(table, card_area)
+		}
+
+		// Live preview stage on the top half of the card.
+		stage := interface.Area{card_area.x + 10, card_area.y + 10, max(card_area.width - 20, 40), 50}
+		interface.draw_bordered_box(table, stage.x, stage.y, stage.width, stage.height, tokens.surface_recess, tokens.border_subtle)
+		preview_y := stage.y + max((stage.height - size_px) / 2, 4)
+		cursor_preview_arrow_draw(table, stage.x + 18, preview_y, size_px, card.fill, card.outline)
+		cursor_preview_ibeam_draw(table, stage.x + 68, preview_y, size_px, card.outline)
+		// Crosshair preview
+		cross_x := stage.x + 112
+		cross_y := stage.y + stage.height / 2
+		arm := clamp(size_px / 2, 6, 14)
+		interface.draw_rectangle(table, cross_x - arm, cross_y - 1, arm * 2 + 1, 2, card.outline)
+		interface.draw_rectangle(table, cross_x - 1, cross_y - arm, 2, arm * 2 + 1, card.outline)
+
+		// Title, Active pill, and subtitle below the stage.
+		ty := stage.y + stage.height + 8
+		interface.draw_text(table, card_area.x + 10, ty, card.title, tokens.text_strong, interface.FONT_INTERFACE_BOLD)
+		if selected && card_area.width >= 150 {
+			pill_w := 52
+			pill := interface.Area{card_area.x + card_area.width - pill_w - 10, ty - 1, pill_w, 18}
+			interface.draw_bordered_box(table, pill.x, pill.y, pill.width, pill.height, tokens.accent_subtle, tokens.accent)
+			interface.draw_text(table, pill.x + 8, pill.y + 2, "Active", tokens.accent, interface.FONT_INTERFACE)
+		}
+		sub := interface.text_fit(table, interface.FONT_INTERFACE, card.subtitle, max(card_area.width - 20, 0))
+		interface.draw_text(table, card_area.x + 10, ty + 20, sub, tokens.text_muted, interface.FONT_INTERFACE)
+
+		if res.activated && !locked && !selected {
+			if changed, changed_ok, _ := with_value(choice, .Pointer_Theme, int(card.theme)); changed_ok {
+				given: settings.Given
+				given.values[.Pointer_Theme] = true
+				change(changed, choice.zone_offset_minutes, given)
+			}
+			draw_again = true
+		}
+	}
+	return draw_again
 }
 
 // window_gap_format writes a 0..64 pixel value into dst and returns its length.
@@ -3568,6 +3700,10 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 									change(changed, choice.zone_offset_minutes, given)
 								}
 							}
+							outcome.draw_again = true
+						}
+					} else if setting == .Pointer_Theme {
+						if cursor_picker_draw(&frame, control_area, choice, locked, &focus_area) {
 							outcome.draw_again = true
 						}
 					} else if setting == .Window_Gap {
